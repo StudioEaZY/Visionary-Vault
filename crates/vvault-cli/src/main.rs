@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
+
+mod serve;
 use vvault_core::{
     op_catalog, parse_dot_op, Dispatcher, FieldQuery, FolderQuery, ParsedOp, TagQuery, VaultQuery,
     VaultQueryOp,
@@ -74,14 +76,7 @@ fn main() -> Result<()> {
             run_mcp_stdio(&mut dispatcher)?;
         }
         Commands::Serve { port } => {
-            println!(
-                "{}",
-                json!({
-                    "status": "stub",
-                    "port": port,
-                    "note": "Web HTTP/WS transport daemon is scheduled for Phase 3"
-                })
-            );
+            serve::run_http_server(dispatcher, port)?;
         }
     }
 

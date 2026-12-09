@@ -16,4 +16,5 @@ tauri-build = { version = "2", features = [] }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2" }
+tauri-plugin-dialog = "2"
 vvault-core = { path = "../../../crates/vvault-core" }

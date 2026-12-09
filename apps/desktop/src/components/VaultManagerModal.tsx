@@ -1,0 +1,300 @@
+import React, { useState } from 'react';
+import * as stylex from '@stylexjs/stylex';
+import { FolderOpen, FolderPlus, HardDrive, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  PraxisAdaptiveDialog,
+  PraxisBadge,
+  PraxisButton,
+  PraxisIconButton,
+  PraxisStatusDot,
+  PraxisTextInput,
+} from '@praxis/core';
+import { Text } from '@astryxdesign/core';
+import { praxisVars } from '@praxis/themes/tokens.stylex';
+import { vaultTransport } from '../transport';
+import { useVaultStore } from '../store/vaultStore';
+import { sharedStyles } from '../styles/shared';
+
+const styles = stylex.create({
+  bodyCol: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '14px',
+    maxHeight: '72vh',
+    overflowY: 'auto',
+  },
+  card: {
+    padding: '10px 12px',
+    borderRadius: praxisVars.radiusControl,
+    backgroundColor: praxisVars.surfaceInset,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+    flexShrink: 0,
+  },
+  inputRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+  },
+  rootRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    padding: '6px 8px',
+    borderRadius: praxisVars.radiusInner,
+    backgroundColor: praxisVars.surfaceElevated,
+  },
+  rootMeta: {
+    display: 'flex',
+    flexDirection: 'column',
+    minWidth: 0,
+    gap: '2px',
+  },
+  rootLabel: {
+    fontSize: '12.5px',
+    fontWeight: 600,
+    color: praxisVars.textPrimary,
+  },
+  rootPath: {
+    fontSize: '11px',
+    fontFamily: praxisVars.fontMono,
+    color: praxisVars.textSecondary,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+});
+
+export const VaultManagerModal: React.FC = () => {
+  const open = useVaultStore((s) => s.vaultModalOpen);
+  const setOpen = useVaultStore((s) => s.setVaultModalOpen);
+  const stats = useVaultStore((s) => s.stats);
+  const vaultInfo = useVaultStore((s) => s.vaultInfo);
+  const roots = useVaultStore((s) => s.roots);
+  const busy = useVaultStore((s) => s.busy);
+  const createVault = useVaultStore((s) => s.createVault);
+  const openVault = useVaultStore((s) => s.openVault);
+  const backupVault = useVaultStore((s) => s.backupVault);
+  const addRoot = useVaultStore((s) => s.addRoot);
+  const removeRoot = useVaultStore((s) => s.removeRoot);
+  const scanRoots = useVaultStore((s) => s.scanRoots);
+
+  const [openDir, setOpenDir] = useState(vaultInfo?.vault_dir ?? '');
+  const [newVaultDir, setNewVaultDir] = useState('');
+  const [newVaultName, setNewVaultName] = useState('Studio Vault');
+  const [rootLabel, setRootLabel] = useState('Assets');
+  const [rootPath, setRootPath] = useState('');
+
+  const handleBrowse = async (setter: (path: string) => void, title: string) => {
+    const picked = await vaultTransport.pickDirectory(title);
+    if (picked) setter(picked);
+  };
+
+  return (
+    <PraxisAdaptiveDialog isOpen={open} onOpenChange={setOpen} title="Vault & Monitored Roots">
+      <div {...stylex.props(styles.bodyCol)}>
+        <div {...stylex.props(styles.card)}>
+          <div {...stylex.props(sharedStyles.rowBetween)}>
+            <PraxisStatusDot
+              label={
+                stats?.vault_open
+                  ? `Active: ${vaultInfo?.vault_name ?? 'Vault'}`
+                  : 'No Vault Open'
+              }
+              status={stats?.vault_open ? 'success' : 'warning'}
+            />
+            <div {...stylex.props(sharedStyles.rowCompact)}>
+              <PraxisBadge label="0 Sidecars" variant="info" />
+              {stats?.vault_open && (
+                <PraxisButton
+                  label="Backup DB"
+                  variant="ghost"
+                  icon={<ShieldCheck size={13} />}
+                  onClick={() => void backupVault()}
+                />
+              )}
+            </div>
+          </div>
+          {stats?.vault_dir && (
+            <span {...stylex.props(styles.rootPath)} title={stats.vault_dir}>
+              DB: {stats.vault_dir}
+            </span>
+          )}
+        </div>
+
+        <form
+          {...stylex.props(styles.card)}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (openDir.trim()) void openVault(openDir.trim());
+          }}
+        >
+          <span {...stylex.props(sharedStyles.sectionHeader)}>Open Existing Vault Folder</span>
+          <div {...stylex.props(styles.inputRow)}>
+            <PraxisTextInput
+              value={openDir}
+              onChange={setOpenDir}
+              placeholder="C:\\Path\\To\\VaultDB"
+              ariaLabel="Existing vault folder path"
+            />
+            {vaultTransport.runtimeKind === 'tauri' && (
+              <PraxisIconButton
+                icon={<FolderOpen size={14} />}
+                ariaLabel="Browse vault directory"
+                onClick={() => void handleBrowse(setOpenDir, 'Open Vault Directory')}
+              />
+            )}
+            <PraxisButton
+              label="Open"
+              variant="secondary"
+              isDisabled={busy || !openDir.trim()}
+              onClick={() => void openVault(openDir.trim())}
+            />
+          </div>
+        </form>
+
+        <form
+          {...stylex.props(styles.card)}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (newVaultDir.trim() && newVaultName.trim()) {
+              void createVault(newVaultDir.trim(), newVaultName.trim());
+            }
+          }}
+        >
+          <span {...stylex.props(sharedStyles.sectionHeader)}>Create New Multi-Root Vault</span>
+          <div {...stylex.props(styles.inputRow)}>
+            <PraxisTextInput
+              value={newVaultName}
+              onChange={setNewVaultName}
+              placeholder="Vault display name"
+              ariaLabel="New vault name"
+            />
+          </div>
+          <div {...stylex.props(styles.inputRow)}>
+            <PraxisTextInput
+              value={newVaultDir}
+              onChange={setNewVaultDir}
+              placeholder="C:\\Path\\To\\Store\\vault.sqlite"
+              ariaLabel="New vault directory"
+            />
+            {vaultTransport.runtimeKind === 'tauri' && (
+              <PraxisIconButton
+                icon={<FolderOpen size={14} />}
+                ariaLabel="Choose new vault folder"
+                onClick={() => void handleBrowse(setNewVaultDir, 'Select Vault Storage Folder')}
+              />
+            )}
+            <PraxisButton
+              label="Create"
+              variant="primary"
+              isDisabled={busy || !newVaultDir.trim() || !newVaultName.trim()}
+              onClick={() => void createVault(newVaultDir.trim(), newVaultName.trim())}
+            />
+          </div>
+          <Text size="sm">
+            Vault database, WebP thumbnails, and Git snapshots live here without touching asset directories.
+          </Text>
+        </form>
+
+        {stats?.vault_open && (
+          <div {...stylex.props(styles.card)}>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <span {...stylex.props(sharedStyles.sectionHeader)}>
+                Attached Roots ({roots.length})
+              </span>
+              <PraxisButton
+                label="Scan All"
+                variant="secondary"
+                icon={<RefreshCw size={13} />}
+                isDisabled={busy || roots.length === 0}
+                onClick={() => void scanRoots()}
+              />
+            </div>
+
+            {roots.map((r) => (
+              <div key={r.id} {...stylex.props(styles.rootRow)}>
+                <div {...stylex.props(styles.rootMeta)}>
+                  <div {...stylex.props(sharedStyles.rowCompact)}>
+                    <HardDrive size={12} />
+                    <span {...stylex.props(styles.rootLabel)}>{r.label}</span>
+                    <PraxisBadge label={`${r.entry_count}`} />
+                  </div>
+                  <span {...stylex.props(styles.rootPath)} title={r.abs_path}>
+                    {r.abs_path}
+                  </span>
+                </div>
+                <div {...stylex.props(sharedStyles.rowCompact)}>
+                  <PraxisIconButton
+                    size="sm"
+                    variant="ghost"
+                    icon={<RefreshCw size={12} />}
+                    ariaLabel={`Scan ${r.label}`}
+                    onClick={() => void scanRoots(r.id)}
+                  />
+                  <PraxisIconButton
+                    size="sm"
+                    variant="ghost"
+                    icon={<Trash2 size={12} />}
+                    ariaLabel={`Detach ${r.label}`}
+                    onClick={() => void removeRoot(r.id)}
+                  />
+                </div>
+              </div>
+            ))}
+
+            <form
+              {...stylex.props(styles.inputRow)}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (rootLabel.trim() && rootPath.trim()) {
+                  void addRoot(rootLabel.trim(), rootPath.trim());
+                  setRootPath('');
+                }
+              }}
+            >
+              <div style={{ width: 110, flexShrink: 0 }}>
+                <PraxisTextInput
+                  value={rootLabel}
+                  onChange={setRootLabel}
+                  placeholder="Label"
+                  ariaLabel="Root label"
+                />
+              </div>
+              <PraxisTextInput
+                value={rootPath}
+                onChange={setRootPath}
+                placeholder="C:\\Folder\\With\\Assets"
+                ariaLabel="Root folder path"
+              />
+              {vaultTransport.runtimeKind === 'tauri' && (
+                <PraxisIconButton
+                  icon={<FolderOpen size={14} />}
+                  ariaLabel="Browse asset root folder"
+                  onClick={() => void handleBrowse(setRootPath, 'Attach Asset Root Folder')}
+                />
+              )}
+              <PraxisButton
+                label="Attach"
+                variant="primary"
+                icon={<FolderPlus size={13} />}
+                isDisabled={busy || !rootLabel.trim() || !rootPath.trim()}
+                onClick={() => {
+                  if (rootLabel.trim() && rootPath.trim()) {
+                    void addRoot(rootLabel.trim(), rootPath.trim());
+                    setRootPath('');
+                  }
+                }}
+              />
+            </form>
+          </div>
+        )}
+      </div>
+    </PraxisAdaptiveDialog>
+  );
+};

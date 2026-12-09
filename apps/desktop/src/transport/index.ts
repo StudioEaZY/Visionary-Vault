@@ -1,8 +1,16 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { DispatchOutcome, OpSpec, VaultStatsDto, VaultTransport } from './types';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import type { DispatchOutcome, OpSpec, VaultTransport } from './types';
 
 function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+function isWindowsTauri(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    navigator.userAgent.toLowerCase().includes('windows')
+  );
 }
 
 class TauriTransport implements VaultTransport {
@@ -20,96 +28,112 @@ class TauriTransport implements VaultTransport {
     return invoke<OpSpec[]>('vvault_ops');
   }
 
-  resolveThumbUrl(entryId: number): string {
-    return `vault://thumb/${entryId}`;
+  resolveThumbUrl(entryId: number, cacheKey?: string): string {
+    const base = isWindowsTauri()
+      ? `http://vault.localhost/thumb/${entryId}`
+      : `vault://thumb/${entryId}`;
+    return cacheKey ? `${base}?k=${encodeURIComponent(cacheKey)}` : base;
   }
 
   resolveAssetUrl(entryId: number): string {
-    return `vault://asset/${entryId}`;
+    return isWindowsTauri()
+      ? `http://vault.localhost/asset/${entryId}`
+      : `vault://asset/${entryId}`;
+  }
+
+  async pickDirectory(title = 'Select Folder'): Promise<string | null> {
+    const selected = await openDialog({
+      directory: true,
+      multiple: false,
+      title,
+    });
+    if (typeof selected === 'string') {
+      return selected;
+    }
+    return null;
+  }
+
+  revealInOs(entryId: number): Promise<void> {
+    return invoke<void>('vvault_reveal_in_os', { entryId });
   }
 }
 
-class WebFallbackTransport implements VaultTransport {
+class HttpVaultTransport implements VaultTransport {
   readonly runtimeKind = 'web' as const;
-  private seq = 0;
+  private readonly apiBase: string;
 
-  async dispatch<T = unknown>(
-    op: string,
-    params: Record<string, unknown> = {},
-  ): Promise<DispatchOutcome<T>> {
-    this.seq += 1;
-    const payload =
-      op === 'vault.ping'
-        ? {
-            pong: true,
-            echo: params.echo ?? null,
-            engine: 'web-fallback-transport',
-            dispatcher: 'phase-0-smoke',
-          }
-        : { op, params, stub: true };
-
-    return {
-      message_seq: this.seq,
-      chained_count: 0,
-      delta: {
-        updated_entry_ids: [],
-        removed_entry_ids: [],
-        facets_dirty: false,
-        folders_dirty: false,
-      },
-      payload: payload as T,
-    };
+  constructor() {
+    const envBase = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+      ?.VITE_VVAULT_API_URL;
+    this.apiBase = envBase ? envBase.replace(/\/$/, '') : '';
   }
 
-  async query<T = unknown>(op: string): Promise<T> {
-    if (op === 'vault.stats') {
-      const stats: VaultStatsDto = {
-        engine_version: '0.1.0-web-preview',
-        dispatch_model: 'nested-enum-sequential-dispatcher',
-        processed_messages: this.seq,
-        registered_ops: 82,
-        vault_open: false,
-        vault_dir: null,
-        total_entries: 0,
-        total_roots: 0,
-        total_tags: 0,
-        total_folders: 0,
-      };
-      return stats as T;
+  private async postJson<T>(path: string, op: string, params: Record<string, unknown>): Promise<T> {
+    let resp: Response;
+    try {
+      resp = await fetch(`${this.apiBase}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op, params }),
+      });
+    } catch {
+      throw new Error(
+        `Cannot reach vvault serve daemon (${this.apiBase || 'same-origin /api'}). Run \`vvault serve --port 3400\`.`,
+      );
     }
-    return [] as unknown as T;
+    const text = await resp.text();
+    let parsed: unknown = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      throw new Error(`Invalid JSON from ${path} (HTTP ${resp.status}): ${text.slice(0, 140)}`);
+    }
+    if (!resp.ok) {
+      const errMsg =
+        parsed && typeof parsed === 'object' && 'error' in parsed
+          ? String((parsed as { error: unknown }).error)
+          : `HTTP ${resp.status}`;
+      throw new Error(errMsg);
+    }
+    return parsed as T;
+  }
+
+  dispatch<T = unknown>(op: string, params: Record<string, unknown> = {}): Promise<DispatchOutcome<T>> {
+    return this.postJson<DispatchOutcome<T>>('/api/dispatch', op, params);
+  }
+
+  query<T = unknown>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+    return this.postJson<T>('/api/query', op, params);
   }
 
   async ops(): Promise<OpSpec[]> {
-    return [
-      {
-        op: 'vault.ping',
-        kind: 'message',
-        domain: 'vault',
-        action: 'ping',
-        description: 'Ping sequential dispatcher',
-      },
-      {
-        op: 'vault.stats',
-        kind: 'query',
-        domain: 'vault',
-        action: 'stats',
-        description: 'Return engine & vault statistics',
-      },
-    ];
+    const resp = await fetch(`${this.apiBase}/api/ops`);
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch ops catalog (HTTP ${resp.status})`);
+    }
+    return (await resp.json()) as OpSpec[];
   }
 
-  resolveThumbUrl(entryId: number): string {
-    return `/api/media/thumb/${entryId}`;
+  resolveThumbUrl(entryId: number, cacheKey?: string): string {
+    const base = `${this.apiBase}/api/media/thumb/${entryId}`;
+    return cacheKey ? `${base}?k=${encodeURIComponent(cacheKey)}` : base;
   }
 
   resolveAssetUrl(entryId: number): string {
-    return `/api/media/asset/${entryId}`;
+    return `${this.apiBase}/api/media/asset/${entryId}`;
+  }
+
+  async pickDirectory(): Promise<string | null> {
+    return null;
+  }
+
+  async revealInOs(entryId: number): Promise<void> {
+    throw new Error(`Reveal in OS is available in Desktop mode (entry ${entryId})`);
   }
 }
 
 export const vaultTransport: VaultTransport = isTauriRuntime()
   ? new TauriTransport()
-  : new WebFallbackTransport();
+  : new HttpVaultTransport();
 
-export type { DispatchOutcome, OpSpec, StateDelta, VaultStatsDto, VaultTransport } from './types';
+export * from './types';

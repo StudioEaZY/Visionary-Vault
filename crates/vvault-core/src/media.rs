@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use image::{imageops::FilterType, DynamicImage, ImageFormat, RgbaImage};
@@ -380,4 +380,157 @@ pub fn generate_thumbnail_and_palette(
         thumb_written: thumb_path.exists(),
         palette,
     })
+}
+
+/// Maps lowercase file extension to an appropriate MIME content type for streaming.
+pub fn mime_type_for_ext(ext: &str) -> &'static str {
+    match ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+        "png" | "apng" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "tiff" | "tif" => "image/tiff",
+        "psd" | "psb" => "application/vnd.adobe.photoshop",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mkv" => "video/x-matroska",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "glb" => "model/gltf-binary",
+        "gltf" => "model/gltf+json",
+        "obj" | "stl" | "fbx" => "application/octet-stream",
+        "pdf" => "application/pdf",
+        "md" => "text/markdown; charset=utf-8",
+        "txt" | "colour" => "text/plain; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "ts" | "tsx" | "rs" => "text/plain; charset=utf-8",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "rtf" => "application/rtf",
+        _ => "application/octet-stream",
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ByteRange {
+    pub start: u64,
+    pub end: u64,
+    pub total: u64,
+}
+
+/// Parses an HTTP `Range: bytes=...` header against a file of `total` bytes.
+/// Caps open-ended ranges (`bytes=start-`) to `max_open_chunk` so large video seeks stay bounded.
+pub fn parse_http_range(header: &str, total: u64, max_open_chunk: u64) -> Option<ByteRange> {
+    if total == 0 {
+        return None;
+    }
+    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (start_str, end_str) = spec.split_once('-')?;
+
+    let last_byte = total - 1;
+    let chunk_cap = max_open_chunk.max(1);
+
+    if start_str.is_empty() {
+        // Suffix range: bytes=-N
+        let suffix: u64 = end_str.trim().parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix);
+        let capped_end = start.saturating_add(chunk_cap - 1).min(last_byte);
+        return Some(ByteRange {
+            start,
+            end: capped_end,
+            total,
+        });
+    }
+
+    let start: u64 = start_str.trim().parse().ok()?;
+    if start > last_byte {
+        return None;
+    }
+
+    let end = if end_str.trim().is_empty() {
+        start.saturating_add(chunk_cap - 1).min(last_byte)
+    } else {
+        let req_end: u64 = end_str.trim().parse().ok()?;
+        if req_end < start {
+            return None;
+        }
+        req_end.min(last_byte)
+    };
+
+    Some(ByteRange { start, end, total })
+}
+
+/// Reads an exact inclusive `ByteRange` (`start..=end`) from a disk file.
+pub fn read_file_range(path: &Path, range: ByteRange) -> Result<Vec<u8>, CoreError> {
+    let mut file = File::open(path)?;
+    file.seek(SeekFrom::Start(range.start))?;
+    let len = range.end.saturating_sub(range.start).saturating_add(1);
+    let mut buf = Vec::with_capacity(len.min(8 * 1024 * 1024) as usize);
+    file.take(len).read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_range_parsing_handles_exact_open_and_suffix_ranges() {
+        // Exact
+        assert_eq!(
+            parse_http_range("bytes=0-15", 100, 4096),
+            Some(ByteRange {
+                start: 0,
+                end: 15,
+                total: 100
+            })
+        );
+        // Clamped explicit end
+        assert_eq!(
+            parse_http_range("bytes=90-500", 100, 4096),
+            Some(ByteRange {
+                start: 90,
+                end: 99,
+                total: 100
+            })
+        );
+        // Open-ended capped at max_open_chunk
+        assert_eq!(
+            parse_http_range("bytes=10-", 1000, 128),
+            Some(ByteRange {
+                start: 10,
+                end: 137,
+                total: 1000
+            })
+        );
+        // Suffix range
+        assert_eq!(
+            parse_http_range("bytes=-25", 100, 4096),
+            Some(ByteRange {
+                start: 75,
+                end: 99,
+                total: 100
+            })
+        );
+        // Out of bounds / empty
+        assert_eq!(parse_http_range("bytes=100-110", 100, 4096), None);
+        assert_eq!(parse_http_range("bytes=0-1", 0, 4096), None);
+        assert_eq!(parse_http_range("bytes=20-10", 100, 4096), None);
+    }
 }

@@ -11,6 +11,10 @@ Signal tags: `WIN` · `FRICTION` · `DEFECT` · `TURN_AUDIT`
 | :--- | :--- | :--- | :--- |
 | `T-000` | Phase 0 | `true` | `afwe init` succeeded on fresh branch clone and scaffolded `.afwe/` + `AGENTS.md` cleanly. |
 | `T-001` | Phase 0 | `partial` | `turn begin` worked cleanly; `turn assume` required a retry because `removes` rejects file paths not yet mapped to blueprint nodes. |
+| `T-002` | Phase 0 | `true` | `afwe sync` indexed `38` files / `125` symbols in `320 ms`; `turn abandon t0001` cleanly released claims. |
+| `T-003` | Phase 1 | `true` | `afwe sync` mapped `50` files / `199` symbols cleanly in `145 ms` (`include_str!("schema.sql")` false notice logged). |
+| `T-004` | Phase 2 | `true` | `afwe sync` indexed `55` files / `268` symbols in `1495 ms` with `0` unmapped files. |
+| `T-005` | Phase 3 | `true` | `afwe sync` indexed `66` files (`9` TSX, `24` Rust) / `354` symbols in `988 ms` (`0` unmapped). |
 
 ---
 
@@ -54,3 +58,8 @@ Signal tags: `WIN` · `FRICTION` · `DEFECT` · `TURN_AUDIT`
 - **Context:** Running `afwe sync` after adding `media.rs`, `emmet.rs`, `fs_engine.rs`, `snapshot.rs`, upgraded `search.rs`, and `engine_phase2.rs`.
 - **Detail:** Mapped all `55` files and `268` symbols (`0 code files without a home`) in `1495 ms`.
 - **TURN_AUDIT:** `turn_necessary: true` — single clean Phase 2 implementation turn covering parallel scanning, BLAKE3 auto-relink, `RenameOnDisk`, native PSD/APNG/WebP/OKLab media pipeline, Hybrid Search, Emmet parser, JSONL/Turtle snapshots, and `notify` watcher (`14/14` workspace tests + `clippy -- -D warnings` exit `0`).
+
+### [T-005] `WIN` — `afwe sync` Scaled Cleanly Across Phase 3 Rust + TSX UI (`66` Files / `354` Symbols)
+- **Context:** Running `afwe sync` and `afwe status` after building `serve.rs`, Tauri `vault://` protocol + dialog commands, Zustand `vaultStore`, and 9 React/StyleX TSX panels & components.
+- **Detail:** `afwe sync` mapped all `66` files (`24` Rust, `9` TSX, `7` TS, `1` SQL, `1` CSS, `7` Markdown) and `354` symbols (`0 code files without a home`) in `988 ms`. The same 5 benign 90%-confidence static-import notices remain (`index.html`, `build.rs`, `awe.d.ts`, `schema.sql`, and AFWE's own `UBIQUITOUS_LANGUAGE.html`).
+- **TURN_AUDIT:** `turn_necessary: true` — delivered full Phase 3 streaming backend + real 3-pane DAM UI verified across `cargo test` (`16/16`), `cargo clippy -- -D warnings`, Tauri Windows build, `vite build`, and live headless Chromium audit (`42/42` HTTP `200` API calls, `0` console errors).

@@ -32,6 +32,20 @@ export default defineConfig({
     fs: {
       allow: [repoRoot, praxisRoot, aweRoot],
     },
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:3400',
+        changeOrigin: true,
+      },
+    },
+  },
+  preview: {
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:3400',
+        changeOrigin: true,
+      },
+    },
   },
   plugins: [
     // StyleX MUST run before React/Fast Refresh so stylex.create() compiles cleanly

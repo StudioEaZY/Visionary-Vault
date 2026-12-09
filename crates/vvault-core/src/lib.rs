@@ -15,7 +15,8 @@ pub use fs_engine::{
 };
 pub use media::{
     extract_colors_from_text, extract_palette_from_rgba, generate_thumbnail_and_palette,
-    is_animated_file, is_apng_bytes, is_apng_file, probe_dimensions,
+    is_animated_file, is_apng_bytes, is_apng_file, mime_type_for_ext, parse_http_range,
+    probe_dimensions, read_file_range, ByteRange,
 };
 pub use messages::{
     op_catalog, parse_dot_op, DispatchOutcome, EntryAction, EntryCardDto, EntryQuery, FieldAction,

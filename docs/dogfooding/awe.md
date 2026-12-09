@@ -34,3 +34,12 @@ Signal tags: `WIN` · `FRICTION` · `DEFECT` · `TURN_AUDIT`
 - **Context:** Live Chromium verification (`http://127.0.0.1:4173/`) after fixing the relative `@source` depth in `awe-bridge.css` and removing inline panel re-registration from render.
 - **Detail:** `[data-panel-id="app-root"]` filled `1280x800` cleanly, top titlebar (`1278x33`) + Window Controls rendered horizontally at top, and all 3 panes (`280px` + `755px` + `238px`) rendered side-by-side with zero console/page errors and zero blank margins.
 - **FRICTION Reminder:** When `@source` was off by 1 directory level, Tailwind silently emitted 0 utilities for AWE, collapsing `AppFrame` (`750x326px`) and turning the titlebar vertical — reinforcing why AWE should ship compiled CSS rather than relying on consumer Tailwind `@source` scanning.
+
+### [T-005] `WIN` — `WorkspaceLayout` + `globalPanelRegistry` + `globalCommandRegistry` Hosted Live 3-Pane DAM With Zero Panel Remounts
+- **Context:** Replacing Phase 0 smoke panels with real `SidebarPanel`, `GalleryPanel`, and `InspectorPanelView` connected to Zustand `useVaultStore`, `vvault.*` commands in `globalCommandRegistry`, and `AppFrame`.
+- **Detail:** Docking layout, drag/drop assignment across AWE panes, Command Palette (`Ctrl+K`) dispatch, and live virtualized gallery state updates all ran smoothly with zero panel remounts (`PersistentViewHost` remained rock solid once panels were registered once at module init and read Zustand selectors).
+
+### [T-005] `FRICTION` — Ambient Type Declarations Still Required (`awe.d.ts`) Until Package `.d.ts` Outputs Ship
+- **Context:** Registering `vvault.*` commands on `globalCommandRegistry` and consuming `WorkspaceLayout` props under `strict: true` TS in Phase 3.
+- **Detail:** Still depends on our consumer `src/types/awe.d.ts` + `@awe/extended/AppFrame` Vite alias because raw `awe_main` TS source fails `tsc --noEmit` directly.
+- **TURN_AUDIT:** `turn_necessary: true` — core Phase 3 DAM UI shipped and verified live in Chromium.

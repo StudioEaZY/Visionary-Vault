@@ -1,0 +1,409 @@
+use std::fs::File;
+use std::io::{Cursor, Write};
+use std::sync::{Arc, Mutex};
+
+use anyhow::Result;
+use serde_json::{json, Value};
+use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+use vvault_core::{
+    mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range, read_file_range, Dispatcher,
+    ParsedOp,
+};
+
+const MAX_OPEN_RANGE_CHUNK: u64 = 4 * 1024 * 1024;
+
+pub fn run_http_server(dispatcher: Dispatcher, port: u16) -> Result<()> {
+    let addr = format!("127.0.0.1:{port}");
+    let shared = Arc::new(Mutex::new(dispatcher));
+    let server = Server::http(&addr).map_err(|e| anyhow::anyhow!("failed to bind {addr}: {e}"))?;
+
+    let vault_open = shared
+        .lock()
+        .map(|d| d.vault_dir().is_some())
+        .unwrap_or(false);
+    let startup = json!({
+        "status": "listening",
+        "url": format!("http://{addr}"),
+        "vault_open": vault_open,
+    });
+    println!("{startup}");
+    let _ = std::io::stdout().flush();
+
+    for req in server.incoming_requests() {
+        let engine = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            handle_http_request(engine, req);
+        });
+    }
+    Ok(())
+}
+
+fn cors_headers() -> Vec<Header> {
+    vec![
+        Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+        Header::from_bytes(
+            &b"Access-Control-Allow-Methods"[..],
+            &b"GET, POST, OPTIONS"[..],
+        )
+        .unwrap(),
+        Header::from_bytes(
+            &b"Access-Control-Allow-Headers"[..],
+            &b"Content-Type, Range"[..],
+        )
+        .unwrap(),
+        Header::from_bytes(
+            &b"Access-Control-Expose-Headers"[..],
+            &b"Content-Range, Accept-Ranges, Content-Length"[..],
+        )
+        .unwrap(),
+    ]
+}
+
+fn respond_json(req: Request, status: u16, body: &Value) {
+    let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
+    let mut resp = Response::from_data(bytes).with_status_code(StatusCode(status));
+    resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap());
+    for h in cors_headers() {
+        resp.add_header(h);
+    }
+    let _ = req.respond(resp);
+}
+
+fn respond_empty(req: Request, status: u16) {
+    let mut resp = Response::empty(StatusCode(status));
+    for h in cors_headers() {
+        resp.add_header(h);
+    }
+    let _ = req.respond(resp);
+}
+
+fn read_json_body(req: &mut Request) -> Result<Value, String> {
+    let mut raw = String::new();
+    req.as_reader()
+        .read_to_string(&mut raw)
+        .map_err(|e| format!("failed to read request body: {e}"))?;
+    if raw.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    serde_json::from_str(&raw).map_err(|e| format!("invalid JSON body: {e}"))
+}
+
+fn handle_http_request(engine: Arc<Mutex<Dispatcher>>, mut req: Request) {
+    if req.method() == &Method::Options {
+        respond_empty(req, 204);
+        return;
+    }
+
+    let raw_url = req.url().to_string();
+    let path = raw_url.split('?').next().unwrap_or(&raw_url);
+
+    match (req.method(), path) {
+        (&Method::Get, "/api/health") => {
+            respond_json(req, 200, &json!({ "ok": true, "mode": "vvault-serve" }));
+        }
+        (&Method::Get, "/api/ops") => {
+            respond_json(req, 200, &json!(op_catalog()));
+        }
+        (&Method::Post, "/api/dispatch") => {
+            let body = match read_json_body(&mut req) {
+                Ok(v) => v,
+                Err(msg) => {
+                    respond_json(req, 400, &json!({ "error": msg }));
+                    return;
+                }
+            };
+            let op = body.get("op").and_then(Value::as_str).unwrap_or("").to_string();
+            let params = body.get("params").cloned().unwrap_or(Value::Null);
+            let parsed = match parse_dot_op(&op, params) {
+                Ok(ParsedOp::Message(m)) => m,
+                Ok(ParsedOp::Query(_)) => {
+                    respond_json(
+                        req,
+                        400,
+                        &json!({ "error": format!("op '{op}' is a query; call /api/query") }),
+                    );
+                    return;
+                }
+                Err(e) => {
+                    respond_json(req, 400, &json!({ "error": e.to_string() }));
+                    return;
+                }
+            };
+            let res = match engine.lock() {
+                Ok(mut guard) => guard.dispatch(parsed).map(|o| json!(o)),
+                Err(_) => {
+                    respond_json(req, 500, &json!({ "error": "dispatcher mutex poisoned" }));
+                    return;
+                }
+            };
+            match res {
+                Ok(v) => respond_json(req, 200, &v),
+                Err(e) => respond_json(req, 400, &json!({ "error": e.to_string() })),
+            }
+        }
+        (&Method::Post, "/api/query") => {
+            let body = match read_json_body(&mut req) {
+                Ok(v) => v,
+                Err(msg) => {
+                    respond_json(req, 400, &json!({ "error": msg }));
+                    return;
+                }
+            };
+            let op = body.get("op").and_then(Value::as_str).unwrap_or("").to_string();
+            let params = body.get("params").cloned().unwrap_or(Value::Null);
+            let parsed = match parse_dot_op(&op, params) {
+                Ok(ParsedOp::Query(q)) => q,
+                Ok(ParsedOp::Message(_)) => {
+                    respond_json(
+                        req,
+                        400,
+                        &json!({ "error": format!("op '{op}' is a mutation; call /api/dispatch") }),
+                    );
+                    return;
+                }
+                Err(e) => {
+                    respond_json(req, 400, &json!({ "error": e.to_string() }));
+                    return;
+                }
+            };
+            let res = match engine.lock() {
+                Ok(guard) => guard.query(parsed),
+                Err(_) => {
+                    respond_json(req, 500, &json!({ "error": "dispatcher mutex poisoned" }));
+                    return;
+                }
+            };
+            match res {
+                Ok(v) => respond_json(req, 200, &v),
+                Err(e) => respond_json(req, 400, &json!({ "error": e.to_string() })),
+            }
+        }
+        (&Method::Get, p) if p.starts_with("/api/media/thumb/") => {
+            let id_str = p.trim_start_matches("/api/media/thumb/").trim_matches('/');
+            let Ok(entry_id) = id_str.parse::<i64>() else {
+                respond_empty(req, 400);
+                return;
+            };
+            let thumb_opt = match engine.lock() {
+                Ok(guard) => guard.resolve_thumb_file(entry_id),
+                Err(_) => {
+                    respond_empty(req, 500);
+                    return;
+                }
+            };
+            let Ok(Some(path)) = thumb_opt else {
+                respond_empty(req, 404);
+                return;
+            };
+            let Ok(file) = File::open(&path) else {
+                respond_empty(req, 404);
+                return;
+            };
+            let mut resp = Response::from_file(file).with_status_code(StatusCode(200));
+            resp.add_header(Header::from_bytes(&b"Content-Type"[..], &b"image/webp"[..]).unwrap());
+            resp.add_header(
+                Header::from_bytes(
+                    &b"Cache-Control"[..],
+                    &b"public, max-age=31536000, immutable"[..],
+                )
+                .unwrap(),
+            );
+            for h in cors_headers() {
+                resp.add_header(h);
+            }
+            let _ = req.respond(resp);
+        }
+        (&Method::Get, p) if p.starts_with("/api/media/asset/") => {
+            let id_str = p.trim_start_matches("/api/media/asset/").trim_matches('/');
+            let Ok(entry_id) = id_str.parse::<i64>() else {
+                respond_empty(req, 400);
+                return;
+            };
+            let asset_opt = match engine.lock() {
+                Ok(guard) => guard.resolve_asset_file(entry_id),
+                Err(_) => {
+                    respond_empty(req, 500);
+                    return;
+                }
+            };
+            let Ok(Some((path, ext))) = asset_opt else {
+                respond_empty(req, 404);
+                return;
+            };
+            let Ok(meta) = std::fs::metadata(&path) else {
+                respond_empty(req, 404);
+                return;
+            };
+            let total = meta.len();
+            let mime = mime_type_for_ext(&ext);
+            let range_header = req
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("Range"))
+                .map(|h| h.value.as_str().to_string());
+
+            if let Some(hdr) = range_header {
+                if let Some(br) = parse_http_range(&hdr, total, MAX_OPEN_RANGE_CHUNK) {
+                    if let Ok(bytes) = read_file_range(&path, br) {
+                        let len = bytes.len();
+                        let cr = format!("bytes {}-{}/{}", br.start, br.end, br.total);
+                        let mut resp = Response::new(
+                            StatusCode(206),
+                            vec![
+                                Header::from_bytes(&b"Content-Type"[..], mime.as_bytes()).unwrap(),
+                                Header::from_bytes(&b"Accept-Ranges"[..], &b"bytes"[..]).unwrap(),
+                                Header::from_bytes(&b"Content-Range"[..], cr.as_bytes()).unwrap(),
+                            ],
+                            Cursor::new(bytes),
+                            Some(len),
+                            None,
+                        );
+                        for h in cors_headers() {
+                            resp.add_header(h);
+                        }
+                        let _ = req.respond(resp);
+                        return;
+                    }
+                }
+                respond_empty(req, 416);
+                return;
+            }
+
+            let Ok(file) = File::open(&path) else {
+                respond_empty(req, 404);
+                return;
+            };
+            let mut resp = Response::from_file(file).with_status_code(StatusCode(200));
+            resp.add_header(Header::from_bytes(&b"Content-Type"[..], mime.as_bytes()).unwrap());
+            resp.add_header(Header::from_bytes(&b"Accept-Ranges"[..], &b"bytes"[..]).unwrap());
+            for h in cors_headers() {
+                resp.add_header(h);
+            }
+            let _ = req.respond(resp);
+        }
+        _ => respond_json(req, 404, &json!({ "error": "not found" })),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::TcpStream;
+
+    fn send_raw_http(addr: std::net::SocketAddr, raw_req: &str) -> (u16, String, Vec<u8>) {
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream.write_all(raw_req.as_bytes()).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut raw_resp = Vec::new();
+        stream.read_to_end(&mut raw_resp).unwrap();
+        let split = raw_resp
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .unwrap();
+        let head = String::from_utf8_lossy(&raw_resp[..split]).to_string();
+        let status: u16 = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let body = raw_resp[split + 4..].to_vec();
+        (status, head, body)
+    }
+
+    #[test]
+    fn http_server_serves_dispatch_query_thumb_and_206_range() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vvault_serve_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let root_dir = tmp.join("root_assets");
+        let vault_dir = tmp.join("vault_db");
+        std::fs::create_dir_all(&root_dir).unwrap();
+
+        // Write a real 4x4 PNG image using the `image` semantics via valid PNG bytes or tiny 1x1 PNG
+        let tiny_png: [u8; 67] = [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ];
+        std::fs::write(root_dir.join("pixel.png"), tiny_png).unwrap();
+
+        let server = Server::http("127.0.0.1:0").unwrap();
+        #[allow(unreachable_patterns)]
+        let addr = match server.server_addr() {
+            tiny_http::ListenAddr::IP(sa) => sa,
+            _ => panic!("expected IP socket addr"),
+        };
+        let shared = Arc::new(Mutex::new(Dispatcher::new()));
+        let shared_srv = Arc::clone(&shared);
+
+        std::thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_http_request(Arc::clone(&shared_srv), req);
+            }
+        });
+
+        let post = |path: &str, payload: Value| -> (u16, Value) {
+            let body = payload.to_string();
+            let raw = format!(
+                "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let (st, _, b) = send_raw_http(addr, &raw);
+            (st, serde_json::from_slice(&b).unwrap())
+        };
+
+        let (st1, _) = post(
+            "/api/dispatch",
+            json!({"op": "vault.create", "params": {"vault_dir": vault_dir.to_string_lossy(), "name": "Serve Vault"}}),
+        );
+        assert_eq!(st1, 200);
+        let (st2, _) = post(
+            "/api/dispatch",
+            json!({"op": "root.add", "params": {"label": "Main", "abs_path": root_dir.to_string_lossy()}}),
+        );
+        assert_eq!(st2, 200);
+        let (st3, _) = post("/api/dispatch", json!({"op": "root.scan", "params": {}}));
+        assert_eq!(st3, 200);
+
+        let (st4, win) = post(
+            "/api/query",
+            json!({"op": "search.window", "params": {"offset": 0, "limit": 20, "query_seq": 1}}),
+        );
+        assert_eq!(st4, 200);
+        let eid = win["window"][0]["id"].as_i64().unwrap();
+
+        // Thumbnail check -> returns WebP (RIFF....WEBP)
+        let (st_thumb, thumb_head, thumb_bytes) = send_raw_http(
+            addr,
+            &format!("GET /api/media/thumb/{eid} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(st_thumb, 200);
+        assert!(thumb_head.to_ascii_lowercase().contains("image/webp"));
+        assert_eq!(&thumb_bytes[..4], b"RIFF");
+        assert_eq!(&thumb_bytes[8..12], b"WEBP");
+
+        // HTTP 206 Partial Content byte-range check on source PNG
+        let (st_rng, rng_head, rng_bytes) = send_raw_http(
+            addr,
+            &format!("GET /api/media/asset/{eid} HTTP/1.1\r\nHost: {addr}\r\nRange: bytes=0-15\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(st_rng, 206);
+        assert!(rng_head.contains("bytes 0-15/67"));
+        assert_eq!(rng_bytes.len(), 16);
+        assert_eq!(&rng_bytes[..8], &tiny_png[..8]);
+
+        drop(shared);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

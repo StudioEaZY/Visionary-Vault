@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use rusqlite::params;
 use serde_json::{json, Value};
 
 use crate::db::{refresh_entry_fts, VaultDb};
@@ -285,6 +286,72 @@ impl Dispatcher {
                 diff_snapshot(vault)
             }
         }
+    }
+
+    /// Resolves the physical source file path and lowercase extension for an entry (for HTTP/custom-protocol streaming).
+    pub fn resolve_asset_file(&self, entry_id: i64) -> Result<Option<(PathBuf, String)>, CoreError> {
+        let vault = self.db.as_ref().ok_or(CoreError::VaultNotOpen)?;
+        let row: Option<(Option<String>, Option<String>, String)> = vault
+            .reader
+            .query_row(
+                "SELECT r.abs_path, e.rel_path, e.ext
+                 FROM entries e
+                 LEFT JOIN roots r ON r.id = e.root_id
+                 WHERE e.id = ?1",
+                params![entry_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .ok();
+        let Some((Some(abs_path), Some(rel_path), ext)) = row else {
+            return Ok(None);
+        };
+        let full = PathBuf::from(abs_path).join(rel_path);
+        if full.is_file() {
+            Ok(Some((full, ext)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Resolves `<vault_dir>/thumbs/<thumb_key>.webp`, generating it on demand from disk if supported.
+    pub fn resolve_thumb_file(&self, entry_id: i64) -> Result<Option<PathBuf>, CoreError> {
+        let vault = self.db.as_ref().ok_or(CoreError::VaultNotOpen)?;
+        let row: Option<(Option<String>, Option<String>, String, String)> = vault
+            .reader
+            .query_row(
+                "SELECT r.abs_path, e.rel_path, e.ext, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT))
+                 FROM entries e
+                 LEFT JOIN roots r ON r.id = e.root_id
+                 WHERE e.id = ?1",
+                params![entry_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .ok();
+        let Some((root_abs, rel_path, ext, thumb_key)) = row else {
+            return Ok(None);
+        };
+        let thumbs_dir = vault.vault_dir.join("thumbs");
+        let thumb_path = thumbs_dir.join(format!("{thumb_key}.webp"));
+        if thumb_path.is_file() {
+            return Ok(Some(thumb_path));
+        }
+
+        if let (Some(abs), Some(rel)) = (root_abs, rel_path) {
+            let disk_path = PathBuf::from(abs).join(rel);
+            if disk_path.is_file() {
+                let res = crate::media::generate_thumbnail_and_palette(
+                    &disk_path,
+                    &ext,
+                    &thumbs_dir,
+                    &thumb_key,
+                    480,
+                )?;
+                if res.thumb_written && thumb_path.is_file() {
+                    return Ok(Some(thumb_path));
+                }
+            }
+        }
+        Ok(None)
     }
 }
 

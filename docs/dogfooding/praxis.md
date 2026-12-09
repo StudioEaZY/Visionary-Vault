@@ -9,7 +9,7 @@ Signal tags: `WIN` · `FRICTION` · `FALLBACK` · `DEFECT` · `TURN_AUDIT`
 
 | Component / Need | Missing / Incomplete in Praxis | Astryx Fallback Used | Notes |
 | :--- | :--- | :--- | :--- |
-| Typography (`Heading`, `Text`) | No `PraxisHeading` or `PraxisText` exported in `@praxis/core` | `Heading`, `Text` from `@astryxdesign/core` | Works seamlessly inside `<PraxisProvider withAstryxTheme>` |
+| Typography (`Heading`, `Text`) | No `PraxisHeading` or `PraxisText` exported in `@praxis/core` | `Heading`, `Text` from `@astryxdesign/core` | Works seamlessly inside `<PraxisProvider withAstryxTheme>` (note: `Text` supports `sm`/`md`/`lg`, not `xs`) |
 
 ---
 
@@ -33,3 +33,22 @@ Signal tags: `WIN` · `FRICTION` · `FALLBACK` · `DEFECT` · `TURN_AUDIT`
 ### [T-001] `FALLBACK` — Typography (`Heading`, `Text`) Falls Back to `@astryxdesign/core`
 - **Context:** Rendering panel headings and body descriptions in Phase 0 3-pane shell.
 - **Detail:** `@praxis/core` provides controls and atoms (`PraxisButton`, `PraxisBadge`, `PraxisToken`, `InspectorPanel`, etc.) but not general typography wrappers, so we imported `Heading` and `Text` from `@astryxdesign/core` inside `<PraxisProvider withAstryxTheme>`.
+
+### [T-005] `WIN` — Full Praxis Atom Suite Rendered Live With Zero Tailwind Preflight Collisions
+- **Context:** Authoring `SidebarPanel`, `GalleryPanel`, `FilterBar`, `GalleryCard`, `InspectorPanelView`, `VaultManagerModal`, and `CommandPaletteModal` purely with `@praxis/core` + `@stylexjs/stylex` + `praxisVars`.
+- **Detail:** `PraxisAdaptiveDialog`, `PraxisTextInput`, `PraxisTextArea`, `PraxisSlider`, `PraxisSegmented`, `PraxisSelect`, `PraxisSwitch`, `PraxisToggleButton`, `PraxisToken`, `PraxisBadge`, `PraxisStatusDot`, `PraxisButton`, `PraxisIconButton`, `PraxisDropdownMenuItem`, `InspectorPanel`, and `ColorPalette` all compiled cleanly under `@stylexjs/unplugin` (`ast: false` Tailwind preflight confirmed in CSS bundle) and ran interactively with 0 console errors.
+
+### [T-005] `FRICTION` — Consumer Form & Narrow-Pane Ergonomics (`PraxisTextInput`, `PraxisTextArea`, `PraxisSlider`, `InspectorPanel`)
+- **Context:** Wiring live forms, notes editing, zoom slider, and 7 stacked `InspectorPanel` sections inside AWE's `~240px–330px` Right Dock at `1280×800`.
+- **Detail:**
+  1. **`PraxisTextInput`** does not accept `onKeyDown` in `PraxisTextInputProps`, forcing consumers to wrap single-line inputs in `<form onSubmit>` even for small tag/link quick-add rows.
+  2. **`PraxisTextArea`** defaults `maxLength` to **`240`** characters — too short for Markdown DAM notes unless consumers remember to override `maxLength={10000}`.
+  3. **`PraxisSlider`** makes `label: string` mandatory (disallowing icon/compact unlabeled zoom sliders with `aria-label`).
+  4. **`InspectorPanel`** sets `overflow: 'hidden'` without `flexShrink: 0` (or internal flex safety), so placing multiple `InspectorPanel` instances inside a `flex-direction: column; overflow-y: auto` right dock causes Chromium flexbox to shrink all bodies vertically to fit the viewport, clipping content until wrapped in explicit `flexShrink: 0` containers.
+  5. **Narrow Inline Input + Clear Button:** Inside `240px` inspector panes, `PraxisTextInput`'s built-in `20px` clear button plus `clearable` default leaves almost no readable width when placed horizontally beside a label + action button; passing `clearable={false}` and stacking label/input rows fixed readability (`CC-BY-4.0`, `crimson_mecha.png`).
+- **Upstream Recommendation:** Forward standard `onKeyDown` on `PraxisTextInput`; default `PraxisTextArea` `maxLength` to `undefined` unless provided; allow optional `label` with `ariaLabel` on `PraxisSlider`; and set `flexShrink: 0` on `InspectorPanel` root styles.
+
+### [T-005] `FALLBACK` — `@astryxdesign/core` `Text` Size Restriction (`xs` Invalid)
+- **Context:** Rendering helper captions in `VaultManagerModal`, `GalleryPanel`, and `InspectorPanelView`.
+- **Detail:** `Text` from `@astryxdesign/core` rejects `size="xs"` (`TS2322`); `size="sm"` must be used as the smallest Astryx `TextSize`.
+- **TURN_AUDIT:** `turn_necessary: true` — caught and fixed flex clipping + narrow inspector input layout in the same live verification loop.
