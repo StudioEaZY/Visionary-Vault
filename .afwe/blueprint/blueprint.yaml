@@ -1,0 +1,7 @@
+nodes:
+- id: visionary-vault
+  name: Visionary Vault
+  kind: product
+  purpose: Root of the architecture. Everything the project is lives beneath this node.
+  status: active
+  origin: human

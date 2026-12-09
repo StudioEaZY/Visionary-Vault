@@ -1,0 +1,540 @@
+use schemars::{schema_for, JsonSchema};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::CoreError;
+
+/// Top-level write/mutation message processed by the central sequential `Dispatcher`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "domain", content = "action", rename_all = "snake_case")]
+pub enum VaultMessage {
+    Vault(VaultAction),
+    Root(RootAction),
+    Entry(EntryAction),
+    Folder(FolderAction),
+    Tag(TagAction),
+    Relation(RelationAction),
+    Field(FieldAction),
+    Palette(PaletteAction),
+    Trash(TrashAction),
+    Salvage(SalvageAction),
+    Snapshot(SnapshotAction),
+    Clipboard(ClipboardAction),
+    Ai(AiAction),
+    Settings(SettingsAction),
+    History(HistoryAction),
+    #[serde(skip)]
+    Internal(InternalAction),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum VaultAction {
+    Ping { echo: Option<String> },
+    Create { vault_dir: String, name: String },
+    Open { vault_dir: String },
+    Backup { dest_dir: Option<String> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum RootAction {
+    Add { label: String, abs_path: String, watch_enabled: bool },
+    Update { root_id: i64, label: Option<String>, watch_enabled: Option<bool> },
+    Remove { root_id: i64 },
+    Scan { root_id: Option<i64> },
+    RelinkApply { entry_id: i64, new_root_id: i64, new_rel_path: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum EntryAction {
+    CreateVirtual { title: String, file_type: String, note: Option<String>, folder_ids: Vec<String> },
+    UpdateMeta { entry_id: i64, title: Option<String>, note: Option<String> },
+    RenameOnDisk { entry_id: i64, new_filename: String },
+    SetLinks { entry_id: i64, links: Vec<String> },
+    AddComment { entry_id: i64, text: String, x: f32, y: f32, w: f32, h: f32 },
+    DeleteComment { entry_id: i64, comment_id: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum FolderAction {
+    Create { name: String, parent_id: Option<String> },
+    EmmetApply { expr: String, parent_id: Option<String>, assign_entry_ids: Vec<i64> },
+    Rename { folder_id: String, name: String },
+    Move { folder_id: String, new_parent_id: Option<String> },
+    Customize { folder_id: String, icon: Option<String>, color: Option<String>, line_color: Option<String> },
+    AssignEntries { folder_id: String, entry_ids: Vec<i64> },
+    UnassignEntries { folder_id: String, entry_ids: Vec<i64> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum TagAction {
+    Create { name: String, group_id: Option<String>, color: Option<String> },
+    Update { tag_id: i64, name: Option<String>, color: Option<String>, description: Option<String> },
+    Delete { tag_id: i64 },
+    Merge { source_tag_id: i64, target_tag_id: i64 },
+    Assign { entry_ids: Vec<i64>, tag_ids: Vec<i64> },
+    Unassign { entry_ids: Vec<i64>, tag_ids: Vec<i64> },
+    CreateGroup { name: String, color: String },
+    UpdateGroup { group_id: String, name: Option<String>, color: Option<String> },
+    LinkParent { child_tag_id: i64, parent_tag_id: i64 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum RelationAction {
+    Add { subject_kind: String, subject_id: String, predicate: String, object_kind: String, object_id: String },
+    Remove { relation_id: i64 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum FieldAction {
+    Define { key: String, label: String, field_type: String, options: Vec<String>, searchable: bool },
+    Update { field_id: i64, label: Option<String>, options: Option<Vec<String>> },
+    Delete { field_id: i64 },
+    SetValue { entry_id: i64, field_id: i64, value: Value },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum PaletteAction {
+    Extract { entry_id: i64 },
+    Set { entry_id: i64, colors: Vec<String> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum TrashAction {
+    SoftDeleteEntries { entry_ids: Vec<i64>, policy: String },
+    SoftDeleteFolder { folder_id: String, policy: String },
+    Restore { entry_ids: Vec<i64>, folder_ids: Vec<String> },
+    SetPolicy { entry_ids: Vec<i64>, folder_ids: Vec<String>, policy: String },
+    Purge { entry_ids: Vec<i64>, folder_ids: Vec<String> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum SalvageAction {
+    RestorePalette { salvage_id: i64 },
+    Delete { salvage_id: i64 },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotFormat {
+    Jsonl,
+    Turtle,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum SnapshotAction {
+    Export { format: SnapshotFormat, out_path: Option<String> },
+    Import { format: SnapshotFormat, in_path: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum ClipboardAction {
+    IngestSmart { text: Option<String>, html: Option<String>, selected_entry_ids: Vec<i64> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum AiAction {
+    DescribeEntry { entry_id: i64 },
+    SuggestTags { entry_id: i64 },
+    SuggestFolders { entry_id: i64 },
+    SalvageLore { salvage_id: i64 },
+    GenerateTheme { prompt: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum SettingsAction {
+    Set { key: String, value: Value },
+    SaveTheme { id: String, name: String, tokens: Value },
+    ImportTheme { json: Value },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum HistoryAction {
+    Undo,
+    Redo,
+}
+
+/// Internal messages emitted by async workers back into the sequential dispatcher.
+#[derive(Debug, Clone)]
+pub enum InternalAction {
+    PingTelemetryRecorded { echo: Option<String> },
+    RefreshFts { entry_id: i64 },
+    BatchIndexed { root_id: i64, count: usize },
+    ThumbReady { entry_id: i64 },
+    PaletteReady { entry_id: i64 },
+}
+
+/// Concurrent read-only queries executed against the WAL read pool (never blocked by writes).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "domain", content = "query", rename_all = "snake_case")]
+pub enum VaultQuery {
+    Vault(VaultQueryOp),
+    Search(SearchQuery),
+    Entry(EntryQuery),
+    Folder(FolderQuery),
+    Tag(TagQuery),
+    Relation(RelationQuery),
+    Field(FieldQuery),
+    Trash(TrashQuery),
+    Salvage(SalvageQuery),
+    Root(RootQuery),
+    Snapshot(SnapshotQuery),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum VaultQueryOp {
+    Stats,
+    Info,
+    OpsCatalog,
+    Settings,
+    Themes,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum SearchQuery {
+    Window {
+        text: Option<String>,
+        folder_id: Option<String>,
+        include_subfolders: bool,
+        tags: Vec<String>,
+        file_types: Vec<String>,
+        offset: u64,
+        limit: u32,
+        query_seq: u64,
+    },
+    Facets,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum EntryQuery {
+    GetDetail { entry_id: i64 },
+    GetBatchCards { entry_ids: Vec<i64> },
+    GetComments { entry_id: i64 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum FolderQuery {
+    TreeWithCounts,
+    EmmetPreview { expr: String },
+    DeleteImpactPreview { folder_id: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum TagQuery {
+    ListAll,
+    ListGroups,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum RelationQuery {
+    ListForSubject { subject_kind: String, subject_id: String },
+    GraphNeighborhood { center_kind: String, center_id: String, depth: u8 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum FieldQuery {
+    ListDefs,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum TrashQuery {
+    ListByPolicy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum SalvageQuery {
+    ListWindow { offset: u64, limit: u32 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum RootQuery {
+    List,
+    RelinkQueue,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum SnapshotQuery {
+    Diff,
+}
+
+/// Lean (~120B) Gallery Card projection strictly used for 10k+ virtualized scrolling over IPC.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct EntryCardDto {
+    pub id: i64,
+    pub title: String,
+    pub ext: String,
+    pub w: u32,
+    pub h: u32,
+    pub is_animated: bool,
+    pub thumb_key: String,
+    pub size_bytes: u64,
+    pub top_colors: Vec<String>,
+    pub link_status: String,
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct VaultStatsDto {
+    pub engine_version: String,
+    pub dispatch_model: String,
+    pub processed_messages: u64,
+    pub registered_ops: usize,
+    pub vault_open: bool,
+    pub vault_dir: Option<String>,
+    pub total_entries: u64,
+    pub total_roots: u64,
+    pub total_tags: u64,
+    pub total_folders: u64,
+}
+
+/// Compact delta patch returned by sequential dispatcher mutations to prevent full-vault reloads.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct StateDelta {
+    pub updated_entry_ids: Vec<i64>,
+    pub removed_entry_ids: Vec<i64>,
+    pub facets_dirty: bool,
+    pub folders_dirty: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct DispatchOutcome {
+    pub message_seq: u64,
+    pub chained_count: usize,
+    pub delta: StateDelta,
+    pub payload: Value,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OpKind {
+    Message,
+    Query,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct OpSpec {
+    pub op: String,
+    pub kind: OpKind,
+    pub domain: String,
+    pub action: String,
+    pub description: String,
+    pub params_schema: Value,
+}
+
+#[derive(Debug, Clone)]
+pub enum ParsedOp {
+    Message(VaultMessage),
+    Query(VaultQuery),
+}
+
+fn spec(op: &str, kind: OpKind, description: &str, params_schema: Value) -> OpSpec {
+    let mut parts = op.splitn(2, '.');
+    let domain = parts.next().unwrap_or("").to_string();
+    let action = parts.next().unwrap_or("").to_string();
+    OpSpec {
+        op: op.to_string(),
+        kind,
+        domain,
+        action,
+        description: description.to_string(),
+        params_schema,
+    }
+}
+
+/// Returns the 1:1 edge projection catalog for CLI, MCP, and AWE CommandRegistry.
+pub fn op_catalog() -> Vec<OpSpec> {
+    let msg_schema = serde_json::to_value(schema_for!(VaultMessage)).unwrap_or(Value::Null);
+    let qry_schema = serde_json::to_value(schema_for!(VaultQuery)).unwrap_or(Value::Null);
+    vec![
+        // Vault
+        spec("vault.ping", OpKind::Message, "Ping sequential dispatcher and verify message-passing loop", serde_json::json!({"type":"object","properties":{"echo":{"type":["string","null"]}}})),
+        spec("vault.create", OpKind::Message, "Create a new multi-root SQLite vault in a user-chosen folder", serde_json::json!({"type":"object","required":["vault_dir","name"]})),
+        spec("vault.open", OpKind::Message, "Open an existing vault directory", serde_json::json!({"type":"object","required":["vault_dir"]})),
+        spec("vault.backup", OpKind::Message, "Create a point-in-time SQLite vault backup", serde_json::json!({"type":"object"})),
+        spec("vault.stats", OpKind::Query, "Return engine & vault statistics", serde_json::json!({"type":"object"})),
+        spec("vault.info", OpKind::Query, "Return open vault metadata", serde_json::json!({"type":"object"})),
+        spec("vault.ops_catalog", OpKind::Query, "Return all projected ops with schemas", serde_json::json!({"type":"object"})),
+        spec("vault.settings", OpKind::Query, "Return vault settings", serde_json::json!({"type":"object"})),
+        spec("vault.themes", OpKind::Query, "Return installed and custom themes", serde_json::json!({"type":"object"})),
+        // Roots
+        spec("root.add", OpKind::Message, "Attach an additional filesystem root folder without copying files", serde_json::json!({"type":"object","required":["label","abs_path"]})),
+        spec("root.update", OpKind::Message, "Update root label or watcher state", serde_json::json!({"type":"object","required":["root_id"]})),
+        spec("root.remove", OpKind::Message, "Detach a root folder from the vault", serde_json::json!({"type":"object","required":["root_id"]})),
+        spec("root.scan", OpKind::Message, "Trigger non-blocking background indexing scan", serde_json::json!({"type":"object"})),
+        spec("root.relink_apply", OpKind::Message, "Relink a renamed/moved entry by BLAKE3 match", serde_json::json!({"type":"object","required":["entry_id","new_root_id","new_rel_path"]})),
+        spec("root.list", OpKind::Query, "List attached filesystem roots", serde_json::json!({"type":"object"})),
+        spec("root.relink_queue", OpKind::Query, "List missing files and BLAKE3 rename candidates", serde_json::json!({"type":"object"})),
+        // Entries
+        spec("entry.create_virtual", OpKind::Message, "Create a virtual note/link/colour entry", serde_json::json!({"type":"object","required":["title","file_type"]})),
+        spec("entry.update_meta", OpKind::Message, "Update entry title or Markdown note", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.rename_on_disk", OpKind::Message, "Atomically rename physical file on OS disk + SQLite + FTS5", serde_json::json!({"type":"object","required":["entry_id","new_filename"]})),
+        spec("entry.set_links", OpKind::Message, "Set external URLs associated with an entry", serde_json::json!({"type":"object","required":["entry_id","links"]})),
+        spec("entry.add_comment", OpKind::Message, "Attach a region comment inside Lightbox", serde_json::json!({"type":"object","required":["entry_id","text","x","y","w","h"]})),
+        spec("entry.delete_comment", OpKind::Message, "Remove a region comment", serde_json::json!({"type":"object","required":["entry_id","comment_id"]})),
+        spec("entry.get_detail", OpKind::Query, "Fetch full EntryDetailDto for inspector (lazy on selection)", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.get_batch_cards", OpKind::Query, "Fetch compact EntryCardDto batch", serde_json::json!({"type":"object","required":["entry_ids"]})),
+        spec("entry.get_comments", OpKind::Query, "Fetch region comments for an entry", serde_json::json!({"type":"object","required":["entry_id"]})),
+        // Search
+        spec("search.window", OpKind::Query, "Run hybrid FTS5 + boolean + filter search returning a virtualized EntryCardDto window", serde_json::json!({"type":"object","required":["offset","limit","query_seq"]})),
+        spec("search.facets", OpKind::Query, "Return available facet counts (extensions, tags, colors)", serde_json::json!({"type":"object"})),
+        // Folders
+        spec("folder.create", OpKind::Message, "Create a virtual folder", serde_json::json!({"type":"object","required":["name"]})),
+        spec("folder.emmet_apply", OpKind::Message, "Batch-create nested folders using Emmet syntax", serde_json::json!({"type":"object","required":["expr"]})),
+        spec("folder.rename", OpKind::Message, "Rename a virtual folder", serde_json::json!({"type":"object","required":["folder_id","name"]})),
+        spec("folder.move", OpKind::Message, "Reparent a virtual folder", serde_json::json!({"type":"object","required":["folder_id"]})),
+        spec("folder.customize", OpKind::Message, "Customize folder icon, color, or tree line color", serde_json::json!({"type":"object","required":["folder_id"]})),
+        spec("folder.assign_entries", OpKind::Message, "Assign entries to a virtual folder", serde_json::json!({"type":"object","required":["folder_id","entry_ids"]})),
+        spec("folder.unassign_entries", OpKind::Message, "Remove entries from a virtual folder", serde_json::json!({"type":"object","required":["folder_id","entry_ids"]})),
+        spec("folder.tree_with_counts", OpKind::Query, "Return hierarchical folder tree with item counts", serde_json::json!({"type":"object"})),
+        spec("folder.emmet_preview", OpKind::Query, "Preview virtual folder tree from an Emmet expression", serde_json::json!({"type":"object","required":["expr"]})),
+        spec("folder.delete_impact_preview", OpKind::Query, "Preview items trashed vs preserved when deleting a folder", serde_json::json!({"type":"object","required":["folder_id"]})),
+        // Tags
+        spec("tag.create", OpKind::Message, "Create a tag", serde_json::json!({"type":"object","required":["name"]})),
+        spec("tag.update", OpKind::Message, "Rename/recolor/describe a tag", serde_json::json!({"type":"object","required":["tag_id"]})),
+        spec("tag.delete", OpKind::Message, "Delete a tag", serde_json::json!({"type":"object","required":["tag_id"]})),
+        spec("tag.merge", OpKind::Message, "Merge source tag into target tag", serde_json::json!({"type":"object","required":["source_tag_id","target_tag_id"]})),
+        spec("tag.assign", OpKind::Message, "Assign tags to entries", serde_json::json!({"type":"object","required":["entry_ids","tag_ids"]})),
+        spec("tag.unassign", OpKind::Message, "Remove tags from entries", serde_json::json!({"type":"object","required":["entry_ids","tag_ids"]})),
+        spec("tag.create_group", OpKind::Message, "Create a tag group", serde_json::json!({"type":"object","required":["name","color"]})),
+        spec("tag.update_group", OpKind::Message, "Update a tag group", serde_json::json!({"type":"object","required":["group_id"]})),
+        spec("tag.link_parent", OpKind::Message, "Link a compositional parent tag", serde_json::json!({"type":"object","required":["child_tag_id","parent_tag_id"]})),
+        spec("tag.list_all", OpKind::Query, "List all tags with aliases and parents", serde_json::json!({"type":"object"})),
+        spec("tag.list_groups", OpKind::Query, "List tag groups", serde_json::json!({"type":"object"})),
+        // Relations (RDF-style)
+        spec("relation.add", OpKind::Message, "Create typed (subject, predicate, object) relation", serde_json::json!({"type":"object","required":["subject_kind","subject_id","predicate","object_kind","object_id"]})),
+        spec("relation.remove", OpKind::Message, "Delete a typed relation", serde_json::json!({"type":"object","required":["relation_id"]})),
+        spec("relation.list_for_subject", OpKind::Query, "List typed relations for a subject", serde_json::json!({"type":"object","required":["subject_kind","subject_id"]})),
+        spec("relation.graph_neighborhood", OpKind::Query, "Query knowledge graph neighborhood", serde_json::json!({"type":"object","required":["center_kind","center_id","depth"]})),
+        // Custom Fields
+        spec("field.define", OpKind::Message, "Define a user-customizable metadata field schema", serde_json::json!({"type":"object","required":["key","label","field_type"]})),
+        spec("field.update", OpKind::Message, "Update a custom field definition", serde_json::json!({"type":"object","required":["field_id"]})),
+        spec("field.delete", OpKind::Message, "Delete a custom field definition", serde_json::json!({"type":"object","required":["field_id"]})),
+        spec("field.set_value", OpKind::Message, "Set custom field value on an entry", serde_json::json!({"type":"object","required":["entry_id","field_id","value"]})),
+        spec("field.list_defs", OpKind::Query, "List custom field definitions", serde_json::json!({"type":"object"})),
+        // Palettes, Trash, Salvage, Snapshots, Clipboard, AI, Settings, History
+        spec("palette.extract", OpKind::Message, "Queue OKLab color palette extraction", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("palette.set", OpKind::Message, "Override entry color palette", serde_json::json!({"type":"object","required":["entry_id","colors"]})),
+        spec("trash.soft_delete_entries", OpKind::Message, "Soft-delete entries with deletion policy", serde_json::json!({"type":"object","required":["entry_ids","policy"]})),
+        spec("trash.soft_delete_folder", OpKind::Message, "Soft-delete a folder with deletion policy", serde_json::json!({"type":"object","required":["folder_id","policy"]})),
+        spec("trash.restore", OpKind::Message, "Restore trashed entries or folders", serde_json::json!({"type":"object"})),
+        spec("trash.set_policy", OpKind::Message, "Change deletion policy for trashed items", serde_json::json!({"type":"object","required":["policy"]})),
+        spec("trash.purge", OpKind::Message, "Permanently purge trashed metadata/virtual entries", serde_json::json!({"type":"object"})),
+        spec("trash.list_by_policy", OpKind::Query, "List trashed items grouped by policy", serde_json::json!({"type":"object"})),
+        spec("salvage.restore_palette", OpKind::Message, "Restore a palette entry from Salvage Yard", serde_json::json!({"type":"object","required":["salvage_id"]})),
+        spec("salvage.delete", OpKind::Message, "Delete a Salvage Yard entry", serde_json::json!({"type":"object","required":["salvage_id"]})),
+        spec("salvage.list_window", OpKind::Query, "List paginated Salvage Yard palettes", serde_json::json!({"type":"object","required":["offset","limit"]})),
+        spec("snapshot.export", OpKind::Message, "Export Git-friendly JSONL or RDF Turtle (.ttl) snapshot", serde_json::json!({"type":"object","required":["format"]})),
+        spec("snapshot.import", OpKind::Message, "Import/rebuild vault metadata from JSONL or Turtle snapshot", serde_json::json!({"type":"object","required":["format","in_path"]})),
+        spec("snapshot.diff", OpKind::Query, "Compare current vault state against latest exported snapshot", serde_json::json!({"type":"object"})),
+        spec("clipboard.ingest_smart", OpKind::Message, "Smart-ingest clipboard HTML/Markdown/URL/Email/Phone/Color", serde_json::json!({"type":"object"})),
+        spec("ai.describe_entry", OpKind::Message, "Generate AI description note for an entry", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("ai.suggest_tags", OpKind::Message, "Suggest tags for an entry via AI", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("ai.suggest_folders", OpKind::Message, "Suggest folders for an entry via AI", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("ai.salvage_lore", OpKind::Message, "Generate Salvage Yard lore via AI", serde_json::json!({"type":"object","required":["salvage_id"]})),
+        spec("ai.generate_theme", OpKind::Message, "Generate theme tokens from prompt", serde_json::json!({"type":"object","required":["prompt"]})),
+        spec("settings.set", OpKind::Message, "Update a vault/app setting", serde_json::json!({"type":"object","required":["key","value"]})),
+        spec("settings.save_theme", OpKind::Message, "Save custom theme tokens", serde_json::json!({"type":"object","required":["id","name","tokens"]})),
+        spec("settings.import_theme", OpKind::Message, "Import theme JSON", serde_json::json!({"type":"object","required":["json"]})),
+        spec("history.undo", OpKind::Message, "Undo last reversible VaultMessage", msg_schema),
+        spec("history.redo", OpKind::Message, "Redo last undone VaultMessage", qry_schema),
+    ]
+}
+
+/// Projects `<domain>.<action>` + JSON params into typed nested `VaultMessage` or `VaultQuery`.
+pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
+    let normalized = op.strip_prefix("vvault.").unwrap_or(op);
+    let (domain, action) = normalized
+        .split_once('.')
+        .ok_or_else(|| CoreError::UnknownOp(op.to_string()))?;
+
+    let params_obj = match params {
+        Value::Null => Value::Object(Default::default()),
+        other => other,
+    };
+
+    // Query domains/ops check first
+    let query_envelope = match (domain, action) {
+        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes")
+        | ("search", "window" | "facets")
+        | ("entry", "get_detail" | "get_batch_cards" | "get_comments")
+        | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview")
+        | ("tag", "list_all" | "list_groups")
+        | ("relation", "list_for_subject" | "graph_neighborhood")
+        | ("field", "list_defs")
+        | ("trash", "list_by_policy")
+        | ("salvage", "list_window")
+        | ("root", "list" | "relink_queue")
+        | ("snapshot", "diff") => Some(serde_json::json!({
+            "domain": domain,
+            "query": { "op": action, "params": params_obj }
+        })),
+        _ => None,
+    };
+
+    let is_unit_query = matches!(
+        (domain, action),
+        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes")
+            | ("search", "facets")
+            | ("folder", "tree_with_counts")
+            | ("tag", "list_all" | "list_groups")
+            | ("field", "list_defs")
+            | ("trash", "list_by_policy")
+            | ("root", "list" | "relink_queue")
+            | ("snapshot", "diff")
+    );
+
+    if let Some(env) = query_envelope {
+        let env = if is_unit_query {
+            serde_json::json!({
+                "domain": domain,
+                "query": { "op": action }
+            })
+        } else {
+            env
+        };
+        let q: VaultQuery = serde_json::from_value(env)
+            .map_err(|e| CoreError::InvalidParams(format!("{op}: {e}")))?;
+        return Ok(ParsedOp::Query(q));
+    }
+
+    let msg_envelope = if matches!((domain, action), ("history", "undo" | "redo")) {
+        serde_json::json!({
+            "domain": domain,
+            "action": { "op": action }
+        })
+    } else {
+        serde_json::json!({
+            "domain": domain,
+            "action": { "op": action, "params": params_obj }
+        })
+    };
+
+    let msg: VaultMessage = serde_json::from_value(msg_envelope)
+        .map_err(|e| CoreError::InvalidParams(format!("{op}: {e}")))?;
+    Ok(ParsedOp::Message(msg))
+}

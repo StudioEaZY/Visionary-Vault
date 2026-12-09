@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "useDefineForClassFields": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["src/*"],
+      "@praxis/core": ["../../../../Praxis/packages/praxis-core/src/index.ts"],
+      "@praxis/themes": ["../../../../Praxis/packages/praxis-themes/src/index.ts"],
+      "@praxis/themes/tokens.stylex": ["../../../../Praxis/packages/praxis-themes/src/tokens.stylex.ts"],
+      "@praxis/themes/stylexThemes": ["../../../../Praxis/packages/praxis-themes/src/stylexThemes.ts"]
+    }
+  },
+  "include": ["src"]
+}

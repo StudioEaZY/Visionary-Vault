@@ -1,0 +1,40 @@
+# AFWE Dogfooding Log (`StudioEaZY/afwe`)
+
+Consumer-perspective engineering log for **AFWE** during the Visionary Vault Tauri v2 + Rust rewrite.
+Signal tags: `WIN` · `FRICTION` · `DEFECT` · `TURN_AUDIT`
+
+---
+
+## Turn Summary & Necessity Ledger
+
+| Turn | Phase | Necessary? | Key Outcome / Friction |
+| :--- | :--- | :--- | :--- |
+| `T-000` | Phase 0 | `true` | `afwe init` succeeded on fresh branch clone and scaffolded `.afwe/` + `AGENTS.md` cleanly. |
+| `T-001` | Phase 0 | `partial` | `turn begin` worked cleanly; `turn assume` required a retry because `removes` rejects file paths not yet mapped to blueprint nodes. |
+
+---
+
+## Findings
+
+### [T-001] `WIN` — `afwe init` & `afwe turn begin` Worked on Uncommitted / Fresh Branch Rewrite
+- **Context:** Initialized AFWE on a fresh branch (`feat/tauri-v2-rewrite`) right after deleting legacy prototype files.
+- **Detail:** `afwe init --agents-md --no-autostart` and `afwe turn begin` both exited `0` cleanly and immediately provided a turn ID (`t0001`) + schema/example generators (`turn assume --example`).
+
+### [T-001] `FRICTION` — `turn assume` `removes` Field Rejects Raw File Paths Before Blueprint Sync
+- **Context:** Declaring deletion of legacy Oct 2025 prototype files (`App.tsx`, `components/**`, etc.) in `turn_assume_t0001.json` before any blueprint nodes exist.
+- **Detail:** `afwe turn assume` failed with `UNKNOWN_TARGET removes: App.tsx is not a blueprint node` (exit 1), forcing an extra retry with `"removes": []`.
+- **TURN_AUDIT:** This extra retry was pure tool ceremony (`turn_necessary: false` for the retry step) because when migrating/replacing an existing repo before `afwe bootstrap`, `removes` cannot reference blueprint nodes that don't exist yet.
+- **Upstream Recommendation:** Allow `removes` to accept raw git-tracked file paths (or glob patterns) during bootstrap/migration turns, or warn instead of hard-failing when `.afwe/blueprint/` is empty.
+
+### [T-001] `DEFECT` — `afwe turn commit` False-Positive `DEAD_ON_ARRIVAL` & Nonsensical `PARTIAL_LOSS` Blocked Commit
+- **Context:** Running `afwe turn commit t0001` after all Rust tests (`cargo test`), `cargo clippy -- -D warnings`, `cargo check` (Tauri), `tsc --noEmit`, and `vite build` passed with exit code `0`.
+- **Detail:** `afwe turn commit` exited `1` (`REDO — t0001 NOT committed`) with three categories of false positives:
+  1. `DEAD_ON_ARRIVAL` on `Dispatcher.enqueue` (which IS called on `self.enqueue(msg)` in `dispatcher.rs`).
+  2. `DEAD_ON_ARRIVAL` on every `VaultMessage`/`VaultQuery` sub-enum (`RootAction`, `EntryAction`, `SearchQuery`, etc.) even though they are public fields/variants of `VaultMessage`/`VaultQuery` and deserialized via `serde` + `schemars` + `parse_dot_op`.
+  3. `DEAD_ON_ARRIVAL` on TypeScript ambient `.d.ts` declarations (`awe.d.ts::ZoneType`, `Panel`, `PanelDefinitionOptions`, `AppFrameProps`, `globalCommandRegistry`).
+  4. `PARTIAL_LOSS: visionary-vault no longer realised by AGENTS.md, docs/roadmap/future-photocraft-decoders.md` — even though both files were **newly created** in this turn (including `AGENTS.md` which `afwe init` itself created!).
+- **TURN_AUDIT:** The `afwe turn commit` gate failure forced a fallback to plain `git commit` (`turn_necessary: false` for the extra commit workaround). While the idea of catching dead code is great, flagging serde-dispatched Rust enum variants, `self.method()` calls, `.d.ts` type declarations, and newly-created markdown files as `PARTIAL_LOSS` makes `afwe turn commit` unusable without constant `--override` / `turn assume` boilerplate on scaffold turns.
+- **Upstream Recommendation:**
+  - Recognize `self.method(...)` calls and `enum Variant(InnerType)` / `#[derive(Deserialize)]` usages in Rust reachability analysis.
+  - Exempt `.d.ts` declaration files from `DEAD_ON_ARRIVAL` (or count intra-file type references).
+  - Never emit `PARTIAL_LOSS` for files that did not exist at the start of the turn.

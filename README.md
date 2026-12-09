@@ -1,20 +1,16 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Visionary Vault (vVault) — Tauri v2 + Rust Rewrite
 
-# Run and deploy your AI Studio app
+A fast, non-destructive, zero-sidecar Digital Asset Manager (DAM) engineered for **10,000+ assets minimum**, built on:
+- **Pure Rust Headless Core (`crates/vvault-core`)** — Nested enum message-passing (`VaultMessage`) processed by a central sequential `Dispatcher` + concurrent WAL read pool + SQLite FTS5 + deterministic JSONL/Turtle snapshots + BLAKE3 hash auto-relinking.
+- **Headless CLI & Stdio MCP Server (`crates/vvault-cli`)** — `vvault ops`, `vvault call`, `vvault mcp`, `vvault serve`.
+- **Tauri v2 Desktop (Windows x86_64 primary) + Web + Mobile-ready UI (`apps/desktop`)** — Powered by **AWE** (`@awe/core`, `@awe/extended`) and **Praxis** (`@praxis/core`, `@praxis/themes` with Astryx fallback), governed by **AFWE** (`.afwe/`).
 
-This contains everything you need to run your app locally.
+## Quick Checks (Phase 0)
 
-View your app in AI Studio: https://ai.studio/apps/drive/1MuTs9s6alfQRz0bjrXFzzj9sc56V3aVj
-
-## Run Locally
-
-**Prerequisites:**  Node.js
-
-
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+```powershell
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run -p vvault-cli -- ops --json
+pnpm --dir apps/desktop typecheck
+pnpm --dir apps/desktop build
+```

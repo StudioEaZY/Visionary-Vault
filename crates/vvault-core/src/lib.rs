@@ -1,0 +1,85 @@
+pub mod dispatcher;
+pub mod messages;
+
+pub use dispatcher::Dispatcher;
+pub use messages::{
+    op_catalog, parse_dot_op, DispatchOutcome, EntryCardDto, OpKind, OpSpec, ParsedOp, StateDelta,
+    VaultAction, VaultMessage, VaultQuery, VaultQueryOp, VaultStatsDto,
+};
+
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum CoreError {
+    #[error("unknown operation: {0}")]
+    UnknownOp(String),
+    #[error("invalid parameters: {0}")]
+    InvalidParams(String),
+    #[error("dispatcher chain limit exceeded ({0} steps)")]
+    ChainLimitExceeded(usize),
+    #[error("not implemented yet: {0}")]
+    NotImplementedYet(String),
+    #[error("serialization error: {0}")]
+    Serde(#[from] serde_json::Error),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sequential_dispatcher_processes_ping_and_chained_followup() {
+        let mut dispatcher = Dispatcher::new();
+        let outcome = dispatcher
+            .dispatch(VaultMessage::Vault(VaultAction::Ping {
+                echo: Some("vvault-10k".into()),
+            }))
+            .expect("ping dispatch should succeed");
+
+        assert_eq!(outcome.chained_count, 1);
+        assert_eq!(outcome.message_seq, 2);
+        assert_eq!(outcome.payload["pong"], json!(true));
+        assert_eq!(outcome.payload["echo"], json!("vvault-10k"));
+        assert_eq!(outcome.payload["telemetry_recorded"], json!(true));
+    }
+
+    #[test]
+    fn dot_op_projection_roundtrips_message_and_query() {
+        let parsed_msg = parse_dot_op("vault.ping", json!({"echo": "mcp"})).unwrap();
+        assert!(matches!(parsed_msg, ParsedOp::Message(VaultMessage::Vault(VaultAction::Ping { .. }))));
+
+        let parsed_qry = parse_dot_op("vvault.vault.stats", json!({})).unwrap();
+        assert!(matches!(parsed_qry, ParsedOp::Query(VaultQuery::Vault(VaultQueryOp::Stats))));
+
+        let parsed_rename = parse_dot_op(
+            "entry.rename_on_disk",
+            json!({"entry_id": 42, "new_filename": "hero.psd"}),
+        )
+        .unwrap();
+        assert!(matches!(parsed_rename, ParsedOp::Message(VaultMessage::Entry(_))));
+    }
+
+    #[test]
+    fn op_catalog_has_all_core_domains_and_valid_schemas() {
+        let ops = op_catalog();
+        assert!(ops.len() >= 60);
+        for spec in &ops {
+            assert!(spec.op.contains('.'), "op must contain dot: {}", spec.op);
+            assert!(!spec.description.is_empty());
+        }
+    }
+
+    #[test]
+    fn query_stats_reflects_processed_messages() {
+        let mut dispatcher = Dispatcher::new();
+        dispatcher
+            .dispatch(VaultMessage::Vault(VaultAction::Ping { echo: None }))
+            .unwrap();
+        let stats = dispatcher
+            .query(VaultQuery::Vault(VaultQueryOp::Stats))
+            .unwrap();
+        assert_eq!(stats["processed_messages"], json!(2));
+        assert_eq!(stats["dispatch_model"], json!("nested-enum-sequential-dispatcher"));
+    }
+}

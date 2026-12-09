@@ -1,23 +1,14 @@
 {
-  "name": "visionary-vault",
+  "name": "visionary-vault-monorepo",
   "private": true,
-  "version": "0.0.0",
-  "type": "module",
+  "version": "0.1.0",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
-  },
-  "dependencies": {
-    "react": "^19.2.0",
-    "@google/genai": "^1.24.0",
-    "react-dom": "^19.2.0",
-    "colorthief": "2.4.0"
-  },
-  "devDependencies": {
-    "@types/node": "^22.14.0",
-    "@vitejs/plugin-react": "^5.0.0",
-    "typescript": "~5.8.2",
-    "vite": "^6.2.0"
+    "dev": "pnpm --dir apps/desktop dev",
+    "build": "pnpm --dir apps/desktop build",
+    "typecheck": "pnpm --dir apps/desktop typecheck",
+    "tauri:dev": "pnpm --dir apps/desktop tauri dev",
+    "tauri:build": "pnpm --dir apps/desktop tauri build",
+    "test:rust": "cargo test --workspace",
+    "clippy": "cargo clippy --workspace --all-targets -- -D warnings"
   }
 }

@@ -1,0 +1,17 @@
+[package]
+name = "vvault-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless CLI and stdio MCP server for Visionary Vault"
+
+[[bin]]
+name = "vvault"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+vvault-core = { path = "../vvault-core" }

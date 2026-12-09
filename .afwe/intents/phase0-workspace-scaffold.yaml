@@ -1,0 +1,21 @@
+id: phase0-workspace-scaffold
+title: Scaffold Cargo workspace, nested enum dispatcher, CLI/MCP, and Tauri v2 + AWE + Praxis desktop shell
+statement: 'Phase 0: Scaffold Cargo workspace, nested enum dispatcher, Tauri v2 shell, and AWE + Praxis frontend'
+status: active
+origin: human
+attaches:
+  files:
+  - Cargo.toml
+  - package.json
+  - crates/vvault-core/**
+  - crates/vvault-cli/**
+  - apps/desktop/**
+from_turns:
+- t0001
+history:
+- turn: t0001
+  ts: 2026-12-09T01:01:24Z
+  statement: 'Phase 0: Scaffold Cargo workspace, nested enum dispatcher, Tauri v2 shell, and AWE + Praxis frontend'
+created: 2026-12-09T01:01:24Z
+updated: 2026-12-09T01:01:24Z
+task: task-t0001

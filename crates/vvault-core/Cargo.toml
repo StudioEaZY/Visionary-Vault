@@ -1,0 +1,12 @@
+[package]
+name = "vvault-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure Rust headless engine for Visionary Vault (nested enum message-passing + central sequential dispatcher)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,516 @@
+id: t0001
+turn_hash: turn-2056dc658950
+alias: t0001
+epoch_id: epoch-7a2b2e
+token_hash: b201b196285b79e3cfb1e37636de7e24ded6d49db4b6ba9e5ef0c42ad0e10d86
+base_head: fcac994e7da0535b808995f3cc9b18b4c3bf4d10
+last_activity: 2026-12-09T01:42:55Z
+ts: 2026-12-09T01:00:08Z
+origin: human
+prompt: 'Phase 0: Scaffold Cargo workspace, nested enum dispatcher, Tauri v2 shell, and AWE + Praxis frontend'
+prompt_hash: f5369a5a997f2825
+task: task-t0001
+targets:
+- Cargo.toml
+scope: {}
+intents:
+- id: phase0-workspace-scaffold
+  action: create
+  targets:
+  - Cargo.toml
+  - package.json
+  - crates/vvault-core/**
+  - crates/vvault-cli/**
+  - apps/desktop/**
+  title: Scaffold Cargo workspace, nested enum dispatcher, CLI/MCP, and Tauri v2 + AWE + Praxis desktop shell
+assumptions:
+- id: core-no-tauri
+  text: vvault-core remains pure Rust without Tauri or WebView dependencies
+  claim:
+    type: forbid_pattern
+    pattern: tauri
+    files:
+    - crates/vvault-core/src/**
+  status: proposed
+- id: ui-no-choreo
+  text: Frontend does not import praxis-choreo
+  claim:
+    type: forbid_pattern
+    pattern: praxis-choreo
+    files:
+    - apps/desktop/src/**
+  status: proposed
+status: open
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/phase0-workspace-scaffold.yaml
+  - .gitignore
+  - AGENTS.md
+  - App.tsx
+  - Cargo.toml
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/styles/awe-bridge.css
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/types/awe.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - components/ContextMenu.tsx
+  - components/DetailsPanel.tsx
+  - components/FilterControls.tsx
+  - components/FilterPanel.tsx
+  - components/Gallery.tsx
+  - components/HorizontalFilterBar.tsx
+  - components/HoverPreview.tsx
+  - components/Icons.tsx
+  - components/ImageColorPicker.tsx
+  - components/InteractiveImageViewer.tsx
+  - components/ItemSelectorModal.tsx
+  - components/Lightbox.tsx
+  - components/Sidebar.tsx
+  - components/SidebarFilterPanel.tsx
+  - components/ViewOptionsControl.tsx
+  - constants.tsx
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/messages.rs
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - index.html
+  - index.tsx
+  - metadata.json
+  - package.json
+  - services/geminiService.ts
+  - tsconfig.json
+  - types.ts
+  - vite.config.ts
+  symbols:
+  - App.tsx::ActiveFilters
+  - App.tsx::App
+  - App.tsx::ContentFilter
+  - App.tsx::ContextMenuContext
+  - App.tsx::DisplayMode
+  - App.tsx::ShapeFilter
+  - App.tsx::SizeUnit
+  - App.tsx::colorDistance
+  - App.tsx::hexToRgb
+  - App.tsx::initialFilters
+  - apps/desktop/src-tauri/build.rs::main
+  - apps/desktop/src-tauri/src/lib.rs::AppEngineState
+  - apps/desktop/src-tauri/src/lib.rs::run
+  - apps/desktop/src-tauri/src/lib.rs::vvault_dispatch
+  - apps/desktop/src-tauri/src/lib.rs::vvault_ops
+  - apps/desktop/src-tauri/src/lib.rs::vvault_query
+  - apps/desktop/src-tauri/src/main.rs::main
+  - apps/desktop/src/App.tsx::App
+  - apps/desktop/src/App.tsx::GallerySmokePanel
+  - apps/desktop/src/App.tsx::INITIAL_LAYOUTS
+  - apps/desktop/src/App.tsx::InspectorSmokePanel
+  - apps/desktop/src/App.tsx::SidebarSmokePanel
+  - apps/desktop/src/App.tsx::panelsRegistered
+  - apps/desktop/src/App.tsx::styles
+  - apps/desktop/src/transport/index.ts::TauriTransport
+  - apps/desktop/src/transport/index.ts::TauriTransport.dispatch
+  - apps/desktop/src/transport/index.ts::TauriTransport.ops
+  - apps/desktop/src/transport/index.ts::TauriTransport.query
+  - apps/desktop/src/transport/index.ts::TauriTransport.resolveAssetUrl
+  - apps/desktop/src/transport/index.ts::TauriTransport.resolveThumbUrl
+  - apps/desktop/src/transport/index.ts::WebFallbackTransport
+  - apps/desktop/src/transport/index.ts::WebFallbackTransport.dispatch
+  - apps/desktop/src/transport/index.ts::WebFallbackTransport.ops
+  - apps/desktop/src/transport/index.ts::WebFallbackTransport.query
+  - apps/desktop/src/transport/index.ts::WebFallbackTransport.resolveAssetUrl
+  - apps/desktop/src/transport/index.ts::WebFallbackTransport.resolveThumbUrl
+  - apps/desktop/src/transport/index.ts::isTauriRuntime
+  - apps/desktop/src/transport/index.ts::vaultTransport
+  - apps/desktop/src/transport/types.ts::DispatchOutcome
+  - apps/desktop/src/transport/types.ts::OpSpec
+  - apps/desktop/src/transport/types.ts::StateDelta
+  - apps/desktop/src/transport/types.ts::VaultStatsDto
+  - apps/desktop/src/transport/types.ts::VaultTransport
+  - apps/desktop/src/types/awe.d.ts::AppFrameProps
+  - apps/desktop/src/types/awe.d.ts::Layout
+  - apps/desktop/src/types/awe.d.ts::Panel
+  - apps/desktop/src/types/awe.d.ts::PanelDefinitionOptions
+  - apps/desktop/src/types/awe.d.ts::WorkspaceLayout
+  - apps/desktop/src/types/awe.d.ts::ZoneType
+  - apps/desktop/src/types/awe.d.ts::globalCommandRegistry
+  - apps/desktop/src/types/awe.d.ts::globalPanelRegistry
+  - apps/desktop/vite.config.ts::__dirname
+  - apps/desktop/vite.config.ts::appRoot
+  - apps/desktop/vite.config.ts::aweCoreEngineEntry
+  - apps/desktop/vite.config.ts::aweCoreEntry
+  - apps/desktop/vite.config.ts::aweCoreStylesPath
+  - apps/desktop/vite.config.ts::aweExtendedAppFramePath
+  - apps/desktop/vite.config.ts::aweExtendedEntry
+  - apps/desktop/vite.config.ts::aweRoot
+  - apps/desktop/vite.config.ts::devRoot
+  - apps/desktop/vite.config.ts::praxisCoreEntry
+  - apps/desktop/vite.config.ts::praxisRoot
+  - apps/desktop/vite.config.ts::praxisStylexThemesPath
+  - apps/desktop/vite.config.ts::praxisTexturesPath
+  - apps/desktop/vite.config.ts::praxisThemesEntry
+  - apps/desktop/vite.config.ts::praxisTokensPath
+  - apps/desktop/vite.config.ts::repoRoot
+  - components/ContextMenu.tsx::ActionOption
+  - components/ContextMenu.tsx::ContextMenu
+  - components/ContextMenu.tsx::ContextMenuProps
+  - components/ContextMenu.tsx::isActionOption
+  - components/DetailsPanel.tsx::CustomColorPicker
+  - components/DetailsPanel.tsx::CustomColorPickerProps
+  - components/DetailsPanel.tsx::DetailsPanel
+  - components/DetailsPanel.tsx::DetailsPanelProps
+  - components/DetailsPanel.tsx::ThumbnailPreview
+  - components/DetailsPanel.tsx::colorDistance
+  - components/DetailsPanel.tsx::extractColors
+  - components/DetailsPanel.tsx::formatBytes
+  - components/DetailsPanel.tsx::hexToRgb
+  - components/DetailsPanel.tsx::hsvToRgb
+  - components/DetailsPanel.tsx::rgbToHex
+  - components/DetailsPanel.tsx::rgbToHsv
+  - components/FilterControls.tsx::ColorFilterControl
+  - components/FilterControls.tsx::ContentFilterControl
+  - components/FilterControls.tsx::CustomColorPicker
+  - components/FilterControls.tsx::CustomColorPickerProps
+  - components/FilterControls.tsx::DimensionsFilterControl
+  - components/FilterControls.tsx::FileTypeFilterControl
+  - components/FilterControls.tsx::FilterControlProps
+  - components/FilterControls.tsx::FoldersFilterControl
+  - components/FilterControls.tsx::MultiSelectControl
+  - components/FilterControls.tsx::ShapeFilterControl
+  - components/FilterControls.tsx::SizeFilterControl
+  - components/FilterControls.tsx::TagsFilterControl
+  - components/FilterControls.tsx::baseContainerStyle
+  - components/FilterControls.tsx::bytesToBestUnit
+  - components/FilterControls.tsx::clearButtonStyle
+  - components/FilterControls.tsx::filterInputStyle
+  - components/FilterControls.tsx::formatBytes
+  - components/FilterControls.tsx::hexToRgb
+  - components/FilterControls.tsx::hsvToRgb
+  - components/FilterControls.tsx::rgbToHex
+  - components/FilterControls.tsx::rgbToHsv
+  - components/FilterControls.tsx::sectionHeaderStyle
+  - components/Gallery.tsx::AvailableFilters
+  - components/Gallery.tsx::Gallery
+  - components/Gallery.tsx::GalleryHeader
+  - components/Gallery.tsx::GalleryHeaderProps
+  - components/Gallery.tsx::GalleryProps
+  - components/Gallery.tsx::Icon
+  - components/Gallery.tsx::SizeIcon
+  - components/HorizontalFilterBar.tsx::ALL_FILTERS
+  - components/HorizontalFilterBar.tsx::FilterKey
+  - components/HorizontalFilterBar.tsx::HorizontalFilterBar
+  - components/HorizontalFilterBar.tsx::HorizontalFilterBarProps
+  - components/HoverPreview.tsx::HoverPreview
+  - components/HoverPreview.tsx::HoverPreviewProps
+  - components/HoverPreview.tsx::PREVIEW_MARGIN
+  - components/HoverPreview.tsx::PREVIEW_WIDTH
+  - components/Icons.tsx::AppIcon
+  - components/Icons.tsx::CheckIcon
+  - components/Icons.tsx::ChevronLeftIcon
+  - components/Icons.tsx::ChevronRightIcon
+  - components/Icons.tsx::ClearIcon
+  - components/Icons.tsx::CloseIcon
+  - components/Icons.tsx::CommentIcon
+  - components/Icons.tsx::CopyAddressIcon
+  - components/Icons.tsx::CopyIcon
+  - components/Icons.tsx::CropIcon
+  - components/Icons.tsx::CutIcon
+  - components/Icons.tsx::DeleteIcon
+  - components/Icons.tsx::ExtensionIcon
+  - components/Icons.tsx::FilterIcon
+  - components/Icons.tsx::GroupByIcon
+  - components/Icons.tsx::Icon
+  - components/Icons.tsx::NewFolderIcon
+  - components/Icons.tsx::OpenIcon
+  - components/Icons.tsx::PanIcon
+  - components/Icons.tsx::PasteIcon
+  - components/Icons.tsx::RenameIcon
+  - components/Icons.tsx::SearchIcon
+  - components/Icons.tsx::SelectIcon
+  - components/Icons.tsx::ShapeHorizontalIcon
+  - components/Icons.tsx::ShapeSquareIcon
+  - components/Icons.tsx::ShapeVerticalIcon
+  - components/Icons.tsx::SortAscIcon
+  - components/Icons.tsx::TextFieldsIcon
+  - components/Icons.tsx::ViewGridIcon
+  - components/Icons.tsx::ViewSidebarIcon
+  - components/Icons.tsx::ZoomInIcon
+  - components/Icons.tsx::ZoomOutIcon
+  - components/ImageColorPicker.tsx::ImageColorPicker
+  - components/ImageColorPicker.tsx::ImageColorPickerProps
+  - components/ImageColorPicker.tsx::rgbToHex
+  - components/InteractiveImageViewer.tsx::InteractiveImageViewer
+  - components/InteractiveImageViewer.tsx::InteractiveImageViewerProps
+  - components/InteractiveImageViewer.tsx::Rect
+  - components/InteractiveImageViewer.tsx::Tool
+  - components/ItemSelectorModal.tsx::ItemSelectorModal
+  - components/ItemSelectorModal.tsx::ItemSelectorModalProps
+  - components/ItemSelectorModal.tsx::SelectableItem
+  - components/Lightbox.tsx::Lightbox
+  - components/Lightbox.tsx::LightboxProps
+  - components/Lightbox.tsx::Tool
+  - components/Sidebar.tsx::Sidebar
+  - components/Sidebar.tsx::SidebarProps
+  - components/SidebarFilterPanel.tsx::FilterTabKey
+  - components/SidebarFilterPanel.tsx::SidebarFilterPanel
+  - components/SidebarFilterPanel.tsx::SidebarFilterPanelProps
+  - components/SidebarFilterPanel.tsx::TABS
+  - components/ViewOptionsControl.tsx::GridIcon
+  - components/ViewOptionsControl.tsx::Icon
+  - components/ViewOptionsControl.tsx::JustifiedIcon
+  - components/ViewOptionsControl.tsx::LandscapeIcon
+  - components/ViewOptionsControl.tsx::ListIcon
+  - components/ViewOptionsControl.tsx::Section
+  - components/ViewOptionsControl.tsx::Switch
+  - components/ViewOptionsControl.tsx::ViewOptionsControl
+  - components/ViewOptionsControl.tsx::ViewOptionsControlProps
+  - components/ViewOptionsControl.tsx::WaterfallIcon
+  - components/ViewOptionsControl.tsx::displayModes
+  - components/ViewOptionsControl.tsx::groupOptions
+  - components/ViewOptionsControl.tsx::sortFields
+  - constants.tsx::AllIcon
+  - constants.tsx::DesignIcon
+  - constants.tsx::FilterIcon
+  - constants.tsx::FolderIcon
+  - constants.tsx::IconWrapper
+  - constants.tsx::LightbulbIcon
+  - constants.tsx::TrashIcon
+  - constants.tsx::TutorialIcon
+  - constants.tsx::UncategorizedIcon
+  - constants.tsx::UntaggedIcon
+  - constants.tsx::galleryItemsData
+  - constants.tsx::initialFoldersData
+  - crates/vvault-cli/src/main.rs::Cli
+  - crates/vvault-cli/src/main.rs::Commands
+  - crates/vvault-cli/src/main.rs::execute_op
+  - crates/vvault-cli/src/main.rs::handle_mcp_request
+  - crates/vvault-cli/src/main.rs::main
+  - crates/vvault-cli/src/main.rs::run_mcp_stdio
+  - crates/vvault-cli/src/main.rs::tests
+  - crates/vvault-cli/src/main.rs::tests.mcp_initialize_and_vvault_call_ping_work
+  - crates/vvault-core/src/dispatcher.rs::DEFAULT_MAX_CHAIN_DEPTH
+  - crates/vvault-core/src/dispatcher.rs::Dispatcher
+  - crates/vvault-core/src/dispatcher.rs::Dispatcher.dispatch
+  - crates/vvault-core/src/dispatcher.rs::Dispatcher.enqueue
+  - crates/vvault-core/src/dispatcher.rs::Dispatcher.handle_single
+  - crates/vvault-core/src/dispatcher.rs::Dispatcher.new
+  - crates/vvault-core/src/dispatcher.rs::Dispatcher.processed_messages
+  - crates/vvault-core/src/dispatcher.rs::Dispatcher.query
+  - crates/vvault-core/src/dispatcher.rs::Dispatcher[Default].default
+  - crates/vvault-core/src/lib.rs::CoreError
+  - crates/vvault-core/src/lib.rs::dispatcher
+  - crates/vvault-core/src/lib.rs::messages
+  - crates/vvault-core/src/lib.rs::tests
+  - crates/vvault-core/src/lib.rs::tests.dot_op_projection_roundtrips_message_and_query
+  - crates/vvault-core/src/lib.rs::tests.op_catalog_has_all_core_domains_and_valid_schemas
+  - crates/vvault-core/src/lib.rs::tests.query_stats_reflects_processed_messages
+  - crates/vvault-core/src/lib.rs::tests.sequential_dispatcher_processes_ping_and_chained_followup
+  - crates/vvault-core/src/messages.rs::AiAction
+  - crates/vvault-core/src/messages.rs::ClipboardAction
+  - crates/vvault-core/src/messages.rs::DispatchOutcome
+  - crates/vvault-core/src/messages.rs::EntryAction
+  - crates/vvault-core/src/messages.rs::EntryCardDto
+  - crates/vvault-core/src/messages.rs::EntryQuery
+  - crates/vvault-core/src/messages.rs::FieldAction
+  - crates/vvault-core/src/messages.rs::FieldQuery
+  - crates/vvault-core/src/messages.rs::FolderAction
+  - crates/vvault-core/src/messages.rs::FolderQuery
+  - crates/vvault-core/src/messages.rs::HistoryAction
+  - crates/vvault-core/src/messages.rs::InternalAction
+  - crates/vvault-core/src/messages.rs::OpKind
+  - crates/vvault-core/src/messages.rs::OpSpec
+  - crates/vvault-core/src/messages.rs::PaletteAction
+  - crates/vvault-core/src/messages.rs::ParsedOp
+  - crates/vvault-core/src/messages.rs::RelationAction
+  - crates/vvault-core/src/messages.rs::RelationQuery
+  - crates/vvault-core/src/messages.rs::RootAction
+  - crates/vvault-core/src/messages.rs::RootQuery
+  - crates/vvault-core/src/messages.rs::SalvageAction
+  - crates/vvault-core/src/messages.rs::SalvageQuery
+  - crates/vvault-core/src/messages.rs::SearchQuery
+  - crates/vvault-core/src/messages.rs::SettingsAction
+  - crates/vvault-core/src/messages.rs::SnapshotAction
+  - crates/vvault-core/src/messages.rs::SnapshotFormat
+  - crates/vvault-core/src/messages.rs::SnapshotQuery
+  - crates/vvault-core/src/messages.rs::StateDelta
+  - crates/vvault-core/src/messages.rs::TagAction
+  - crates/vvault-core/src/messages.rs::TagQuery
+  - crates/vvault-core/src/messages.rs::TrashAction
+  - crates/vvault-core/src/messages.rs::TrashQuery
+  - crates/vvault-core/src/messages.rs::VaultAction
+  - crates/vvault-core/src/messages.rs::VaultMessage
+  - crates/vvault-core/src/messages.rs::VaultQuery
+  - crates/vvault-core/src/messages.rs::VaultQueryOp
+  - crates/vvault-core/src/messages.rs::VaultStatsDto
+  - crates/vvault-core/src/messages.rs::op_catalog
+  - crates/vvault-core/src/messages.rs::parse_dot_op
+  - crates/vvault-core/src/messages.rs::spec
+  - index.tsx::root
+  - index.tsx::rootElement
+  - services/geminiService.ts::ai
+  - services/geminiService.ts::generateImageDescription
+  - services/geminiService.ts::generateTags
+  - services/geminiService.ts::isGeminiAvailable
+  - services/geminiService.ts::suggestFolder
+  - services/geminiService.ts::urlToGenerativePart
+  - types.ts::Comment
+  - types.ts::ContextMenuOption
+  - types.ts::Folder
+  - types.ts::FolderCategory
+  - types.ts::GalleryItem
+  - types.ts::GroupBy
+  - types.ts::SortBy
+  - types.ts::SortField
+  - types.ts::SortOrder
+  - types.ts::ViewOptions
+  - vite.config.ts::env
+implements:
+  visionary-vault:
+  - .gitignore
+  - App.tsx
+  - Cargo.toml
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/styles/awe-bridge.css
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/types/awe.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - components/ContextMenu.tsx
+  - components/DetailsPanel.tsx
+  - components/FilterControls.tsx
+  - components/FilterPanel.tsx
+  - components/Gallery.tsx
+  - components/HorizontalFilterBar.tsx
+  - components/HoverPreview.tsx
+  - components/Icons.tsx
+  - components/ImageColorPicker.tsx
+  - components/InteractiveImageViewer.tsx
+  - components/ItemSelectorModal.tsx
+  - components/Lightbox.tsx
+  - components/Sidebar.tsx
+  - components/SidebarFilterPanel.tsx
+  - components/ViewOptionsControl.tsx
+  - constants.tsx
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/messages.rs
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - index.html
+  - index.tsx
+  - metadata.json
+  - package.json
+  - services/geminiService.ts
+  - tsconfig.json
+  - types.ts
+  - vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: claim:core-no-tauri
+  title: vvault-core remains pure Rust without Tauri or WebView dependencies
+  trust: deterministic
+  authored_by: agent
+  passed: true
+  blocking: true
+- id: claim:ui-no-choreo
+  title: Frontend does not import praxis-choreo
+  trust: deterministic
+  authored_by: agent
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: redo
+  reasons:
+  - 'DEAD_ON_ARRIVAL: `apps/desktop/src/types/awe.d.ts::ZoneType` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `apps/desktop/src/types/awe.d.ts::Panel` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `apps/desktop/src/types/awe.d.ts::PanelDefinitionOptions` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `apps/desktop/src/types/awe.d.ts::globalCommandRegistry` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `apps/desktop/src/types/awe.d.ts::AppFrameProps` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/dispatcher.rs::Dispatcher.enqueue` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::RootAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::EntryAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::FolderAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::TagAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::RelationAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::FieldAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::PaletteAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::TrashAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SalvageAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SnapshotFormat` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SnapshotAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::ClipboardAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::AiAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SettingsAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::HistoryAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SearchQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::EntryQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::FolderQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::TagQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::RelationQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::FieldQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::TrashQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SalvageQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::RootQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SnapshotQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
+  - 'PARTIAL_LOSS: visionary-vault no longer realised by AGENTS.md, docs/roadmap/future-photocraft-decoders.md'
+footer_shown: false
+summary: 'Phase 0: Scaffold Tauri v2 + Rust workspace, nested enum dispatcher, CLI/MCP, AWE + Praxis shell, and dogfooding harness'
+turn_token: afwe_tok_cc6ce776361fbc94a0264a1dd8a97d04
+session_id: sess-a584e2
