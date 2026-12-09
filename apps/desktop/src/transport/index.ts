@@ -67,7 +67,7 @@ class WebFallbackTransport implements VaultTransport {
         engine_version: '0.1.0-web-preview',
         dispatch_model: 'nested-enum-sequential-dispatcher',
         processed_messages: this.seq,
-        registered_ops: 67,
+        registered_ops: 82,
         vault_open: false,
         vault_dir: null,
         total_entries: 0,

@@ -40,7 +40,7 @@ assumptions:
     files:
     - apps/desktop/src/**
   status: proposed
-status: open
+status: abandoned
 touched:
   nodes:
   - visionary-vault
@@ -476,40 +476,9 @@ confidence_parts:
   pins: 1.0
   verification: 1.0
 gate:
-  decision: redo
+  decision: abandoned
   reasons:
-  - 'DEAD_ON_ARRIVAL: `apps/desktop/src/types/awe.d.ts::ZoneType` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `apps/desktop/src/types/awe.d.ts::Panel` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `apps/desktop/src/types/awe.d.ts::PanelDefinitionOptions` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `apps/desktop/src/types/awe.d.ts::globalCommandRegistry` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `apps/desktop/src/types/awe.d.ts::AppFrameProps` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/dispatcher.rs::Dispatcher.enqueue` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::RootAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::EntryAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::FolderAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::TagAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::RelationAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::FieldAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::PaletteAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::TrashAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SalvageAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SnapshotFormat` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SnapshotAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::ClipboardAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::AiAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SettingsAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::HistoryAction` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SearchQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::EntryQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::FolderQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::TagQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::RelationQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::FieldQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::TrashQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SalvageQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::RootQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'DEAD_ON_ARRIVAL: `crates/vvault-core/src/messages.rs::SnapshotQuery` was introduced with 0 callers/references — wire it in, test it in tests/, or declare it in `turn assume`'
-  - 'PARTIAL_LOSS: visionary-vault no longer realised by AGENTS.md, docs/roadmap/future-photocraft-decoders.md'
+  - turn explicitly abandoned
 footer_shown: false
 summary: 'Phase 0: Scaffold Tauri v2 + Rust workspace, nested enum dispatcher, CLI/MCP, AWE + Praxis shell, and dogfooding harness'
 turn_token: afwe_tok_cc6ce776361fbc94a0264a1dd8a97d04

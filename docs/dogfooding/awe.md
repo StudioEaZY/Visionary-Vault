@@ -29,3 +29,8 @@ Signal tags: `WIN` · `FRICTION` · `DEFECT` · `TURN_AUDIT`
 ### [T-001] `WIN` — `createSeamLayoutEngine` + `WorkspaceLayout` + `globalPanelRegistry` Bundled Cleanly Under React 19
 - **Context:** Wiring the 3-pane Explorer preset (`vvault.sidebar`, `vvault.gallery`, `vvault.inspector`, `app-frame`) in `apps/desktop/src/App.tsx`.
 - **Detail:** Once aliased and CSS-bridged, `vite build` transformed all 3,073 modules cleanly into `dist/` (`930 kB` JS / `376 kB` CSS) with zero runtime bundler conflicts against React 19.3 or StyleX.
+
+### [T-002] `WIN` — Verified Live 3-Pane Full-Viewport Layout (`1280x800`) Once `@source` Fixed
+- **Context:** Live Chromium verification (`http://127.0.0.1:4173/`) after fixing the relative `@source` depth in `awe-bridge.css` and removing inline panel re-registration from render.
+- **Detail:** `[data-panel-id="app-root"]` filled `1280x800` cleanly, top titlebar (`1278x33`) + Window Controls rendered horizontally at top, and all 3 panes (`280px` + `755px` + `238px`) rendered side-by-side with zero console/page errors and zero blank margins.
+- **FRICTION Reminder:** When `@source` was off by 1 directory level, Tailwind silently emitted 0 utilities for AWE, collapsing `AppFrame` (`750x326px`) and turning the titlebar vertical — reinforcing why AWE should ship compiled CSS rather than relying on consumer Tailwind `@source` scanning.

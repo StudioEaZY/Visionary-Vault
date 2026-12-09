@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   PraxisBadge,
@@ -20,6 +20,18 @@ import {
 import { registerDefaultVisualizers } from '@awe/extended';
 import AppFrame from '@awe/extended/AppFrame';
 import { vaultTransport, type VaultStatsDto } from './transport';
+
+interface SmokeEngineState {
+  stats: VaultStatsDto | null;
+  pingResult: string;
+  onPing: () => void;
+}
+
+const SmokeEngineContext = createContext<SmokeEngineState>({
+  stats: null,
+  pingResult: '',
+  onPing: () => {},
+});
 
 const styles = stylex.create({
   rootFill: {
@@ -63,6 +75,17 @@ const styles = stylex.create({
   },
 });
 
+function VaultAppFrame() {
+  return (
+    <AppFrame
+      title="Visionary Vault"
+      menuItems={[]}
+      showMenuBar={false}
+      showMenuBarActions={false}
+    />
+  );
+}
+
 function SidebarSmokePanel() {
   return (
     <div {...stylex.props(styles.panelPad)}>
@@ -81,15 +104,8 @@ function SidebarSmokePanel() {
   );
 }
 
-function GallerySmokePanel({
-  stats,
-  pingResult,
-  onPing,
-}: {
-  stats: VaultStatsDto | null;
-  pingResult: string;
-  onPing: () => void;
-}) {
+function GallerySmokePanel() {
+  const { stats, pingResult, onPing } = useContext(SmokeEngineContext);
   return (
     <div {...stylex.props(styles.panelPad)}>
       <div {...stylex.props(styles.row)}>
@@ -112,7 +128,8 @@ function GallerySmokePanel({
   );
 }
 
-function InspectorSmokePanel({ stats }: { stats: VaultStatsDto | null }) {
+function InspectorSmokePanel() {
+  const { stats } = useContext(SmokeEngineContext);
   return (
     <div {...stylex.props(styles.panelPad)}>
       <InspectorPanel title="Engine Telemetry" subtitle="vvault-core">
@@ -179,7 +196,20 @@ const INITIAL_LAYOUTS: Layout[] = [
   },
 ];
 
-let panelsRegistered = false;
+// Register once with stable component references so PersistentViewHost never remounts panels on state updates.
+globalPanelRegistry.register('app-frame', VaultAppFrame, 'app-frame');
+globalPanelRegistry.register('vvault.sidebar', SidebarSmokePanel, 'core', {
+  icon: 'folder',
+  title: 'Vault Tree',
+});
+globalPanelRegistry.register('vvault.gallery', GallerySmokePanel, 'core', {
+  icon: 'image',
+  title: 'Gallery',
+});
+globalPanelRegistry.register('vvault.inspector', InspectorSmokePanel, 'core', {
+  icon: 'layers',
+  title: 'Inspector',
+});
 
 export default function App() {
   const [stats, setStats] = useState<VaultStatsDto | null>(null);
@@ -211,45 +241,6 @@ export default function App() {
     void refreshStats();
   }, []);
 
-  if (!panelsRegistered) {
-    panelsRegistered = true;
-    globalPanelRegistry.register(
-      'app-frame',
-      () => (
-        <AppFrame
-          title="Visionary Vault"
-          menuItems={[]}
-          showMenuBar={false}
-          showMenuBarActions={false}
-        />
-      ),
-      'app-frame',
-    );
-    globalPanelRegistry.register('vvault.sidebar', SidebarSmokePanel, 'core', {
-      icon: 'folder',
-      title: 'Vault Tree',
-    });
-  }
-
-  globalPanelRegistry.register(
-    'vvault.gallery',
-    () => <GallerySmokePanel stats={stats} pingResult={pingResult} onPing={handlePing} />,
-    'core',
-    {
-      icon: 'image',
-      title: 'Gallery',
-    },
-  );
-  globalPanelRegistry.register(
-    'vvault.inspector',
-    () => <InspectorSmokePanel stats={stats} />,
-    'core',
-    {
-      icon: 'layers',
-      title: 'Inspector',
-    },
-  );
-
   const layoutEngine = useMemo(
     () =>
       createSeamLayoutEngine({
@@ -265,60 +256,67 @@ export default function App() {
     layoutEngine,
   });
 
+  const smokeCtx = useMemo<SmokeEngineState>(
+    () => ({ stats, pingResult, onPing: handlePing }),
+    [stats, pingResult],
+  );
+
   const platform = vaultTransport.runtimeKind === 'tauri' ? 'desktop' : 'web';
 
   return (
     <PraxisProvider platform={platform} colorMode="dark" withAstryxTheme>
-      <div {...stylex.props(styles.rootFill)}>
-        <WorkspaceLayout
-          zoningMode="eazy"
-          eventBus={workspace.eventBus}
-          spatialTracker={workspace.spatialTracker}
-          layoutEngine={workspace.layoutEngine}
-          activeProfileId={workspace.activeProfileId}
-          containerLayouts={workspace.containerLayouts}
-          seamGrids={workspace.seamGrids}
-          computedSeamZones={workspace.computedSeamZones}
-          activeSeamZone={workspace.activeSeamZone}
-          hoveredPanelTarget={workspace.hoveredPanelTarget}
-          contextualTabTarget={workspace.contextualTabTarget}
-          visualizerDropResolution={workspace.visualizerDropResolution}
-          pointerPos={workspace.pointerPos}
-          dropPolicy={workspace.dropPolicy}
-          lifetimeMode="geometry-overlay"
-          panels={workspace.panels}
-          leftWidth={workspace.leftWidth}
-          rightWidth={workspace.rightWidth}
-          bottomHeight={workspace.bottomHeight}
-          draggedPanel={workspace.draggedPanel}
-          resizingZone={workspace.resizingZone}
-          focusedPanelId={workspace.focusedPanelId}
-          onStartResizing={workspace.onStartResizing}
-          onPanelDragStart={workspace.handlePanelDragStart}
-          onArmDock={workspace.handleArmDock}
-          onDropToZone={workspace.handleDropToZone}
-          onDockFloatingPanel={workspace.handleDockFloatingPanel}
-          onUndockPanel={workspace.handleUndockPanel}
-          onPopout={workspace.handlePopoutPanel}
-          onToggleFullScreen={workspace.handleToggleFullScreen}
-          onToggleCollapse={workspace.handleToggleCollapse}
-          onFocusPanel={workspace.handleFocusPanel}
-          onUpdateFloatingPos={workspace.handleUpdateFloatingPos}
-          onClosePanel={workspace.handleClosePanel}
-          onCancelDock={workspace.handleCancelDock}
-          onUpdatePanel={workspace.handleUpdatePanel}
-          onResizeSeamTrack={workspace.handleResizeSeamTrack}
-          onSetDockedPanelSize={workspace.handleSetDockedPanelSize}
-          onCommitSeamZone={workspace.handleCommitSeamZone}
-          onCommitTabStack={workspace.handleCommitTabStack}
-          onSetAppFrameSubheaderVisible={workspace.handleSetAppFrameSubheaderVisible}
-          onSetDropPolicy={workspace.handleSetDropPolicy}
-          onSetProfile={workspace.handleSetProfile}
-          onPromoteToGroupWindow={workspace.handlePromoteToGroupWindow}
-          headerComponent={null}
-          footerComponent={null}
-        />
-      </div>
+      <SmokeEngineContext.Provider value={smokeCtx}>
+        <div {...stylex.props(styles.rootFill)}>
+          <WorkspaceLayout
+            zoningMode="eazy"
+            eventBus={workspace.eventBus}
+            spatialTracker={workspace.spatialTracker}
+            layoutEngine={workspace.layoutEngine}
+            activeProfileId={workspace.activeProfileId}
+            containerLayouts={workspace.containerLayouts}
+            seamGrids={workspace.seamGrids}
+            computedSeamZones={workspace.computedSeamZones}
+            activeSeamZone={workspace.activeSeamZone}
+            hoveredPanelTarget={workspace.hoveredPanelTarget}
+            contextualTabTarget={workspace.contextualTabTarget}
+            visualizerDropResolution={workspace.visualizerDropResolution}
+            pointerPos={workspace.pointerPos}
+            dropPolicy={workspace.dropPolicy}
+            lifetimeMode="geometry-overlay"
+            panels={workspace.panels}
+            leftWidth={workspace.leftWidth}
+            rightWidth={workspace.rightWidth}
+            bottomHeight={workspace.bottomHeight}
+            draggedPanel={workspace.draggedPanel}
+            resizingZone={workspace.resizingZone}
+            focusedPanelId={workspace.focusedPanelId}
+            onStartResizing={workspace.onStartResizing}
+            onPanelDragStart={workspace.handlePanelDragStart}
+            onArmDock={workspace.handleArmDock}
+            onDropToZone={workspace.handleDropToZone}
+            onDockFloatingPanel={workspace.handleDockFloatingPanel}
+            onUndockPanel={workspace.handleUndockPanel}
+            onPopout={workspace.handlePopoutPanel}
+            onToggleFullScreen={workspace.handleToggleFullScreen}
+            onToggleCollapse={workspace.handleToggleCollapse}
+            onFocusPanel={workspace.handleFocusPanel}
+            onUpdateFloatingPos={workspace.handleUpdateFloatingPos}
+            onClosePanel={workspace.handleClosePanel}
+            onCancelDock={workspace.handleCancelDock}
+            onUpdatePanel={workspace.handleUpdatePanel}
+            onResizeSeamTrack={workspace.handleResizeSeamTrack}
+            onSetDockedPanelSize={workspace.handleSetDockedPanelSize}
+            onCommitSeamZone={workspace.handleCommitSeamZone}
+            onCommitTabStack={workspace.handleCommitTabStack}
+            onSetAppFrameSubheaderVisible={workspace.handleSetAppFrameSubheaderVisible}
+            onSetDropPolicy={workspace.handleSetDropPolicy}
+            onSetProfile={workspace.handleSetProfile}
+            onPromoteToGroupWindow={workspace.handlePromoteToGroupWindow}
+            headerComponent={null}
+            footerComponent={null}
+          />
+        </div>
+      </SmokeEngineContext.Provider>
     </PraxisProvider>
   );
 }

@@ -38,3 +38,9 @@ Signal tags: `WIN` · `FRICTION` · `DEFECT` · `TURN_AUDIT`
   - Recognize `self.method(...)` calls and `enum Variant(InnerType)` / `#[derive(Deserialize)]` usages in Rust reachability analysis.
   - Exempt `.d.ts` declaration files from `DEAD_ON_ARRIVAL` (or count intra-file type references).
   - Never emit `PARTIAL_LOSS` for files that did not exist at the start of the turn.
+
+### [T-002] `WIN` — `afwe sync` Fast & Accurate, Plus Helpful `turn abandon` Recovery
+- **Context:** Running `afwe sync` and `afwe turn abandon t0001` during the Phase 0 Scrutinizer Hardening pass.
+- **Detail:** `afwe sync` indexed `38` files / `125` symbols in `320 ms` (`0` unmapped files), and `afwe turn abandon t0001` cleanly released claims.
+- **FRICTION Note:** `afwe sync` flagged `apps/desktop/index.html`, `apps/desktop/src-tauri/build.rs`, `apps/desktop/src/types/awe.d.ts`, and `docs/UBIQUITOUS_LANGUAGE.html` (an AFWE-generated doc!) as having `0 incoming imports (unmounted component or dead module)` at 90% confidence, and `turn abandon` rejects `--reason`.
+- **TURN_AUDIT:** `turn_necessary: true` — scrutinizer pass caught 4 real bugs before Phase 1.

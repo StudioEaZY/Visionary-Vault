@@ -82,4 +82,27 @@ mod tests {
         assert_eq!(stats["processed_messages"], json!(2));
         assert_eq!(stats["dispatch_model"], json!("nested-enum-sequential-dispatcher"));
     }
+
+    #[test]
+    fn every_op_in_catalog_maps_in_parse_dot_op() {
+        for spec in op_catalog() {
+            match parse_dot_op(&spec.op, json!({})) {
+                Ok(_) => {}
+                Err(CoreError::UnknownOp(op)) => {
+                    panic!("catalog op '{op}' returned UnknownOp in parse_dot_op");
+                }
+                Err(CoreError::InvalidParams(msg)) => {
+                    assert!(
+                        !msg.contains("expected unit variant"),
+                        "catalog op '{}' has unit-variant serde mismatch: {}",
+                        spec.op,
+                        msg
+                    );
+                }
+                Err(other) => {
+                    panic!("unexpected parse error for '{}': {other}", spec.op);
+                }
+            }
+        }
+    }
 }
