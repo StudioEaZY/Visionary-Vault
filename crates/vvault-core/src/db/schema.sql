@@ -1,0 +1,210 @@
+-- Visionary Vault SQLite WAL + FTS5 Schema (v1)
+-- Zero-sidecar, multi-root, Discussion #1022 compliant relational schema.
+
+CREATE TABLE IF NOT EXISTS vault_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS roots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT NOT NULL,
+    abs_path TEXT NOT NULL UNIQUE,
+    watch_enabled INTEGER NOT NULL DEFAULT 1,
+    ignore_globs TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'ok',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    root_id INTEGER REFERENCES roots(id) ON DELETE CASCADE,
+    rel_path TEXT,
+    filename TEXT NOT NULL,
+    ext TEXT NOT NULL,
+    title TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER,
+    file_mtime_ms INTEGER,
+    quick_hash_blake3 TEXT,
+    full_hash_blake3 TEXT,
+    is_animated INTEGER NOT NULL DEFAULT 0,
+    link_status TEXT NOT NULL DEFAULT 'ok',
+    created_at TEXT NOT NULL,
+    modified_at TEXT NOT NULL,
+    indexed_at TEXT NOT NULL,
+    deletion_date TEXT,
+    deletion_policy TEXT,
+    UNIQUE(root_id, rel_path)
+);
+
+CREATE INDEX IF NOT EXISTS idx_entries_active_mod ON entries(deletion_date, modified_at DESC, id);
+CREATE INDEX IF NOT EXISTS idx_entries_active_ext ON entries(deletion_date, ext);
+CREATE INDEX IF NOT EXISTS idx_entries_hash ON entries(quick_hash_blake3, size_bytes);
+CREATE INDEX IF NOT EXISTS idx_entries_root_status ON entries(root_id, link_status);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
+    entry_id UNINDEXED,
+    title,
+    filename,
+    rel_path,
+    note,
+    tags_text,
+    fields_text,
+    links_text,
+    tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TABLE IF NOT EXISTS folders (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    parent_id TEXT REFERENCES folders(id) ON DELETE CASCADE,
+    icon TEXT NOT NULL DEFAULT 'folder',
+    color TEXT,
+    line_color TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    deletion_date TEXT,
+    deletion_policy TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_folders_parent ON folders(parent_id, sort_order, name);
+
+CREATE TABLE IF NOT EXISTS entry_folders (
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    folder_id TEXT NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+    PRIMARY KEY (entry_id, folder_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_entry_folders_folder ON entry_folders(folder_id, entry_id);
+
+CREATE TABLE IF NOT EXISTS tag_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    color TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS tags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    slug TEXT NOT NULL UNIQUE,
+    group_id TEXT REFERENCES tag_groups(id) ON DELETE SET NULL,
+    color TEXT,
+    icon TEXT,
+    description TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS tag_aliases (
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    alias TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (tag_id, alias)
+);
+
+CREATE TABLE IF NOT EXISTS tag_parents (
+    child_tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    parent_tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (child_tag_id, parent_tag_id),
+    CHECK(child_tag_id != parent_tag_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tag_parents_parent ON tag_parents(parent_tag_id, child_tag_id);
+
+CREATE TABLE IF NOT EXISTS entry_tags (
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (entry_id, tag_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_entry_tags_tag ON entry_tags(tag_id, entry_id);
+
+CREATE TABLE IF NOT EXISTS relations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject_kind TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    predicate TEXT NOT NULL,
+    object_kind TEXT NOT NULL,
+    object_id TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    UNIQUE(subject_kind, subject_id, predicate, object_kind, object_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_relations_subject ON relations(subject_kind, subject_id);
+CREATE INDEX IF NOT EXISTS idx_relations_object ON relations(object_kind, object_id);
+
+CREATE TABLE IF NOT EXISTS field_defs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    key TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    field_type TEXT NOT NULL,
+    options_json TEXT NOT NULL DEFAULT '[]',
+    searchable INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS entry_fields (
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    field_def_id INTEGER NOT NULL REFERENCES field_defs(id) ON DELETE CASCADE,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (entry_id, field_def_id)
+);
+
+CREATE TABLE IF NOT EXISTS entry_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_entry_links_entry ON entry_links(entry_id);
+
+CREATE TABLE IF NOT EXISTS entry_palettes (
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    rank INTEGER NOT NULL,
+    hex TEXT NOT NULL,
+    r INTEGER NOT NULL,
+    g INTEGER NOT NULL,
+    b INTEGER NOT NULL,
+    l REAL NOT NULL,
+    a REAL NOT NULL,
+    b_ok REAL NOT NULL,
+    PRIMARY KEY (entry_id, rank)
+);
+
+CREATE TABLE IF NOT EXISTS entry_comments (
+    id TEXT PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    rect_x REAL NOT NULL,
+    rect_y REAL NOT NULL,
+    rect_w REAL NOT NULL,
+    rect_h REAL NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_entry_comments_entry ON entry_comments(entry_id);
+
+CREATE TABLE IF NOT EXISTS salvage_palettes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    date_of_death TEXT NOT NULL,
+    cause_of_death TEXT NOT NULL,
+    colors_json TEXT NOT NULL,
+    source_entry_id INTEGER UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS themes (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    tokens_json TEXT NOT NULL
+);

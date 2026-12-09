@@ -1,0 +1,335 @@
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::db::{now_iso, VaultDb};
+use crate::handlers::HandlerResult;
+use crate::messages::{op_catalog, RootAction, RootQuery, StateDelta, VaultAction, VaultQueryOp, VaultStatsDto};
+use crate::CoreError;
+
+pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> HandlerResult {
+    match action {
+        VaultAction::Create { vault_dir, name } => {
+            let path = Path::new(&vault_dir);
+            let new_db = VaultDb::create(path, &name)?;
+            let dir_str = new_db.vault_dir.to_string_lossy().to_string();
+            *db = Some(new_db);
+            Ok((
+                json!({
+                    "created": true,
+                    "vault_dir": dir_str,
+                    "name": name.trim()
+                }),
+                StateDelta {
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        VaultAction::Open { vault_dir } => {
+            let path = Path::new(&vault_dir);
+            let opened = VaultDb::open(path)?;
+            let name = opened.vault_name()?;
+            let dir_str = opened.vault_dir.to_string_lossy().to_string();
+            *db = Some(opened);
+            Ok((
+                json!({
+                    "opened": true,
+                    "vault_dir": dir_str,
+                    "name": name
+                }),
+                StateDelta {
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        VaultAction::Backup { dest_dir } => {
+            let vault = db.as_ref().ok_or(CoreError::VaultNotOpen)?;
+            let dest = vault.backup(dest_dir.as_deref().map(Path::new))?;
+            Ok((
+                json!({
+                    "backed_up": true,
+                    "backup_path": dest.to_string_lossy().to_string()
+                }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        VaultAction::Ping { .. } => unreachable!("handled in dispatcher"),
+    }
+}
+
+pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> HandlerResult {
+    let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+    match action {
+        RootAction::Add {
+            label,
+            abs_path,
+            watch_enabled,
+        } => {
+            if label.trim().is_empty() {
+                return Err(CoreError::Validation("root label cannot be empty".into()));
+            }
+            let root_path = Path::new(&abs_path);
+            if !root_path.exists() || !root_path.is_dir() {
+                return Err(CoreError::Validation(format!(
+                    "root path does not exist or is not a directory: {abs_path}"
+                )));
+            }
+            let canonical = std::fs::canonicalize(root_path)?
+                .to_string_lossy()
+                .to_string();
+            let now = now_iso();
+            vault.writer.execute(
+                "INSERT INTO roots (label, abs_path, watch_enabled, created_at) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![label.trim(), canonical, i64::from(watch_enabled), now],
+            )?;
+            let root_id = vault.writer.last_insert_rowid();
+            Ok((
+                json!({
+                    "root_id": root_id,
+                    "label": label.trim(),
+                    "abs_path": canonical,
+                    "watch_enabled": watch_enabled
+                }),
+                StateDelta {
+                    facets_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        RootAction::Update {
+            root_id,
+            label,
+            watch_enabled,
+        } => {
+            let existing: Option<(String, i64)> = vault
+                .reader
+                .query_row(
+                    "SELECT label, watch_enabled FROM roots WHERE id = ?1",
+                    rusqlite::params![root_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok();
+            let (cur_label, cur_watch) = existing
+                .ok_or_else(|| CoreError::NotFound(format!("root {root_id} not found")))?;
+            let new_label = label.unwrap_or(cur_label);
+            let new_watch = watch_enabled.map(i64::from).unwrap_or(cur_watch);
+            vault.writer.execute(
+                "UPDATE roots SET label = ?1, watch_enabled = ?2 WHERE id = ?3",
+                rusqlite::params![new_label.trim(), new_watch, root_id],
+            )?;
+            Ok((
+                json!({ "root_id": root_id, "label": new_label.trim(), "watch_enabled": new_watch != 0 }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        RootAction::Remove { root_id } => {
+            let tx = vault.writer.transaction()?;
+            let mut stmt = tx.prepare("SELECT id FROM entries WHERE root_id = ?1")?;
+            let entry_ids: Vec<i64> = stmt
+                .query_map(rusqlite::params![root_id], |r| r.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            drop(stmt);
+            for eid in &entry_ids {
+                tx.execute("DELETE FROM entries_fts WHERE entry_id = ?1", rusqlite::params![eid])?;
+            }
+            let affected = tx.execute("DELETE FROM roots WHERE id = ?1", rusqlite::params![root_id])?;
+            if affected == 0 {
+                return Err(CoreError::NotFound(format!("root {root_id} not found")));
+            }
+            tx.commit()?;
+            Ok((
+                json!({ "removed_root_id": root_id, "removed_entries": entry_ids.len() }),
+                StateDelta {
+                    removed_entry_ids: entry_ids,
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        RootAction::Scan { .. } | RootAction::RelinkApply { .. } => Err(CoreError::NotImplementedYet(
+            "Phase 2: filesystem scanner and BLAKE3 relinker arrive in Phase 2".into(),
+        )),
+    }
+}
+
+pub fn query_vault(
+    db: Option<&VaultDb>,
+    processed_messages: u64,
+    q: VaultQueryOp,
+) -> Result<Value, CoreError> {
+    match q {
+        VaultQueryOp::Stats => {
+            let (vault_open, vault_dir, total_entries, total_roots, total_tags, total_folders) =
+                if let Some(v) = db {
+                    let entries: i64 = v
+                        .reader
+                        .query_row(
+                            "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(0);
+                    let roots: i64 = v
+                        .reader
+                        .query_row("SELECT COUNT(*) FROM roots", [], |r| r.get(0))
+                        .unwrap_or(0);
+                    let tags: i64 = v
+                        .reader
+                        .query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0))
+                        .unwrap_or(0);
+                    let folders: i64 = v
+                        .reader
+                        .query_row(
+                            "SELECT COUNT(*) FROM folders WHERE deletion_date IS NULL",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(0);
+                    (
+                        true,
+                        Some(v.vault_dir.to_string_lossy().to_string()),
+                        entries as u64,
+                        roots as u64,
+                        tags as u64,
+                        folders as u64,
+                    )
+                } else {
+                    (false, None, 0, 0, 0, 0)
+                };
+
+            let stats = VaultStatsDto {
+                engine_version: env!("CARGO_PKG_VERSION").to_string(),
+                dispatch_model: "nested-enum-sequential-dispatcher".to_string(),
+                processed_messages,
+                registered_ops: op_catalog().len(),
+                vault_open,
+                vault_dir,
+                total_entries,
+                total_roots,
+                total_tags,
+                total_folders,
+            };
+            Ok(serde_json::to_value(stats)?)
+        }
+        VaultQueryOp::Info => {
+            let (vault_open, vault_dir, vault_name) = if let Some(v) = db {
+                (
+                    true,
+                    Some(v.vault_dir.to_string_lossy().to_string()),
+                    Some(v.vault_name()?),
+                )
+            } else {
+                (false, None, None)
+            };
+            Ok(json!({
+                "vault_open": vault_open,
+                "vault_dir": vault_dir,
+                "vault_name": vault_name,
+                "zero_sidecars": true,
+                "min_asset_target": 10000
+            }))
+        }
+        VaultQueryOp::OpsCatalog => Ok(serde_json::to_value(op_catalog())?),
+        VaultQueryOp::Settings => {
+            let vault = db.ok_or(CoreError::VaultNotOpen)?;
+            let mut stmt = vault
+                .reader
+                .prepare("SELECT key, value_json FROM settings ORDER BY key")?;
+            let mut map = serde_json::Map::new();
+            let rows = stmt.query_map([], |r| {
+                let k: String = r.get(0)?;
+                let v: String = r.get(1)?;
+                Ok((k, v))
+            })?;
+            for row in rows {
+                let (k, raw) = row?;
+                let parsed = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
+                map.insert(k, parsed);
+            }
+            Ok(Value::Object(map))
+        }
+        VaultQueryOp::Themes => {
+            let vault = db.ok_or(CoreError::VaultNotOpen)?;
+            let mut stmt = vault
+                .reader
+                .prepare("SELECT id, name, tokens_json FROM themes ORDER BY name")?;
+            let items: Vec<Value> = stmt
+                .query_map([], |r| {
+                    let id: String = r.get(0)?;
+                    let name: String = r.get(1)?;
+                    let raw: String = r.get(2)?;
+                    let tokens = serde_json::from_str(&raw).unwrap_or(json!({}));
+                    Ok(json!({ "id": id, "name": name, "tokens": tokens }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::Array(items))
+        }
+    }
+}
+
+pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError> {
+    let vault = db.ok_or(CoreError::VaultNotOpen)?;
+    match q {
+        RootQuery::List => {
+            let mut stmt = vault.reader.prepare(
+                "SELECT r.id, r.label, r.abs_path, r.watch_enabled, r.status, r.created_at,
+                        (SELECT COUNT(*) FROM entries e WHERE e.root_id = r.id AND e.deletion_date IS NULL)
+                 FROM roots r
+                 ORDER BY r.id",
+            )?;
+            let rows: Vec<Value> = stmt
+                .query_map([], |r| {
+                    Ok(json!({
+                        "id": r.get::<_, i64>(0)?,
+                        "label": r.get::<_, String>(1)?,
+                        "abs_path": r.get::<_, String>(2)?,
+                        "watch_enabled": r.get::<_, i64>(3)? != 0,
+                        "status": r.get::<_, String>(4)?,
+                        "created_at": r.get::<_, String>(5)?,
+                        "entry_count": r.get::<_, i64>(6)?,
+                    }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::Array(rows))
+        }
+        RootQuery::RelinkQueue => {
+            let mut stmt = vault.reader.prepare(
+                "SELECT id, root_id, rel_path, filename, size_bytes, quick_hash_blake3, link_status
+                 FROM entries
+                 WHERE link_status != 'ok' AND deletion_date IS NULL
+                 ORDER BY id",
+            )?;
+            let rows: Vec<Value> = stmt
+                .query_map([], |r| {
+                    Ok(json!({
+                        "entry_id": r.get::<_, i64>(0)?,
+                        "root_id": r.get::<_, Option<i64>>(1)?,
+                        "rel_path": r.get::<_, Option<String>>(2)?,
+                        "filename": r.get::<_, String>(3)?,
+                        "size_bytes": r.get::<_, i64>(4)?,
+                        "quick_hash_blake3": r.get::<_, Option<String>>(5)?,
+                        "link_status": r.get::<_, String>(6)?,
+                    }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::Array(rows))
+        }
+    }
+}

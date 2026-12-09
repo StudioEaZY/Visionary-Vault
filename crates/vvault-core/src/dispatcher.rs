@@ -1,25 +1,37 @@
 use std::collections::VecDeque;
+use std::path::Path;
 
 use serde_json::{json, Value};
 
+use crate::db::{refresh_entry_fts, VaultDb};
+use crate::handlers::{
+    entries::{handle_entry_action, query_entry},
+    folders::{handle_folder_action, query_folder},
+    relations_fields::{handle_field_action, handle_relation_action, query_field, query_relation},
+    search::query_search,
+    settings::{handle_palette_action, handle_settings_action},
+    trash_salvage::{handle_salvage_action, handle_trash_action, query_salvage, query_trash},
+    vault::{handle_root_action, handle_vault_action, query_root, query_vault},
+    UndoRecord,
+};
 use crate::messages::{
-    op_catalog, DispatchOutcome, InternalAction, StateDelta, VaultAction, VaultMessage,
-    VaultQuery, VaultQueryOp, VaultStatsDto,
+    DispatchOutcome, HistoryAction, InternalAction, StateDelta, VaultAction, VaultMessage,
+    VaultQuery,
 };
 use crate::CoreError;
 
-const DEFAULT_MAX_CHAIN_DEPTH: usize = 32;
+const DEFAULT_MAX_CHAIN_DEPTH: usize = 512;
 
 /// Central sequential message-passing dispatcher.
 /// Every write mutation enters `queue` and runs sequentially in deterministic order,
-/// preventing write races and allowing chained follow-up messages + undo capture.
+/// preventing SQLite write races and supporting chained follow-up messages + Undo/Redo.
 pub struct Dispatcher {
     queue: VecDeque<VaultMessage>,
     processed_messages: u64,
-    undo_stack: Vec<String>,
+    undo_stack: Vec<UndoRecord>,
+    redo_stack: Vec<UndoRecord>,
     max_chain_depth: usize,
-    vault_open: bool,
-    vault_dir: Option<String>,
+    pub(crate) db: Option<VaultDb>,
 }
 
 impl Default for Dispatcher {
@@ -34,10 +46,24 @@ impl Dispatcher {
             queue: VecDeque::new(),
             processed_messages: 0,
             undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
             max_chain_depth: DEFAULT_MAX_CHAIN_DEPTH,
-            vault_open: false,
-            vault_dir: None,
+            db: None,
         }
+    }
+
+    pub fn open_vault(&mut self, vault_dir: &Path) -> Result<(), CoreError> {
+        let opened = VaultDb::open(vault_dir)?;
+        self.db = Some(opened);
+        Ok(())
+    }
+
+    pub fn vault_dir(&self) -> Option<&Path> {
+        self.db.as_ref().map(|d| d.vault_dir.as_path())
+    }
+
+    pub fn db(&self) -> Option<&VaultDb> {
+        self.db.as_ref()
     }
 
     pub fn processed_messages(&self) -> u64 {
@@ -51,10 +77,13 @@ impl Dispatcher {
 
     /// Enqueues `msg` and drains the sequential queue (including any chained follow-up messages).
     pub fn dispatch(&mut self, msg: VaultMessage) -> Result<DispatchOutcome, CoreError> {
+        let is_history = matches!(msg, VaultMessage::History(_));
         self.enqueue(msg);
         let mut chain_steps = 0usize;
         let mut merged_delta = StateDelta::default();
+        let mut primary_payload: Option<Value> = None;
         let mut last_payload = Value::Null;
+        let mut recorded_undo: Option<UndoRecord> = None;
 
         while let Some(next) = self.queue.pop_front() {
             chain_steps += 1;
@@ -63,29 +92,45 @@ impl Dispatcher {
                 return Err(CoreError::ChainLimitExceeded(self.max_chain_depth));
             }
             self.processed_messages += 1;
-            let (payload, delta, followups) = self.handle_single(next)?;
+            let is_internal = matches!(next, VaultMessage::Internal(_));
+            let (payload, delta, followups, undo) = self.handle_single(next)?;
             merged_delta.updated_entry_ids.extend(delta.updated_entry_ids);
             merged_delta.removed_entry_ids.extend(delta.removed_entry_ids);
             merged_delta.facets_dirty |= delta.facets_dirty;
             merged_delta.folders_dirty |= delta.folders_dirty;
+            if !is_internal || primary_payload.is_none() {
+                primary_payload = Some(payload.clone());
+            }
             last_payload = payload;
+            if !is_history && undo.is_some() {
+                recorded_undo = undo;
+            }
             for f in followups {
                 self.queue.push_back(f);
             }
+        }
+
+        if let Some(u) = recorded_undo {
+            self.undo_stack.push(u);
+            self.redo_stack.clear();
         }
 
         Ok(DispatchOutcome {
             message_seq: self.processed_messages,
             chained_count: chain_steps.saturating_sub(1),
             delta: merged_delta,
-            payload: last_payload,
+            payload: if chain_steps > 1 && matches!(primary_payload, Some(ref p) if p.get("pong") == Some(&json!(true))) {
+                last_payload
+            } else {
+                primary_payload.unwrap_or(last_payload)
+            },
         })
     }
 
     fn handle_single(
         &mut self,
         msg: VaultMessage,
-    ) -> Result<(Value, StateDelta, Vec<VaultMessage>), CoreError> {
+    ) -> Result<(Value, StateDelta, Vec<VaultMessage>, Option<UndoRecord>), CoreError> {
         match msg {
             VaultMessage::Vault(VaultAction::Ping { echo }) => {
                 let followup = VaultMessage::Internal(InternalAction::PingTelemetryRecorded {
@@ -100,8 +145,69 @@ impl Dispatcher {
                     }),
                     StateDelta::default(),
                     vec![followup],
+                    None,
                 ))
             }
+            VaultMessage::Vault(action) => handle_vault_action(&mut self.db, action),
+            VaultMessage::Root(action) => handle_root_action(&mut self.db, action),
+            VaultMessage::Entry(action) => handle_entry_action(&mut self.db, action),
+            VaultMessage::Folder(action) => handle_folder_action(&mut self.db, action),
+            VaultMessage::Tag(action) => handle_tag_action_wrap(&mut self.db, action),
+            VaultMessage::Relation(action) => handle_relation_action(&mut self.db, action),
+            VaultMessage::Field(action) => handle_field_action(&mut self.db, action),
+            VaultMessage::Palette(action) => handle_palette_action(&mut self.db, action),
+            VaultMessage::Trash(action) => handle_trash_action(&mut self.db, action),
+            VaultMessage::Salvage(action) => handle_salvage_action(&mut self.db, action),
+            VaultMessage::Settings(action) => handle_settings_action(&mut self.db, action),
+            VaultMessage::History(HistoryAction::Undo) => {
+                let rec = self
+                    .undo_stack
+                    .pop()
+                    .ok_or_else(|| CoreError::Validation("nothing to undo".into()))?;
+                let label = rec.label.clone();
+                let redo_rec = UndoRecord {
+                    label: label.clone(),
+                    undo_msg: rec.undo_msg.clone(),
+                    redo_msg: rec.redo_msg.clone(),
+                };
+                let (payload, delta, followups, _) = self.handle_single(rec.undo_msg)?;
+                self.redo_stack.push(redo_rec);
+                Ok((
+                    json!({ "undone": label, "result": payload }),
+                    delta,
+                    followups,
+                    None,
+                ))
+            }
+            VaultMessage::History(HistoryAction::Redo) => {
+                let rec = self
+                    .redo_stack
+                    .pop()
+                    .ok_or_else(|| CoreError::Validation("nothing to redo".into()))?;
+                let label = rec.label.clone();
+                let undo_rec = UndoRecord {
+                    label: label.clone(),
+                    undo_msg: rec.undo_msg.clone(),
+                    redo_msg: rec.redo_msg.clone(),
+                };
+                let (payload, delta, followups, _) = self.handle_single(rec.redo_msg)?;
+                self.undo_stack.push(undo_rec);
+                Ok((
+                    json!({ "redone": label, "result": payload }),
+                    delta,
+                    followups,
+                    None,
+                ))
+            }
+            VaultMessage::Snapshot(_) => Err(CoreError::NotImplementedYet(
+                "Phase 2: JSONL and RDF Turtle (.ttl) snapshots arrive in Phase 2".into(),
+            )),
+            VaultMessage::Clipboard(_) => Err(CoreError::NotImplementedYet(
+                "Phase 4: Smart clipboard ingestion arrives in Phase 4".into(),
+            )),
+            VaultMessage::Ai(_) => Err(CoreError::NotImplementedYet(
+                "Phase 4: Gemini/local AI integration arrives in Phase 4".into(),
+            )),
             VaultMessage::Internal(InternalAction::PingTelemetryRecorded { echo }) => Ok((
                 json!({
                     "pong": true,
@@ -111,15 +217,22 @@ impl Dispatcher {
                 }),
                 StateDelta::default(),
                 vec![],
+                None,
             )),
-            VaultMessage::Internal(InternalAction::RefreshFts { entry_id }) => Ok((
-                json!({ "fts_refreshed": entry_id }),
-                StateDelta {
-                    updated_entry_ids: vec![entry_id],
-                    ..Default::default()
-                },
-                vec![],
-            )),
+            VaultMessage::Internal(InternalAction::RefreshFts { entry_id }) => {
+                if let Some(ref vault) = self.db {
+                    refresh_entry_fts(&vault.writer, entry_id)?;
+                }
+                Ok((
+                    json!({ "fts_refreshed": entry_id }),
+                    StateDelta {
+                        updated_entry_ids: vec![entry_id],
+                        ..Default::default()
+                    },
+                    vec![],
+                    None,
+                ))
+            }
             VaultMessage::Internal(InternalAction::BatchIndexed { root_id, count }) => Ok((
                 json!({ "root_id": root_id, "indexed": count }),
                 StateDelta {
@@ -128,6 +241,7 @@ impl Dispatcher {
                     ..Default::default()
                 },
                 vec![],
+                None,
             )),
             VaultMessage::Internal(InternalAction::ThumbReady { entry_id })
             | VaultMessage::Internal(InternalAction::PaletteReady { entry_id }) => Ok((
@@ -137,50 +251,38 @@ impl Dispatcher {
                     ..Default::default()
                 },
                 vec![],
+                None,
             )),
-            other => {
-                let domain_hint = serde_json::to_value(&other)
-                    .ok()
-                    .and_then(|v| v.get("domain").and_then(|d| d.as_str()).map(str::to_string))
-                    .unwrap_or_else(|| "unknown".to_string());
-                self.undo_stack.clear();
-                Err(CoreError::NotImplementedYet(format!(
-                    "Phase 0 scaffold: domain '{domain_hint}' implementation arrives in Phase 1/2"
-                )))
-            }
         }
     }
 
-    /// Executes a concurrent read-only query.
+    /// Executes a concurrent read-only query against the WAL reader connection.
     pub fn query(&self, q: VaultQuery) -> Result<Value, CoreError> {
         match q {
-            VaultQuery::Vault(VaultQueryOp::Stats) => {
-                let stats = VaultStatsDto {
-                    engine_version: env!("CARGO_PKG_VERSION").to_string(),
-                    dispatch_model: "nested-enum-sequential-dispatcher".to_string(),
-                    processed_messages: self.processed_messages,
-                    registered_ops: op_catalog().len(),
-                    vault_open: self.vault_open,
-                    vault_dir: self.vault_dir.clone(),
-                    total_entries: 0,
-                    total_roots: 0,
-                    total_tags: 0,
-                    total_folders: 0,
-                };
-                Ok(serde_json::to_value(stats)?)
-            }
-            VaultQuery::Vault(VaultQueryOp::OpsCatalog) => {
-                Ok(serde_json::to_value(op_catalog())?)
-            }
-            VaultQuery::Vault(VaultQueryOp::Info) => Ok(json!({
-                "vault_open": self.vault_open,
-                "vault_dir": self.vault_dir,
-                "zero_sidecars": true,
-                "min_asset_target": 10000
-            })),
-            _ => Err(CoreError::NotImplementedYet(
-                "Phase 0 scaffold: query handler arrives in Phase 1/2".to_string(),
+            VaultQuery::Vault(op) => query_vault(self.db.as_ref(), self.processed_messages, op),
+            VaultQuery::Root(q) => query_root(self.db.as_ref(), q),
+            VaultQuery::Entry(q) => query_entry(self.db.as_ref(), q),
+            VaultQuery::Folder(q) => query_folder(self.db.as_ref(), q),
+            VaultQuery::Tag(q) => query_tag_wrap(self.db.as_ref(), q),
+            VaultQuery::Relation(q) => query_relation(self.db.as_ref(), q),
+            VaultQuery::Field(q) => query_field(self.db.as_ref(), q),
+            VaultQuery::Search(q) => query_search(self.db.as_ref(), q),
+            VaultQuery::Trash(q) => query_trash(self.db.as_ref(), q),
+            VaultQuery::Salvage(q) => query_salvage(self.db.as_ref(), q),
+            VaultQuery::Snapshot(_) => Err(CoreError::NotImplementedYet(
+                "Phase 2: SnapshotQuery::Diff arrives in Phase 2".into(),
             )),
         }
     }
+}
+
+fn handle_tag_action_wrap(
+    db: &mut Option<VaultDb>,
+    action: crate::messages::TagAction,
+) -> Result<(Value, StateDelta, Vec<VaultMessage>, Option<UndoRecord>), CoreError> {
+    crate::handlers::tags::handle_tag_action(db, action)
+}
+
+fn query_tag_wrap(db: Option<&VaultDb>, q: crate::messages::TagQuery) -> Result<Value, CoreError> {
+    crate::handlers::tags::query_tag(db, q)
 }

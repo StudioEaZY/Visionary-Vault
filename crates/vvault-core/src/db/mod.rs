@@ -1,0 +1,302 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use chrono::Utc;
+use rusqlite::{params, Connection, OpenFlags};
+
+use crate::CoreError;
+
+const SCHEMA_SQL: &str = include_str!("schema.sql");
+pub const SCHEMA_VERSION: &str = "1";
+
+pub struct VaultDb {
+    pub vault_dir: PathBuf,
+    pub db_path: PathBuf,
+    pub writer: Connection,
+    pub reader: Connection,
+}
+
+impl VaultDb {
+    pub fn create(vault_dir: &Path, name: &str) -> Result<Self, CoreError> {
+        if name.trim().is_empty() {
+            return Err(CoreError::Validation("vault name cannot be empty".into()));
+        }
+        fs::create_dir_all(vault_dir)?;
+        fs::create_dir_all(vault_dir.join("thumbs"))?;
+        fs::create_dir_all(vault_dir.join("snapshots"))?;
+        fs::create_dir_all(vault_dir.join("backups"))?;
+
+        let db_path = vault_dir.join("vault.sqlite");
+        if db_path.exists() {
+            return Err(CoreError::Validation(format!(
+                "vault already exists at {}",
+                db_path.display()
+            )));
+        }
+
+        let writer = open_writer(&db_path)?;
+        writer.execute_batch(SCHEMA_SQL)?;
+        let now = now_iso();
+        writer.execute(
+            "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('schema_version', ?1)",
+            params![SCHEMA_VERSION],
+        )?;
+        writer.execute(
+            "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('vault_name', ?1)",
+            params![name.trim()],
+        )?;
+        writer.execute(
+            "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('created_at', ?1)",
+            params![now],
+        )?;
+
+        let reader = open_reader(&db_path)?;
+        Ok(Self {
+            vault_dir: vault_dir.to_path_buf(),
+            db_path,
+            writer,
+            reader,
+        })
+    }
+
+    pub fn open(vault_dir: &Path) -> Result<Self, CoreError> {
+        let db_path = vault_dir.join("vault.sqlite");
+        if !db_path.exists() {
+            return Err(CoreError::NotFound(format!(
+                "vault.sqlite not found in {}",
+                vault_dir.display()
+            )));
+        }
+
+        fs::create_dir_all(vault_dir.join("thumbs"))?;
+        fs::create_dir_all(vault_dir.join("snapshots"))?;
+        fs::create_dir_all(vault_dir.join("backups"))?;
+
+        let writer = open_writer(&db_path)?;
+        writer.execute_batch(SCHEMA_SQL)?;
+        let reader = open_reader(&db_path)?;
+
+        Ok(Self {
+            vault_dir: vault_dir.to_path_buf(),
+            db_path,
+            writer,
+            reader,
+        })
+    }
+
+    pub fn backup(&self, dest_dir: Option<&Path>) -> Result<PathBuf, CoreError> {
+        let target_dir = dest_dir
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.vault_dir.join("backups"));
+        fs::create_dir_all(&target_dir)?;
+
+        let stamp = Utc::now().format("%Y%m%d-%H%M%S-%3f");
+        let dest_path = target_dir.join(format!("vault-{stamp}.sqlite"));
+        let mut dst = Connection::open(&dest_path)?;
+        let backup = rusqlite::backup::Backup::new(&self.writer, &mut dst)?;
+        backup.run_to_completion(100, std::time::Duration::from_millis(5), None)?;
+        Ok(dest_path)
+    }
+
+    pub fn vault_name(&self) -> Result<String, CoreError> {
+        let name: String = self
+            .reader
+            .query_row(
+                "SELECT value FROM vault_meta WHERE key = 'vault_name'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|_| "Visionary Vault".to_string());
+        Ok(name)
+    }
+}
+
+fn open_writer(db_path: &Path) -> Result<Connection, CoreError> {
+    let conn = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA foreign_keys = ON;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 268435456;
+         PRAGMA busy_timeout = 5000;",
+    )?;
+    Ok(conn)
+}
+
+fn open_reader(db_path: &Path) -> Result<Connection, CoreError> {
+    let conn = Connection::open_with_flags(
+        db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.execute_batch(
+        "PRAGMA query_only = ON;
+         PRAGMA foreign_keys = ON;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 268435456;
+         PRAGMA busy_timeout = 5000;",
+    )?;
+    Ok(conn)
+}
+
+pub fn now_iso() -> String {
+    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// Rebuilds the `entries_fts` row for `entry_id`, including direct tags, transitive parent tags,
+/// tag aliases, searchable custom field values, and links.
+pub fn refresh_entry_fts(conn: &Connection, entry_id: i64) -> Result<(), CoreError> {
+    conn.execute("DELETE FROM entries_fts WHERE entry_id = ?1", params![entry_id])?;
+
+    let entry_row: Option<(String, String, Option<String>, String)> = conn
+        .query_row(
+            "SELECT title, filename, rel_path, note FROM entries WHERE id = ?1",
+            params![entry_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .ok();
+
+    let Some((title, filename, rel_path, note)) = entry_row else {
+        return Ok(());
+    };
+
+    let mut tags_stmt = conn.prepare(
+        "WITH RECURSIVE ancestor_tags(tid) AS (
+             SELECT tag_id FROM entry_tags WHERE entry_id = ?1
+             UNION
+             SELECT tp.parent_tag_id
+             FROM tag_parents tp
+             JOIN ancestor_tags at ON tp.child_tag_id = at.tid
+         )
+         SELECT DISTINCT t.name
+         FROM tags t
+         JOIN ancestor_tags at ON t.id = at.tid
+         UNION
+         SELECT DISTINCT ta.alias
+         FROM tag_aliases ta
+         JOIN ancestor_tags at ON ta.tag_id = at.tid",
+    )?;
+    let tag_terms: Vec<String> = tags_stmt
+        .query_map(params![entry_id], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut fields_stmt = conn.prepare(
+        "SELECT fd.label, ef.value_json
+         FROM entry_fields ef
+         JOIN field_defs fd ON fd.id = ef.field_def_id
+         WHERE ef.entry_id = ?1 AND fd.searchable = 1",
+    )?;
+    let field_terms: Vec<String> = fields_stmt
+        .query_map(params![entry_id], |r| {
+            let label: String = r.get(0)?;
+            let raw_val: String = r.get(1)?;
+            let val = serde_json::from_str::<serde_json::Value>(&raw_val)
+                .ok()
+                .map(|v| match v {
+                    serde_json::Value::String(s) => s,
+                    other => other.to_string(),
+                })
+                .unwrap_or(raw_val);
+            Ok(format!("{label} {val}"))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut links_stmt = conn.prepare("SELECT url, label FROM entry_links WHERE entry_id = ?1")?;
+    let link_terms: Vec<String> = links_stmt
+        .query_map(params![entry_id], |r| {
+            let url: String = r.get(0)?;
+            let label: String = r.get(1)?;
+            Ok(format!("{label} {url}"))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    conn.execute(
+        "INSERT INTO entries_fts (entry_id, title, filename, rel_path, note, tags_text, fields_text, links_text)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            entry_id,
+            title,
+            filename,
+            rel_path.unwrap_or_default(),
+            note,
+            tag_terms.join(" "),
+            field_terms.join(" "),
+            link_terms.join(" "),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Converts `#RRGGBB` (or `#RGB`) into `(r, g, b, L, a, b_ok)` in perceptual OKLab color space.
+pub fn hex_to_rgb_oklab(hex: &str) -> Result<(u8, u8, u8, f64, f64, f64), CoreError> {
+    let raw = hex.trim().trim_start_matches('#');
+    let (r, g, b) = if raw.len() == 3 {
+        let chars: Vec<char> = raw.chars().collect();
+        let expand = |c: char| -> Result<u8, CoreError> {
+            let s = format!("{c}{c}");
+            u8::from_str_radix(&s, 16)
+                .map_err(|_| CoreError::Validation(format!("invalid hex color: {hex}")))
+        };
+        (expand(chars[0])?, expand(chars[1])?, expand(chars[2])?)
+    } else if raw.len() == 6 {
+        let parse_pair = |slice: &str| -> Result<u8, CoreError> {
+            u8::from_str_radix(slice, 16)
+                .map_err(|_| CoreError::Validation(format!("invalid hex color: {hex}")))
+        };
+        (
+            parse_pair(&raw[0..2])?,
+            parse_pair(&raw[2..4])?,
+            parse_pair(&raw[4..6])?,
+        )
+    } else {
+        return Err(CoreError::Validation(format!("invalid hex color: {hex}")));
+    };
+
+    let srgb_to_linear = |c: u8| -> f64 {
+        let v = (c as f64) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+
+    let lr = srgb_to_linear(r);
+    let lg = srgb_to_linear(g);
+    let lb = srgb_to_linear(b);
+
+    let l_ = (0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb).cbrt();
+    let m_ = (0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb).cbrt();
+    let s_ = (0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb).cbrt();
+
+    let l_ok = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
+    let a_ok = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_;
+    let b_ok = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
+
+    Ok((r, g, b, l_ok, a_ok, b_ok))
+}
+
+pub fn normalize_hex(hex: &str) -> Result<String, CoreError> {
+    let (r, g, b, _, _, _) = hex_to_rgb_oklab(hex)?;
+    Ok(format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
+pub fn slugify_tag(name: &str) -> String {
+    let mut slug = String::with_capacity(name.len());
+    let mut prev_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    slug.trim_matches('-').to_string()
+}

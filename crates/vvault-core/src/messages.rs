@@ -39,17 +39,21 @@ pub enum VaultAction {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum RootAction {
-    Add { label: String, abs_path: String, watch_enabled: bool },
+    Add { label: String, abs_path: String, #[serde(default = "default_true")] watch_enabled: bool },
     Update { root_id: i64, label: Option<String>, watch_enabled: Option<bool> },
     Remove { root_id: i64 },
     Scan { root_id: Option<i64> },
     RelinkApply { entry_id: i64, new_root_id: i64, new_rel_path: String },
 }
 
+fn default_true() -> bool { true }
+fn default_limit() -> u32 { 100 }
+fn default_depth() -> u8 { 2 }
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum EntryAction {
-    CreateVirtual { title: String, file_type: String, note: Option<String>, folder_ids: Vec<String> },
+    CreateVirtual { title: String, file_type: String, note: Option<String>, #[serde(default)] folder_ids: Vec<String> },
     UpdateMeta { entry_id: i64, title: Option<String>, note: Option<String> },
     RenameOnDisk { entry_id: i64, new_filename: String },
     SetLinks { entry_id: i64, links: Vec<String> },
@@ -61,7 +65,7 @@ pub enum EntryAction {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum FolderAction {
     Create { name: String, parent_id: Option<String> },
-    EmmetApply { expr: String, parent_id: Option<String>, assign_entry_ids: Vec<i64> },
+    EmmetApply { expr: String, parent_id: Option<String>, #[serde(default)] assign_entry_ids: Vec<i64> },
     Rename { folder_id: String, name: String },
     Move { folder_id: String, new_parent_id: Option<String> },
     Customize { folder_id: String, icon: Option<String>, color: Option<String>, line_color: Option<String> },
@@ -73,7 +77,7 @@ pub enum FolderAction {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum TagAction {
     Create { name: String, group_id: Option<String>, color: Option<String> },
-    Update { tag_id: i64, name: Option<String>, color: Option<String>, description: Option<String> },
+    Update { tag_id: i64, name: Option<String>, color: Option<String>, description: Option<String>, #[serde(default)] aliases: Option<Vec<String>> },
     Delete { tag_id: i64 },
     Merge { source_tag_id: i64, target_tag_id: i64 },
     Assign { entry_ids: Vec<i64>, tag_ids: Vec<i64> },
@@ -93,7 +97,7 @@ pub enum RelationAction {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum FieldAction {
-    Define { key: String, label: String, field_type: String, options: Vec<String>, searchable: bool },
+    Define { key: String, label: String, field_type: String, #[serde(default)] options: Vec<String>, #[serde(default = "default_true")] searchable: bool },
     Update { field_id: i64, label: Option<String>, options: Option<Vec<String>> },
     Delete { field_id: i64 },
     SetValue { entry_id: i64, field_id: i64, value: Value },
@@ -111,9 +115,9 @@ pub enum PaletteAction {
 pub enum TrashAction {
     SoftDeleteEntries { entry_ids: Vec<i64>, policy: String },
     SoftDeleteFolder { folder_id: String, policy: String },
-    Restore { entry_ids: Vec<i64>, folder_ids: Vec<String> },
-    SetPolicy { entry_ids: Vec<i64>, folder_ids: Vec<String>, policy: String },
-    Purge { entry_ids: Vec<i64>, folder_ids: Vec<String> },
+    Restore { #[serde(default)] entry_ids: Vec<i64>, #[serde(default)] folder_ids: Vec<String> },
+    SetPolicy { #[serde(default)] entry_ids: Vec<i64>, #[serde(default)] folder_ids: Vec<String>, policy: String },
+    Purge { #[serde(default)] entry_ids: Vec<i64>, #[serde(default)] folder_ids: Vec<String> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -211,11 +215,17 @@ pub enum SearchQuery {
     Window {
         text: Option<String>,
         folder_id: Option<String>,
+        #[serde(default)]
         include_subfolders: bool,
+        #[serde(default)]
         tags: Vec<String>,
+        #[serde(default)]
         file_types: Vec<String>,
+        #[serde(default)]
         offset: u64,
+        #[serde(default = "default_limit")]
         limit: u32,
+        #[serde(default)]
         query_seq: u64,
     },
     Facets,
@@ -248,7 +258,7 @@ pub enum TagQuery {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum RelationQuery {
     ListForSubject { subject_kind: String, subject_id: String },
-    GraphNeighborhood { center_kind: String, center_id: String, depth: u8 },
+    GraphNeighborhood { center_kind: String, center_id: String, #[serde(default = "default_depth")] depth: u8 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -266,7 +276,7 @@ pub enum TrashQuery {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum SalvageQuery {
-    ListWindow { offset: u64, limit: u32 },
+    ListWindow { #[serde(default)] offset: u64, #[serde(default = "default_limit")] limit: u32 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

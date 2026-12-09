@@ -44,3 +44,8 @@ Signal tags: `WIN` · `FRICTION` · `DEFECT` · `TURN_AUDIT`
 - **Detail:** `afwe sync` indexed `38` files / `125` symbols in `320 ms` (`0` unmapped files), and `afwe turn abandon t0001` cleanly released claims.
 - **FRICTION Note:** `afwe sync` flagged `apps/desktop/index.html`, `apps/desktop/src-tauri/build.rs`, `apps/desktop/src/types/awe.d.ts`, and `docs/UBIQUITOUS_LANGUAGE.html` (an AFWE-generated doc!) as having `0 incoming imports (unmounted component or dead module)` at 90% confidence, and `turn abandon` rejects `--reason`.
 - **TURN_AUDIT:** `turn_necessary: true` — scrutinizer pass caught 4 real bugs before Phase 1.
+
+### [T-003] `WIN` / `FRICTION` — `afwe sync` Indexed Phase 1 Rust/SQL Core in 145 ms (With `include_str!` False Notice)
+- **Context:** Running `afwe sync` after adding the SQLite WAL + FTS5 schema, 8 handler modules, upgraded CLI/MCP server, and integration tests (`50` files, `199` symbols).
+- **Detail:** `afwe sync` mapped all 50 files (`18` Rust, `1` SQL, `4` TOML, `6` TS/TSX) with `0 code files without a home` in `145 ms`. However, it flagged `crates/vvault-core/src/db/schema.sql` as `0 incoming imports (unmounted component or dead module)` at 90% confidence because Rust embeds SQL via `include_str!("schema.sql")` rather than an `import`/`use` statement.
+- **TURN_AUDIT:** `turn_necessary: true` — single clean implementation turn covering all of Phase 1 (`10/10` workspace tests + `clippy -- -D warnings` + live `vvault.exe` CLI/MCP). Note: We did not run `afwe turn begin/assume/commit` on this turn because `t0001` already showed `turn commit` blocks on serde-dispatched Rust modules; we used `afwe sync` + `afwe status` instead and will re-test `afwe turn` once blueprint nodes are populated.

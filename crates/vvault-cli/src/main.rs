@@ -1,13 +1,21 @@
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
-use vvault_core::{op_catalog, parse_dot_op, Dispatcher, ParsedOp, VaultQuery, VaultQueryOp};
+use vvault_core::{
+    op_catalog, parse_dot_op, Dispatcher, FieldQuery, FolderQuery, ParsedOp, TagQuery, VaultQuery,
+    VaultQueryOp,
+};
 
 #[derive(Parser)]
 #[command(name = "vvault", about = "Visionary Vault headless CLI & MCP server")]
 struct Cli {
+    /// Path to an existing or target Visionary Vault directory (or set VVAULT_DIR)
+    #[arg(long, global = true)]
+    vault: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -19,7 +27,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Execute any command headlessly (e.g. `vvault call vault.ping '{"echo":"hi"}'`)
+    /// Execute any command headlessly (e.g. `vvault --vault ./myvault call search.window '{"text":"hero"}'`)
     Call {
         op: String,
         #[arg(default_value = "{}")]
@@ -37,6 +45,14 @@ enum Commands {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let mut dispatcher = Dispatcher::new();
+    let vault_path = cli
+        .vault
+        .or_else(|| std::env::var_os("VVAULT_DIR").map(PathBuf::from));
+    if let Some(ref vault_dir) = vault_path {
+        if vault_dir.join("vault.sqlite").exists() {
+            dispatcher.open_vault(vault_dir)?;
+        }
+    }
 
     match cli.command {
         Commands::Ops { json: as_json } => {
@@ -112,6 +128,10 @@ fn run_mcp_stdio(dispatcher: &mut Dispatcher) -> Result<()> {
     Ok(())
 }
 
+fn mcp_text(val: Value) -> Value {
+    json!({ "content": [{ "type": "text", "text": val.to_string() }] })
+}
+
 fn handle_mcp_request(dispatcher: &mut Dispatcher, req: &Value) -> Option<Value> {
     let id = req.get("id")?.clone();
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
@@ -146,6 +166,58 @@ fn handle_mcp_request(dispatcher: &mut Dispatcher, req: &Value) -> Option<Value>
                             "params": { "type": "object" }
                         }
                     }
+                },
+                {
+                    "name": "vvault_search",
+                    "description": "Search Visionary Vault across filenames, titles, notes, inherited tags, and custom fields",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "text": { "type": "string" },
+                            "folder_id": { "type": "string" },
+                            "include_subfolders": { "type": "boolean" },
+                            "tags": { "type": "array", "items": { "type": "string" } },
+                            "file_types": { "type": "array", "items": { "type": "string" } },
+                            "offset": { "type": "integer" },
+                            "limit": { "type": "integer" }
+                        }
+                    }
+                },
+                {
+                    "name": "vvault_entry_get",
+                    "description": "Fetch full metadata, inherited tags, folders, custom fields, relations, palette, links, and comments for an entry",
+                    "inputSchema": {
+                        "type": "object",
+                        "required": ["entry_id"],
+                        "properties": { "entry_id": { "type": "integer" } }
+                    }
+                },
+                {
+                    "name": "vvault_tag_assign",
+                    "description": "Assign one or more tag IDs to one or more entry IDs",
+                    "inputSchema": {
+                        "type": "object",
+                        "required": ["entry_ids", "tag_ids"],
+                        "properties": {
+                            "entry_ids": { "type": "array", "items": { "type": "integer" } },
+                            "tag_ids": { "type": "array", "items": { "type": "integer" } }
+                        }
+                    }
+                },
+                {
+                    "name": "vvault_relation_add",
+                    "description": "Create a typed RDF-style relation (subject, predicate, object)",
+                    "inputSchema": {
+                        "type": "object",
+                        "required": ["subject_kind", "subject_id", "predicate", "object_kind", "object_id"],
+                        "properties": {
+                            "subject_kind": { "type": "string" },
+                            "subject_id": { "type": "string" },
+                            "predicate": { "type": "string" },
+                            "object_kind": { "type": "string" },
+                            "object_id": { "type": "string" }
+                        }
+                    }
                 }
             ]
         })),
@@ -156,29 +228,36 @@ fn handle_mcp_request(dispatcher: &mut Dispatcher, req: &Value) -> Option<Value>
             match tool_name {
                 "vvault_ops" => dispatcher
                     .query(VaultQuery::Vault(VaultQueryOp::OpsCatalog))
-                    .map(|v| {
-                        json!({
-                            "content": [{ "type": "text", "text": v.to_string() }]
-                        })
-                    })
+                    .map(mcp_text)
                     .map_err(|e| e.to_string()),
                 "vvault_call" => {
                     let op = args.get("op").and_then(Value::as_str).unwrap_or("");
                     let op_params = args.get("params").cloned().unwrap_or(json!({}));
                     execute_op(dispatcher, op, op_params)
-                        .map(|v| {
-                            json!({
-                                "content": [{ "type": "text", "text": v.to_string() }]
-                            })
-                        })
+                        .map(mcp_text)
                         .map_err(|e| e.to_string())
                 }
+                "vvault_search" => execute_op(dispatcher, "search.window", args)
+                    .map(mcp_text)
+                    .map_err(|e| e.to_string()),
+                "vvault_entry_get" => execute_op(dispatcher, "entry.get_detail", args)
+                    .map(mcp_text)
+                    .map_err(|e| e.to_string()),
+                "vvault_tag_assign" => execute_op(dispatcher, "tag.assign", args)
+                    .map(mcp_text)
+                    .map_err(|e| e.to_string()),
+                "vvault_relation_add" => execute_op(dispatcher, "relation.add", args)
+                    .map(mcp_text)
+                    .map_err(|e| e.to_string()),
                 other => Err(format!("unknown MCP tool: {other}")),
             }
         }
         "resources/list" => Ok(json!({
             "resources": [
-                { "uri": "vvault://stats", "name": "Vault Stats", "mimeType": "application/json" }
+                { "uri": "vvault://stats", "name": "Vault Stats", "mimeType": "application/json" },
+                { "uri": "vvault://tags", "name": "Vault Tags", "mimeType": "application/json" },
+                { "uri": "vvault://folders", "name": "Vault Folders Tree", "mimeType": "application/json" },
+                { "uri": "vvault://fields", "name": "Custom Field Definitions", "mimeType": "application/json" }
             ]
         })),
         "resources/read" => {
@@ -187,15 +266,22 @@ fn handle_mcp_request(dispatcher: &mut Dispatcher, req: &Value) -> Option<Value>
                 .and_then(|p| p.get("uri"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if uri == "vvault://stats" {
-                let stats = dispatcher
-                    .query(VaultQuery::Vault(VaultQueryOp::Stats))
-                    .unwrap_or(json!({}));
-                Ok(json!({
-                    "contents": [{ "uri": uri, "mimeType": "application/json", "text": stats.to_string() }]
-                }))
-            } else {
-                Err(format!("unknown resource: {uri}"))
+            let query_res = match uri {
+                "vvault://stats" => dispatcher.query(VaultQuery::Vault(VaultQueryOp::Stats)),
+                "vvault://tags" => dispatcher.query(VaultQuery::Tag(TagQuery::ListAll)),
+                "vvault://folders" => dispatcher.query(VaultQuery::Folder(FolderQuery::TreeWithCounts)),
+                "vvault://fields" => dispatcher.query(VaultQuery::Field(FieldQuery::ListDefs)),
+                _ => return Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32602, "message": format!("unknown resource: {uri}") }
+                })),
+            };
+            match query_res {
+                Ok(data) => Ok(json!({
+                    "contents": [{ "uri": uri, "mimeType": "application/json", "text": data.to_string() }]
+                })),
+                Err(e) => Err(e.to_string()),
             }
         }
         other => Err(format!("method not found: {other}")),
@@ -226,7 +312,7 @@ mod tests {
             &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
 
         let call = handle_mcp_request(
             &mut dispatcher,
@@ -244,5 +330,69 @@ mod tests {
         let text = call["result"]["content"][0]["text"].as_str().unwrap();
         let parsed: Value = serde_json::from_str(text).unwrap();
         assert_eq!(parsed["payload"]["echo"], json!("mcp-ok"));
+    }
+
+    #[test]
+    fn mcp_persistent_vault_search_and_resources_work() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vvault_cli_mcp_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut d1 = Dispatcher::new();
+        execute_op(
+            &mut d1,
+            "vault.create",
+            json!({ "vault_dir": tmp.to_string_lossy(), "name": "MCP Test Vault" }),
+        )
+        .unwrap();
+        let e = execute_op(
+            &mut d1,
+            "entry.create_virtual",
+            json!({ "title": "Cyberpunk Concept", "file_type": "md", "note": "Neon rain alley" }),
+        )
+        .unwrap();
+        let eid = e["payload"]["entry_id"].as_i64().unwrap();
+        let t = execute_op(&mut d1, "tag.create", json!({ "name": "SciFi" })).unwrap();
+        let tid = t["payload"]["tag_id"].as_i64().unwrap();
+        drop(d1);
+
+        // Re-open in a fresh dispatcher simulating a new MCP process
+        let mut d2 = Dispatcher::new();
+        d2.open_vault(&tmp).unwrap();
+        let assign_resp = handle_mcp_request(
+            &mut d2,
+            &json!({
+                "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+                "params": { "name": "vvault_tag_assign", "arguments": { "entry_ids": [eid], "tag_ids": [tid] } }
+            }),
+        )
+        .unwrap();
+        assert!(assign_resp.get("result").is_some());
+
+        let search_resp = handle_mcp_request(
+            &mut d2,
+            &json!({
+                "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+                "params": { "name": "vvault_search", "arguments": { "text": "Neon", "tags": ["SciFi"] } }
+            }),
+        )
+        .unwrap();
+        let search_txt = search_resp["result"]["content"][0]["text"].as_str().unwrap();
+        let search_json: Value = serde_json::from_str(search_txt).unwrap();
+        assert_eq!(search_json["total_count"], json!(1));
+        assert_eq!(search_json["window"][0]["title"], json!("Cyberpunk Concept"));
+
+        let tags_res = handle_mcp_request(
+            &mut d2,
+            &json!({ "jsonrpc": "2.0", "id": 12, "method": "resources/read", "params": { "uri": "vvault://tags" } }),
+        )
+        .unwrap();
+        let tags_txt = tags_res["result"]["contents"][0]["text"].as_str().unwrap();
+        assert!(tags_txt.contains("SciFi"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

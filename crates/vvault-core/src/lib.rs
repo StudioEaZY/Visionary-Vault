@@ -1,10 +1,16 @@
+pub mod db;
 pub mod dispatcher;
+pub mod handlers;
 pub mod messages;
 
+pub use db::{hex_to_rgb_oklab, normalize_hex, refresh_entry_fts, slugify_tag, VaultDb};
 pub use dispatcher::Dispatcher;
 pub use messages::{
-    op_catalog, parse_dot_op, DispatchOutcome, EntryCardDto, OpKind, OpSpec, ParsedOp, StateDelta,
-    VaultAction, VaultMessage, VaultQuery, VaultQueryOp, VaultStatsDto,
+    op_catalog, parse_dot_op, DispatchOutcome, EntryAction, EntryCardDto, EntryQuery, FieldAction,
+    FieldQuery, FolderAction, FolderQuery, HistoryAction, OpKind, OpSpec, PaletteAction, ParsedOp,
+    RelationAction, RelationQuery, RootAction, RootQuery, SalvageAction, SalvageQuery, SearchQuery,
+    SettingsAction, StateDelta, TagAction, TagQuery, TrashAction, TrashQuery, VaultAction,
+    VaultMessage, VaultQuery, VaultQueryOp, VaultStatsDto,
 };
 
 use thiserror::Error;
@@ -17,6 +23,16 @@ pub enum CoreError {
     InvalidParams(String),
     #[error("dispatcher chain limit exceeded ({0} steps)")]
     ChainLimitExceeded(usize),
+    #[error("no vault is currently open")]
+    VaultNotOpen,
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("validation error: {0}")]
+    Validation(String),
+    #[error("database error: {0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("i/o error: {0}")]
+    Io(#[from] std::io::Error),
     #[error("not implemented yet: {0}")]
     NotImplementedYet(String),
     #[error("serialization error: {0}")]
@@ -47,17 +63,26 @@ mod tests {
     #[test]
     fn dot_op_projection_roundtrips_message_and_query() {
         let parsed_msg = parse_dot_op("vault.ping", json!({"echo": "mcp"})).unwrap();
-        assert!(matches!(parsed_msg, ParsedOp::Message(VaultMessage::Vault(VaultAction::Ping { .. }))));
+        assert!(matches!(
+            parsed_msg,
+            ParsedOp::Message(VaultMessage::Vault(VaultAction::Ping { .. }))
+        ));
 
         let parsed_qry = parse_dot_op("vvault.vault.stats", json!({})).unwrap();
-        assert!(matches!(parsed_qry, ParsedOp::Query(VaultQuery::Vault(VaultQueryOp::Stats))));
+        assert!(matches!(
+            parsed_qry,
+            ParsedOp::Query(VaultQuery::Vault(VaultQueryOp::Stats))
+        ));
 
         let parsed_rename = parse_dot_op(
             "entry.rename_on_disk",
             json!({"entry_id": 42, "new_filename": "hero.psd"}),
         )
         .unwrap();
-        assert!(matches!(parsed_rename, ParsedOp::Message(VaultMessage::Entry(_))));
+        assert!(matches!(
+            parsed_rename,
+            ParsedOp::Message(VaultMessage::Entry(_))
+        ));
     }
 
     #[test]
@@ -80,7 +105,10 @@ mod tests {
             .query(VaultQuery::Vault(VaultQueryOp::Stats))
             .unwrap();
         assert_eq!(stats["processed_messages"], json!(2));
-        assert_eq!(stats["dispatch_model"], json!("nested-enum-sequential-dispatcher"));
+        assert_eq!(
+            stats["dispatch_model"],
+            json!("nested-enum-sequential-dispatcher")
+        );
     }
 
     #[test]

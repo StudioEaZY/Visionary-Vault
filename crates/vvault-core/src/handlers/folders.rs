@@ -1,0 +1,378 @@
+use std::collections::HashMap;
+
+use rusqlite::params;
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+use crate::db::VaultDb;
+use crate::handlers::{HandlerResult, UndoRecord};
+use crate::messages::{FolderAction, FolderQuery, StateDelta, VaultMessage};
+use crate::CoreError;
+
+pub fn handle_folder_action(db: &mut Option<VaultDb>, action: FolderAction) -> HandlerResult {
+    let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+    match action {
+        FolderAction::Create { name, parent_id } => {
+            if name.trim().is_empty() {
+                return Err(CoreError::Validation("folder name cannot be empty".into()));
+            }
+            if let Some(ref pid) = parent_id {
+                ensure_folder_exists(&vault.reader, pid)?;
+            }
+            let id = Uuid::new_v4().to_string();
+            vault.writer.execute(
+                "INSERT INTO folders (id, name, parent_id) VALUES (?1, ?2, ?3)",
+                params![id, name.trim(), parent_id],
+            )?;
+            Ok((
+                json!({ "folder_id": id, "name": name.trim(), "parent_id": parent_id }),
+                StateDelta {
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        FolderAction::Rename { folder_id, name } => {
+            if name.trim().is_empty() {
+                return Err(CoreError::Validation("folder name cannot be empty".into()));
+            }
+            let prev_name: String = vault
+                .reader
+                .query_row(
+                    "SELECT name FROM folders WHERE id = ?1",
+                    params![folder_id],
+                    |r| r.get(0),
+                )
+                .map_err(|_| CoreError::NotFound(format!("folder {folder_id} not found")))?;
+            vault.writer.execute(
+                "UPDATE folders SET name = ?1 WHERE id = ?2",
+                params![name.trim(), folder_id],
+            )?;
+            let undo = UndoRecord {
+                label: format!("Rename folder {folder_id}"),
+                undo_msg: VaultMessage::Folder(FolderAction::Rename {
+                    folder_id: folder_id.clone(),
+                    name: prev_name,
+                }),
+                redo_msg: VaultMessage::Folder(FolderAction::Rename {
+                    folder_id: folder_id.clone(),
+                    name: name.trim().to_string(),
+                }),
+            };
+            Ok((
+                json!({ "folder_id": folder_id, "name": name.trim() }),
+                StateDelta {
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                Some(undo),
+            ))
+        }
+        FolderAction::Move {
+            folder_id,
+            new_parent_id,
+        } => {
+            ensure_folder_exists(&vault.reader, &folder_id)?;
+            if let Some(ref npid) = new_parent_id {
+                if npid == &folder_id {
+                    return Err(CoreError::Validation("cannot move folder into itself".into()));
+                }
+                ensure_folder_exists(&vault.reader, npid)?;
+                // Check cycle: npid cannot be a descendant of folder_id
+                let is_descendant: bool = vault.reader.query_row(
+                    "WITH RECURSIVE desc(id) AS (
+                         SELECT id FROM folders WHERE parent_id = ?1
+                         UNION ALL
+                         SELECT f.id FROM folders f JOIN desc d ON f.parent_id = d.id
+                     )
+                     SELECT EXISTS(SELECT 1 FROM desc WHERE id = ?2)",
+                    params![folder_id, npid],
+                    |r| r.get(0),
+                )?;
+                if is_descendant {
+                    return Err(CoreError::Validation(
+                        "cannot move folder into its own descendant".into(),
+                    ));
+                }
+            }
+            vault.writer.execute(
+                "UPDATE folders SET parent_id = ?1 WHERE id = ?2",
+                params![new_parent_id, folder_id],
+            )?;
+            Ok((
+                json!({ "folder_id": folder_id, "new_parent_id": new_parent_id }),
+                StateDelta {
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        FolderAction::Customize {
+            folder_id,
+            icon,
+            color,
+            line_color,
+        } => {
+            let (cur_icon, cur_color, cur_line): (String, Option<String>, Option<String>) = vault
+                .reader
+                .query_row(
+                    "SELECT icon, color, line_color FROM folders WHERE id = ?1",
+                    params![folder_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .map_err(|_| CoreError::NotFound(format!("folder {folder_id} not found")))?;
+            let next_icon = icon.unwrap_or(cur_icon);
+            let next_color = color.or(cur_color);
+            let next_line = line_color.or(cur_line);
+            vault.writer.execute(
+                "UPDATE folders SET icon = ?1, color = ?2, line_color = ?3 WHERE id = ?4",
+                params![next_icon, next_color, next_line, folder_id],
+            )?;
+            Ok((
+                json!({ "folder_id": folder_id, "icon": next_icon, "color": next_color, "line_color": next_line }),
+                StateDelta {
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        FolderAction::AssignEntries {
+            folder_id,
+            entry_ids,
+        } => {
+            ensure_folder_exists(&vault.reader, &folder_id)?;
+            let tx = vault.writer.transaction()?;
+            for eid in &entry_ids {
+                tx.execute(
+                    "INSERT OR IGNORE INTO entry_folders (entry_id, folder_id) VALUES (?1, ?2)",
+                    params![eid, folder_id],
+                )?;
+            }
+            tx.commit()?;
+            let undo = UndoRecord {
+                label: "Assign entries to folder".into(),
+                undo_msg: VaultMessage::Folder(FolderAction::UnassignEntries {
+                    folder_id: folder_id.clone(),
+                    entry_ids: entry_ids.clone(),
+                }),
+                redo_msg: VaultMessage::Folder(FolderAction::AssignEntries {
+                    folder_id: folder_id.clone(),
+                    entry_ids: entry_ids.clone(),
+                }),
+            };
+            Ok((
+                json!({ "folder_id": folder_id, "assigned": entry_ids.len() }),
+                StateDelta {
+                    updated_entry_ids: entry_ids,
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                Some(undo),
+            ))
+        }
+        FolderAction::UnassignEntries {
+            folder_id,
+            entry_ids,
+        } => {
+            ensure_folder_exists(&vault.reader, &folder_id)?;
+            let tx = vault.writer.transaction()?;
+            for eid in &entry_ids {
+                tx.execute(
+                    "DELETE FROM entry_folders WHERE entry_id = ?1 AND folder_id = ?2",
+                    params![eid, folder_id],
+                )?;
+            }
+            tx.commit()?;
+            let undo = UndoRecord {
+                label: "Unassign entries from folder".into(),
+                undo_msg: VaultMessage::Folder(FolderAction::AssignEntries {
+                    folder_id: folder_id.clone(),
+                    entry_ids: entry_ids.clone(),
+                }),
+                redo_msg: VaultMessage::Folder(FolderAction::UnassignEntries {
+                    folder_id: folder_id.clone(),
+                    entry_ids: entry_ids.clone(),
+                }),
+            };
+            Ok((
+                json!({ "folder_id": folder_id, "unassigned": entry_ids.len() }),
+                StateDelta {
+                    updated_entry_ids: entry_ids,
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                Some(undo),
+            ))
+        }
+        FolderAction::EmmetApply { .. } => Err(CoreError::NotImplementedYet(
+            "Phase 4: FolderAction::EmmetApply arrives with Emmet parser".into(),
+        )),
+    }
+}
+
+pub fn query_folder(db: Option<&VaultDb>, q: FolderQuery) -> Result<Value, CoreError> {
+    let vault = db.ok_or(CoreError::VaultNotOpen)?;
+    match q {
+        FolderQuery::TreeWithCounts => {
+            #[derive(Clone)]
+            struct Row {
+                id: String,
+                name: String,
+                parent_id: Option<String>,
+                icon: String,
+                color: Option<String>,
+                line_color: Option<String>,
+                direct_count: i64,
+            }
+
+            let mut stmt = vault.reader.prepare(
+                "SELECT f.id, f.name, f.parent_id, f.icon, f.color, f.line_color,
+                        (SELECT COUNT(*)
+                         FROM entry_folders ef
+                         JOIN entries e ON e.id = ef.entry_id
+                         WHERE ef.folder_id = f.id AND e.deletion_date IS NULL)
+                 FROM folders f
+                 WHERE f.deletion_date IS NULL
+                 ORDER BY f.sort_order, f.name",
+            )?;
+            let rows: Vec<Row> = stmt
+                .query_map([], |r| {
+                    Ok(Row {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        parent_id: r.get(2)?,
+                        icon: r.get(3)?,
+                        color: r.get(4)?,
+                        line_color: r.get(5)?,
+                        direct_count: r.get(6)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let mut children_map: HashMap<Option<String>, Vec<Row>> = HashMap::new();
+            for row in rows {
+                children_map
+                    .entry(row.parent_id.clone())
+                    .or_default()
+                    .push(row);
+            }
+
+            fn build_node(
+                row: &Row,
+                children_map: &HashMap<Option<String>, Vec<Row>>,
+            ) -> (Value, i64) {
+                let kids = children_map.get(&Some(row.id.clone())).cloned().unwrap_or_default();
+                let mut child_nodes = Vec::with_capacity(kids.len());
+                let mut subtree_sum = row.direct_count;
+                for k in &kids {
+                    let (node, c_count) = build_node(k, children_map);
+                    subtree_sum += c_count;
+                    child_nodes.push(node);
+                }
+                let node = json!({
+                    "id": row.id,
+                    "name": row.name,
+                    "parent_id": row.parent_id,
+                    "icon": row.icon,
+                    "color": row.color,
+                    "line_color": row.line_color,
+                    "direct_count": row.direct_count,
+                    "count": subtree_sum,
+                    "children": child_nodes,
+                });
+                (node, subtree_sum)
+            }
+
+            let roots = children_map.get(&None).cloned().unwrap_or_default();
+            let tree: Vec<Value> = roots
+                .iter()
+                .map(|r| build_node(r, &children_map).0)
+                .collect();
+            Ok(Value::Array(tree))
+        }
+        FolderQuery::DeleteImpactPreview { folder_id } => {
+            ensure_folder_exists(&vault.reader, &folder_id)?;
+            let affected_folders: Vec<String> = {
+                let mut stmt = vault.reader.prepare(
+                    "WITH RECURSIVE sub(id) AS (
+                         SELECT id FROM folders WHERE id = ?1
+                         UNION ALL
+                         SELECT f.id FROM folders f JOIN sub s ON f.parent_id = s.id WHERE f.deletion_date IS NULL
+                     )
+                     SELECT id FROM sub",
+                )?;
+                let ids = stmt
+                    .query_map(params![folder_id], |r| r.get(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                ids
+            };
+            let placeholders = (1..=affected_folders.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+
+            // Entries inside these folders that have NO other active folder outside this subtree -> will be trashed
+            let sql_trash = format!(
+                "SELECT COUNT(DISTINCT ef.entry_id)
+                 FROM entry_folders ef
+                 JOIN entries e ON e.id = ef.entry_id
+                 WHERE e.deletion_date IS NULL
+                   AND ef.folder_id IN ({placeholders})
+                   AND NOT EXISTS (
+                     SELECT 1 FROM entry_folders ef2
+                     JOIN folders f2 ON f2.id = ef2.folder_id
+                     WHERE ef2.entry_id = ef.entry_id
+                       AND f2.deletion_date IS NULL
+                       AND ef2.folder_id NOT IN ({placeholders})
+                   )"
+            );
+            let will_trash_count: i64 = vault
+                .reader
+                .query_row(&sql_trash, rusqlite::params_from_iter(affected_folders.iter()), |r| r.get(0))?;
+
+            let sql_total = format!(
+                "SELECT COUNT(DISTINCT ef.entry_id)
+                 FROM entry_folders ef
+                 JOIN entries e ON e.id = ef.entry_id
+                 WHERE e.deletion_date IS NULL
+                   AND ef.folder_id IN ({placeholders})"
+            );
+            let total_in_subtree: i64 = vault
+                .reader
+                .query_row(&sql_total, rusqlite::params_from_iter(affected_folders.iter()), |r| r.get(0))?;
+
+            Ok(json!({
+                "folder_id": folder_id,
+                "affected_folder_count": affected_folders.len(),
+                "will_trash_count": will_trash_count,
+                "preserved_count": (total_in_subtree - will_trash_count).max(0),
+            }))
+        }
+        FolderQuery::EmmetPreview { .. } => Err(CoreError::NotImplementedYet(
+            "Phase 4: FolderQuery::EmmetPreview arrives with Emmet parser".into(),
+        )),
+    }
+}
+
+pub fn ensure_folder_exists(conn: &rusqlite::Connection, folder_id: &str) -> Result<(), CoreError> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM folders WHERE id = ?1)",
+        params![folder_id],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Err(CoreError::NotFound(format!("folder {folder_id} not found")));
+    }
+    Ok(())
+}
