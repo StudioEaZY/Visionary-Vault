@@ -176,16 +176,16 @@ fn full_relational_lifecycle_fields_tags_trash_salvage_and_undo() {
 
     // Searching by inherited parent tag "Creature" AND punctuated filename "Hero-Sheet.psd" must match!
     let search_res = d
-        .query(VaultQuery::Search(SearchQuery::Window {
-            text: Some("Hero-Sheet.psd".into()),
-            folder_id: Some(f_root.clone()),
-            include_subfolders: true,
-            tags: vec!["Creature".into()],
-            file_types: vec!["psd".into()],
-            offset: 0,
-            limit: 50,
-            query_seq: 1,
-        }))
+        .query(search_win(json!({
+            "text": "Hero-Sheet.psd",
+            "folder_id": f_root.clone(),
+            "include_subfolders": true,
+            "tags": ["Creature"],
+            "file_types": ["psd"],
+            "offset": 0,
+            "limit": 50,
+            "query_seq": 1
+        })))
         .unwrap();
     assert_eq!(search_res["total_count"], json!(1));
 
@@ -219,16 +219,12 @@ fn full_relational_lifecycle_fields_tags_trash_salvage_and_undo() {
     .unwrap();
 
     let field_search = d
-        .query(VaultQuery::Search(SearchQuery::Window {
-            text: Some("Approved".into()),
-            folder_id: None,
-            include_subfolders: false,
-            tags: vec![],
-            file_types: vec![],
-            offset: 0,
-            limit: 10,
-            query_seq: 2,
-        }))
+        .query(search_win(json!({
+            "text": "Approved",
+            "offset": 0,
+            "limit": 10,
+            "query_seq": 2
+        })))
         .unwrap();
     assert_eq!(field_search["total_count"], json!(1));
 
@@ -418,16 +414,13 @@ fn scale_10k_windowed_search_and_facets_stay_instant() {
 
     let q_start = Instant::now();
     let res = d
-        .query(VaultQuery::Search(SearchQuery::Window {
-            text: Some("Nebula".into()),
-            folder_id: None,
-            include_subfolders: false,
-            tags: vec!["VisualArt".into()],
-            file_types: vec![],
-            offset: 200,
-            limit: 100,
-            query_seq: 77,
-        }))
+        .query(search_win(json!({
+            "text": "Nebula",
+            "tags": ["VisualArt"],
+            "offset": 200,
+            "limit": 100,
+            "query_seq": 77
+        })))
         .unwrap();
     let search_ms = q_start.elapsed().as_millis();
 
@@ -451,4 +444,10 @@ fn scale_10k_windowed_search_and_facets_stay_instant() {
         facets_ms < 500,
         "10k facets took {facets_ms}ms (expected < 500ms even in debug build)"
     );
+}
+
+fn search_win(params: serde_json::Value) -> VaultQuery {
+    let q: SearchQuery =
+        serde_json::from_value(json!({ "op": "window", "params": params })).unwrap();
+    VaultQuery::Search(q)
 }

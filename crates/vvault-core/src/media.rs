@@ -1,0 +1,383 @@
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+use image::{imageops::FilterType, DynamicImage, ImageFormat, RgbaImage};
+use psd::Psd;
+use regex::Regex;
+
+use crate::db::normalize_hex;
+use crate::CoreError;
+
+#[derive(Debug, Clone, Default)]
+pub struct MediaThumbResult {
+    pub width: u32,
+    pub height: u32,
+    pub thumb_written: bool,
+    pub palette: Vec<String>,
+}
+
+/// Checks PNG byte slice for the APNG `acTL` chunk appearing before `IDAT`
+/// (ported directly from `vVaultNew/utils/apngDetector.ts`).
+pub fn is_apng_bytes(bytes: &[u8]) -> bool {
+    const PNG_SIG: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    if bytes.len() < 8 || bytes[..8] != PNG_SIG {
+        return false;
+    }
+
+    let mut offset = 8usize;
+    while offset + 8 <= bytes.len() {
+        let len = u32::from_be_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]) as usize;
+        let chunk_type = &bytes[offset + 4..offset + 8];
+        if chunk_type == b"acTL" {
+            return true;
+        }
+        if chunk_type == b"IDAT" {
+            return false;
+        }
+        match offset.checked_add(12 + len) {
+            Some(next) if next > offset => offset = next,
+            _ => break,
+        }
+    }
+    false
+}
+
+pub fn is_apng_file(path: &Path) -> bool {
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 8192];
+    let Ok(n) = f.read(&mut buf) else {
+        return false;
+    };
+    is_apng_bytes(&buf[..n])
+}
+
+pub fn is_animated_file(path: &Path, ext: &str) -> bool {
+    match ext {
+        "apng" => true,
+        "png" => is_apng_file(path),
+        "gif" => {
+            let Ok(mut f) = File::open(path) else {
+                return false;
+            };
+            let mut buf = Vec::with_capacity(65536);
+            let _ = (&mut f).take(262_144).read_to_end(&mut buf);
+            // Count GIF Graphic Control Extension markers (`0x21 0xF9 0x04`)
+            buf.windows(3).filter(|w| *w == [0x21, 0xF9, 0x04]).count() > 1
+        }
+        "webp" => {
+            let Ok(mut f) = File::open(path) else {
+                return false;
+            };
+            let mut buf = [0u8; 4096];
+            let Ok(n) = f.read(&mut buf) else {
+                return false;
+            };
+            buf[..n].windows(4).any(|w| w == b"ANIM")
+        }
+        _ => false,
+    }
+}
+
+/// Fast header-only dimension probe (avoids decoding full multi-hundred-MB rasters/PSDs).
+pub fn probe_dimensions(path: &Path, ext: &str) -> Option<(u32, u32)> {
+    match ext {
+        "psd" | "psb" => {
+            let mut f = File::open(path).ok()?;
+            let mut hdr = [0u8; 26];
+            f.read_exact(&mut hdr).ok()?;
+            if &hdr[0..4] != b"8BPS" {
+                return None;
+            }
+            let h = u32::from_be_bytes([hdr[14], hdr[15], hdr[16], hdr[17]]);
+            let w = u32::from_be_bytes([hdr[18], hdr[19], hdr[20], hdr[21]]);
+            Some((w, h))
+        }
+        "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" => {
+            image::image_dimensions(path).ok()
+        }
+        _ => None,
+    }
+}
+
+/// Exact port of `vVaultNew/utils/colorUtils.ts` worker quantization + greedy distance scoring.
+pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> {
+    if rgba.len() < 4 || max_colors == 0 {
+        return vec![];
+    }
+    let pixel_count = rgba.len() / 4;
+    let step_pixels = (pixel_count / 4000).max(1);
+    let step = step_pixels * 4;
+
+    let mut counts: HashMap<(u8, u8, u8), usize> = HashMap::new();
+    let bucket = 12.0f64;
+
+    let mut i = 0usize;
+    while i + 3 < rgba.len() {
+        let a = rgba[i + 3];
+        if a >= 128 {
+            let q = |v: u8| -> u8 {
+                (((v as f64) / bucket).round() * bucket)
+                    .clamp(0.0, 255.0)
+                    .round() as u8
+            };
+            let key = (q(rgba[i]), q(rgba[i + 1]), q(rgba[i + 2]));
+            *counts.entry(key).or_insert(0) += 1;
+        }
+        i += step;
+    }
+
+    let mut candidates: Vec<((u8, u8, u8), usize)> = counts.into_iter().collect();
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
+    candidates.truncate(64);
+    if candidates.is_empty() {
+        return vec![];
+    }
+
+    let mut palette = vec![candidates[0].0];
+    while palette.len() < max_colors && palette.len() < candidates.len() {
+        let mut best: Option<(u8, u8, u8)> = None;
+        let mut best_score = -1.0f64;
+
+        for &(cand, count) in &candidates {
+            if palette.contains(&cand) {
+                continue;
+            }
+            let mut min_dist = f64::MAX;
+            for &p in &palette {
+                let dr = (cand.0 as f64) - (p.0 as f64);
+                let dg = (cand.1 as f64) - (p.1 as f64);
+                let db = (cand.2 as f64) - (p.2 as f64);
+                let d = (dr * dr + dg * dg + db * db).sqrt();
+                if d < min_dist {
+                    min_dist = d;
+                }
+            }
+            if min_dist < 35.0 {
+                continue;
+            }
+            let score = min_dist + ((count as f64).ln() * 2.0);
+            if score > best_score {
+                best_score = score;
+                best = Some(cand);
+            }
+        }
+
+        if let Some(chosen) = best {
+            palette.push(chosen);
+        } else {
+            break;
+        }
+    }
+
+    palette
+        .into_iter()
+        .map(|(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}"))
+        .collect()
+}
+
+/// Port of `vVaultNew/utils/colorParsing.ts` for `.colour` files.
+pub fn extract_colors_from_text(text: &str) -> Vec<String> {
+    if text.trim().is_empty() {
+        return vec![];
+    }
+
+    let mut matches: Vec<(usize, String)> = Vec::new();
+    let hex_re =
+        Regex::new(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b")
+            .unwrap();
+    for m in hex_re.find_iter(text) {
+        let raw = m.as_str();
+        let hex6 = if raw.len() == 9 || raw.len() == 5 {
+            // Strip alpha channel for DB normalization
+            let base = &raw[..if raw.len() == 9 { 7 } else { 4 }];
+            normalize_hex(base).ok()
+        } else {
+            normalize_hex(raw).ok()
+        };
+        if let Some(h) = hex6 {
+            matches.push((m.start(), h));
+        }
+    }
+
+    let rgb_re = Regex::new(r"(?i)rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)").unwrap();
+    for cap in rgb_re.captures_iter(text) {
+        if let (Some(m0), Ok(r), Ok(g), Ok(b)) = (
+            cap.get(0),
+            cap[1].parse::<u8>(),
+            cap[2].parse::<u8>(),
+            cap[3].parse::<u8>(),
+        ) {
+            matches.push((m0.start(), format!("#{r:02x}{g:02x}{b:02x}")));
+        }
+    }
+
+    let hsl_re = Regex::new(r"(?i)hsla?\(\s*(\d+)\s*,\s*(\d+)%\s*,\s*(\d+)%").unwrap();
+    for cap in hsl_re.captures_iter(text) {
+        if let (Some(m0), Ok(h), Ok(s), Ok(l)) = (
+            cap.get(0),
+            cap[1].parse::<f64>(),
+            cap[2].parse::<f64>(),
+            cap[3].parse::<f64>(),
+        ) {
+            let (r, g, b) = hsl_to_rgb(h, s, l);
+            matches.push((m0.start(), format!("#{r:02x}{g:02x}{b:02x}")));
+        }
+    }
+
+    let named = named_css_colors();
+    let word_re = Regex::new(r"\b[a-zA-Z]+\b").unwrap();
+    for m in word_re.find_iter(text) {
+        let lower = m.as_str().to_ascii_lowercase();
+        if let Some(&hex) = named.get(lower.as_str()) {
+            matches.push((m.start(), hex.to_string()));
+        }
+    }
+
+    matches.sort_by_key(|(idx, _)| *idx);
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (_, hex) in matches {
+        if seen.insert(hex.clone()) {
+            out.push(hex);
+        }
+    }
+    out
+}
+
+fn hsl_to_rgb(h_deg: f64, s_pct: f64, l_pct: f64) -> (u8, u8, u8) {
+    let h = (h_deg % 360.0) / 360.0;
+    let s = (s_pct / 100.0).clamp(0.0, 1.0);
+    let l = (l_pct / 100.0).clamp(0.0, 1.0);
+    if s == 0.0 {
+        let v = (l * 255.0).round() as u8;
+        return (v, v, v);
+    }
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let hue2rgb = |mut t: f64| -> f64 {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        if t < 1.0 / 6.0 {
+            return p + (q - p) * 6.0 * t;
+        }
+        if t < 0.5 {
+            return q;
+        }
+        if t < 2.0 / 3.0 {
+            return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+        }
+        p
+    };
+    (
+        (hue2rgb(h + 1.0 / 3.0) * 255.0).round() as u8,
+        (hue2rgb(h) * 255.0).round() as u8,
+        (hue2rgb(h - 1.0 / 3.0) * 255.0).round() as u8,
+    )
+}
+
+fn named_css_colors() -> HashMap<&'static str, &'static str> {
+    HashMap::from([
+        ("black", "#000000"),
+        ("white", "#ffffff"),
+        ("red", "#ff0000"),
+        ("green", "#008000"),
+        ("blue", "#0000ff"),
+        ("yellow", "#ffff00"),
+        ("cyan", "#00ffff"),
+        ("magenta", "#ff00ff"),
+        ("orange", "#ffa500"),
+        ("purple", "#800080"),
+        ("pink", "#ffc0cb"),
+        ("gold", "#ffd700"),
+        ("silver", "#c0c0c0"),
+        ("gray", "#808080"),
+        ("grey", "#808080"),
+        ("teal", "#008080"),
+        ("navy", "#000080"),
+        ("indigo", "#4b0082"),
+        ("coral", "#ff7f50"),
+        ("crimson", "#dc143c"),
+        ("lime", "#00ff00"),
+        ("olive", "#808000"),
+        ("violet", "#ee82ee"),
+    ])
+}
+
+/// Decodes raster images or Photoshop `.psd` files, writes a WebP thumbnail into `thumbs_dir`,
+/// and extracts up to 7 palette colors.
+pub fn generate_thumbnail_and_palette(
+    path: &Path,
+    ext: &str,
+    thumbs_dir: &Path,
+    thumb_key: &str,
+    max_dim: u32,
+) -> Result<MediaThumbResult, CoreError> {
+    if ext == "colour" {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        return Ok(MediaThumbResult {
+            width: 0,
+            height: 0,
+            thumb_written: false,
+            palette: extract_colors_from_text(&text).into_iter().take(7).collect(),
+        });
+    }
+
+    let dyn_img: Option<DynamicImage> = match ext {
+        "psd" | "psb" => {
+            let bytes = std::fs::read(path)?;
+            let psd = Psd::from_bytes(&bytes)
+                .map_err(|e| CoreError::Validation(format!("PSD decode failed: {e}")))?;
+            let rgba = psd.rgba();
+            let img = RgbaImage::from_raw(psd.width(), psd.height(), rgba)
+                .ok_or_else(|| CoreError::Validation("invalid PSD RGBA buffer".into()))?;
+            Some(DynamicImage::ImageRgba8(img))
+        }
+        "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" => {
+            image::open(path).ok()
+        }
+        _ => None,
+    };
+
+    let Some(img) = dyn_img else {
+        return Ok(MediaThumbResult::default());
+    };
+
+    let width = img.width();
+    let height = img.height();
+    let resized = if width > max_dim || height > max_dim {
+        img.resize(max_dim, max_dim, FilterType::Triangle)
+    } else {
+        img
+    };
+
+    std::fs::create_dir_all(thumbs_dir)?;
+    let thumb_path = thumbs_dir.join(format!("{thumb_key}.webp"));
+    if !thumb_path.exists() {
+        resized
+            .save_with_format(&thumb_path, ImageFormat::WebP)
+            .map_err(|e| CoreError::Validation(format!("thumbnail save failed: {e}")))?;
+    }
+
+    let rgba_small = resized.to_rgba8();
+    let palette = extract_palette_from_rgba(rgba_small.as_raw(), 7);
+
+    Ok(MediaThumbResult {
+        width,
+        height,
+        thumb_written: thumb_path.exists(),
+        palette,
+    })
+}

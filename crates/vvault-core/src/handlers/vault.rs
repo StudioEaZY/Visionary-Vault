@@ -3,6 +3,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::db::{now_iso, VaultDb};
+use crate::fs_engine::{relink_apply, scan_roots};
 use crate::handlers::HandlerResult;
 use crate::messages::{op_catalog, RootAction, RootQuery, StateDelta, VaultAction, VaultQueryOp, VaultStatsDto};
 use crate::CoreError;
@@ -163,9 +164,18 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                 None,
             ))
         }
-        RootAction::Scan { .. } | RootAction::RelinkApply { .. } => Err(CoreError::NotImplementedYet(
-            "Phase 2: filesystem scanner and BLAKE3 relinker arrive in Phase 2".into(),
-        )),
+        RootAction::Scan { root_id } => {
+            let (payload, delta) = scan_roots(vault, root_id)?;
+            Ok((payload, delta, vec![], None))
+        }
+        RootAction::RelinkApply {
+            entry_id,
+            new_root_id,
+            new_rel_path,
+        } => {
+            let (payload, delta) = relink_apply(vault, entry_id, new_root_id, &new_rel_path)?;
+            Ok((payload, delta, vec![], None))
+        }
     }
 }
 
@@ -316,7 +326,7 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
                  WHERE link_status != 'ok' AND deletion_date IS NULL
                  ORDER BY id",
             )?;
-            let rows: Vec<Value> = stmt
+            let mut rows: Vec<Value> = stmt
                 .query_map([], |r| {
                     Ok(json!({
                         "entry_id": r.get::<_, i64>(0)?,
@@ -329,6 +339,33 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
+
+            let mut cand_stmt = vault.reader.prepare(
+                "SELECT id, root_id, rel_path, filename
+                 FROM entries
+                 WHERE link_status = 'ok' AND quick_hash_blake3 = ?1 AND size_bytes = ?2 AND deletion_date IS NULL",
+            )?;
+            for item in &mut rows {
+                let qh = item.get("quick_hash_blake3").and_then(Value::as_str).map(str::to_string);
+                let sz = item.get("size_bytes").and_then(Value::as_i64).unwrap_or(-1);
+                let candidates: Vec<Value> = if let Some(h) = qh {
+                    cand_stmt
+                        .query_map(rusqlite::params![h, sz], |r| {
+                            Ok(json!({
+                                "entry_id": r.get::<_, i64>(0)?,
+                                "root_id": r.get::<_, Option<i64>>(1)?,
+                                "rel_path": r.get::<_, Option<String>>(2)?,
+                                "filename": r.get::<_, String>(3)?,
+                            }))
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?
+                } else {
+                    vec![]
+                };
+                if let Some(obj) = item.as_object_mut() {
+                    obj.insert("candidates".into(), Value::Array(candidates));
+                }
+            }
             Ok(Value::Array(rows))
         }
     }

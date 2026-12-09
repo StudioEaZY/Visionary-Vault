@@ -1,16 +1,29 @@
 pub mod db;
 pub mod dispatcher;
+pub mod emmet;
+pub mod fs_engine;
 pub mod handlers;
+pub mod media;
 pub mod messages;
+pub mod snapshot;
 
 pub use db::{hex_to_rgb_oklab, normalize_hex, refresh_entry_fts, slugify_tag, VaultDb};
 pub use dispatcher::Dispatcher;
+pub use emmet::{analyze_emmet_tree, parse_folder_emmet, EmmetAnalysis, EmmetNode};
+pub use fs_engine::{
+    compute_full_hash_blake3, compute_quick_hash_blake3, scan_roots, FsWatchEvent, VaultWatcher,
+};
+pub use media::{
+    extract_colors_from_text, extract_palette_from_rgba, generate_thumbnail_and_palette,
+    is_animated_file, is_apng_bytes, is_apng_file, probe_dimensions,
+};
 pub use messages::{
     op_catalog, parse_dot_op, DispatchOutcome, EntryAction, EntryCardDto, EntryQuery, FieldAction,
     FieldQuery, FolderAction, FolderQuery, HistoryAction, OpKind, OpSpec, PaletteAction, ParsedOp,
     RelationAction, RelationQuery, RootAction, RootQuery, SalvageAction, SalvageQuery, SearchQuery,
-    SettingsAction, StateDelta, TagAction, TagQuery, TrashAction, TrashQuery, VaultAction,
-    VaultMessage, VaultQuery, VaultQueryOp, VaultStatsDto,
+    SearchWindowParams, SettingsAction, SnapshotAction, SnapshotFormat, SnapshotQuery, StateDelta,
+    TagAction, TagQuery, TrashAction, TrashQuery, VaultAction, VaultMessage, VaultQuery,
+    VaultQueryOp, VaultStatsDto,
 };
 
 use thiserror::Error;

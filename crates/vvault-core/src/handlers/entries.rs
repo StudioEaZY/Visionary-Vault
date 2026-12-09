@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::db::{now_iso, refresh_entry_fts, VaultDb};
+use crate::fs_engine::rename_entry_on_disk;
 use crate::handlers::{HandlerResult, UndoRecord};
 use crate::messages::{
     EntryAction, EntryCardDto, EntryQuery, InternalAction, StateDelta, VaultMessage,
@@ -103,9 +104,10 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 Some(undo),
             ))
         }
-        EntryAction::RenameOnDisk { .. } => Err(CoreError::NotImplementedYet(
-            "Phase 2: EntryAction::RenameOnDisk arrives with filesystem driver in Phase 2".into(),
-        )),
+        EntryAction::RenameOnDisk {
+            entry_id,
+            new_filename,
+        } => rename_entry_on_disk(vault, entry_id, &new_filename),
         EntryAction::SetLinks { entry_id, links } => {
             ensure_entry_exists(&vault.reader, entry_id)?;
             let tx = vault.writer.transaction()?;

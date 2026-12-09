@@ -15,9 +15,10 @@ use crate::handlers::{
     UndoRecord,
 };
 use crate::messages::{
-    DispatchOutcome, HistoryAction, InternalAction, StateDelta, VaultAction, VaultMessage,
-    VaultQuery,
+    DispatchOutcome, HistoryAction, InternalAction, SnapshotAction, SnapshotQuery, StateDelta,
+    VaultAction, VaultMessage, VaultQuery,
 };
+use crate::snapshot::{diff_snapshot, export_snapshot, import_snapshot};
 use crate::CoreError;
 
 const DEFAULT_MAX_CHAIN_DEPTH: usize = 512;
@@ -199,9 +200,19 @@ impl Dispatcher {
                     None,
                 ))
             }
-            VaultMessage::Snapshot(_) => Err(CoreError::NotImplementedYet(
-                "Phase 2: JSONL and RDF Turtle (.ttl) snapshots arrive in Phase 2".into(),
-            )),
+            VaultMessage::Snapshot(action) => {
+                let vault = self.db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+                match action {
+                    SnapshotAction::Export { format, out_path } => {
+                        let payload = export_snapshot(vault, format, out_path.as_deref())?;
+                        Ok((payload, StateDelta::default(), vec![], None))
+                    }
+                    SnapshotAction::Import { format, in_path } => {
+                        let (payload, delta) = import_snapshot(vault, format, &in_path)?;
+                        Ok((payload, delta, vec![], None))
+                    }
+                }
+            }
             VaultMessage::Clipboard(_) => Err(CoreError::NotImplementedYet(
                 "Phase 4: Smart clipboard ingestion arrives in Phase 4".into(),
             )),
@@ -269,9 +280,10 @@ impl Dispatcher {
             VaultQuery::Search(q) => query_search(self.db.as_ref(), q),
             VaultQuery::Trash(q) => query_trash(self.db.as_ref(), q),
             VaultQuery::Salvage(q) => query_salvage(self.db.as_ref(), q),
-            VaultQuery::Snapshot(_) => Err(CoreError::NotImplementedYet(
-                "Phase 2: SnapshotQuery::Diff arrives in Phase 2".into(),
-            )),
+            VaultQuery::Snapshot(SnapshotQuery::Diff) => {
+                let vault = self.db.as_ref().ok_or(CoreError::VaultNotOpen)?;
+                diff_snapshot(vault)
+            }
         }
     }
 }

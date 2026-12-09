@@ -2,8 +2,10 @@ use rusqlite::params;
 use serde_json::json;
 
 use crate::db::{hex_to_rgb_oklab, normalize_hex, VaultDb};
+use crate::fs_engine::resolve_entry_disk_path;
 use crate::handlers::entries::ensure_entry_exists;
 use crate::handlers::HandlerResult;
+use crate::media::generate_thumbnail_and_palette;
 use crate::messages::{PaletteAction, SettingsAction, StateDelta};
 use crate::CoreError;
 
@@ -40,9 +42,47 @@ pub fn handle_palette_action(db: &mut Option<VaultDb>, action: PaletteAction) ->
                 None,
             ))
         }
-        PaletteAction::Extract { .. } => Err(CoreError::NotImplementedYet(
-            "Phase 2: PaletteAction::Extract arrives with background OKLab pipeline".into(),
-        )),
+        PaletteAction::Extract { entry_id } => {
+            let (disk_path, ext, thumb_key) = resolve_entry_disk_path(vault, entry_id)?;
+            let thumbs_dir = vault.vault_dir.join("thumbs");
+            let res = generate_thumbnail_and_palette(&disk_path, &ext, &thumbs_dir, &thumb_key, 320)?;
+            let tx = vault.writer.transaction()?;
+            tx.execute(
+                "DELETE FROM entry_palettes WHERE entry_id = ?1",
+                params![entry_id],
+            )?;
+            for (idx, hex) in res.palette.iter().enumerate() {
+                let (r, g, b, l, a, b_ok) = hex_to_rgb_oklab(hex)?;
+                tx.execute(
+                    "INSERT INTO entry_palettes (entry_id, rank, hex, r, g, b, l, a, b_ok)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![entry_id, idx as i64, hex, r, g, b, l, a, b_ok],
+                )?;
+            }
+            if res.width > 0 && res.height > 0 {
+                tx.execute(
+                    "UPDATE entries SET width = ?1, height = ?2 WHERE id = ?3",
+                    params![res.width as i64, res.height as i64, entry_id],
+                )?;
+            }
+            tx.commit()?;
+            Ok((
+                json!({
+                    "entry_id": entry_id,
+                    "palette": res.palette,
+                    "thumb_written": res.thumb_written,
+                    "width": res.width,
+                    "height": res.height
+                }),
+                StateDelta {
+                    updated_entry_ids: vec![entry_id],
+                    facets_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
     }
 }
 

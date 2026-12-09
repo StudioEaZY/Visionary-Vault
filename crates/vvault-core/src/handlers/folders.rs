@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::db::VaultDb;
+use crate::emmet::{analyze_emmet_tree, normalize_folder_path, parse_folder_emmet, EmmetNode};
 use crate::handlers::{HandlerResult, UndoRecord};
 use crate::messages::{FolderAction, FolderQuery, StateDelta, VaultMessage};
 use crate::CoreError;
@@ -215,9 +216,102 @@ pub fn handle_folder_action(db: &mut Option<VaultDb>, action: FolderAction) -> H
                 Some(undo),
             ))
         }
-        FolderAction::EmmetApply { .. } => Err(CoreError::NotImplementedYet(
-            "Phase 4: FolderAction::EmmetApply arrives with Emmet parser".into(),
-        )),
+        FolderAction::EmmetApply {
+            expr,
+            parent_id,
+            assign_entry_ids,
+        } => {
+            if let Some(ref pid) = parent_id {
+                ensure_folder_exists(&vault.reader, pid)?;
+            }
+            let nodes = parse_folder_emmet(&expr)?;
+            let tx = vault.writer.transaction()?;
+            let mut created_ids = Vec::new();
+            let mut leaf_ids = Vec::new();
+
+            fn apply_nodes(
+                tx: &rusqlite::Transaction<'_>,
+                nodes: &[EmmetNode],
+                parent: Option<&str>,
+                created_ids: &mut Vec<String>,
+                leaf_ids: &mut Vec<String>,
+            ) -> Result<(), CoreError> {
+                let existing: Vec<(String, String)> = {
+                    let mut stmt = if parent.is_some() {
+                        tx.prepare("SELECT id, name FROM folders WHERE parent_id = ?1 AND deletion_date IS NULL")?
+                    } else {
+                        tx.prepare("SELECT id, name FROM folders WHERE parent_id IS NULL AND deletion_date IS NULL")?
+                    };
+                    let rows = if let Some(p) = parent {
+                        stmt.query_map(params![p], |r| Ok((r.get(0)?, r.get(1)?)))?
+                            .collect::<Result<Vec<_>, _>>()?
+                    } else {
+                        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                            .collect::<Result<Vec<_>, _>>()?
+                    };
+                    rows
+                };
+
+                for node in nodes {
+                    let norm_name = normalize_folder_path(&node.name);
+                    let fid = if let Some((existing_id, _)) = existing
+                        .iter()
+                        .find(|(_, ename)| normalize_folder_path(ename) == norm_name)
+                    {
+                        existing_id.clone()
+                    } else {
+                        let new_id = Uuid::new_v4().to_string();
+                        tx.execute(
+                            "INSERT INTO folders (id, name, parent_id) VALUES (?1, ?2, ?3)",
+                            params![new_id, node.name.trim(), parent],
+                        )?;
+                        created_ids.push(new_id.clone());
+                        new_id
+                    };
+
+                    if node.children.is_empty() {
+                        leaf_ids.push(fid);
+                    } else {
+                        apply_nodes(tx, &node.children, Some(&fid), created_ids, leaf_ids)?;
+                    }
+                }
+                Ok(())
+            }
+
+            apply_nodes(
+                &tx,
+                &nodes,
+                parent_id.as_deref(),
+                &mut created_ids,
+                &mut leaf_ids,
+            )?;
+
+            for eid in &assign_entry_ids {
+                for fid in &leaf_ids {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO entry_folders (entry_id, folder_id) VALUES (?1, ?2)",
+                        params![eid, fid],
+                    )?;
+                }
+            }
+            tx.commit()?;
+
+            Ok((
+                json!({
+                    "created_folder_ids": created_ids,
+                    "created_count": created_ids.len(),
+                    "leaf_folder_ids": leaf_ids,
+                }),
+                StateDelta {
+                    updated_entry_ids: assign_entry_ids,
+                    folders_dirty: true,
+                    facets_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
     }
 }
 
@@ -359,9 +453,12 @@ pub fn query_folder(db: Option<&VaultDb>, q: FolderQuery) -> Result<Value, CoreE
                 "preserved_count": (total_in_subtree - will_trash_count).max(0),
             }))
         }
-        FolderQuery::EmmetPreview { .. } => Err(CoreError::NotImplementedYet(
-            "Phase 4: FolderQuery::EmmetPreview arrives with Emmet parser".into(),
-        )),
+        FolderQuery::EmmetPreview { expr } => {
+            let nodes = parse_folder_emmet(&expr)?;
+            let existing_paths = collect_all_folder_paths(&vault.reader)?;
+            let analysis = analyze_emmet_tree(&nodes, &existing_paths);
+            Ok(json!({ "nodes": nodes, "analysis": analysis }))
+        }
     }
 }
 
@@ -375,4 +472,21 @@ pub fn ensure_folder_exists(conn: &rusqlite::Connection, folder_id: &str) -> Res
         return Err(CoreError::NotFound(format!("folder {folder_id} not found")));
     }
     Ok(())
+}
+
+fn collect_all_folder_paths(conn: &rusqlite::Connection) -> Result<Vec<String>, CoreError> {
+    let mut stmt = conn.prepare(
+        "WITH RECURSIVE paths(id, full_path) AS (
+             SELECT id, name FROM folders WHERE parent_id IS NULL AND deletion_date IS NULL
+             UNION ALL
+             SELECT f.id, p.full_path || '/' || f.name
+             FROM folders f JOIN paths p ON f.parent_id = p.id
+             WHERE f.deletion_date IS NULL
+         )
+         SELECT full_path FROM paths",
+    )?;
+    let list = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(list)
 }

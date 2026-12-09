@@ -209,25 +209,60 @@ pub enum VaultQueryOp {
     Themes,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+pub struct SearchWindowParams {
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub folder_id: Option<String>,
+    #[serde(default)]
+    pub include_subfolders: bool,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub file_types: Vec<String>,
+    #[serde(default)]
+    pub color_hex: Option<String>,
+    #[serde(default)]
+    pub color_tolerance: Option<f64>,
+    #[serde(default)]
+    pub shape: Option<String>,
+    #[serde(default)]
+    pub min_width: Option<u32>,
+    #[serde(default)]
+    pub max_width: Option<u32>,
+    #[serde(default)]
+    pub min_height: Option<u32>,
+    #[serde(default)]
+    pub max_height: Option<u32>,
+    #[serde(default)]
+    pub min_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub max_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub has_note: Option<String>,
+    #[serde(default)]
+    pub has_links: Option<String>,
+    #[serde(default)]
+    pub has_comments: Option<String>,
+    #[serde(default)]
+    pub special_view: Option<String>,
+    #[serde(default)]
+    pub sort_field: Option<String>,
+    #[serde(default)]
+    pub sort_order: Option<String>,
+    #[serde(default)]
+    pub offset: u64,
+    #[serde(default = "default_limit")]
+    pub limit: u32,
+    #[serde(default)]
+    pub query_seq: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum SearchQuery {
-    Window {
-        text: Option<String>,
-        folder_id: Option<String>,
-        #[serde(default)]
-        include_subfolders: bool,
-        #[serde(default)]
-        tags: Vec<String>,
-        #[serde(default)]
-        file_types: Vec<String>,
-        #[serde(default)]
-        offset: u64,
-        #[serde(default = "default_limit")]
-        limit: u32,
-        #[serde(default)]
-        query_seq: u64,
-    },
+    Window(Box<SearchWindowParams>),
     Facets,
 }
 

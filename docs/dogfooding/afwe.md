@@ -49,3 +49,8 @@ Signal tags: `WIN` · `FRICTION` · `DEFECT` · `TURN_AUDIT`
 - **Context:** Running `afwe sync` after adding the SQLite WAL + FTS5 schema, 8 handler modules, upgraded CLI/MCP server, and integration tests (`50` files, `199` symbols).
 - **Detail:** `afwe sync` mapped all 50 files (`18` Rust, `1` SQL, `4` TOML, `6` TS/TSX) with `0 code files without a home` in `145 ms`. However, it flagged `crates/vvault-core/src/db/schema.sql` as `0 incoming imports (unmounted component or dead module)` at 90% confidence because Rust embeds SQL via `include_str!("schema.sql")` rather than an `import`/`use` statement.
 - **TURN_AUDIT:** `turn_necessary: true` — single clean implementation turn covering all of Phase 1 (`10/10` workspace tests + `clippy -- -D warnings` + live `vvault.exe` CLI/MCP). Note: We did not run `afwe turn begin/assume/commit` on this turn because `t0001` already showed `turn commit` blocks on serde-dispatched Rust modules; we used `afwe sync` + `afwe status` instead and will re-test `afwe turn` once blueprint nodes are populated.
+
+### [T-004] `WIN` — `afwe sync` Scaled Cleanly to Phase 2 (`55` Files / `268` Symbols)
+- **Context:** Running `afwe sync` after adding `media.rs`, `emmet.rs`, `fs_engine.rs`, `snapshot.rs`, upgraded `search.rs`, and `engine_phase2.rs`.
+- **Detail:** Mapped all `55` files and `268` symbols (`0 code files without a home`) in `1495 ms`.
+- **TURN_AUDIT:** `turn_necessary: true` — single clean Phase 2 implementation turn covering parallel scanning, BLAKE3 auto-relink, `RenameOnDisk`, native PSD/APNG/WebP/OKLab media pipeline, Hybrid Search, Emmet parser, JSONL/Turtle snapshots, and `notify` watcher (`14/14` workspace tests + `clippy -- -D warnings` exit `0`).
