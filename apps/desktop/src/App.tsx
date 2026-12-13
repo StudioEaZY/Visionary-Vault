@@ -110,6 +110,7 @@ export default function App() {
   const dismissToast = useVaultStore((s) => s.dismissToast);
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
   const colorMode = useVaultStore((s) => s.colorMode);
+  const aweVisualizer = useVaultStore((s) => s.aweVisualizer);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-praxis-platform', praxisPlatform);
@@ -198,6 +199,8 @@ export default function App() {
           appTitle="Visionary Vault"
           theme={colorMode}
           windowChrome="custom"
+          visualizerId={aweVisualizer}
+          autoHandlePopout={true}
           appFrameHasSubheader={false}
           history={false}
         />

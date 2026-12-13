@@ -6,10 +6,12 @@ import {
   PraxisBadge,
   PraxisButton,
   PraxisSegmented,
+  PraxisSelect,
   PraxisSurface,
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
+import type { DomVisualizerId } from '@awe/core';
 import { useVaultStore } from '../store/vaultStore';
 
 type PraxisPlatform = 'desktop' | 'web' | 'mobile';
@@ -44,6 +46,8 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const setPraxisPlatform = useVaultStore((s) => s.setPraxisPlatform);
   const colorMode = useVaultStore((s) => s.colorMode);
   const setColorMode = useVaultStore((s) => s.setColorMode);
+  const aweVisualizer = useVaultStore((s) => s.aweVisualizer);
+  const setAweVisualizer = useVaultStore((s) => s.setAweVisualizer);
   const stats = useVaultStore((s) => s.stats);
   const exportSnapshot = useVaultStore((s) => s.exportSnapshot);
   const importSnapshot = useVaultStore((s) => s.importSnapshot);
@@ -144,6 +148,24 @@ export const SettingsSnapshotsModal: React.FC = () => {
                 options={[
                   { value: 'dark', label: 'Dark' },
                   { value: 'light', label: 'Light' },
+                ]}
+              />
+            </div>
+
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <PraxisText size="xs" color="secondary">
+                AWE Dock Visualizer
+              </PraxisText>
+              <PraxisSelect<DomVisualizerId>
+                size="sm"
+                ariaLabel="AWE Dock Visualizer"
+                value={aweVisualizer}
+                onChange={setAweVisualizer}
+                options={[
+                  { value: 'awe.viz.edge-line', label: 'Edge Line' },
+                  { value: 'awe.viz.seam-bands', label: 'Seam Bands' },
+                  { value: 'awe.viz.compass-dock', label: 'Compass Dock' },
+                  { value: 'awe.viz.flex-split', label: 'Flex Split' },
                 ]}
               />
             </div>

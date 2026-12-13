@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { DomVisualizerId } from '@awe/core';
 import {
   vaultTransport,
   type CustomFieldDefDto,
@@ -127,6 +128,7 @@ export interface VaultStoreState {
   lightboxEntryId: number | null;
   praxisPlatform: 'desktop' | 'web' | 'mobile';
   colorMode: 'dark' | 'light';
+  aweVisualizer: DomVisualizerId;
   trashData: TrashListByPolicyDto;
   salvageData: SalvageWindowDto;
   createFolderModal: { open: boolean; parentId: string | null };
@@ -143,6 +145,7 @@ export interface VaultStoreState {
   closeLightbox: () => void;
   setPraxisPlatform: (platform: 'desktop' | 'web' | 'mobile') => void;
   setColorMode: (mode: 'dark' | 'light') => void;
+  setAweVisualizer: (visualizer: DomVisualizerId) => void;
   setCreateFolderModal: (state: { open: boolean; parentId: string | null }) => void;
 
   bootstrap: () => Promise<void>;
@@ -315,6 +318,21 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   lightboxEntryId: null,
   praxisPlatform: vaultTransport.runtimeKind === 'tauri' ? 'desktop' : 'web',
   colorMode: 'dark',
+  aweVisualizer: (() => {
+    const valid: DomVisualizerId[] = [
+      'awe.viz.edge-line',
+      'awe.viz.seam-bands',
+      'awe.viz.compass-dock',
+      'awe.viz.flex-split',
+    ];
+    try {
+      const saved = localStorage.getItem('vvault.aweVisualizer') as DomVisualizerId | null;
+      if (saved && valid.includes(saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'awe.viz.edge-line';
+  })(),
   trashData: { entries: [], folders: [] },
   salvageData: { total_count: 0, window: [] },
   createFolderModal: { open: false, parentId: null },
@@ -344,6 +362,14 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   closeLightbox: () => set({ lightboxEntryId: null }),
   setPraxisPlatform: (praxisPlatform) => set({ praxisPlatform }),
   setColorMode: (colorMode) => set({ colorMode }),
+  setAweVisualizer: (aweVisualizer) => {
+    try {
+      localStorage.setItem('vvault.aweVisualizer', aweVisualizer);
+    } catch {
+      // ignore storage errors
+    }
+    set({ aweVisualizer });
+  },
   setCreateFolderModal: (createFolderModal) => set({ createFolderModal }),
 
   bootstrap: async () => {
