@@ -1,7 +1,9 @@
-# Praxis (+ Astryx Fallback) Dogfooding Log (`StudioEaZY/Praxis`)
+# Praxis Design System (+ Astryx Fallback) Dogfooding Log (`StudioEaZY/Praxis` · Batch 3 / `54/54 Ready`)
 
-Consumer-perspective engineering log for **Praxis (`@praxis/core`, `@praxis/themes`)** with **Astryx (`@astryxdesign/core`)** fallback during the Visionary Vault Tauri v2 + Rust rewrite.
-Signal tags: `WIN` · `FRICTION` · `FALLBACK` · `DEFECT` · `TURN_AUDIT`
+> **Baseline:** `Praxis` `main` @ `456c472` / `fea52c6` (*"Batch 3 (54/54 Ready), `@praxis/themes/vite`, `PraxisSurface`, `PraxisHeading`, `PraxisText`, strict TS, vVault dock/form fixes"*)
+> **Previous Archive (Pre-Batch 3 / `T-000`–`T-005`):** [praxis-v1-pre-batch3.md](./archive/praxis-v1-pre-batch3.md)
+>
+> Signal tags: `WIN` · `FRICTION` · `FALLBACK` · `DEFECT` · `TURN_AUDIT`
 
 ---
 
@@ -9,46 +11,35 @@ Signal tags: `WIN` · `FRICTION` · `FALLBACK` · `DEFECT` · `TURN_AUDIT`
 
 | Component / Need | Missing / Incomplete in Praxis | Astryx Fallback Used | Notes |
 | :--- | :--- | :--- | :--- |
-| Typography (`Heading`, `Text`) | No `PraxisHeading` or `PraxisText` exported in `@praxis/core` | `Heading`, `Text` from `@astryxdesign/core` | Works seamlessly inside `<PraxisProvider withAstryxTheme>` (note: `Text` supports `sm`/`md`/`lg`, not `xs`) |
+| *(None active)* | `PraxisHeading` & `PraxisText` (with `xs` / `2xs` sizes) shipped in Batch 3 | *Replaced `@astryxdesign/core` `Heading` / `Text` completely* | Only `@astryxdesign/core/reset.css` + `astryx.css` remain for base CSS tokens underneath `PraxisProvider`. **0 active component fallbacks!** |
+
+---
+
+## Resolution of Pre-Batch 3 (`v1`) Issues
+
+| Prior Issue (`praxis-v1-pre-batch3.md`) | Status in Praxis Batch 3 (`fea52c6` / `456c472`) | Verification |
+| :--- | :--- | :--- |
+| Manual StyleX `rootDir` & alias boilerplate in `vite.config.ts` | **RESOLVED** | Replaced with `@praxis/themes/vite.mjs` (`createPraxisVitePlugins` + `getPraxisViteResolve`). |
+| Consumer `tsc` failing `noUnusedLocals` on raw `@praxis/core` TSX | **RESOLVED** | Re-enabled `"noUnusedLocals": true` and `"noUnusedParameters": true` in `tsconfig.json`; `tsc --noEmit` exited `0` cleanly! |
+| Missing typography primitives (`Heading`, `Text` fallback) | **RESOLVED** | Batch 3 exported `PraxisHeading` & `PraxisText` (including `size="xs"` / `2xs` and `tabularNums`). Zero Astryx typography imports remain. |
+| `PraxisTextInput` lacking `onEnter`/`onKeyDown` | **RESOLVED** | Added `onEnter` & `onKeyDown`; removed redundant `<form onSubmit>` wrappers across modals and inspector rows. |
+| `PraxisSlider` requiring `label` prop | **RESOLVED** | `label` is now optional with `ariaLabel` & `hideReadout` — clean compact gallery zoom slider. |
+| `InspectorPanel` compressing inside `flex-direction: column` docks | **RESOLVED** | `InspectorPanel` now includes native `flexShrink: 0`, `panelGradient`, and `pattern="noise"` default. Removed all consumer wrapper divs! |
 
 ---
 
 ## Findings
 
-### [T-000] `FRICTION` — StyleX Unplugin Requires Internal Monorepo `rootDir` & Alias Wiring
-- **Context:** Consuming `@praxis/core` and `@praxis/themes` as raw TypeScript source packages from outside the `Praxis` repo.
-- **Detail:** Because `@praxis/core` imports `@praxis/themes/tokens.stylex` and compiles via `@stylexjs/unplugin`, external consumers must replicate `Praxis/apps/preview/vite.config.ts` (`stylex.vite` before `react()`, `unstable_moduleResolution.rootDir` pointing at `Praxis`, and explicit StyleX `aliases`).
-- **Upstream Recommendation:** Publish pre-built `dist/` artifacts with compiled StyleX CSS/JS or export a reusable `createPraxisVitePlugin()` helper for consumers.
-
-### [T-001] `WIN` — Cross-Repo StyleX Compilation Succeeded Cleanly in `vite build`
-- **Context:** Building `apps/desktop` with `@stylexjs/unplugin@0.19.2`, React 19.3, and Vite 6.4.6.
-- **Detail:** `PraxisProvider`, `InspectorPanel`, `PraxisButton`, `PraxisBadge`, `PraxisStatusDot`, `PraxisToken`, and `praxisVars` compiled cleanly with StyleX when `stylex.vite(...)` ran before `react()` and `tailwindcss()`. Zero StyleX resolution failures!
-
-### [T-001] `FRICTION` — Raw `@praxis/core` Source Files Fail Consumer `noUnusedLocals`
-- **Context:** Running `tsc --noEmit` in `apps/desktop` with `"noUnusedLocals": true`.
-- **Detail:** `Praxis/packages/praxis-core/src/components/*.tsx` contains 14 unused default `React` imports (`TS6133`), which fail consumer `tsc` when consuming raw `.tsx` source via `tsconfig.json` `paths`. Also `PraxisBadge` uses `variant` (not `tone`) and `PraxisStatusDot` uses `status` (not `tone`).
-- **Consumer Workaround:** Set `"noUnusedLocals": false` and `"noUnusedParameters": false` in `apps/desktop/tsconfig.json`.
-- **Upstream Recommendation:** Enable `noUnusedLocals` in `Praxis` CI or ship compiled `.d.ts` + JS outputs.
-
-### [T-001] `FALLBACK` — Typography (`Heading`, `Text`) Falls Back to `@astryxdesign/core`
-- **Context:** Rendering panel headings and body descriptions in Phase 0 3-pane shell.
-- **Detail:** `@praxis/core` provides controls and atoms (`PraxisButton`, `PraxisBadge`, `PraxisToken`, `InspectorPanel`, etc.) but not general typography wrappers, so we imported `Heading` and `Text` from `@astryxdesign/core` inside `<PraxisProvider withAstryxTheme>`.
-
-### [T-005] `WIN` — Full Praxis Atom Suite Rendered Live With Zero Tailwind Preflight Collisions
-- **Context:** Authoring `SidebarPanel`, `GalleryPanel`, `FilterBar`, `GalleryCard`, `InspectorPanelView`, `VaultManagerModal`, and `CommandPaletteModal` purely with `@praxis/core` + `@stylexjs/stylex` + `praxisVars`.
-- **Detail:** `PraxisAdaptiveDialog`, `PraxisTextInput`, `PraxisTextArea`, `PraxisSlider`, `PraxisSegmented`, `PraxisSelect`, `PraxisSwitch`, `PraxisToggleButton`, `PraxisToken`, `PraxisBadge`, `PraxisStatusDot`, `PraxisButton`, `PraxisIconButton`, `PraxisDropdownMenuItem`, `InspectorPanel`, and `ColorPalette` all compiled cleanly under `@stylexjs/unplugin` (`ast: false` Tailwind preflight confirmed in CSS bundle) and ran interactively with 0 console errors.
-
-### [T-005] `FRICTION` — Consumer Form & Narrow-Pane Ergonomics (`PraxisTextInput`, `PraxisTextArea`, `PraxisSlider`, `InspectorPanel`)
-- **Context:** Wiring live forms, notes editing, zoom slider, and 7 stacked `InspectorPanel` sections inside AWE's `~240px–330px` Right Dock at `1280×800`.
+### [T-006] `WIN` — `PraxisSurface`, Batch 3 Typography & `@praxis/themes/vite` Eliminated Every Consumer Workaround
+- **Context:** Full Phase 3.5 migration across `vite.config.ts`, `tsconfig.json`, modals, `FilterBar`, `GalleryCard`, `SidebarPanel`, `GalleryPanel`, and `InspectorPanelView`.
 - **Detail:**
-  1. **`PraxisTextInput`** does not accept `onKeyDown` in `PraxisTextInputProps`, forcing consumers to wrap single-line inputs in `<form onSubmit>` even for small tag/link quick-add rows.
-  2. **`PraxisTextArea`** defaults `maxLength` to **`240`** characters — too short for Markdown DAM notes unless consumers remember to override `maxLength={10000}`.
-  3. **`PraxisSlider`** makes `label: string` mandatory (disallowing icon/compact unlabeled zoom sliders with `aria-label`).
-  4. **`InspectorPanel`** sets `overflow: 'hidden'` without `flexShrink: 0` (or internal flex safety), so placing multiple `InspectorPanel` instances inside a `flex-direction: column; overflow-y: auto` right dock causes Chromium flexbox to shrink all bodies vertically to fit the viewport, clipping content until wrapped in explicit `flexShrink: 0` containers.
-  5. **Narrow Inline Input + Clear Button:** Inside `240px` inspector panes, `PraxisTextInput`'s built-in `20px` clear button plus `clearable` default leaves almost no readable width when placed horizontally beside a label + action button; passing `clearable={false}` and stacking label/input rows fixed readability (`CC-BY-4.0`, `crimson_mecha.png`).
-- **Upstream Recommendation:** Forward standard `onKeyDown` on `PraxisTextInput`; default `PraxisTextArea` `maxLength` to `undefined` unless provided; allow optional `label` with `ariaLabel` on `PraxisSlider`; and set `flexShrink: 0` on `InspectorPanel` root styles.
+  - `createPraxisVitePlugins(stylex)` + `getPraxisViteResolve()` replaced 30 lines of custom StyleX/tsconfig path glue in `vite.config.ts`.
+  - Strict TypeScript (`strict: true`, `noUnusedLocals: true`, `noUnusedParameters: true`) passed cleanly directly against `@praxis/core` and `@praxis/themes`.
+  - `PraxisSurface`, `InspectorPanel` (`panelGradient` + `pattern="noise"`), and `.praxis-noise-subtle` on `GalleryCard` and AWE `.awe-panel` shells unified the entire studio surface aesthetic seamlessly.
+  - All 6 prior Batch 0–2 friction items logged in [praxis-v1-pre-batch3.md](./archive/praxis-v1-pre-batch3.md) were resolved upstream and verified cleanly in Chromium (`0` console errors).
 
-### [T-005] `FALLBACK` — `@astryxdesign/core` `Text` Size Restriction (`xs` Invalid)
-- **Context:** Rendering helper captions in `VaultManagerModal`, `GalleryPanel`, and `InspectorPanelView`.
-- **Detail:** `Text` from `@astryxdesign/core` rejects `size="xs"` (`TS2322`); `size="sm"` must be used as the smallest Astryx `TextSize`.
-- **TURN_AUDIT:** `turn_necessary: true` — caught and fixed flex clipping + narrow inspector input layout in the same live verification loop.
+### [T-006] `FRICTION` — Consumer Wrapper Styles Needed to Mirror Praxis Noise/Gradient Into Third-Party Shells (`praxis-awe-bridge.css`)
+- **Context:** Applying Praxis gradient + calibrated fractalNoise directly to AWE's outer `.awe-app-frame`, `.awe-app-titlebar`, and `.awe-panel` containers.
+- **Detail:** `textures.css` currently defines `.praxis-noise-subtle` as a class selector rather than exposing a reusable CSS custom property for the SVG fractalNoise URL (`--praxis-noise-image`) and `--praxis-panel-gradient` directly as standard CSS variables alongside the StyleX `praxisVars` contract (note: `--praxis-noise-opacity` is in `textures.css`, whereas `panelGradient` and `panelShadow` live in StyleX-hashed `stylexThemes.ts`). Bridging them into `.awe-panel` required duplicating the `linear-gradient(...)` and `feTurbulence` data-URI rule in `praxis-awe-bridge.css`.
+- **Upstream Recommendation:** Expose `--praxis-panel-gradient`, `--praxis-panel-shadow`, and `--praxis-noise-svg` CSS custom properties in `@praxis/themes/textures.css` (scoped by `[data-praxis-platform][data-praxis-mode]`) so hybrid containers (like AWE panels, Tauri shells, or third-party docks) can inherit exact Praxis materiality cleanly in CSS without duplicating gradient strings.
+- **TURN_AUDIT:** `turn_necessary: true` — migration completed cleanly in one cohesive pass.

@@ -17,14 +17,16 @@ import {
   PraxisButton,
   PraxisDropdownMenuDivider,
   PraxisDropdownMenuItem,
+  PraxisHeading,
   PraxisIconButton,
   PraxisSegmented,
   PraxisSelect,
   PraxisSlider,
+  PraxisSurface,
+  PraxisText,
   PraxisTextInput,
   PraxisToggleButton,
 } from '@praxis/core';
-import { Heading, Text } from '@astryxdesign/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { FilterBar } from '../components/FilterBar';
 import { GalleryCard } from '../components/GalleryCard';
@@ -42,7 +44,7 @@ const styles = stylex.create({
     flexDirection: 'column',
     height: '100%',
     minHeight: 0,
-    backgroundColor: praxisVars.surfaceCanvas,
+    backgroundColor: 'transparent',
     color: praxisVars.textPrimary,
     fontFamily: praxisVars.fontUi,
   },
@@ -54,7 +56,7 @@ const styles = stylex.create({
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
     borderBottomColor: praxisVars.borderSubtle,
-    backgroundColor: praxisVars.surfacePanel,
+    backgroundColor: 'rgba(255, 255, 255, 0.02)',
   },
   toolbarTop: {
     display: 'flex',
@@ -102,24 +104,20 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: '8px',
   },
-  relinkCard: {
-    padding: '10px 12px',
-    borderRadius: praxisVars.radiusControl,
-    backgroundColor: praxisVars.surfacePanel,
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: praxisVars.borderSubtle,
+  relinkInner: {
     display: 'flex',
     flexDirection: 'column',
     gap: '6px',
   },
   ctxMenu: {
     position: 'fixed',
-    zIndex: 160,
+    zIndex: 860,
     minWidth: '190px',
     padding: '4px',
     borderRadius: praxisVars.radiusPanel,
     backgroundColor: praxisVars.surfacePanel,
+    backgroundImage: praxisVars.panelGradient,
+    backdropFilter: praxisVars.backdropFilter,
     borderWidth: '1px',
     borderStyle: 'solid',
     borderColor: praxisVars.borderStrong,
@@ -434,9 +432,10 @@ export const GalleryPanel: React.FC = () => {
               ariaLabel={`Sort direction: ${sortOrder}`}
               onClick={() => void setSort(sortField, sortOrder === 'desc' ? 'asc' : 'desc')}
             />
-            <div style={{ width: 136 }}>
+            <div style={{ width: 120 }}>
               <PraxisSlider
-                label="Size"
+                ariaLabel="Thumbnail zoom"
+                hideReadout
                 min={120}
                 max={340}
                 step={10}
@@ -454,11 +453,11 @@ export const GalleryPanel: React.FC = () => {
       <div ref={viewportRef} {...stylex.props(styles.viewport)}>
         {!connected ? (
           <div {...stylex.props(styles.emptyCenter)}>
-            <Heading level={4}>Engine Connection Required</Heading>
-            <Text size="sm">
+            <PraxisHeading level={4}>Engine Connection Required</PraxisHeading>
+            <PraxisText size="sm" color="secondary">
               {connectionError ??
                 'Start `vvault serve --port 3400` (or launch the Desktop app) to stream your SQLite vault.'}
-            </Text>
+            </PraxisText>
             <PraxisButton
               label="Retry Connection"
               variant="primary"
@@ -468,10 +467,10 @@ export const GalleryPanel: React.FC = () => {
           </div>
         ) : !stats?.vault_open ? (
           <div {...stylex.props(styles.emptyCenter)}>
-            <Heading level={4}>Open or Create a Visionary Vault</Heading>
-            <Text size="sm">
+            <PraxisHeading level={4}>Open or Create a Visionary Vault</PraxisHeading>
+            <PraxisText size="sm" color="secondary">
               Zero sidecar files. Attach existing asset roots across drives without copying or altering your files.
-            </Text>
+            </PraxisText>
             <PraxisButton
               label="Open / Create Vault"
               variant="primary"
@@ -483,49 +482,55 @@ export const GalleryPanel: React.FC = () => {
           <div {...stylex.props(styles.relinkList)}>
             {relinkQueue.length === 0 ? (
               <div {...stylex.props(styles.emptyCenter)}>
-                <Heading level={5}>All Physical Links Verified</Heading>
-                <Text size="sm">No missing or externally moved files need relinking.</Text>
+                <PraxisHeading level={5}>All Physical Links Verified</PraxisHeading>
+                <PraxisText size="sm" color="secondary">
+                  No missing or externally moved files need relinking.
+                </PraxisText>
               </div>
             ) : (
               relinkQueue.map((item) => (
-                <div key={item.entry_id} {...stylex.props(styles.relinkCard)}>
-                  <div {...stylex.props(sharedStyles.rowBetween)}>
-                    <strong>{item.filename}</strong>
-                    <PraxisBadge label={item.link_status} variant="warning" />
-                  </div>
-                  <span {...stylex.props(sharedStyles.monoText)}>
-                    Old: {item.rel_path ?? '—'} · {formatBytes(item.size_bytes)}
-                  </span>
-                  {item.candidates.map((cand) => (
-                    <div key={cand.entry_id} {...stylex.props(sharedStyles.rowBetween)}>
-                      <span {...stylex.props(sharedStyles.monoText)}>
-                        Match: {cand.rel_path}
-                      </span>
-                      <PraxisButton
-                        label="Apply Relink"
-                        variant="primary"
-                        onClick={() => {
-                          if (cand.root_id !== null && cand.rel_path) {
-                            void runDotOp('root.relink_apply', {
-                              entry_id: item.entry_id,
-                              new_root_id: cand.root_id,
-                              new_rel_path: cand.rel_path,
-                            });
-                          }
-                        }}
-                      />
+                <PraxisSurface key={item.entry_id} variant="panel" padding="sm">
+                  <div {...stylex.props(styles.relinkInner)}>
+                    <div {...stylex.props(sharedStyles.rowBetween)}>
+                      <PraxisText size="sm" weight="semibold">
+                        {item.filename}
+                      </PraxisText>
+                      <PraxisBadge label={item.link_status} variant="warning" />
                     </div>
-                  ))}
-                </div>
+                    <PraxisText type="code" size="xs" color="secondary">
+                      Old: {item.rel_path ?? '—'} · {formatBytes(item.size_bytes)}
+                    </PraxisText>
+                    {item.candidates.map((cand) => (
+                      <div key={cand.entry_id} {...stylex.props(sharedStyles.rowBetween)}>
+                        <PraxisText type="code" size="xs" color="secondary">
+                          Match: {cand.rel_path}
+                        </PraxisText>
+                        <PraxisButton
+                          label="Apply Relink"
+                          variant="primary"
+                          onClick={() => {
+                            if (cand.root_id !== null && cand.rel_path) {
+                              void runDotOp('root.relink_apply', {
+                                entry_id: item.entry_id,
+                                new_root_id: cand.root_id,
+                                new_rel_path: cand.rel_path,
+                              });
+                            }
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </PraxisSurface>
               ))
             )}
           </div>
         ) : totalCount === 0 ? (
           <div {...stylex.props(styles.emptyCenter)}>
-            <Heading level={5}>No matching assets in this view</Heading>
-            <Text size="sm">
+            <PraxisHeading level={5}>No matching assets in this view</PraxisHeading>
+            <PraxisText size="sm" color="secondary">
               Attach a filesystem root and click Scan, or clear active search/filter criteria.
-            </Text>
+            </PraxisText>
             <PraxisButton
               label="Manage Vault & Roots"
               variant="secondary"
@@ -619,22 +624,19 @@ export const GalleryPanel: React.FC = () => {
         onOpenChange={(open) => setRenameDialog((s) => ({ ...s, open }))}
         title="Atomic Rename on Disk"
       >
-        <form
-          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (renameDialog.filename.trim()) {
-              void renameEntryOnDisk(renameDialog.entryId, renameDialog.filename.trim());
-              setRenameDialog((s) => ({ ...s, open: false }));
-            }
-          }}
-        >
-          <Text size="sm">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <PraxisText type="supporting" size="xs">
             Safely renames the OS file, updates SQLite + FTS5, and pushes an atomic Undo step.
-          </Text>
+          </PraxisText>
           <PraxisTextInput
             value={renameDialog.filename}
             onChange={(filename) => setRenameDialog((s) => ({ ...s, filename }))}
+            onEnter={() => {
+              if (renameDialog.filename.trim()) {
+                void renameEntryOnDisk(renameDialog.entryId, renameDialog.filename.trim());
+                setRenameDialog((s) => ({ ...s, open: false }));
+              }
+            }}
             ariaLabel="New filename on disk"
           />
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -654,7 +656,7 @@ export const GalleryPanel: React.FC = () => {
               }}
             />
           </div>
-        </form>
+        </div>
       </PraxisAdaptiveDialog>
     </div>
   );

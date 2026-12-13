@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { AlertTriangle, FileCode, FileText, Film, Music, Box } from 'lucide-react';
-import { PraxisBadge } from '@praxis/core';
+import { mergeSx, PraxisBadge } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type EntryCardDto } from '../transport';
 import { formatBytes } from '../styles/shared';
@@ -13,6 +13,8 @@ const styles = stylex.create({
     flexDirection: 'column',
     borderRadius: praxisVars.radiusControl,
     backgroundColor: praxisVars.surfacePanel,
+    backgroundImage: praxisVars.panelGradient,
+    boxShadow: praxisVars.panelShadow,
     borderWidth: '1px',
     borderStyle: 'solid',
     borderColor: praxisVars.borderSubtle,
@@ -117,6 +119,7 @@ const styles = stylex.create({
     paddingInline: '10px',
     borderRadius: praxisVars.radiusInner,
     backgroundColor: praxisVars.surfacePanel,
+    backgroundImage: praxisVars.panelGradient,
     borderWidth: '1px',
     borderStyle: 'solid',
     borderColor: praxisVars.borderSubtle,
@@ -193,7 +196,10 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           onDragStart={handleDragStart}
           onClick={(e) => onSelect(card.id, index, e)}
           onContextMenu={(e) => onContextMenu(card.id, e)}
-          {...stylex.props(styles.listRow, selected && styles.cardSelected)}
+          {...mergeSx(
+            stylex.props(styles.listRow, selected && styles.cardSelected),
+            'praxis-noise-subtle',
+          )}
         >
           <div {...stylex.props(styles.listThumb)}>
             {isColour && card.top_colors.length > 0 ? (
@@ -244,7 +250,10 @@ export const GalleryCard = React.memo<GalleryCardProps>(
         onDragStart={handleDragStart}
         onClick={(e) => onSelect(card.id, index, e)}
         onContextMenu={(e) => onContextMenu(card.id, e)}
-        {...stylex.props(styles.card, selected && styles.cardSelected)}
+        {...mergeSx(
+          stylex.props(styles.card, selected && styles.cardSelected),
+          'praxis-noise-subtle',
+        )}
       >
         <div {...stylex.props(styles.mediaBox)} style={mediaStyle}>
           {isColour && card.top_colors.length > 0 ? (

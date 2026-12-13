@@ -15,6 +15,7 @@ Signal tags: `WIN` · `FRICTION` · `DEFECT` · `TURN_AUDIT`
 | `T-003` | Phase 1 | `true` | `afwe sync` mapped `50` files / `199` symbols cleanly in `145 ms` (`include_str!("schema.sql")` false notice logged). |
 | `T-004` | Phase 2 | `true` | `afwe sync` indexed `55` files / `268` symbols in `1495 ms` with `0` unmapped files. |
 | `T-005` | Phase 3 | `true` | `afwe sync` indexed `66` files (`9` TSX, `24` Rust) / `354` symbols in `988 ms` (`0` unmapped). |
+| `T-006` | Phase 3.5 | `true` | `afwe sync` indexed `65` files / `337` symbols cleanly (`0` unmapped; `awe.d.ts` obsolete notice gone). |
 
 ---
 
@@ -63,3 +64,8 @@ Signal tags: `WIN` · `FRICTION` · `DEFECT` · `TURN_AUDIT`
 - **Context:** Running `afwe sync` and `afwe status` after building `serve.rs`, Tauri `vault://` protocol + dialog commands, Zustand `vaultStore`, and 9 React/StyleX TSX panels & components.
 - **Detail:** `afwe sync` mapped all `66` files (`24` Rust, `9` TSX, `7` TS, `1` SQL, `1` CSS, `7` Markdown) and `354` symbols (`0 code files without a home`) in `988 ms`. The same 5 benign 90%-confidence static-import notices remain (`index.html`, `build.rs`, `awe.d.ts`, `schema.sql`, and AFWE's own `UBIQUITOUS_LANGUAGE.html`).
 - **TURN_AUDIT:** `turn_necessary: true` — delivered full Phase 3 streaming backend + real 3-pane DAM UI verified across `cargo test` (`16/16`), `cargo clippy -- -D warnings`, Tauri Windows build, `vite build`, and live headless Chromium audit (`42/42` HTTP `200` API calls, `0` console errors).
+
+### [T-006] `WIN` — `afwe sync` Re-Indexed After Tailwind / Shim Removal (`65` Files / `337` Symbols)
+- **Context:** Running `afwe sync` and `afwe status` after removing `src/types/awe.d.ts`, `awe-bridge.css`, and `tailwindcss`, and migrating to AWE v2 + Praxis Batch 3.
+- **Detail:** Mapped `65` files (`0` unmapped) and `337` symbols in `2172 ms`; eliminating `awe.d.ts` also eliminated one benign 0-incoming-imports notice (`4` remaining: `index.html`, `build.rs`, `schema.sql`, `UBIQUITOUS_LANGUAGE.html`). Note that `c:\EaZYDev\afwe` (`c34afc5`) also received upstream claim/rewind fixes (`afwe v0.1.0` binary on PATH was not yet rebuilt, so we continue clean `afwe sync` + `git commit`).
+- **TURN_AUDIT:** `turn_necessary: true` — adopted upgraded Praxis Batch 3 & AWE v2 with strict TS passing (`noUnusedLocals: true`) and live Chromium layout verified.

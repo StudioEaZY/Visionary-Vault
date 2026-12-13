@@ -14,15 +14,16 @@ import {
   InspectorPanel,
   PraxisBadge,
   PraxisButton,
+  PraxisHeading,
   PraxisIconButton,
   PraxisSelect,
   PraxisStatusDot,
   PraxisSwitch,
+  PraxisText,
   PraxisTextArea,
   PraxisTextInput,
   PraxisToken,
 } from '@praxis/core';
-import { Heading, Text } from '@astryxdesign/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type CustomFieldType, type FolderTreeNodeDto } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
@@ -42,7 +43,7 @@ const styles = stylex.create({
     overflowY: 'auto',
     padding: '10px',
     gap: '10px',
-    backgroundColor: praxisVars.surfaceCanvas,
+    backgroundColor: 'transparent',
     color: praxisVars.textPrimary,
     fontFamily: praxisVars.fontUi,
   },
@@ -59,10 +60,6 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  sectionWrap: {
-    flexShrink: 0,
-    width: '100%',
   },
   previewImg: {
     maxWidth: '100%',
@@ -173,28 +170,38 @@ export const InspectorPanelView: React.FC = () => {
         <InspectorPanel title="Vault Telemetry" subtitle="vvault-core">
           <div {...stylex.props(styles.stackCol)}>
             <div {...stylex.props(styles.propRow)}>
-              <span {...stylex.props(sharedStyles.mutedText)}>Runtime</span>
+              <PraxisText size="xs" color="secondary">
+                Runtime
+              </PraxisText>
               <PraxisBadge label={vaultTransport.runtimeKind.toUpperCase()} variant="info" />
             </div>
             <div {...stylex.props(styles.propRow)}>
-              <span {...stylex.props(sharedStyles.mutedText)}>Active Entries</span>
-              <span {...stylex.props(sharedStyles.monoText)}>{stats?.total_entries ?? 0}</span>
+              <PraxisText size="xs" color="secondary">
+                Active Entries
+              </PraxisText>
+              <PraxisText type="code" size="xs" tabularNums>
+                {stats?.total_entries ?? 0}
+              </PraxisText>
             </div>
             <div {...stylex.props(styles.propRow)}>
-              <span {...stylex.props(sharedStyles.mutedText)}>Roots / Tags / Folders</span>
-              <span {...stylex.props(sharedStyles.monoText)}>
+              <PraxisText size="xs" color="secondary">
+                Roots / Tags / Folders
+              </PraxisText>
+              <PraxisText type="code" size="xs" tabularNums>
                 {stats?.total_roots ?? 0} / {stats?.total_tags ?? 0} / {stats?.total_folders ?? 0}
-              </span>
+              </PraxisText>
             </div>
             <div {...stylex.props(styles.propRow)}>
-              <span {...stylex.props(sharedStyles.mutedText)}>Sidecars Created</span>
+              <PraxisText size="xs" color="secondary">
+                Sidecars Created
+              </PraxisText>
               <PraxisBadge label="0" variant="success" />
             </div>
           </div>
         </InspectorPanel>
-        <Text size="sm">
+        <PraxisText type="supporting" size="xs">
           Select any asset card to inspect and edit tags, custom fields, relations, notes, or rename files on disk.
-        </Text>
+        </PraxisText>
       </div>
     );
   }
@@ -204,19 +211,16 @@ export const InspectorPanelView: React.FC = () => {
       <div {...stylex.props(styles.root)}>
         <InspectorPanel title={`${selectedIds.length} Items Selected`} subtitle="Batch Actions">
           <div {...stylex.props(styles.stackCol)}>
-            <form
-              {...stylex.props(sharedStyles.rowCompact)}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (newTagInput.trim()) {
-                  void createAndAssignTag(selectedIds, newTagInput);
-                  setNewTagInput('');
-                }
-              }}
-            >
+            <div {...stylex.props(sharedStyles.rowCompact)}>
               <PraxisTextInput
                 value={newTagInput}
                 onChange={setNewTagInput}
+                onEnter={(val) => {
+                  if (val.trim()) {
+                    void createAndAssignTag(selectedIds, val);
+                    setNewTagInput('');
+                  }
+                }}
                 placeholder="Assign tag to selected..."
                 ariaLabel="Batch assign tag"
               />
@@ -230,7 +234,7 @@ export const InspectorPanelView: React.FC = () => {
                   }
                 }}
               />
-            </form>
+            </div>
 
             {flatFolders.length > 0 && (
               <PraxisSelect
@@ -257,7 +261,9 @@ export const InspectorPanelView: React.FC = () => {
   if (!selectedDetail) {
     return (
       <div {...stylex.props(styles.root)}>
-        <Text size="sm">{detailLoading ? 'Loading entry details...' : 'Select an entry'}</Text>
+        <PraxisText size="sm" color="secondary">
+          {detailLoading ? 'Loading entry details...' : 'Select an entry'}
+        </PraxisText>
       </div>
     );
   }
@@ -281,54 +287,49 @@ export const InspectorPanelView: React.FC = () => {
             {...stylex.props(styles.previewImg)}
           />
         ) : (
-          <Heading level={5}>.{d.ext.toUpperCase()}</Heading>
+          <PraxisHeading level={5}>.{d.ext.toUpperCase()}</PraxisHeading>
         )}
       </div>
 
-      <div {...stylex.props(styles.sectionWrap)}>
       <InspectorPanel title="Identity & Disk" subtitle={`#${d.id}`}>
         <div {...stylex.props(styles.stackCol)}>
-          <form
-            {...stylex.props(styles.stackCol)}
-            onSubmit={(e) => {
-              e.preventDefault();
-              void updateEntryMeta(d.id, titleDraft, undefined);
-            }}
-          >
+          <div {...stylex.props(styles.stackCol)}>
             <PraxisTextInput
               value={titleDraft}
               onChange={setTitleDraft}
+              onEnter={(val) => void updateEntryMeta(d.id, val, undefined)}
               clearable={false}
               ariaLabel="Entry title"
             />
             <div {...stylex.props(sharedStyles.rowBetween)}>
-              <span {...stylex.props(sharedStyles.mutedText)}>Display Title</span>
+              <PraxisText size="xs" color="secondary">
+                Display Title
+              </PraxisText>
               <PraxisButton
                 label="Save Title"
                 variant="secondary"
                 onClick={() => void updateEntryMeta(d.id, titleDraft, undefined)}
               />
             </div>
-          </form>
+          </div>
 
           {d.root_id !== null && (
-            <form
-              {...stylex.props(styles.stackCol)}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (filenameDraft.trim() && filenameDraft !== d.filename) {
-                  void renameEntryOnDisk(d.id, filenameDraft.trim());
-                }
-              }}
-            >
+            <div {...stylex.props(styles.stackCol)}>
               <PraxisTextInput
                 value={filenameDraft}
                 onChange={setFilenameDraft}
+                onEnter={(val) => {
+                  if (val.trim() && val !== d.filename) {
+                    void renameEntryOnDisk(d.id, val.trim());
+                  }
+                }}
                 clearable={false}
                 ariaLabel="Physical filename on disk"
               />
               <div {...stylex.props(sharedStyles.rowBetween)}>
-                <span {...stylex.props(sharedStyles.mutedText)}>File on Disk</span>
+                <PraxisText size="xs" color="secondary">
+                  File on Disk
+                </PraxisText>
                 <PraxisButton
                   label="Rename Disk"
                   variant="secondary"
@@ -339,13 +340,11 @@ export const InspectorPanelView: React.FC = () => {
                   }}
                 />
               </div>
-            </form>
+            </div>
           )}
         </div>
       </InspectorPanel>
-      </div>
 
-      <div {...stylex.props(styles.sectionWrap)}>
       <InspectorPanel title="Tags & Inheritance" defaultCollapsed={false}>
         <div {...stylex.props(styles.stackCol)}>
           <div {...stylex.props(sharedStyles.rowWrap)}>
@@ -365,19 +364,16 @@ export const InspectorPanelView: React.FC = () => {
               />
             ))}
           </div>
-          <form
-            {...stylex.props(sharedStyles.rowCompact)}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (newTagInput.trim()) {
-                void createAndAssignTag([d.id], newTagInput);
-                setNewTagInput('');
-              }
-            }}
-          >
+          <div {...stylex.props(sharedStyles.rowCompact)}>
             <PraxisTextInput
               value={newTagInput}
               onChange={setNewTagInput}
+              onEnter={(val) => {
+                if (val.trim()) {
+                  void createAndAssignTag([d.id], val);
+                  setNewTagInput('');
+                }
+              }}
               placeholder="Add or create tag..."
               ariaLabel="Add tag"
             />
@@ -392,12 +388,10 @@ export const InspectorPanelView: React.FC = () => {
                 }
               }}
             />
-          </form>
+          </div>
         </div>
       </InspectorPanel>
-      </div>
 
-      <div {...stylex.props(styles.sectionWrap)}>
       <InspectorPanel
         title="Color Palette"
         headerExtra={
@@ -450,9 +444,7 @@ export const InspectorPanelView: React.FC = () => {
           )}
         </div>
       </InspectorPanel>
-      </div>
 
-      <div {...stylex.props(styles.sectionWrap)}>
       <InspectorPanel title="Folders & Notes">
         <div {...stylex.props(styles.stackCol)}>
           <div {...stylex.props(sharedStyles.rowWrap)}>
@@ -490,9 +482,7 @@ export const InspectorPanelView: React.FC = () => {
           />
         </div>
       </InspectorPanel>
-      </div>
 
-      <div {...stylex.props(styles.sectionWrap)}>
       <InspectorPanel
         title="Custom Fields"
         headerExtra={
@@ -507,22 +497,7 @@ export const InspectorPanelView: React.FC = () => {
       >
         <div {...stylex.props(styles.stackCol)}>
           {showNewFieldForm && (
-            <form
-              {...stylex.props(styles.stackCol)}
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (newFieldKey.trim() && newFieldLabel.trim()) {
-                  void defineField({
-                    key: newFieldKey.trim(),
-                    label: newFieldLabel.trim(),
-                    field_type: newFieldType,
-                  });
-                  setNewFieldKey('');
-                  setNewFieldLabel('');
-                  setShowNewFieldForm(false);
-                }
-              }}
-            >
+            <div {...stylex.props(styles.stackCol)}>
               <PraxisTextInput
                 value={newFieldKey}
                 onChange={setNewFieldKey}
@@ -566,7 +541,7 @@ export const InspectorPanelView: React.FC = () => {
                   }
                 }}
               />
-            </form>
+            </div>
           )}
 
           {fieldDefs.map((def) => {
@@ -585,7 +560,9 @@ export const InspectorPanelView: React.FC = () => {
             if (def.field_type === 'dropdown' && def.options.length > 0) {
               return (
                 <div key={def.id} {...stylex.props(styles.stackCol)}>
-                  <span {...stylex.props(sharedStyles.mutedText)}>{def.label}</span>
+                  <PraxisText size="xs" color="secondary">
+                    {def.label}
+                  </PraxisText>
                   <PraxisSelect
                     size="sm"
                     value={typeof curVal === 'string' ? curVal : def.options[0]}
@@ -611,16 +588,14 @@ export const InspectorPanelView: React.FC = () => {
           })}
         </div>
       </InspectorPanel>
-      </div>
 
-      <div {...stylex.props(styles.sectionWrap)}>
       <InspectorPanel title="Typed Relations (RDF)">
         <div {...stylex.props(styles.stackCol)}>
           {d.relations.map((rel) => (
             <div key={rel.id} {...stylex.props(styles.linkRow)}>
-              <span {...stylex.props(sharedStyles.monoText, sharedStyles.truncate)}>
+              <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
                 <GitBranch size={11} /> {rel.predicate} → {rel.object_kind}:{rel.object_id}
-              </span>
+              </PraxisText>
               <PraxisIconButton
                 size="sm"
                 variant="ghost"
@@ -630,22 +605,7 @@ export const InspectorPanelView: React.FC = () => {
               />
             </div>
           ))}
-          <form
-            {...stylex.props(styles.stackCol)}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (relPred.trim() && relObjId.trim()) {
-                void addRelation({
-                  subject_kind: 'entry',
-                  subject_id: String(d.id),
-                  predicate: relPred.trim(),
-                  object_kind: 'entry',
-                  object_id: relObjId.trim(),
-                });
-                setRelObjId('');
-              }
-            }}
-          >
+          <div {...stylex.props(styles.stackCol)}>
             <PraxisTextInput
               value={relPred}
               onChange={setRelPred}
@@ -658,6 +618,18 @@ export const InspectorPanelView: React.FC = () => {
                 <PraxisTextInput
                   value={relObjId}
                   onChange={setRelObjId}
+                  onEnter={(val) => {
+                    if (relPred.trim() && val.trim()) {
+                      void addRelation({
+                        subject_kind: 'entry',
+                        subject_id: String(d.id),
+                        predicate: relPred.trim(),
+                        object_kind: 'entry',
+                        object_id: val.trim(),
+                      });
+                      setRelObjId('');
+                    }
+                  }}
                   clearable={false}
                   placeholder="target entry ID"
                   ariaLabel="Relation target ID"
@@ -681,12 +653,10 @@ export const InspectorPanelView: React.FC = () => {
                 }}
               />
             </div>
-          </form>
+          </div>
         </div>
       </InspectorPanel>
-      </div>
 
-      <div {...stylex.props(styles.sectionWrap)}>
       <InspectorPanel title="Links & File Properties">
         <div {...stylex.props(styles.stackCol)}>
           {d.links.map((url) => (
@@ -713,19 +683,16 @@ export const InspectorPanelView: React.FC = () => {
               />
             </div>
           ))}
-          <form
-            {...stylex.props(sharedStyles.rowCompact)}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (newLinkInput.trim()) {
-                void setEntryLinks(d.id, [...d.links, newLinkInput.trim()]);
-                setNewLinkInput('');
-              }
-            }}
-          >
+          <div {...stylex.props(sharedStyles.rowCompact)}>
             <PraxisTextInput
               value={newLinkInput}
               onChange={setNewLinkInput}
+              onEnter={(val) => {
+                if (val.trim()) {
+                  void setEntryLinks(d.id, [...d.links, val.trim()]);
+                  setNewLinkInput('');
+                }
+              }}
               placeholder="https://..."
               ariaLabel="Add external URL"
             />
@@ -740,35 +707,47 @@ export const InspectorPanelView: React.FC = () => {
                 }
               }}
             />
-          </form>
+          </div>
 
           <div {...stylex.props(sharedStyles.divider)} />
 
           <div {...stylex.props(styles.propRow)}>
-            <span {...stylex.props(sharedStyles.mutedText)}>Link Status</span>
+            <PraxisText size="xs" color="secondary">
+              Link Status
+            </PraxisText>
             <PraxisStatusDot
               label={d.link_status}
               status={d.link_status === 'ok' ? 'success' : 'warning'}
             />
           </div>
           <div {...stylex.props(styles.propRow)}>
-            <span {...stylex.props(sharedStyles.mutedText)}>Dimensions</span>
-            <span {...stylex.props(sharedStyles.monoText)}>
+            <PraxisText size="xs" color="secondary">
+              Dimensions
+            </PraxisText>
+            <PraxisText type="code" size="xs" tabularNums>
               {d.width > 0 && d.height > 0 ? `${d.width} × ${d.height}` : '—'}
-            </span>
+            </PraxisText>
           </div>
           <div {...stylex.props(styles.propRow)}>
-            <span {...stylex.props(sharedStyles.mutedText)}>Size</span>
-            <span {...stylex.props(sharedStyles.monoText)}>{formatBytes(d.size_bytes)}</span>
+            <PraxisText size="xs" color="secondary">
+              Size
+            </PraxisText>
+            <PraxisText type="code" size="xs" tabularNums>
+              {formatBytes(d.size_bytes)}
+            </PraxisText>
           </div>
           <div {...stylex.props(styles.propRow)}>
-            <span {...stylex.props(sharedStyles.mutedText)}>Modified</span>
-            <span {...stylex.props(sharedStyles.monoText)}>{formatDateShort(d.modified_at)}</span>
+            <PraxisText size="xs" color="secondary">
+              Modified
+            </PraxisText>
+            <PraxisText type="code" size="xs">
+              {formatDateShort(d.modified_at)}
+            </PraxisText>
           </div>
           {d.rel_path && (
-            <span {...stylex.props(sharedStyles.monoText, sharedStyles.truncate)} title={d.rel_path}>
+            <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
               {d.rel_path}
-            </span>
+            </PraxisText>
           )}
           <div {...stylex.props(sharedStyles.rowCompact)}>
             {vaultTransport.runtimeKind === 'tauri' && (
@@ -792,7 +771,6 @@ export const InspectorPanelView: React.FC = () => {
           </div>
         </div>
       </InspectorPanel>
-      </div>
     </div>
   );
 };
@@ -806,31 +784,29 @@ const FieldValueRow: React.FC<{
   const [val, setVal] = useState(initial);
   useEffect(() => setVal(initial), [initial]);
 
+  const submit = (raw = val) => {
+    if (!isNumber || !Number.isNaN(Number(raw))) {
+      onCommit(raw);
+    }
+  };
+
   return (
-    <form
-      {...stylex.props(styles.stackCol)}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (!isNumber || !Number.isNaN(Number(val))) {
-          onCommit(val);
-        }
-      }}
-    >
-      <span {...stylex.props(sharedStyles.mutedText)}>{label}</span>
+    <div {...stylex.props(styles.stackCol)}>
+      <PraxisText size="xs" color="secondary">
+        {label}
+      </PraxisText>
       <div {...stylex.props(sharedStyles.rowCompact)}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <PraxisTextInput value={val} onChange={setVal} clearable={false} ariaLabel={label} />
+          <PraxisTextInput
+            value={val}
+            onChange={setVal}
+            onEnter={submit}
+            clearable={false}
+            ariaLabel={label}
+          />
         </div>
-        <PraxisButton
-          label="Set"
-          variant="ghost"
-          onClick={() => {
-            if (!isNumber || !Number.isNaN(Number(val))) {
-              onCommit(val);
-            }
-          }}
-        />
+        <PraxisButton label="Set" variant="ghost" onClick={() => submit()} />
       </div>
-    </form>
+    </div>
   );
 };

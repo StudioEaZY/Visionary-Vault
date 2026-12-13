@@ -1,0 +1,153 @@
+/* ============================================================================
+ * Visionary Vault — Praxis Design System × AWE v2 Bridge
+ * Maps AWE's `--awe-*` token contract onto Praxis platform tokens and gives the
+ * AppFrame, workspace canvas, and docked `.awe-panel` containers authentic
+ * Praxis specular gradients and calibrated SVG fractalNoise grain.
+ * Zero Tailwind. Zero Preflight.
+ * ============================================================================ */
+
+:root,
+[data-praxis-platform] {
+  --awe-bg-canvas: var(--praxis-surface-canvas, #111318);
+  --awe-bg-panel: var(--praxis-surface-panel, rgba(28, 31, 38, 0.78));
+  --awe-bg-chrome: var(--praxis-surface-elevated, rgba(42, 46, 56, 0.88));
+  --awe-bg-elevated: var(--praxis-surface-elevated, rgba(42, 46, 56, 0.88));
+  --awe-bg-inset: var(--praxis-surface-inset, #161920);
+  --awe-bg-hover: rgba(255, 255, 255, 0.06);
+  --awe-border: var(--praxis-border-subtle, rgba(255, 255, 255, 0.11));
+  --awe-border-strong: var(--praxis-border-strong, rgba(255, 255, 255, 0.22));
+  --awe-text-primary: var(--praxis-text-primary, #f0f3f8);
+  --awe-text-secondary: var(--praxis-text-secondary, #9ea8b8);
+  --awe-text-muted: var(--praxis-text-muted, #6f7889);
+  --awe-accent: var(--praxis-accent-primary, #479ef5);
+  --awe-accent-soft: var(--praxis-accent-soft, rgba(71, 158, 245, 0.18));
+  --awe-accent-contrast: var(--praxis-accent-contrast, #ffffff);
+  --awe-radius-inner: var(--praxis-radius-inner, 4px);
+  --awe-radius-control: var(--praxis-radius-control, 6px);
+  --awe-radius-panel: var(--praxis-radius-panel, 10px);
+  --awe-font-ui: var(--praxis-font-ui, "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
+  --awe-font-mono: var(--praxis-font-mono, "JetBrains Mono", "SF Mono", ui-monospace, monospace);
+  --awe-backdrop-filter: blur(18px) saturate(165%);
+  --awe-shadow-floating: 0 18px 46px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+
+  --vvault-panel-gradient: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.065) 0%,
+    rgba(255, 255, 255, 0.015) 42%,
+    rgba(0, 0, 0, 0.16) 100%
+  );
+  --vvault-canvas-gradient: radial-gradient(
+    ellipse 85% 65% at 50% 0%,
+    rgba(71, 158, 245, 0.065) 0%,
+    rgba(255, 255, 255, 0.015) 45%,
+    rgba(0, 0, 0, 0.28) 100%
+  );
+  --vvault-panel-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.11);
+}
+
+[data-praxis-mode='light'] {
+  --awe-bg-hover: rgba(15, 23, 42, 0.06);
+  --vvault-panel-gradient: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(238, 242, 248, 0.72) 100%
+  );
+  --vvault-canvas-gradient: radial-gradient(
+    ellipse 85% 65% at 50% 0%,
+    rgba(15, 108, 189, 0.06) 0%,
+    rgba(255, 255, 255, 0.5) 100%
+  );
+  --vvault-panel-shadow:
+    0 4px 18px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+/* App Shell Canvas + Calibrated Subtle Fractal Noise */
+.awe-root,
+.awe-app-frame {
+  position: relative;
+  isolation: isolate;
+  background-color: var(--praxis-surface-canvas, #111318);
+  background-image: var(--vvault-canvas-gradient);
+}
+
+.awe-app-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: calc(var(--praxis-noise-opacity, 0.09) * 0.7);
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='nd'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.33 0.33 0.33 0 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23nd)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+  background-repeat: repeat;
+}
+
+.awe-app-titlebar {
+  position: relative;
+  z-index: 2;
+  background-color: var(--praxis-surface-panel, rgba(28, 31, 38, 0.82));
+  background-image: var(--vvault-panel-gradient);
+  backdrop-filter: var(--awe-backdrop-filter);
+  border-bottom-color: var(--praxis-border-subtle, rgba(255, 255, 255, 0.11));
+}
+
+.awe-app-workspace-host {
+  position: relative;
+  z-index: 1;
+  padding: 3px;
+}
+
+/* Keep .awe-seam-grid gap: 0 so AWE gutter coordinates stay 100% aligned; space panels via cell padding */
+.awe-seam-cell {
+  padding: 3px;
+}
+
+/* Praxis Surface Gradient + Grain on every Docked / Floating AWE Panel */
+.awe-panel {
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--praxis-radius-panel, 10px);
+  background-color: var(--praxis-surface-panel, rgba(28, 31, 38, 0.78));
+  background-image: var(--vvault-panel-gradient);
+  backdrop-filter: var(--awe-backdrop-filter);
+  border: 1px solid var(--praxis-border-subtle, rgba(255, 255, 255, 0.11));
+  box-shadow: var(--vvault-panel-shadow);
+}
+
+.awe-panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  z-index: 0;
+  opacity: var(--praxis-noise-opacity, 0.09);
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='np'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.33 0.33 0.33 0 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23np)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+  background-repeat: repeat;
+}
+
+[data-praxis-mode='light'] .awe-app-frame::after,
+[data-praxis-mode='light'] .awe-panel::after {
+  opacity: var(--praxis-noise-opacity, 0.07);
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='nl'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0.05  0 0 0 0 0.06  0 0 0 0 0.09  0.33 0.33 0.33 0 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23nl)'/%3E%3C/svg%3E");
+}
+
+.awe-panel > * {
+  position: relative;
+  z-index: 1;
+}
+
+.awe-panel-titlebar {
+  background-color: transparent;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, transparent 100%);
+  border-bottom-color: var(--praxis-border-subtle, rgba(255, 255, 255, 0.11));
+}
+
+/* Keep PanelBody transparent so parent `.awe-panel` Praxis gradient + grain shine cleanly */
+.awe-panel-body {
+  background: transparent;
+}

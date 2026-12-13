@@ -1,16 +1,9 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { PraxisBadge, PraxisProvider } from '@praxis/core';
+import { PraxisBadge, PraxisProvider, PraxisSurface, PraxisText } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
-import {
-  createSeamLayoutEngine,
-  globalPanelRegistry,
-  useWorkspaceState,
-  WorkspaceLayout,
-  type Layout,
-} from '@awe/core';
-import { registerDefaultVisualizers } from '@awe/extended';
-import AppFrame from '@awe/extended/AppFrame';
+import type { Panel } from '@awe/core';
+import { AweWorkspace, type ReactPanelComponent } from '@awe/react';
 import { registerVaultCommands } from './commands/registerCommands';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { VaultManagerModal } from './components/VaultManagerModal';
@@ -33,98 +26,79 @@ const styles = stylex.create({
     position: 'fixed',
     right: '16px',
     bottom: '16px',
-    zIndex: 200,
+    zIndex: 900,
     display: 'flex',
     flexDirection: 'column',
     gap: '6px',
     pointerEvents: 'none',
   },
-  toastItem: {
-    padding: '8px 12px',
-    borderRadius: praxisVars.radiusControl,
-    backgroundColor: praxisVars.surfacePanel,
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: praxisVars.borderStrong,
-    boxShadow: '0 10px 28px rgba(0, 0, 0, 0.45)',
+  toastHit: {
+    pointerEvents: 'auto',
+    cursor: 'pointer',
+  },
+  toastRow: {
     display: 'flex',
     alignItems: 'center',
     gap: '8px',
-    fontSize: '12.5px',
-    color: praxisVars.textPrimary,
-    pointerEvents: 'auto',
   },
 });
 
-function VaultAppFrame() {
-  return (
-    <AppFrame
-      title="Visionary Vault"
-      menuItems={[]}
-      showMenuBar={false}
-      showMenuBarActions={false}
-    />
-  );
-}
-
-const INITIAL_LAYOUTS: Layout[] = [
+const INITIAL_PANELS: readonly Panel[] = [
   {
-    id: 'vvault-default-3pane',
-    name: 'Explorer 3-Pane',
-    isSystem: true,
-    leftWidth: 270,
-    rightWidth: 330,
-    bottomHeight: 0,
-    panels: [
-      {
-        id: 'app-root',
-        title: 'Visionary Vault',
-        type: 'app-frame',
-        zone: 'center',
-        headerVariant: 'app-shell',
-      },
-      {
-        id: 'vvault-sidebar',
-        parentId: 'app-root',
-        title: 'Vault Tree',
-        type: 'vvault.sidebar',
-        zone: 'left',
-        variant: 'core',
-      },
-      {
-        id: 'vvault-gallery',
-        parentId: 'app-root',
-        title: 'Gallery',
-        type: 'vvault.gallery',
-        zone: 'center',
-        variant: 'core',
-      },
-      {
-        id: 'vvault-inspector',
-        parentId: 'app-root',
-        title: 'Inspector',
-        type: 'vvault.inspector',
-        zone: 'right',
-        variant: 'core',
-      },
-    ],
+    id: 'app-root',
+    title: 'Visionary Vault',
+    type: 'app-frame',
+    zone: 'center',
+    variant: 'app-frame',
+    headerVariant: 'app-shell',
+    seamGrid: {
+      colTracks: [
+        { id: 'col-left', weight: 2.2, fixedPx: null, minPx: 220 },
+        { id: 'col-center', weight: 5.3, fixedPx: null, minPx: 320 },
+        { id: 'col-right', weight: 2.5, fixedPx: null, minPx: 260 },
+      ],
+      rowTracks: [{ id: 'row-main', weight: 1, fixedPx: null, minPx: 80 }],
+      cells: [
+        { id: 'cell-left', kind: 'panel', panelId: 'vvault-sidebar', c0: 0, c1: 1, r0: 0, r1: 1 },
+        { id: 'cell-center', kind: 'panel', panelId: 'vvault-gallery', c0: 1, c1: 2, r0: 0, r1: 1 },
+        { id: 'cell-right', kind: 'panel', panelId: 'vvault-inspector', c0: 2, c1: 3, r0: 0, r1: 1 },
+      ],
+    },
+  },
+  {
+    id: 'vvault-sidebar',
+    parentId: 'app-root',
+    title: 'Vault Tree',
+    type: 'vvault.sidebar',
+    zone: 'left',
+    variant: 'core',
+    state: { sizing: { minWidth: 220 } },
+  },
+  {
+    id: 'vvault-gallery',
+    parentId: 'app-root',
+    title: 'Gallery',
+    type: 'vvault.gallery',
+    zone: 'center',
+    variant: 'core',
+  },
+  {
+    id: 'vvault-inspector',
+    parentId: 'app-root',
+    title: 'Inspector',
+    type: 'vvault.inspector',
+    zone: 'right',
+    variant: 'core',
+    state: { sizing: { minWidth: 260 } },
   },
 ];
 
-// Register once at module init so PersistentViewHost never remounts docked panels on state updates.
-globalPanelRegistry.register('app-frame', VaultAppFrame, 'app-frame');
-globalPanelRegistry.register('vvault.sidebar', SidebarPanel, 'core', {
-  icon: 'folder',
-  title: 'Vault Tree',
-});
-globalPanelRegistry.register('vvault.gallery', GalleryPanel, 'core', {
-  icon: 'image',
-  title: 'Gallery',
-});
-globalPanelRegistry.register('vvault.inspector', InspectorPanelView, 'core', {
-  icon: 'layers',
-  title: 'Inspector',
-});
+const PANEL_COMPONENTS: Record<string, ReactPanelComponent> = {
+  'vvault.sidebar': SidebarPanel,
+  'vvault.gallery': GalleryPanel,
+  'vvault.inspector': InspectorPanelView,
+};
+
 registerVaultCommands();
 
 export default function App() {
@@ -132,8 +106,15 @@ export default function App() {
   const toasts = useVaultStore((s) => s.toasts);
   const dismissToast = useVaultStore((s) => s.dismissToast);
 
+  const platform = vaultTransport.runtimeKind === 'tauri' ? 'desktop' : 'web';
+
   useEffect(() => {
-    registerDefaultVisualizers();
+    document.documentElement.setAttribute('data-praxis-platform', platform);
+    document.documentElement.setAttribute('data-praxis-platform-id', platform);
+    document.documentElement.setAttribute('data-praxis-mode', 'dark');
+  }, [platform]);
+
+  useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
 
@@ -177,73 +158,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const layoutEngine = useMemo(
-    () =>
-      createSeamLayoutEngine({
-        initialPanels: INITIAL_LAYOUTS[0].panels,
-      }),
-    [],
-  );
-
-  const workspace = useWorkspaceState({
-    systemLayouts: INITIAL_LAYOUTS,
-    defaultActiveLayoutId: 'vvault-default-3pane',
-    storagePrefix: 'vvault_workspace',
-    layoutEngine,
-  });
-
-  const platform = vaultTransport.runtimeKind === 'tauri' ? 'desktop' : 'web';
-
   return (
     <PraxisProvider platform={platform} colorMode="dark" withAstryxTheme>
       <div {...stylex.props(styles.rootFill)}>
-        <WorkspaceLayout
-          zoningMode="eazy"
-          eventBus={workspace.eventBus}
-          spatialTracker={workspace.spatialTracker}
-          layoutEngine={workspace.layoutEngine}
-          activeProfileId={workspace.activeProfileId}
-          containerLayouts={workspace.containerLayouts}
-          seamGrids={workspace.seamGrids}
-          computedSeamZones={workspace.computedSeamZones}
-          activeSeamZone={workspace.activeSeamZone}
-          hoveredPanelTarget={workspace.hoveredPanelTarget}
-          contextualTabTarget={workspace.contextualTabTarget}
-          visualizerDropResolution={workspace.visualizerDropResolution}
-          pointerPos={workspace.pointerPos}
-          dropPolicy={workspace.dropPolicy}
-          lifetimeMode="geometry-overlay"
-          panels={workspace.panels}
-          leftWidth={workspace.leftWidth}
-          rightWidth={workspace.rightWidth}
-          bottomHeight={workspace.bottomHeight}
-          draggedPanel={workspace.draggedPanel}
-          resizingZone={workspace.resizingZone}
-          focusedPanelId={workspace.focusedPanelId}
-          onStartResizing={workspace.onStartResizing}
-          onPanelDragStart={workspace.handlePanelDragStart}
-          onArmDock={workspace.handleArmDock}
-          onDropToZone={workspace.handleDropToZone}
-          onDockFloatingPanel={workspace.handleDockFloatingPanel}
-          onUndockPanel={workspace.handleUndockPanel}
-          onPopout={workspace.handlePopoutPanel}
-          onToggleFullScreen={workspace.handleToggleFullScreen}
-          onToggleCollapse={workspace.handleToggleCollapse}
-          onFocusPanel={workspace.handleFocusPanel}
-          onUpdateFloatingPos={workspace.handleUpdateFloatingPos}
-          onClosePanel={workspace.handleClosePanel}
-          onCancelDock={workspace.handleCancelDock}
-          onUpdatePanel={workspace.handleUpdatePanel}
-          onResizeSeamTrack={workspace.handleResizeSeamTrack}
-          onSetDockedPanelSize={workspace.handleSetDockedPanelSize}
-          onCommitSeamZone={workspace.handleCommitSeamZone}
-          onCommitTabStack={workspace.handleCommitTabStack}
-          onSetAppFrameSubheaderVisible={workspace.handleSetAppFrameSubheaderVisible}
-          onSetDropPolicy={workspace.handleSetDropPolicy}
-          onSetProfile={workspace.handleSetProfile}
-          onPromoteToGroupWindow={workspace.handlePromoteToGroupWindow}
-          headerComponent={null}
-          footerComponent={null}
+        <AweWorkspace
+          initialPanels={INITIAL_PANELS}
+          initialLayoutId="vvault-default-3pane"
+          panels={PANEL_COMPONENTS}
+          appTitle="Visionary Vault"
+          theme="dark"
+          windowChrome="custom"
+          appFrameHasSubheader={false}
+          history={false}
         />
         <VaultManagerModal />
         <CommandPaletteModal />
@@ -253,19 +179,23 @@ export default function App() {
               <div
                 key={t.id}
                 onClick={() => dismissToast(t.id)}
-                {...stylex.props(styles.toastItem)}
+                {...stylex.props(styles.toastHit)}
               >
-                <PraxisBadge
-                  label={t.variant.toUpperCase()}
-                  variant={
-                    t.variant === 'error'
-                      ? 'error'
-                      : t.variant === 'success'
-                        ? 'success'
-                        : 'info'
-                  }
-                />
-                <span>{t.message}</span>
+                <PraxisSurface variant="elevated" padding="sm">
+                  <div {...stylex.props(styles.toastRow)}>
+                    <PraxisBadge
+                      label={t.variant.toUpperCase()}
+                      variant={
+                        t.variant === 'error'
+                          ? 'error'
+                          : t.variant === 'success'
+                            ? 'success'
+                            : 'info'
+                      }
+                    />
+                    <PraxisText size="sm">{t.message}</PraxisText>
+                  </div>
+                </PraxisSurface>
               </div>
             ))}
           </div>

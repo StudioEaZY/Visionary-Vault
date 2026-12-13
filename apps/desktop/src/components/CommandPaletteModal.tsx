@@ -6,6 +6,8 @@ import {
   PraxisAdaptiveDialog,
   PraxisBadge,
   PraxisButton,
+  PraxisSurface,
+  PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
@@ -46,23 +48,16 @@ const styles = stylex.create({
       backgroundColor: praxisVars.surfaceElevated,
     },
   },
-  opTitle: {
-    fontSize: '12.5px',
-    fontWeight: 600,
-    fontFamily: praxisVars.fontMono,
-    color: praxisVars.textPrimary,
-  },
-  opDesc: {
-    fontSize: '11.5px',
-    color: praxisVars.textSecondary,
-  },
-  paramsBox: {
+  metaCol: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '6px',
-    padding: '8px',
-    borderRadius: praxisVars.radiusInner,
-    backgroundColor: praxisVars.surfaceInset,
+    gap: '2px',
+    minWidth: 0,
+  },
+  paramsCol: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
   },
 });
 
@@ -193,27 +188,26 @@ export const CommandPaletteModal: React.FC = () => {
         />
 
         {selectedOp ? (
-          <form
-            {...stylex.props(styles.paramsBox)}
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleExecOp();
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span {...stylex.props(styles.opTitle)}>{selectedOp}</span>
-              <PraxisButton label="Back" variant="ghost" onClick={() => setSelectedOp(null)} />
+          <PraxisSurface variant="inset" padding="sm" noise={false}>
+            <div {...stylex.props(styles.paramsCol)}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <PraxisText type="code" size="sm" weight="semibold">
+                  {selectedOp}
+                </PraxisText>
+                <PraxisButton label="Back" variant="ghost" onClick={() => setSelectedOp(null)} />
+              </div>
+              <PraxisTextInput
+                value={paramsJson}
+                onChange={setParamsJson}
+                onEnter={() => void handleExecOp()}
+                placeholder='JSON params, e.g. {"text": "hero"}'
+                ariaLabel="Operation JSON parameters"
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <PraxisButton label="Execute Op" variant="primary" onClick={() => void handleExecOp()} />
+              </div>
             </div>
-            <PraxisTextInput
-              value={paramsJson}
-              onChange={setParamsJson}
-              placeholder='JSON params, e.g. {"text": "hero"}'
-              ariaLabel="Operation JSON parameters"
-            />
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <PraxisButton label="Execute Op" variant="primary" onClick={() => void handleExecOp()} />
-            </div>
-          </form>
+          </PraxisSurface>
         ) : (
           <div {...stylex.props(styles.list)}>
             {filteredQuick.map((cmd) => (
@@ -226,9 +220,13 @@ export const CommandPaletteModal: React.FC = () => {
                   setOpen(false);
                 }}
               >
-                <div>
-                  <div {...stylex.props(styles.opTitle)}>{cmd.label}</div>
-                  <div {...stylex.props(styles.opDesc)}>{cmd.desc}</div>
+                <div {...stylex.props(styles.metaCol)}>
+                  <PraxisText type="code" size="sm" weight="semibold">
+                    {cmd.label}
+                  </PraxisText>
+                  <PraxisText type="supporting" size="xs">
+                    {cmd.desc}
+                  </PraxisText>
                 </div>
                 <PraxisBadge label="Command" variant="info" />
               </button>
@@ -244,9 +242,13 @@ export const CommandPaletteModal: React.FC = () => {
                   setParamsJson('{}');
                 }}
               >
-                <div>
-                  <div {...stylex.props(styles.opTitle)}>{spec.op}</div>
-                  <div {...stylex.props(styles.opDesc)}>{spec.description}</div>
+                <div {...stylex.props(styles.metaCol)}>
+                  <PraxisText type="code" size="sm" weight="semibold">
+                    {spec.op}
+                  </PraxisText>
+                  <PraxisText type="supporting" size="xs">
+                    {spec.description}
+                  </PraxisText>
                 </div>
                 <PraxisBadge
                   label={spec.kind === 'message' ? 'Mutation' : 'Query'}

@@ -7,6 +7,8 @@ import {
   PraxisSegmented,
   PraxisSelect,
   PraxisSlider,
+  PraxisSurface,
+  PraxisText,
   PraxisToggleButton,
   PraxisToken,
 } from '@praxis/core';
@@ -20,7 +22,7 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: '8px',
     padding: '10px 12px',
-    backgroundColor: praxisVars.surfacePanel,
+    backgroundColor: 'rgba(0, 0, 0, 0.14)',
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
     borderBottomColor: praxisVars.borderSubtle,
@@ -37,20 +39,7 @@ const styles = stylex.create({
     gap: '6px',
     flexWrap: 'wrap',
   },
-  label: {
-    fontSize: '11px',
-    fontWeight: 600,
-    color: praxisVars.textMuted,
-    textTransform: 'uppercase',
-    letterSpacing: '0.04em',
-  },
-  colorPopover: {
-    padding: '12px',
-    borderRadius: praxisVars.radiusPanel,
-    backgroundColor: praxisVars.surfaceElevated,
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: praxisVars.borderStrong,
+  popoverInner: {
     display: 'flex',
     flexDirection: 'column',
     gap: '10px',
@@ -90,7 +79,9 @@ export const FilterBar: React.FC = () => {
       <div {...stylex.props(sharedStyles.rowBetween)}>
         <div {...stylex.props(styles.row)}>
           <div {...stylex.props(styles.group)}>
-            <span {...stylex.props(styles.label)}>Shape</span>
+            <PraxisText type="label" size="xs" color="muted">
+              Shape
+            </PraxisText>
             <PraxisSegmented<ShapeFilter>
               ariaLabel="Filter by aspect shape"
               value={filters.shape}
@@ -121,7 +112,9 @@ export const FilterBar: React.FC = () => {
           </div>
 
           <div {...stylex.props(styles.group)}>
-            <span {...stylex.props(styles.label)}>Notes</span>
+            <PraxisText type="label" size="xs" color="muted">
+              Notes
+            </PraxisText>
             <PraxisSelect<TriFlag>
               size="sm"
               ariaLabel="Has note filter"
@@ -132,7 +125,9 @@ export const FilterBar: React.FC = () => {
           </div>
 
           <div {...stylex.props(styles.group)}>
-            <span {...stylex.props(styles.label)}>Links</span>
+            <PraxisText type="label" size="xs" color="muted">
+              Links
+            </PraxisText>
             <PraxisSelect<TriFlag>
               size="sm"
               ariaLabel="Has links filter"
@@ -152,26 +147,30 @@ export const FilterBar: React.FC = () => {
       </div>
 
       {colorOpen && (
-        <div {...stylex.props(styles.colorPopover)}>
-          <ColorPalette
-            value={filters.colorHex ?? undefined}
-            onChange={(hex) => void updateFilters({ colorHex: hex })}
-          />
-          <PraxisSlider
-            label="Perceptual Tolerance (OKLab)"
-            min={5}
-            max={60}
-            step={1}
-            unit="%"
-            value={Math.round(filters.colorTolerance * 100)}
-            onChange={(pct: number) => void updateFilters({ colorTolerance: pct / 100 })}
-          />
-        </div>
+        <PraxisSurface variant="elevated" padding="sm">
+          <div {...stylex.props(styles.popoverInner)}>
+            <ColorPalette
+              value={filters.colorHex ?? undefined}
+              onChange={(hex) => void updateFilters({ colorHex: hex })}
+            />
+            <PraxisSlider
+              label="Perceptual Tolerance (OKLab)"
+              min={5}
+              max={60}
+              step={1}
+              unit="%"
+              value={Math.round(filters.colorTolerance * 100)}
+              onChange={(pct: number) => void updateFilters({ colorTolerance: pct / 100 })}
+            />
+          </div>
+        </PraxisSurface>
       )}
 
       {facets && facets.file_types.length > 0 && (
         <div {...stylex.props(styles.group)}>
-          <span {...stylex.props(styles.label)}>Types</span>
+          <PraxisText type="label" size="xs" color="muted">
+            Types
+          </PraxisText>
           {facets.file_types.slice(0, 14).map((ft) => {
             const active = filters.fileTypes.includes(ft.ext.toLowerCase());
             return (
@@ -188,7 +187,9 @@ export const FilterBar: React.FC = () => {
 
       {facets && facets.tags.length > 0 && (
         <div {...stylex.props(styles.group)}>
-          <span {...stylex.props(styles.label)}>Tags</span>
+          <PraxisText type="label" size="xs" color="muted">
+            Tags
+          </PraxisText>
           {facets.tags.slice(0, 16).map((t) => {
             const active = filters.tags.includes(t.name);
             return (

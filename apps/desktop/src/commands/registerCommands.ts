@@ -7,11 +7,13 @@ export function registerVaultCommands(): void {
   if (registered) return;
   registered = true;
 
-  const reg = (id: string, title: string, category: string, run: () => void) => {
+  const reg = (id: string, name: string, section: string, run: () => void) => {
     globalCommandRegistry.register({
       id,
-      title,
-      category,
+      name,
+      plugin: 'Visionary Vault',
+      section,
+      static: true,
       handler: run,
     });
   };

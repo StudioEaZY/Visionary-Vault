@@ -19,11 +19,13 @@ import {
   PraxisAdaptiveDialog,
   PraxisBadge,
   PraxisButton,
+  PraxisHeading,
   PraxisIconButton,
+  PraxisSurface,
   PraxisSwitch,
+  PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
-import { Heading } from '@astryxdesign/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import type { FolderTreeNodeDto } from '../transport';
 import { type ActiveViewKind, useVaultStore } from '../store/vaultStore';
@@ -35,7 +37,7 @@ const styles = stylex.create({
     flexDirection: 'column',
     height: '100%',
     minHeight: 0,
-    backgroundColor: praxisVars.surfaceCanvas,
+    backgroundColor: 'transparent',
     color: praxisVars.textPrimary,
     fontFamily: praxisVars.fontUi,
   },
@@ -139,23 +141,15 @@ const styles = stylex.create({
     padding: 0,
     flexShrink: 0,
   },
-  rootsFooter: {
-    padding: '8px 10px',
-    borderTopWidth: '1px',
-    borderTopStyle: 'solid',
-    borderTopColor: praxisVars.borderSubtle,
-    backgroundColor: praxisVars.surfacePanel,
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
+  rootsSlot: {
+    padding: '8px',
+    flexShrink: 0,
   },
   rootChip: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '6px',
-    fontSize: '11.5px',
-    color: praxisVars.textSecondary,
   },
 });
 
@@ -236,6 +230,17 @@ export const SidebarPanel: React.FC = () => {
     } catch {
       return [];
     }
+  };
+
+  const commitFolderDialog = () => {
+    const val = folderDialog.value.trim();
+    if (!val) return;
+    if (folderDialog.mode === 'create') {
+      void createFolder(val, folderDialog.targetId);
+    } else if (folderDialog.targetId) {
+      void renameFolder(folderDialog.targetId, val);
+    }
+    setFolderDialog((s) => ({ ...s, open: false }));
   };
 
   const renderFolderNode = (node: FolderTreeNodeDto, depth: number) => {
@@ -323,9 +328,9 @@ export const SidebarPanel: React.FC = () => {
     <div {...stylex.props(styles.root)}>
       <div {...stylex.props(styles.header)}>
         <div style={{ minWidth: 0 }}>
-          <Heading level={5}>
+          <PraxisHeading level={5} maxLines={1}>
             {vaultInfo?.vault_open ? vaultInfo.vault_name ?? 'Vault' : 'No Vault'}
-          </Heading>
+          </PraxisHeading>
         </div>
         <div {...stylex.props(sharedStyles.rowCompact)}>
           <PraxisIconButton
@@ -427,24 +432,30 @@ export const SidebarPanel: React.FC = () => {
         </div>
       </div>
 
-      <div {...stylex.props(styles.rootsFooter)}>
-        <div {...stylex.props(sharedStyles.sectionHeader)}>
-          <span>Attached Roots ({roots.length})</span>
-          <PraxisButton
-            label="Manage"
-            variant="ghost"
-            onClick={() => setVaultModalOpen(true)}
-          />
-        </div>
-        {roots.slice(0, 3).map((r) => (
-          <div key={r.id} {...stylex.props(styles.rootChip)}>
-            <span {...stylex.props(sharedStyles.rowCompact, sharedStyles.truncate)}>
-              <HardDrive size={11} />
-              <span {...stylex.props(sharedStyles.truncate)}>{r.label}</span>
-            </span>
-            <span {...stylex.props(styles.countText)}>{r.entry_count}</span>
+      <div {...stylex.props(styles.rootsSlot)}>
+        <PraxisSurface variant="inset" padding="sm" noise={false}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div {...stylex.props(sharedStyles.sectionHeader)}>
+              <span>Attached Roots ({roots.length})</span>
+              <PraxisButton
+                label="Manage"
+                variant="ghost"
+                onClick={() => setVaultModalOpen(true)}
+              />
+            </div>
+            {roots.slice(0, 3).map((r) => (
+              <div key={r.id} {...stylex.props(styles.rootChip)}>
+                <span {...stylex.props(sharedStyles.rowCompact, sharedStyles.truncate)}>
+                  <HardDrive size={11} />
+                  <PraxisText size="xs" color="secondary" maxLines={1}>
+                    {r.label}
+                  </PraxisText>
+                </span>
+                <span {...stylex.props(styles.countText)}>{r.entry_count}</span>
+              </div>
+            ))}
           </div>
-        ))}
+        </PraxisSurface>
       </div>
 
       <PraxisAdaptiveDialog
@@ -452,23 +463,11 @@ export const SidebarPanel: React.FC = () => {
         onOpenChange={(open) => setFolderDialog((s) => ({ ...s, open }))}
         title={folderDialog.mode === 'create' ? 'New Virtual Folder' : 'Rename Folder'}
       >
-        <form
-          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            const val = folderDialog.value.trim();
-            if (!val) return;
-            if (folderDialog.mode === 'create') {
-              void createFolder(val, folderDialog.targetId);
-            } else if (folderDialog.targetId) {
-              void renameFolder(folderDialog.targetId, val);
-            }
-            setFolderDialog((s) => ({ ...s, open: false }));
-          }}
-        >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <PraxisTextInput
             value={folderDialog.value}
             onChange={(value) => setFolderDialog((s) => ({ ...s, value }))}
+            onEnter={commitFolderDialog}
             placeholder="Folder name..."
             ariaLabel="Folder name"
           />
@@ -481,19 +480,10 @@ export const SidebarPanel: React.FC = () => {
             <PraxisButton
               label={folderDialog.mode === 'create' ? 'Create Folder' : 'Save Name'}
               variant="primary"
-              onClick={() => {
-                const val = folderDialog.value.trim();
-                if (!val) return;
-                if (folderDialog.mode === 'create') {
-                  void createFolder(val, folderDialog.targetId);
-                } else if (folderDialog.targetId) {
-                  void renameFolder(folderDialog.targetId, val);
-                }
-                setFolderDialog((s) => ({ ...s, open: false }));
-              }}
+              onClick={commitFolderDialog}
             />
           </div>
-        </form>
+        </div>
       </PraxisAdaptiveDialog>
     </div>
   );
