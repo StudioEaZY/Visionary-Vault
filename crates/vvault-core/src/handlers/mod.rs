@@ -1,3 +1,4 @@
+pub mod clipboard_ai;
 pub mod entries;
 pub mod folders;
 pub mod relations_fields;

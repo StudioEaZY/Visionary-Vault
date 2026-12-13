@@ -1,0 +1,895 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as stylex from '@stylexjs/stylex';
+import { ChevronLeft, ChevronRight, Layers, Pause, Play } from 'lucide-react';
+import {
+  PraxisBadge,
+  PraxisButton,
+  PraxisCheckboxListItem,
+  PraxisIconButton,
+  PraxisSlider,
+  PraxisSurface,
+  PraxisText,
+  PraxisToggleButton,
+} from '@praxis/core';
+import { praxisVars } from '@praxis/themes/tokens.stylex';
+import { vaultTransport, type EntryDetailDto } from '../../transport';
+import { formatBytes, sharedStyles } from '../../styles/shared';
+
+const styles = stylex.create({
+  stage: {
+    width: '100%',
+    height: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'auto',
+    position: 'relative',
+  },
+  media: {
+    maxWidth: '100%',
+    maxHeight: '100%',
+    objectFit: 'contain',
+    display: 'block',
+    userSelect: 'none',
+  },
+  docCard: {
+    width: 'min(840px, 92%)',
+    maxHeight: '86%',
+    overflowY: 'auto',
+  },
+  codePre: {
+    margin: 0,
+    fontFamily: praxisVars.fontMono,
+    fontSize: '12px',
+    lineHeight: 1.55,
+    whiteSpace: 'pre-wrap',
+    wordBreak: 'break-word',
+    color: praxisVars.textPrimary,
+  },
+  htmlBody: {
+    fontSize: '14px',
+    lineHeight: 1.65,
+    color: praxisVars.textPrimary,
+  },
+  psdLayout: {
+    display: 'flex',
+    width: '100%',
+    height: '100%',
+    gap: '12px',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  layersDrawer: {
+    width: '230px',
+    maxHeight: '78%',
+    overflowY: 'auto',
+    flexShrink: 0,
+  },
+  controlBar: {
+    position: 'absolute',
+    bottom: '12px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    zIndex: 10,
+  },
+  colorGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+    gap: '10px',
+    width: 'min(760px, 90%)',
+  },
+  swatchCard: {
+    height: '120px',
+    borderRadius: praxisVars.radiusControl,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderStrong,
+    display: 'flex',
+    alignItems: 'flex-end',
+    padding: '8px',
+    cursor: 'pointer',
+  },
+  zipRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '10px',
+    paddingBlock: '4px',
+    borderBottomWidth: '1px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: praxisVars.borderSubtle,
+  },
+});
+
+const RASTER_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg']);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']);
+const MODEL3D_EXTS = new Set(['glb', 'gltf']);
+const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
+const CODE_EXTS = new Set([
+  'ts',
+  'tsx',
+  'js',
+  'jsx',
+  'mjs',
+  'rs',
+  'json',
+  'css',
+  'html',
+  'txt',
+  'toml',
+  'sql',
+  'yaml',
+  'yml',
+]);
+
+interface PsdLayerInfo {
+  name: string;
+  hidden: boolean;
+  left: number;
+  top: number;
+  canvas?: HTMLCanvasElement;
+}
+
+export const OfflineAssetViewer: React.FC<{
+  detail: EntryDetailDto;
+  onToast?: (msg: string) => void;
+}> = ({ detail, onToast }) => {
+  const ext = detail.ext.toLowerCase();
+  const assetUrl = vaultTransport.resolveAssetUrl(detail.id);
+  const isVirtual = detail.root_id === null;
+
+  if (ext === 'colour') {
+    return (
+      <div {...stylex.props(styles.stage)}>
+        <div {...stylex.props(styles.colorGrid)}>
+          {detail.palette.map((hex) => (
+            <button
+              key={hex}
+              type="button"
+              style={{ backgroundColor: hex }}
+              {...stylex.props(styles.swatchCard)}
+              onClick={() => {
+                void navigator.clipboard?.writeText(hex);
+                onToast?.(`Copied ${hex}`);
+              }}
+            >
+              <PraxisBadge label={hex} variant="neutral" />
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (ext === 'md' || (isVirtual && !CODE_EXTS.has(ext) && ext !== 'colour')) {
+    return <MarkdownViewer assetUrl={isVirtual ? null : assetUrl} noteFallback={detail.note} />;
+  }
+
+  if (ext === 'psd' || ext === 'psb') {
+    return <PsdViewer assetUrl={assetUrl} />;
+  }
+
+  if (ext === 'pdf') {
+    return <PdfViewer assetUrl={assetUrl} />;
+  }
+
+  if (ext === 'docx') {
+    return <DocxViewer assetUrl={assetUrl} />;
+  }
+
+  if (ext === 'zip') {
+    return <ZipViewer assetUrl={assetUrl} />;
+  }
+
+  if (FONT_EXTS.has(ext)) {
+    return <FontViewer assetUrl={assetUrl} entryId={detail.id} title={detail.title} />;
+  }
+
+  if (MODEL3D_EXTS.has(ext)) {
+    return <Model3DViewer assetUrl={assetUrl} title={detail.title} />;
+  }
+
+  if (VIDEO_EXTS.has(ext)) {
+    return (
+      <div {...stylex.props(styles.stage)}>
+        <video src={assetUrl} controls autoPlay={false} {...stylex.props(styles.media)} />
+      </div>
+    );
+  }
+
+  if (AUDIO_EXTS.has(ext)) {
+    return <AudioWaveformViewer assetUrl={assetUrl} title={detail.title} />;
+  }
+
+  if (ext === 'gif' || ext === 'apng' || (ext === 'png' && detail.is_animated)) {
+    return <AnimatedFrameViewer assetUrl={assetUrl} ext={ext} title={detail.title} />;
+  }
+
+  if (CODE_EXTS.has(ext)) {
+    return <CodeViewer assetUrl={assetUrl} ext={ext} />;
+  }
+
+  if (RASTER_EXTS.has(ext)) {
+    return (
+      <div {...stylex.props(styles.stage)}>
+        <img src={assetUrl} alt={detail.title} draggable={false} {...stylex.props(styles.media)} />
+      </div>
+    );
+  }
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <PraxisSurface variant="panel" padding="lg">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
+          <PraxisBadge label={`.${ext.toUpperCase()}`} variant="info" />
+          <PraxisText size="md" weight="semibold">
+            {detail.filename}
+          </PraxisText>
+          <PraxisText size="sm" color="secondary">
+            {formatBytes(detail.size_bytes)} · Direct stream available via OS or Open Source.
+          </PraxisText>
+        </div>
+      </PraxisSurface>
+    </div>
+  );
+};
+
+const PsdViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [layers, setLayers] = useState<PsdLayerInfo[]>([]);
+  const [compositeCanvas, setCompositeCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
+  const [showLayers, setShowLayers] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const ac = new AbortController();
+    setLoading(true);
+    setError(null);
+    (async () => {
+      try {
+        const [{ readPsd }, resp] = await Promise.all([
+          import('ag-psd'),
+          fetch(assetUrl, { signal: ac.signal }),
+        ]);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const buf = await resp.arrayBuffer();
+        const psd = readPsd(buf);
+        if (!alive) return;
+        setDims({ w: psd.width, h: psd.height });
+        setCompositeCanvas(psd.canvas ?? null);
+        const extracted: PsdLayerInfo[] = (psd.children ?? []).map((ch) => ({
+          name: ch.name ?? 'Layer',
+          hidden: Boolean(ch.hidden),
+          left: ch.left ?? 0,
+          top: ch.top ?? 0,
+          canvas: ch.canvas,
+        }));
+        setLayers(extracted);
+      } catch (e) {
+        if (alive && !(e instanceof DOMException && e.name === 'AbortError')) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+      ac.abort();
+    };
+  }, [assetUrl]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !dims) return;
+    canvas.width = dims.w;
+    canvas.height = dims.h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, dims.w, dims.h);
+
+    const hasLayerCanvases = layers.some((l) => l.canvas);
+    if (showLayers && hasLayerCanvases) {
+      for (const layer of layers) {
+        if (!layer.hidden && layer.canvas) {
+          ctx.drawImage(layer.canvas, layer.left, layer.top);
+        }
+      }
+    } else if (compositeCanvas) {
+      ctx.drawImage(compositeCanvas, 0, 0);
+    }
+  }, [dims, layers, compositeCanvas, showLayers]);
+
+  if (loading) return <PraxisText size="sm">Decoding PSD offline...</PraxisText>;
+  if (error) return <PraxisText size="sm">PSD Error: {error}</PraxisText>;
+
+  return (
+    <div {...stylex.props(styles.psdLayout)}>
+      <canvas ref={canvasRef} {...stylex.props(styles.media)} />
+      {layers.length > 0 && (
+        <div {...stylex.props(styles.controlBar)}>
+          <PraxisSurface variant="elevated" padding="sm">
+            <PraxisToggleButton
+              label={`Layers (${layers.length})`}
+              icon={<Layers size={13} />}
+              pressed={showLayers}
+              onChange={setShowLayers}
+            />
+          </PraxisSurface>
+        </div>
+      )}
+      {showLayers && layers.length > 0 && (
+        <div {...stylex.props(styles.layersDrawer)}>
+          <PraxisSurface variant="panel" padding="sm">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <PraxisText size="xs" weight="semibold">
+                PSD Layers ({layers.length})
+              </PraxisText>
+              {layers.map((l, idx) => (
+                <PraxisCheckboxListItem
+                  key={`${l.name}-${idx}`}
+                  label={l.name}
+                  checked={!l.hidden}
+                  onChange={() =>
+                    setLayers((prev) =>
+                      prev.map((item, i) => (i === idx ? { ...item, hidden: !item.hidden } : item)),
+                    )
+                  }
+                />
+              ))}
+            </div>
+          </PraxisSurface>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const PdfViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [pageNum, setPageNum] = useState(1);
+  const [numPages, setNumPages] = useState(1);
+  const [error, setError] = useState<string | null>(null);
+  const pdfDocRef = useRef<any>(null);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const pdfjs = await import('pdfjs-dist');
+        pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+          'pdfjs-dist/build/pdf.worker.min.mjs',
+          import.meta.url,
+        ).toString();
+        const doc = await pdfjs.getDocument({ url: assetUrl }).promise;
+        if (!alive) return;
+        pdfDocRef.current = doc;
+        setNumPages(doc.numPages);
+        setPageNum(1);
+      } catch (e) {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [assetUrl]);
+
+  useEffect(() => {
+    const doc = pdfDocRef.current;
+    const canvas = canvasRef.current;
+    if (!doc || !canvas) return;
+    let cancelled = false;
+    (async () => {
+      const page = await doc.getPage(pageNum);
+      if (cancelled) return;
+      const vp = page.getViewport({ scale: 1.4 });
+      canvas.width = vp.width;
+      canvas.height = vp.height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pageNum, numPages]);
+
+  if (error) return <PraxisText size="sm">PDF Error: {error}</PraxisText>;
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <canvas ref={canvasRef} {...stylex.props(styles.media)} />
+      <div {...stylex.props(styles.controlBar)}>
+        <PraxisSurface variant="elevated" padding="sm">
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            <PraxisIconButton
+              size="sm"
+              icon={<ChevronLeft size={14} />}
+              ariaLabel="Previous PDF page"
+              isDisabled={pageNum <= 1}
+              onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+            />
+            <PraxisText type="code" size="xs" tabularNums>
+              Page {pageNum} / {numPages}
+            </PraxisText>
+            <PraxisIconButton
+              size="sm"
+              icon={<ChevronRight size={14} />}
+              ariaLabel="Next PDF page"
+              isDisabled={pageNum >= numPages}
+              onClick={() => setPageNum((p) => Math.min(numPages, p + 1))}
+            />
+          </div>
+        </PraxisSurface>
+      </div>
+    </div>
+  );
+};
+
+const DocxViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
+  const [html, setHtml] = useState<string>('');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const [mammothMod, purifyMod, resp] = await Promise.all([
+          import('mammoth'),
+          import('dompurify'),
+          fetch(assetUrl),
+        ]);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const arrayBuffer = await resp.arrayBuffer();
+        const res = await mammothMod.default.convertToHtml({ arrayBuffer });
+        if (!alive) return;
+        setHtml(purifyMod.default.sanitize(res.value));
+      } catch (e) {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [assetUrl]);
+
+  if (error) return <PraxisText size="sm">DOCX Error: {error}</PraxisText>;
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <div {...stylex.props(styles.docCard)}>
+        <PraxisSurface variant="panel" padding="lg">
+          <div {...stylex.props(styles.htmlBody)} dangerouslySetInnerHTML={{ __html: html }} />
+        </PraxisSurface>
+      </div>
+    </div>
+  );
+};
+
+const MarkdownViewer: React.FC<{ assetUrl: string | null; noteFallback: string }> = ({
+  assetUrl,
+  noteFallback,
+}) => {
+  const [raw, setRaw] = useState(noteFallback);
+  const [html, setHtml] = useState('');
+  const [showRaw, setShowRaw] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      let text = noteFallback;
+      if (assetUrl) {
+        try {
+          const resp = await fetch(assetUrl);
+          if (resp.ok) text = await resp.text();
+        } catch {
+          // keep noteFallback
+        }
+      }
+      if (!alive) return;
+      setRaw(text);
+      const [{ marked }, purifyMod] = await Promise.all([import('marked'), import('dompurify')]);
+      const rendered = await marked.parse(text);
+      if (alive) setHtml(purifyMod.default.sanitize(rendered));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [assetUrl, noteFallback]);
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <div {...stylex.props(styles.docCard)}>
+        <PraxisSurface variant="panel" padding="lg">
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+            <PraxisToggleButton
+              label={showRaw ? 'Rendered' : 'Raw Markdown'}
+              pressed={showRaw}
+              onChange={setShowRaw}
+            />
+          </div>
+          {showRaw ? (
+            <pre {...stylex.props(styles.codePre)}>{raw}</pre>
+          ) : (
+            <div {...stylex.props(styles.htmlBody)} dangerouslySetInnerHTML={{ __html: html }} />
+          )}
+        </PraxisSurface>
+      </div>
+    </div>
+  );
+};
+
+const CodeViewer: React.FC<{ assetUrl: string; ext: string }> = ({ assetUrl, ext }) => {
+  const [highlighted, setHighlighted] = useState('');
+  const [raw, setRaw] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const [prismMod, resp] = await Promise.all([import('prismjs'), fetch(assetUrl)]);
+        if (!resp.ok) return;
+        const text = await resp.text();
+        if (!alive) return;
+        setRaw(text);
+        const Prism = prismMod.default;
+        const lang = Prism.languages[ext] ?? Prism.languages.javascript;
+        setHighlighted(lang ? Prism.highlight(text, lang, ext) : '');
+      } catch {
+        // fallback plain text
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [assetUrl, ext]);
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <div {...stylex.props(styles.docCard)}>
+        <PraxisSurface variant="panel" padding="md">
+          {highlighted ? (
+            <pre {...stylex.props(styles.codePre)} dangerouslySetInnerHTML={{ __html: highlighted }} />
+          ) : (
+            <pre {...stylex.props(styles.codePre)}>{raw}</pre>
+          )}
+        </PraxisSurface>
+      </div>
+    </div>
+  );
+};
+
+const ZipViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
+  const [entries, setEntries] = useState<Array<{ name: string; dir: boolean }>>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const [jsZipMod, resp] = await Promise.all([import('jszip'), fetch(assetUrl)]);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const zip = await jsZipMod.default.loadAsync(await resp.arrayBuffer());
+        if (!alive) return;
+        const list = Object.values(zip.files)
+          .slice(0, 250)
+          .map((f) => ({ name: f.name, dir: f.dir }));
+        setEntries(list);
+      } catch (e) {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [assetUrl]);
+
+  if (error) return <PraxisText size="sm">ZIP Error: {error}</PraxisText>;
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <div {...stylex.props(styles.docCard)}>
+        <PraxisSurface variant="panel" padding="md">
+          <PraxisText size="sm" weight="semibold">
+            Archive Contents ({entries.length})
+          </PraxisText>
+          <div style={{ marginTop: 10 }}>
+            {entries.map((item) => (
+              <div key={item.name} {...stylex.props(styles.zipRow)}>
+                <PraxisText type="code" size="xs">
+                  {item.dir ? `📁 ${item.name}` : item.name}
+                </PraxisText>
+                <PraxisBadge label={item.dir ? 'DIR' : 'FILE'} />
+              </div>
+            ))}
+          </div>
+        </PraxisSurface>
+      </div>
+    </div>
+  );
+};
+
+const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }> = ({
+  assetUrl,
+  entryId,
+  title,
+}) => {
+  const family = `vvault-font-${entryId}`;
+  const [loaded, setLoaded] = useState(false);
+  const [glyphCount, setGlyphCount] = useState<number | null>(null);
+  const [sampleSize, setSampleSize] = useState(36);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const [opentypeMod, resp] = await Promise.all([import('opentype.js'), fetch(assetUrl)]);
+        if (!resp.ok) return;
+        const buf = await resp.arrayBuffer();
+        const parser =
+          (opentypeMod as unknown as { default?: { parse: typeof opentypeMod.parse } }).default ??
+          opentypeMod;
+        const font = parser.parse(buf);
+        const face = new FontFace(family, buf);
+        await face.load();
+        document.fonts.add(face);
+        if (alive) {
+          setGlyphCount(font.numGlyphs ?? font.glyphs?.length ?? null);
+          setLoaded(true);
+        }
+      } catch {
+        // ignore parse errors
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [assetUrl, family]);
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <div {...stylex.props(styles.docCard)}>
+        <PraxisSurface variant="panel" padding="lg">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <PraxisText size="sm" weight="semibold">
+                {title} {glyphCount !== null ? `(${glyphCount} glyphs)` : ''}
+              </PraxisText>
+              <div style={{ width: 160 }}>
+                <PraxisSlider
+                  label="Specimen"
+                  min={18}
+                  max={72}
+                  step={2}
+                  unit="px"
+                  value={sampleSize}
+                  onChange={setSampleSize}
+                />
+              </div>
+            </div>
+            <div
+              style={{
+                fontFamily: loaded ? family : 'inherit',
+                fontSize: sampleSize,
+                lineHeight: 1.35,
+              }}
+            >
+              The quick brown fox jumps over the lazy dog. 0123456789
+            </div>
+          </div>
+        </PraxisSurface>
+      </div>
+    </div>
+  );
+};
+
+const Model3DViewer: React.FC<{ assetUrl: string; title: string }> = ({ assetUrl, title }) => {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    import('@google/model-viewer').then(() => {
+      if (alive) setReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (!ready) return <PraxisText size="sm">Loading 3D viewport...</PraxisText>;
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <model-viewer
+        src={assetUrl}
+        alt={title}
+        camera-controls
+        auto-rotate
+        shadow-intensity="0.8"
+        style={{ width: '100%', height: '100%' }}
+      />
+    </div>
+  );
+};
+
+const AudioWaveformViewer: React.FC<{ assetUrl: string; title: string }> = ({ assetUrl, title }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [peaks, setPeaks] = useState<number[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const resp = await fetch(assetUrl);
+        const buf = await resp.arrayBuffer();
+        const actx = new AudioContext();
+        const decoded = await actx.decodeAudioData(buf);
+        const ch = decoded.getChannelData(0);
+        const bars = 96;
+        const step = Math.max(1, Math.floor(ch.length / bars));
+        const next: number[] = [];
+        for (let b = 0; b < bars; b += 1) {
+          let max = 0;
+          const start = b * step;
+          for (let i = 0; i < step && start + i < ch.length; i += 1) {
+            const v = Math.abs(ch[start + i]);
+            if (v > max) max = v;
+          }
+          next.push(max);
+        }
+        await actx.close();
+        if (alive) setPeaks(next);
+      } catch {
+        // leave audio element functional even without waveform decode
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [assetUrl]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || peaks.length === 0) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const barW = w / peaks.length;
+    peaks.forEach((amp, i) => {
+      const bh = Math.max(4, amp * (h - 8));
+      ctx.fillStyle = '#479ef5';
+      ctx.fillRect(i * barW + 1, (h - bh) / 2, Math.max(2, barW - 2), bh);
+    });
+  }, [peaks]);
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <div style={{ width: 'min(680px, 90%)' }}>
+        <PraxisSurface variant="panel" padding="lg">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <PraxisText size="md" weight="semibold">
+              {title}
+            </PraxisText>
+            <canvas
+              ref={canvasRef}
+              width={620}
+              height={110}
+              style={{ width: '100%', height: 110, cursor: 'pointer' }}
+              onClick={(e) => {
+                const el = audioRef.current;
+                if (!el || !Number.isFinite(el.duration)) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                el.currentTime = ((e.clientX - rect.left) / rect.width) * el.duration;
+              }}
+            />
+            <audio ref={audioRef} src={assetUrl} controls style={{ width: '100%' }} />
+          </div>
+        </PraxisSurface>
+      </div>
+    </div>
+  );
+};
+
+const AnimatedFrameViewer: React.FC<{ assetUrl: string; ext: string; title: string }> = ({
+  assetUrl,
+  ext,
+  title,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [frames, setFrames] = useState<ImageData[]>([]);
+  const [frameIdx, setFrameIdx] = useState(0);
+  const [playing, setPlaying] = useState(true);
+  const [fallbackImg, setFallbackImg] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const resp = await fetch(assetUrl);
+        const buf = await resp.arrayBuffer();
+        if (ext === 'gif') {
+          const { parseGIF, decompressFrames } = await import('gifuct-js');
+          const gif = parseGIF(buf);
+          const decoded = decompressFrames(gif, true);
+          const out: ImageData[] = decoded.map(
+            (f) => new ImageData(new Uint8ClampedArray(f.patch), f.dims.width, f.dims.height),
+          );
+          if (alive && out.length > 0) setFrames(out);
+          else if (alive) setFallbackImg(true);
+        } else {
+          const UPNG = await import('upng-js');
+          const img = UPNG.decode(buf);
+          const rgbaList = UPNG.toRGBA8(img);
+          const out = rgbaList.map(
+            (ab) => new ImageData(new Uint8ClampedArray(ab), img.width, img.height),
+          );
+          if (alive && out.length > 0) setFrames(out);
+          else if (alive) setFallbackImg(true);
+        }
+      } catch {
+        if (alive) setFallbackImg(true);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [assetUrl, ext]);
+
+  useEffect(() => {
+    if (!playing || frames.length <= 1) return;
+    const t = setInterval(() => {
+      setFrameIdx((idx) => (idx + 1) % frames.length);
+    }, 90);
+    return () => clearInterval(t);
+  }, [playing, frames.length]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const f = frames[frameIdx];
+    if (!canvas || !f) return;
+    canvas.width = f.width;
+    canvas.height = f.height;
+    const ctx = canvas.getContext('2d');
+    ctx?.putImageData(f, 0, 0);
+  }, [frames, frameIdx]);
+
+  if (fallbackImg) {
+    return (
+      <div {...stylex.props(styles.stage)}>
+        <img src={assetUrl} alt={title} {...stylex.props(styles.media)} />
+      </div>
+    );
+  }
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <canvas ref={canvasRef} {...stylex.props(styles.media)} />
+      {frames.length > 1 && (
+        <div {...stylex.props(styles.controlBar)}>
+          <PraxisSurface variant="elevated" padding="sm">
+            <div {...stylex.props(sharedStyles.rowCompact)}>
+              <PraxisButton
+                label={playing ? 'Pause' : 'Play'}
+                variant="secondary"
+                icon={playing ? <Pause size={13} /> : <Play size={13} />}
+                onClick={() => setPlaying((p) => !p)}
+              />
+              <PraxisText type="code" size="xs" tabularNums>
+                Frame {frameIdx + 1} / {frames.length}
+              </PraxisText>
+            </div>
+          </PraxisSurface>
+        </div>
+      )}
+    </div>
+  );
+};

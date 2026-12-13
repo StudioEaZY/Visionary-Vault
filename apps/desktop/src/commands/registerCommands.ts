@@ -42,4 +42,39 @@ export function registerVaultCommands(): void {
   reg('vvault.command_palette.open', 'Command Palette', 'App', () => {
     useVaultStore.getState().setCommandPaletteOpen(true);
   });
+
+  reg('vvault.folder.emmet', 'Batch Create Folders (Emmet)', 'Folders', () => {
+    useVaultStore.getState().setEmmetModalOpen(true);
+  });
+
+  reg('vvault.settings.open', 'Settings, Praxis Theme & Snapshots', 'App', () => {
+    useVaultStore.getState().setSettingsModalOpen(true);
+  });
+
+  reg('vvault.view.tags', 'Open Tag Manager', 'Views', () => {
+    void useVaultStore.getState().setView('tags');
+  });
+
+  reg('vvault.view.relations', 'Open Relations Knowledge Graph', 'Views', () => {
+    void useVaultStore.getState().setView('relations');
+  });
+
+  reg('vvault.view.trash', 'Open 3-Column Retention Trash', 'Views', () => {
+    void useVaultStore.getState().setView('trash');
+  });
+
+  reg('vvault.view.salvage', 'Open Color Salvage Yard', 'Views', () => {
+    void useVaultStore.getState().setView('salvage');
+  });
+
+  reg('vvault.clipboard.paste', 'Smart Ingest from Clipboard', 'Clipboard', () => {
+    void navigator.clipboard
+      ?.readText()
+      .then((text) => {
+        if (text) return useVaultStore.getState().ingestClipboard(text, null);
+      })
+      .catch((err) => {
+        useVaultStore.getState().addToast(String(err), 'error');
+      });
+  });
 }

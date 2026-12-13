@@ -6,12 +6,15 @@ import type { Panel } from '@awe/core';
 import { AweWorkspace, type ReactPanelComponent } from '@awe/react';
 import { registerVaultCommands } from './commands/registerCommands';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { EmmetFolderModal } from './components/EmmetFolderModal';
+import { FolderDeleteModal } from './components/FolderDeleteModal';
+import { LightboxModal } from './components/LightboxModal';
+import { SettingsSnapshotsModal } from './components/SettingsSnapshotsModal';
 import { VaultManagerModal } from './components/VaultManagerModal';
 import { GalleryPanel } from './panels/GalleryPanel';
 import { InspectorPanelView } from './panels/InspectorPanelView';
 import { SidebarPanel } from './panels/SidebarPanel';
 import { useVaultStore } from './store/vaultStore';
-import { vaultTransport } from './transport';
 
 const styles = stylex.create({
   rootFill: {
@@ -105,14 +108,14 @@ export default function App() {
   const bootstrap = useVaultStore((s) => s.bootstrap);
   const toasts = useVaultStore((s) => s.toasts);
   const dismissToast = useVaultStore((s) => s.dismissToast);
-
-  const platform = vaultTransport.runtimeKind === 'tauri' ? 'desktop' : 'web';
+  const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
+  const colorMode = useVaultStore((s) => s.colorMode);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-praxis-platform', platform);
-    document.documentElement.setAttribute('data-praxis-platform-id', platform);
-    document.documentElement.setAttribute('data-praxis-mode', 'dark');
-  }, [platform]);
+    document.documentElement.setAttribute('data-praxis-platform', praxisPlatform);
+    document.documentElement.setAttribute('data-praxis-platform-id', praxisPlatform);
+    document.documentElement.setAttribute('data-praxis-mode', colorMode);
+  }, [praxisPlatform, colorMode]);
 
   useEffect(() => {
     void bootstrap();
@@ -152,27 +155,58 @@ export default function App() {
           e.preventDefault();
           void useVaultStore.getState().softDeleteEntries(ids);
         }
+        return;
+      }
+      if (!isInput && e.code === 'Space') {
+        const st = useVaultStore.getState();
+        if (st.selectedIds.length === 1 && !st.lightboxEntryId) {
+          e.preventDefault();
+          st.openLightbox(st.selectedIds[0]);
+        }
+      }
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+      if (isInput) return;
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      const html = e.clipboardData?.getData('text/html') ?? '';
+      if (text.trim() || html.trim()) {
+        e.preventDefault();
+        void useVaultStore.getState().ingestClipboard(text || null, html || null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onPaste);
+    };
   }, []);
 
   return (
-    <PraxisProvider platform={platform} colorMode="dark" withAstryxTheme>
+    <PraxisProvider platform={praxisPlatform} colorMode={colorMode} withAstryxTheme>
       <div {...stylex.props(styles.rootFill)}>
         <AweWorkspace
           initialPanels={INITIAL_PANELS}
           initialLayoutId="vvault-default-3pane"
           panels={PANEL_COMPONENTS}
           appTitle="Visionary Vault"
-          theme="dark"
+          theme={colorMode}
           windowChrome="custom"
           appFrameHasSubheader={false}
           history={false}
         />
         <VaultManagerModal />
         <CommandPaletteModal />
+        <EmmetFolderModal />
+        <FolderDeleteModal />
+        <SettingsSnapshotsModal />
+        <LightboxModal />
         {toasts.length > 0 && (
           <div {...stylex.props(styles.toastStack)}>
             {toasts.map((t) => (

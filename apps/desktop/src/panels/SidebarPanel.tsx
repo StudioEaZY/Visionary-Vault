@@ -7,11 +7,15 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  GitFork,
   HardDrive,
   Layers,
+  Palette,
   Pencil,
   Plus,
   RefreshCw,
+  Settings,
+  Sparkles,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -168,6 +172,11 @@ export const SidebarPanel: React.FC = () => {
   const setView = useVaultStore((s) => s.setView);
   const setIncludeSubfolders = useVaultStore((s) => s.setIncludeSubfolders);
   const setVaultModalOpen = useVaultStore((s) => s.setVaultModalOpen);
+  const setEmmetModalOpen = useVaultStore((s) => s.setEmmetModalOpen);
+  const setSettingsModalOpen = useVaultStore((s) => s.setSettingsModalOpen);
+  const setFolderDeleteModal = useVaultStore((s) => s.setFolderDeleteModal);
+  const tagsCount = useVaultStore((s) => s.tags.length);
+  const salvageCount = useVaultStore((s) => s.salvageData.total_count);
   const scanRoots = useVaultStore((s) => s.scanRoots);
   const assignEntriesToFolder = useVaultStore((s) => s.assignEntriesToFolder);
   const softDeleteEntries = useVaultStore((s) => s.softDeleteEntries);
@@ -186,7 +195,7 @@ export const SidebarPanel: React.FC = () => {
   const smartItems: Array<{
     id: ActiveViewKind;
     label: string;
-    count: number;
+    count: number | string;
     icon: React.ReactNode;
   }> = [
     {
@@ -208,6 +217,18 @@ export const SidebarPanel: React.FC = () => {
       icon: <Tag size={14} />,
     },
     {
+      id: 'tags',
+      label: 'Tag Manager',
+      count: tagsCount,
+      icon: <Tag size={14} />,
+    },
+    {
+      id: 'relations',
+      label: 'Relations Graph',
+      count: 'Graph',
+      icon: <GitFork size={14} />,
+    },
+    {
       id: 'relink',
       label: 'Missing / Relink',
       count: relinkQueue.length,
@@ -218,6 +239,12 @@ export const SidebarPanel: React.FC = () => {
       label: 'Trash',
       count: facets?.total_trashed ?? 0,
       icon: <Trash2 size={14} />,
+    },
+    {
+      id: 'salvage',
+      label: 'Salvage Yard',
+      count: salvageCount,
+      icon: <Palette size={14} />,
     },
   ];
 
@@ -315,6 +342,15 @@ export const SidebarPanel: React.FC = () => {
               })
             }
           />
+          <PraxisIconButton
+            size="sm"
+            variant="ghost"
+            icon={<Trash2 size={11} />}
+            ariaLabel={`Trash ${node.name}`}
+            onClick={() =>
+              setFolderDeleteModal({ open: true, folderId: node.id, folderName: node.name })
+            }
+          />
           <span {...stylex.props(styles.countText)}>{node.count}</span>
         </div>
 
@@ -347,6 +383,13 @@ export const SidebarPanel: React.FC = () => {
             ariaLabel="Scan all roots"
             isDisabled={busy || !stats?.vault_open}
             onClick={() => void scanRoots()}
+          />
+          <PraxisIconButton
+            size="sm"
+            variant="secondary"
+            icon={<Settings size={13} />}
+            ariaLabel="Settings and Snapshots"
+            onClick={() => setSettingsModalOpen(true)}
           />
         </div>
       </div>
@@ -391,7 +434,7 @@ export const SidebarPanel: React.FC = () => {
                   {item.icon}
                   <span {...stylex.props(sharedStyles.truncate)}>{item.label}</span>
                 </span>
-                {item.id === 'relink' && item.count > 0 ? (
+                {item.id === 'relink' && Number(item.count) > 0 ? (
                   <PraxisBadge label={`${item.count}`} variant="warning" />
                 ) : (
                   <span {...stylex.props(styles.countText)}>{item.count}</span>
@@ -406,16 +449,26 @@ export const SidebarPanel: React.FC = () => {
         <div {...stylex.props(styles.treeGroup)}>
           <div {...stylex.props(sharedStyles.sectionHeader)}>
             <span>Virtual Folders ({stats?.total_folders ?? folders.length})</span>
-            <PraxisIconButton
-              size="sm"
-              variant="ghost"
-              icon={<Plus size={12} />}
-              ariaLabel="Create root virtual folder"
-              isDisabled={!stats?.vault_open}
-              onClick={() =>
-                setFolderDialog({ open: true, mode: 'create', targetId: null, value: '' })
-              }
-            />
+            <div {...stylex.props(sharedStyles.rowCompact)}>
+              <PraxisIconButton
+                size="sm"
+                variant="ghost"
+                icon={<Sparkles size={12} />}
+                ariaLabel="Emmet batch create folders"
+                isDisabled={!stats?.vault_open}
+                onClick={() => setEmmetModalOpen(true)}
+              />
+              <PraxisIconButton
+                size="sm"
+                variant="ghost"
+                icon={<Plus size={12} />}
+                ariaLabel="Create root virtual folder"
+                isDisabled={!stats?.vault_open}
+                onClick={() =>
+                  setFolderDialog({ open: true, mode: 'create', targetId: null, value: '' })
+                }
+              />
+            </div>
           </div>
 
           {folders.length > 0 && (

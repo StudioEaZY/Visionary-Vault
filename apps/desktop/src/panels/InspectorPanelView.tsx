@@ -5,8 +5,10 @@ import {
   FolderOpen,
   GitBranch,
   Link2,
+  Maximize2,
   Palette,
   Plus,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
@@ -138,6 +140,10 @@ export const InspectorPanelView: React.FC = () => {
   const addRelation = useVaultStore((s) => s.addRelation);
   const removeRelation = useVaultStore((s) => s.removeRelation);
   const softDeleteEntries = useVaultStore((s) => s.softDeleteEntries);
+  const openLightbox = useVaultStore((s) => s.openLightbox);
+  const aiDescribeEntry = useVaultStore((s) => s.aiDescribeEntry);
+  const aiSuggestTags = useVaultStore((s) => s.aiSuggestTags);
+  const aiSuggestFolders = useVaultStore((s) => s.aiSuggestFolders);
   const addToast = useVaultStore((s) => s.addToast);
 
   const [titleDraft, setTitleDraft] = useState('');
@@ -154,12 +160,19 @@ export const InspectorPanelView: React.FC = () => {
   const [relPred, setRelPred] = useState('inspired_by');
   const [relObjId, setRelObjId] = useState('');
   const [imgErr, setImgErr] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiResult, setAiResult] = useState<{
+    description?: string;
+    tags?: string[];
+    folders?: Array<{ folder_id: string; name: string; score: number }>;
+  } | null>(null);
 
   useEffect(() => {
     setTitleDraft(selectedDetail?.title ?? '');
     setNoteDraft(selectedDetail?.note ?? '');
     setFilenameDraft(selectedDetail?.filename ?? '');
     setImgErr(false);
+    setAiResult(null);
   }, [selectedDetail?.id, selectedDetail?.title, selectedDetail?.note, selectedDetail?.filename]);
 
   const flatFolders = flattenFolders(folders);
@@ -290,6 +303,103 @@ export const InspectorPanelView: React.FC = () => {
           <PraxisHeading level={5}>.{d.ext.toUpperCase()}</PraxisHeading>
         )}
       </div>
+
+      <PraxisButton
+        label="Open Full Lightbox"
+        variant="secondary"
+        icon={<Maximize2 size={13} />}
+        onClick={() => openLightbox(d.id)}
+      />
+
+      <InspectorPanel title="AI Assist" subtitle="Local & Gemini">
+        <div {...stylex.props(styles.stackCol)}>
+          <div {...stylex.props(sharedStyles.rowWrap)}>
+            <PraxisButton
+              label="Describe"
+              variant="secondary"
+              icon={<Sparkles size={12} />}
+              isDisabled={aiBusy}
+              onClick={() => {
+                setAiBusy(true);
+                void aiDescribeEntry(d.id)
+                  .then((description) => {
+                    if (description) {
+                      setAiResult((prev) => ({ ...prev, description }));
+                    }
+                  })
+                  .finally(() => setAiBusy(false));
+              }}
+            />
+            <PraxisButton
+              label="Suggest Tags"
+              variant="secondary"
+              isDisabled={aiBusy}
+              onClick={() => {
+                setAiBusy(true);
+                void aiSuggestTags(d.id)
+                  .then((tags) => setAiResult((prev) => ({ ...prev, tags })))
+                  .finally(() => setAiBusy(false));
+              }}
+            />
+            <PraxisButton
+              label="Suggest Folders"
+              variant="secondary"
+              isDisabled={aiBusy}
+              onClick={() => {
+                setAiBusy(true);
+                void aiSuggestFolders(d.id)
+                  .then((folders) => setAiResult((prev) => ({ ...prev, folders })))
+                  .finally(() => setAiBusy(false));
+              }}
+            />
+          </div>
+
+          {aiResult?.description && (
+            <div {...stylex.props(styles.stackCol)}>
+              <PraxisText size="xs" color="secondary">
+                {aiResult.description}
+              </PraxisText>
+              <PraxisButton
+                label="Append to Entry Note"
+                variant="ghost"
+                onClick={() => {
+                  const next = d.note
+                    ? `${d.note}\n\n${aiResult.description}`
+                    : aiResult.description!;
+                  setNoteDraft(next);
+                  void updateEntryMeta(d.id, undefined, next);
+                }}
+              />
+            </div>
+          )}
+
+          {aiResult?.tags && aiResult.tags.length > 0 && (
+            <div {...stylex.props(sharedStyles.rowWrap)}>
+              {aiResult.tags.map((tag) => (
+                <PraxisButton
+                  key={tag}
+                  label={`+ #${tag}`}
+                  variant="ghost"
+                  onClick={() => void createAndAssignTag([d.id], tag)}
+                />
+              ))}
+            </div>
+          )}
+
+          {aiResult?.folders && aiResult.folders.length > 0 && (
+            <div {...stylex.props(sharedStyles.rowWrap)}>
+              {aiResult.folders.map((f) => (
+                <PraxisButton
+                  key={f.folder_id}
+                  label={`+ 📁 ${f.name}`}
+                  variant="ghost"
+                  onClick={() => void assignEntriesToFolder(f.folder_id, [d.id])}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </InspectorPanel>
 
       <InspectorPanel title="Identity & Disk" subtitle={`#${d.id}`}>
         <div {...stylex.props(styles.stackCol)}>

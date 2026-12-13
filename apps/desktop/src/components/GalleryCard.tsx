@@ -173,11 +173,12 @@ export interface GalleryCardProps {
   boxHeight?: number;
   selectedIds: number[];
   onSelect: (entryId: number, index: number, e: React.MouseEvent) => void;
+  onDoubleClick?: (entryId: number) => void;
   onContextMenu: (entryId: number, e: React.MouseEvent) => void;
 }
 
 export const GalleryCard = React.memo<GalleryCardProps>(
-  ({ card, index, selected, mode, boxHeight, selectedIds, onSelect, onContextMenu }) => {
+  ({ card, index, selected, mode, boxHeight, selectedIds, onSelect, onDoubleClick, onContextMenu }) => {
     const [imgFailed, setImgFailed] = useState(false);
     const hasRaster = RASTER_OR_PSD.has(card.ext.toLowerCase()) && !imgFailed;
     const isColour = card.ext.toLowerCase() === 'colour';
@@ -195,6 +196,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           draggable
           onDragStart={handleDragStart}
           onClick={(e) => onSelect(card.id, index, e)}
+          onDoubleClick={() => onDoubleClick?.(card.id)}
           onContextMenu={(e) => onContextMenu(card.id, e)}
           {...mergeSx(
             stylex.props(styles.listRow, selected && styles.cardSelected),
@@ -249,6 +251,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
         draggable
         onDragStart={handleDragStart}
         onClick={(e) => onSelect(card.id, index, e)}
+        onDoubleClick={() => onDoubleClick?.(card.id)}
         onContextMenu={(e) => onContextMenu(card.id, e)}
         {...mergeSx(
           stylex.props(styles.card, selected && styles.cardSelected),

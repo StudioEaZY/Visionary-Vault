@@ -30,6 +30,10 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { FilterBar } from '../components/FilterBar';
 import { GalleryCard } from '../components/GalleryCard';
+import { RelationsGraphView } from '../views/RelationsGraphView';
+import { SalvageYardView } from '../views/SalvageYardView';
+import { TagManagerView } from '../views/TagManagerView';
+import { TrashView } from '../views/TrashView';
 import { vaultTransport, type EntryCardDto } from '../transport';
 import {
   type DisplayMode,
@@ -160,6 +164,7 @@ export const GalleryPanel: React.FC = () => {
   const setThumbSize = useVaultStore((s) => s.setThumbSize);
   const setVaultModalOpen = useVaultStore((s) => s.setVaultModalOpen);
   const setCommandPaletteOpen = useVaultStore((s) => s.setCommandPaletteOpen);
+  const openLightbox = useVaultStore((s) => s.openLightbox);
   const selectEntry = useVaultStore((s) => s.selectEntry);
   const ensureRangeLoaded = useVaultStore((s) => s.ensureRangeLoaded);
   const undo = useVaultStore((s) => s.undo);
@@ -333,6 +338,7 @@ export const GalleryPanel: React.FC = () => {
               mode={displayMode}
               selectedIds={selectedIds}
               onSelect={handleCardSelect}
+              onDoubleClick={openLightbox}
               onContextMenu={handleCardContextMenu}
             />
           ) : (
@@ -478,6 +484,14 @@ export const GalleryPanel: React.FC = () => {
               onClick={() => setVaultModalOpen(true)}
             />
           </div>
+        ) : activeView === 'tags' ? (
+          <TagManagerView />
+        ) : activeView === 'relations' ? (
+          <RelationsGraphView />
+        ) : activeView === 'trash' ? (
+          <TrashView />
+        ) : activeView === 'salvage' ? (
+          <SalvageYardView />
         ) : activeView === 'relink' ? (
           <div {...stylex.props(styles.relinkList)}>
             {relinkQueue.length === 0 ? (
@@ -573,6 +587,13 @@ export const GalleryPanel: React.FC = () => {
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
+          <PraxisDropdownMenuItem
+            label="Open in Lightbox"
+            onClick={() => {
+              openLightbox(ctxMenu.entryId);
+              setCtxMenu(null);
+            }}
+          />
           <PraxisDropdownMenuItem
             label="Rename File on Disk..."
             onClick={() => {

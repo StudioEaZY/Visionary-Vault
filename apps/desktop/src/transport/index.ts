@@ -82,17 +82,28 @@ class HttpVaultTransport implements VaultTransport {
       );
     }
     const text = await resp.text();
+    const isProxyOffline =
+      !resp.ok &&
+      (resp.status === 500 || resp.status === 502 || resp.status === 503 || resp.status === 504);
+
     let parsed: unknown = null;
     try {
       parsed = text ? JSON.parse(text) : null;
     } catch {
+      if (isProxyOffline) {
+        throw new Error(
+          `Cannot reach vvault serve daemon on port 3400 (HTTP ${resp.status}). Run \`vvault serve --port 3400\`.`,
+        );
+      }
       throw new Error(`Invalid JSON from ${path} (HTTP ${resp.status}): ${text.slice(0, 140)}`);
     }
     if (!resp.ok) {
       const errMsg =
         parsed && typeof parsed === 'object' && 'error' in parsed
           ? String((parsed as { error: unknown }).error)
-          : `HTTP ${resp.status}`;
+          : isProxyOffline
+            ? `Cannot reach vvault serve daemon on port 3400 (HTTP ${resp.status}). Run \`vvault serve --port 3400\`.`
+            : `HTTP ${resp.status}`;
       throw new Error(errMsg);
     }
     return parsed as T;
@@ -107,8 +118,20 @@ class HttpVaultTransport implements VaultTransport {
   }
 
   async ops(): Promise<OpSpec[]> {
-    const resp = await fetch(`${this.apiBase}/api/ops`);
+    let resp: Response;
+    try {
+      resp = await fetch(`${this.apiBase}/api/ops`);
+    } catch {
+      throw new Error(
+        `Cannot reach vvault serve daemon (${this.apiBase || 'same-origin /api'}). Run \`vvault serve --port 3400\`.`,
+      );
+    }
     if (!resp.ok) {
+      if (resp.status >= 500 && resp.status <= 504) {
+        throw new Error(
+          `Cannot reach vvault serve daemon on port 3400 (HTTP ${resp.status}). Run \`vvault serve --port 3400\`.`,
+        );
+      }
       throw new Error(`Failed to fetch ops catalog (HTTP ${resp.status})`);
     }
     return (await resp.json()) as OpSpec[];

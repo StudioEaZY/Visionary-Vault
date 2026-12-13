@@ -253,3 +253,86 @@ export interface VaultTransport {
   pickDirectory(title?: string): Promise<string | null>;
   revealInOs(entryId: number): Promise<void>;
 }
+
+export type TrashPolicy = 'today' | '14d' | 'forever';
+
+export interface TrashEntryDto {
+  id: number;
+  title: string;
+  ext: string;
+  deletion_date: string;
+  deletion_policy: TrashPolicy;
+}
+
+export interface TrashFolderDto {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  deletion_date: string;
+  deletion_policy: TrashPolicy;
+}
+
+export interface TrashListByPolicyDto {
+  entries: TrashEntryDto[];
+  folders: TrashFolderDto[];
+}
+
+export interface SalvagePaletteDto {
+  id: number;
+  title: string;
+  date_of_death: string;
+  cause_of_death: string;
+  colors: string[];
+  source_entry_id: number | null;
+}
+
+export interface SalvageWindowDto {
+  total_count: number;
+  window: SalvagePaletteDto[];
+}
+
+export interface EmmetNodeDto {
+  name: string;
+  children: EmmetNodeDto[];
+}
+
+export interface EmmetPreviewDto {
+  nodes: EmmetNodeDto[];
+  analysis: {
+    new_count: number;
+    existing_count: number;
+    total_count: number;
+  };
+}
+
+export interface FolderDeleteImpactDto {
+  folder_id: string;
+  affected_folder_count: number;
+  will_trash_count: number;
+  preserved_count: number;
+}
+
+export interface GraphNodeDto {
+  key: string;
+  kind: string;
+  id: string;
+}
+
+export interface GraphEdgeDto {
+  id: number;
+  subject: string;
+  predicate: string;
+  object: string;
+}
+
+export interface GraphNeighborhoodDto {
+  nodes: GraphNodeDto[];
+  edges: GraphEdgeDto[];
+}
+
+export interface SnapshotDiffDto {
+  snapshot_exists: boolean;
+  added: number;
+  removed: number;
+  unchanged: number;
+}

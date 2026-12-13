@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::db::{refresh_entry_fts, VaultDb};
 use crate::handlers::{
+    clipboard_ai::{handle_ai_action, handle_clipboard_action},
     entries::{handle_entry_action, query_entry},
     folders::{handle_folder_action, query_folder},
     relations_fields::{handle_field_action, handle_relation_action, query_field, query_relation},
@@ -214,12 +215,8 @@ impl Dispatcher {
                     }
                 }
             }
-            VaultMessage::Clipboard(_) => Err(CoreError::NotImplementedYet(
-                "Phase 4: Smart clipboard ingestion arrives in Phase 4".into(),
-            )),
-            VaultMessage::Ai(_) => Err(CoreError::NotImplementedYet(
-                "Phase 4: Gemini/local AI integration arrives in Phase 4".into(),
-            )),
+            VaultMessage::Clipboard(action) => handle_clipboard_action(&mut self.db, action),
+            VaultMessage::Ai(action) => handle_ai_action(&mut self.db, action),
             VaultMessage::Internal(InternalAction::PingTelemetryRecorded { echo }) => Ok((
                 json!({
                     "pong": true,

@@ -9,12 +9,16 @@ import {
   type OpSpec,
   type RelinkItemDto,
   type RootDto,
+  type SalvageWindowDto,
   type SearchFacetsDto,
   type SearchWindowParams,
   type SearchWindowResult,
+  type SnapshotDiffDto,
   type StateDelta,
   type TagDetailDto,
   type TagGroupDto,
+  type TrashListByPolicyDto,
+  type TrashPolicy,
   type VaultInfoDto,
   type VaultStatsDto,
 } from '../transport';
@@ -24,6 +28,9 @@ export type ActiveViewKind =
   | 'uncategorized'
   | 'untagged'
   | 'relink'
+  | 'tags'
+  | 'relations'
+  | 'salvage'
   | 'trash'
   | 'folder';
 
@@ -114,6 +121,14 @@ export interface VaultStoreState {
 
   vaultModalOpen: boolean;
   commandPaletteOpen: boolean;
+  emmetModalOpen: boolean;
+  settingsModalOpen: boolean;
+  folderDeleteModal: { open: boolean; folderId: string | null; folderName: string };
+  lightboxEntryId: number | null;
+  praxisPlatform: 'desktop' | 'web' | 'mobile';
+  colorMode: 'dark' | 'light';
+  trashData: TrashListByPolicyDto;
+  salvageData: SalvageWindowDto;
   createFolderModal: { open: boolean; parentId: string | null };
   toasts: ToastItem[];
 
@@ -121,6 +136,13 @@ export interface VaultStoreState {
   dismissToast: (id: string) => void;
   setVaultModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setEmmetModalOpen: (open: boolean) => void;
+  setSettingsModalOpen: (open: boolean) => void;
+  setFolderDeleteModal: (state: { open: boolean; folderId: string | null; folderName: string }) => void;
+  openLightbox: (entryId: number) => void;
+  closeLightbox: () => void;
+  setPraxisPlatform: (platform: 'desktop' | 'web' | 'mobile') => void;
+  setColorMode: (mode: 'dark' | 'light') => void;
   setCreateFolderModal: (state: { open: boolean; parentId: string | null }) => void;
 
   bootstrap: () => Promise<void>;
@@ -176,8 +198,39 @@ export interface VaultStoreState {
     object_id: string;
   }) => Promise<void>;
   removeRelation: (relationId: number) => Promise<void>;
-  softDeleteEntries: (entryIds: number[], policy?: string) => Promise<void>;
+  softDeleteEntries: (entryIds: number[], policy?: TrashPolicy) => Promise<void>;
   restoreEntries: (entryIds: number[]) => Promise<void>;
+  loadTrash: () => Promise<void>;
+  setTrashPolicy: (entryIds: number[], folderIds: string[], policy: TrashPolicy) => Promise<void>;
+  restoreFromTrash: (entryIds: number[], folderIds: string[]) => Promise<void>;
+  purgeFromTrash: (entryIds: number[], folderIds: string[]) => Promise<void>;
+  softDeleteFolder: (folderId: string, policy: TrashPolicy) => Promise<void>;
+  loadSalvage: (offset?: number, limit?: number) => Promise<void>;
+  restoreSalvage: (salvageId: number) => Promise<void>;
+  deleteSalvage: (salvageId: number) => Promise<void>;
+  generateSalvageLore: (salvageId: number) => Promise<string | null>;
+  addComment: (
+    entryId: number,
+    text: string,
+    rect: { x: number; y: number; w: number; h: number },
+  ) => Promise<void>;
+  deleteComment: (entryId: number, commentId: string) => Promise<void>;
+  createTag: (name: string, groupId?: string | null, color?: string | null) => Promise<void>;
+  updateTag: (
+    tagId: number,
+    patch: { name?: string; color?: string; description?: string; aliases?: string[] },
+  ) => Promise<void>;
+  deleteTag: (tagId: number) => Promise<void>;
+  mergeTags: (sourceTagId: number, targetTagId: number) => Promise<void>;
+  linkTagParent: (childTagId: number, parentTagId: number) => Promise<void>;
+  createTagGroup: (name: string, color: string) => Promise<void>;
+  ingestClipboard: (text?: string | null, html?: string | null) => Promise<void>;
+  aiDescribeEntry: (entryId: number) => Promise<string | null>;
+  aiSuggestTags: (entryId: number) => Promise<string[]>;
+  aiSuggestFolders: (entryId: number) => Promise<Array<{ folder_id: string; name: string; score: number }>>;
+  exportSnapshot: (format: 'jsonl' | 'turtle') => Promise<string | null>;
+  importSnapshot: (format: 'jsonl' | 'turtle', inPath: string) => Promise<void>;
+  checkSnapshotDiff: () => Promise<SnapshotDiffDto | null>;
   runDotOp: (op: string, params?: Record<string, unknown>) => Promise<unknown>;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
@@ -256,6 +309,14 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   vaultModalOpen: false,
   commandPaletteOpen: false,
+  emmetModalOpen: false,
+  settingsModalOpen: false,
+  folderDeleteModal: { open: false, folderId: null, folderName: '' },
+  lightboxEntryId: null,
+  praxisPlatform: vaultTransport.runtimeKind === 'tauri' ? 'desktop' : 'web',
+  colorMode: 'dark',
+  trashData: { entries: [], folders: [] },
+  salvageData: { total_count: 0, window: [] },
   createFolderModal: { open: false, parentId: null },
   toasts: [],
 
@@ -273,6 +334,16 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   setVaultModalOpen: (open) => set({ vaultModalOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
+  setEmmetModalOpen: (open) => set({ emmetModalOpen: open }),
+  setSettingsModalOpen: (open) => set({ settingsModalOpen: open }),
+  setFolderDeleteModal: (folderDeleteModal) => set({ folderDeleteModal }),
+  openLightbox: (entryId) => {
+    set({ lightboxEntryId: entryId });
+    void get().loadEntryDetail(entryId);
+  },
+  closeLightbox: () => set({ lightboxEntryId: null }),
+  setPraxisPlatform: (praxisPlatform) => set({ praxisPlatform }),
+  setColorMode: (colorMode) => set({ colorMode }),
   setCreateFolderModal: (createFolderModal) => set({ createFolderModal }),
 
   bootstrap: async () => {
@@ -474,7 +545,13 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     if (view === 'relink') {
       const rq = await vaultTransport.query<RelinkItemDto[]>('root.relink_queue');
       set({ relinkQueue: rq });
-    } else if (view !== 'trash') {
+    } else if (view === 'trash') {
+      await get().loadTrash();
+    } else if (view === 'salvage') {
+      await get().loadSalvage();
+    } else if (view === 'tags' || view === 'relations') {
+      await get().refreshSidebarData();
+    } else {
       await get().fetchWindow(0, true);
     }
   },
@@ -865,7 +942,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  softDeleteEntries: async (entryIds, policy = 'remove_metadata_only') => {
+  softDeleteEntries: async (entryIds, policy: TrashPolicy = '14d') => {
     if (entryIds.length === 0) return;
     try {
       const outcome = await vaultTransport.dispatch('trash.soft_delete_entries', {
@@ -873,7 +950,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         policy,
       });
       await get().applyDelta(outcome.delta);
-      get().addToast(`Moved ${entryIds.length} item(s) to Trash`, 'info');
+      get().addToast(`Moved ${entryIds.length} item(s) to Trash (${policy})`, 'info');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -890,6 +967,322 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       get().addToast(`Restored ${entryIds.length} item(s)`, 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  loadTrash: async () => {
+    if (!get().stats?.vault_open) return;
+    try {
+      const data = await vaultTransport.query<TrashListByPolicyDto>('trash.list_by_policy');
+      set({ trashData: data });
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  setTrashPolicy: async (entryIds, folderIds, policy) => {
+    try {
+      await vaultTransport.dispatch('trash.set_policy', {
+        entry_ids: entryIds,
+        folder_ids: folderIds,
+        policy,
+      });
+      await get().loadTrash();
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  restoreFromTrash: async (entryIds, folderIds) => {
+    try {
+      const outcome = await vaultTransport.dispatch('trash.restore', {
+        entry_ids: entryIds,
+        folder_ids: folderIds,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().loadTrash();
+      get().addToast('Restored from Trash', 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  purgeFromTrash: async (entryIds, folderIds) => {
+    try {
+      const outcome = await vaultTransport.dispatch('trash.purge', {
+        entry_ids: entryIds,
+        folder_ids: folderIds,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().loadTrash();
+      get().addToast('Purged permanently from vault metadata', 'info');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  softDeleteFolder: async (folderId, policy) => {
+    try {
+      const outcome = await vaultTransport.dispatch('trash.soft_delete_folder', {
+        folder_id: folderId,
+        policy,
+      });
+      if (get().activeView === 'folder' && get().activeFolderId === folderId) {
+        set({ activeView: 'all', activeFolderId: null });
+      }
+      await get().applyDelta(outcome.delta);
+      await get().fetchWindow(0, true);
+      get().addToast(`Moved folder to Trash (${policy})`, 'info');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  loadSalvage: async (offset = 0, limit = 100) => {
+    if (!get().stats?.vault_open) return;
+    try {
+      const data = await vaultTransport.query<SalvageWindowDto>('salvage.list_window', {
+        offset,
+        limit,
+      });
+      set({ salvageData: data });
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  restoreSalvage: async (salvageId) => {
+    try {
+      const outcome = await vaultTransport.dispatch('salvage.restore_palette', {
+        salvage_id: salvageId,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().loadSalvage();
+      get().addToast('Restored palette / source entry', 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  deleteSalvage: async (salvageId) => {
+    try {
+      await vaultTransport.dispatch('salvage.delete', { salvage_id: salvageId });
+      await get().loadSalvage();
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  generateSalvageLore: async (salvageId) => {
+    try {
+      const res = await vaultTransport.dispatch<{ lore: string }>('ai.salvage_lore', {
+        salvage_id: salvageId,
+      });
+      return res.payload.lore;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  addComment: async (entryId, text, rect) => {
+    try {
+      const outcome = await vaultTransport.dispatch('entry.add_comment', {
+        entry_id: entryId,
+        text,
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: rect.h,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+      get().addToast('Added region comment', 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  deleteComment: async (entryId, commentId) => {
+    try {
+      const outcome = await vaultTransport.dispatch('entry.delete_comment', {
+        entry_id: entryId,
+        comment_id: commentId,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  createTag: async (name, groupId = null, color = null) => {
+    try {
+      const outcome = await vaultTransport.dispatch('tag.create', {
+        name,
+        group_id: groupId,
+        color,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().refreshSidebarData();
+      get().addToast(`Created tag "${name}"`, 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  updateTag: async (tagId, patch) => {
+    try {
+      const outcome = await vaultTransport.dispatch('tag.update', {
+        tag_id: tagId,
+        ...patch,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().refreshSidebarData();
+      get().addToast('Updated tag', 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  deleteTag: async (tagId) => {
+    try {
+      const outcome = await vaultTransport.dispatch('tag.delete', { tag_id: tagId });
+      await get().applyDelta(outcome.delta);
+      await get().refreshSidebarData();
+      get().addToast('Deleted tag', 'info');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  mergeTags: async (sourceTagId, targetTagId) => {
+    try {
+      const outcome = await vaultTransport.dispatch('tag.merge', {
+        source_tag_id: sourceTagId,
+        target_tag_id: targetTagId,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().refreshSidebarData();
+      get().addToast('Merged tags', 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  linkTagParent: async (childTagId, parentTagId) => {
+    try {
+      const outcome = await vaultTransport.dispatch('tag.link_parent', {
+        child_tag_id: childTagId,
+        parent_tag_id: parentTagId,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().refreshSidebarData();
+      get().addToast('Linked compositional parent tag', 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  createTagGroup: async (name, color) => {
+    try {
+      const outcome = await vaultTransport.dispatch('tag.create_group', { name, color });
+      await get().applyDelta(outcome.delta);
+      await get().refreshSidebarData();
+      get().addToast(`Created group "${name}"`, 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  ingestClipboard: async (text, html) => {
+    if (!get().stats?.vault_open) return;
+    try {
+      const outcome = await vaultTransport.dispatch<{ mode?: string; url?: string; title?: string }>(
+        'clipboard.ingest_smart',
+        {
+          text: text ?? null,
+          html: html ?? null,
+          selected_entry_ids: get().selectedIds,
+        },
+      );
+      await get().applyDelta(outcome.delta);
+      await get().fetchWindow(0, true);
+      const mode = outcome.payload.mode ?? 'ingested';
+      get().addToast(`Clipboard: ${mode}`, 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  aiDescribeEntry: async (entryId) => {
+    try {
+      const res = await vaultTransport.dispatch<{ description: string }>('ai.describe_entry', {
+        entry_id: entryId,
+      });
+      return res.payload.description;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  aiSuggestTags: async (entryId) => {
+    try {
+      const res = await vaultTransport.dispatch<{ suggested_tags: string[] }>('ai.suggest_tags', {
+        entry_id: entryId,
+      });
+      return res.payload.suggested_tags ?? [];
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return [];
+    }
+  },
+
+  aiSuggestFolders: async (entryId) => {
+    try {
+      const res = await vaultTransport.dispatch<{
+        suggested_folders: Array<{ folder_id: string; name: string; score: number }>;
+      }>('ai.suggest_folders', { entry_id: entryId });
+      return res.payload.suggested_folders ?? [];
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return [];
+    }
+  },
+
+  exportSnapshot: async (format) => {
+    try {
+      const res = await vaultTransport.dispatch<{ out_path?: string; path?: string }>(
+        'snapshot.export',
+        { format },
+      );
+      const out = res.payload.out_path ?? res.payload.path ?? 'snapshot exported';
+      get().addToast(`Exported ${format.toUpperCase()}: ${out}`, 'success');
+      return out;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  importSnapshot: async (format, inPath) => {
+    try {
+      const outcome = await vaultTransport.dispatch('snapshot.import', { format, in_path: inPath });
+      await get().applyDelta(outcome.delta);
+      await get().fetchWindow(0, true);
+      get().addToast(`Imported ${format.toUpperCase()} snapshot`, 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  checkSnapshotDiff: async () => {
+    try {
+      return await vaultTransport.query<SnapshotDiffDto>('snapshot.diff');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
     }
   },
 

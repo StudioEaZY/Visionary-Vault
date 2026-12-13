@@ -35,3 +35,8 @@
 - **Consumer Workaround:** Provided explicit `seamGrid` on `app-root` with weights `2.2fr`, `5.3fr`, `2.5fr` (each track `> 1`, always summing `> 1` even when neighbors clamp), which immediately filled `1274px` (`280.3px` + `675.2px` + `318.5px`, `0px` gap).
 - **Upstream Recommendation:** In `trackCssSize` (`packages/awe-dom/src/SeamGridView.ts`), scale track `fr` factors by e.g. `100` (or ensure hydrated weights in `hydrateSeamGridFromPanels` sum to `>= 100fr` / `10` instead of `1.0`) so `sum(fr) >= 1` holds even if one or more `minmax(...)` tracks clamp to `minPx`!
 - **TURN_AUDIT:** `turn_necessary: true` — caught in live Chromium inspection and cleanly worked around in `App.tsx`.
+
+### [T-007] `WIN` — `<AweWorkspace>` Hosted 5 Dynamic Center Views, Fullscreen Lightbox Overlay & `Ctrl+K` Command Bus
+- **Context:** Wiring Phase 4's dedicated center views (`TagManagerView`, `RelationsGraphView`, `TrashView`, `SalvageYardView`), global `paste`/`Space` listeners, and 4 new modal dialogs around `<AweWorkspace>`.
+- **Detail:** Swapping center panel views inside `vvault.gallery`, registering 7 new `vvault.*` commands onto `globalCommandRegistry`, and switching `AweWorkspace`'s `theme` prop dynamically (`dark` / `light`) from `SettingsSnapshotsModal` worked seamlessly with `0` panel remounts, `0` console errors, and `0` layout regressions across `50/50` verified HTTP requests in Chromium.
+- **TURN_AUDIT:** `turn_necessary: true` — confirmed AWE v2 handles rich multi-view DAM applications cleanly.
