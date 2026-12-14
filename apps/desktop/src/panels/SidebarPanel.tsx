@@ -869,7 +869,14 @@ export const SidebarPanel: React.FC = () => {
   return (
     <div {...stylex.props(styles.root)}>
       <div {...stylex.props(styles.header)}>
-        <div style={{ minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <img
+            src="/vvault-logo.png"
+            alt=""
+            width={20}
+            height={20}
+            style={{ borderRadius: 5, flexShrink: 0 }}
+          />
           <PraxisHeading level={5} maxLines={1}>
             {vaultInfo?.vault_open ? vaultInfo.vault_name ?? 'Vault' : 'No Vault'}
           </PraxisHeading>

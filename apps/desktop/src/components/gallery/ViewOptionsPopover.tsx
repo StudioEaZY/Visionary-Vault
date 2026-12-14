@@ -14,7 +14,16 @@ import {
   RectangleHorizontal,
   Rows3,
 } from 'lucide-react';
-import { Popover, PraxisSegmented, PraxisSwitch, PraxisText } from '@praxis/core';
+import {
+  Popover,
+  PraxisButton,
+  PraxisDropdownMenuRadioItem,
+  PraxisIconButton,
+  PraxisSegmented,
+  PraxisSurface,
+  PraxisSwitch,
+  PraxisText,
+} from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import {
   isPanelCollapsed,
@@ -29,26 +38,8 @@ import {
 } from '../../store/vaultStore';
 
 const styles = stylex.create({
-  triggerBtn: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '30px',
-    height: '30px',
-    borderRadius: praxisVars.radiusControl,
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: 'transparent',
-    backgroundColor: 'transparent',
-    color: praxisVars.textSecondary,
-    cursor: 'pointer',
-    ':hover': {
-      backgroundColor: 'rgba(255, 255, 255, 0.08)',
-      color: praxisVars.textPrimary,
-    },
-  },
   panel: {
-    width: '304px',
+    width: '318px',
     display: 'flex',
     flexDirection: 'column',
     gap: '14px',
@@ -63,88 +54,28 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: '6px',
-    fontSize: '10.5px',
-    fontWeight: 700,
-    letterSpacing: '0.06em',
-    textTransform: 'uppercase',
     color: praxisVars.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: '0.06em',
   },
-  insetBox: {
-    borderRadius: '8px',
-    backgroundColor: praxisVars.surfaceInset,
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: praxisVars.borderSubtle,
-    padding: '4px',
+  insetPad: {
+    padding: '5px',
+    borderRadius: praxisVars.radiusPanel,
     display: 'flex',
     flexDirection: 'column',
-    gap: '2px',
-  },
-  modeRow: {
-    width: '100%',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '8px',
-    padding: '6px 8px',
-    borderRadius: '6px',
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-    color: praxisVars.textSecondary,
-    fontSize: '12.5px',
-    cursor: 'pointer',
-    textAlign: 'left',
-    ':hover': {
-      backgroundColor: 'rgba(255,255,255,0.06)',
-      color: praxisVars.textPrimary,
-    },
-  },
-  modeRowActive: {
-    backgroundColor: praxisVars.surfaceElevated,
-    color: praxisVars.textPrimary,
-    fontWeight: 600,
-  },
-  kbd: {
-    fontSize: '10px',
-    fontFamily: praxisVars.fontMono,
-    padding: '2px 5px',
-    borderRadius: '4px',
-    backgroundColor: 'rgba(0,0,0,0.28)',
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: praxisVars.borderSubtle,
-    color: praxisVars.textMuted,
+    gap: '3px',
   },
   sortGrid: {
     display: 'grid',
     gridTemplateColumns: '1fr 1fr',
     gap: '4px',
   },
-  pillBtn: {
-    padding: '6px 8px',
-    borderRadius: '6px',
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-    color: praxisVars.textSecondary,
-    fontSize: '12px',
-    fontWeight: 500,
-    cursor: 'pointer',
-    textAlign: 'center',
-    ':hover': {
-      backgroundColor: 'rgba(255,255,255,0.06)',
-      color: praxisVars.textPrimary,
-    },
-  },
-  pillBtnActive: {
-    backgroundColor: praxisVars.surfaceElevated,
-    color: praxisVars.textPrimary,
-    fontWeight: 600,
-  },
   orderRow: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: '6px 6px 2px',
+    paddingTop: '6px',
+    paddingInline: '4px',
     marginTop: '4px',
     borderTopWidth: '1px',
     borderTopStyle: 'solid',
@@ -156,14 +87,24 @@ const styles = stylex.create({
     justifyContent: 'space-between',
     padding: '4px 6px',
   },
+  inlineLabel: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '7px',
+  },
 });
 
-const DISPLAY_MODES: Array<{ value: DisplayMode; label: string; shortcut: string; icon: React.ReactNode }> = [
-  { value: 'grid', label: 'Grid', shortcut: 'Alt+1', icon: <Grid2x2 size={13} /> },
-  { value: 'landscape', label: 'Landscape', shortcut: 'Alt+4', icon: <RectangleHorizontal size={13} /> },
-  { value: 'waterfall', label: 'Waterfall', shortcut: 'Alt+3', icon: <Columns2 size={13} /> },
-  { value: 'list', label: 'List', shortcut: 'Alt+2', icon: <LayoutList size={13} /> },
-  { value: 'justified', label: 'Justified', shortcut: 'Alt+5', icon: <Rows3 size={13} /> },
+const DISPLAY_MODES: Array<{
+  value: DisplayMode;
+  label: string;
+  shortcut: [string, string];
+  icon: React.ReactNode;
+}> = [
+  { value: 'grid', label: 'Grid', shortcut: ['Alt', '1'], icon: <Grid2x2 size={13} /> },
+  { value: 'landscape', label: 'Landscape', shortcut: ['Alt', '4'], icon: <RectangleHorizontal size={13} /> },
+  { value: 'waterfall', label: 'Waterfall', shortcut: ['Alt', '3'], icon: <Columns2 size={13} /> },
+  { value: 'list', label: 'List', shortcut: ['Alt', '2'], icon: <LayoutList size={13} /> },
+  { value: 'justified', label: 'Justified', shortcut: ['Alt', '5'], icon: <Rows3 size={13} /> },
 ];
 
 export const ViewOptionsPopover: React.FC = () => {
@@ -198,6 +139,7 @@ export const ViewOptionsPopover: React.FC = () => {
     <Popover
       isOpen={open}
       onOpenChange={setOpen}
+      label="View options"
       placement="below"
       alignment="end"
       padding={3}
@@ -206,224 +148,212 @@ export const ViewOptionsPopover: React.FC = () => {
           <div {...stylex.props(styles.section)}>
             <div {...stylex.props(styles.sectionHead)}>
               <LayoutGrid size={12} />
-              <span>Display</span>
+              <PraxisText size="xs" weight="semibold" color="muted">
+                Display
+              </PraxisText>
             </div>
-            <div {...stylex.props(styles.insetBox)}>
-              {DISPLAY_MODES.map((m) => (
-                <button
-                  key={m.value}
-                  type="button"
-                  onClick={() => setDisplayMode(m.value)}
-                  {...stylex.props(styles.modeRow, displayMode === m.value && styles.modeRowActive)}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    {m.icon}
-                    <span>{m.label}</span>
-                  </span>
-                  <span {...stylex.props(styles.kbd)}>{m.shortcut}</span>
-                </button>
-              ))}
-            </div>
+            <PraxisSurface variant="inset" padding="none" noise={false}>
+              <div {...stylex.props(styles.insetPad)} role="menu" aria-label="Display mode">
+                {DISPLAY_MODES.map((m) => (
+                  <PraxisDropdownMenuRadioItem
+                    key={m.value}
+                    checked={displayMode === m.value}
+                    shortcut={m.shortcut}
+                    onSelect={() => setDisplayMode(m.value)}
+                    label={
+                      <span {...stylex.props(styles.inlineLabel)}>
+                        {m.icon}
+                        <span>{m.label}</span>
+                      </span>
+                    }
+                  />
+                ))}
+              </div>
+            </PraxisSurface>
           </div>
 
           <div {...stylex.props(styles.section)}>
             <div {...stylex.props(styles.sectionHead)}>
               <ArrowDownUp size={12} />
-              <span>Sort By</span>
+              <PraxisText size="xs" weight="semibold" color="muted">
+                Sort By
+              </PraxisText>
             </div>
-            <div {...stylex.props(styles.insetBox)}>
-              <div {...stylex.props(styles.sortGrid)}>
-                {sortPrimary.map((sf) => (
-                  <button
-                    key={sf.value}
-                    type="button"
-                    onClick={() => void setSort(sf.value, sortOrder)}
-                    {...stylex.props(styles.pillBtn, sortField === sf.value && styles.pillBtnActive)}
-                  >
-                    {sf.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                onClick={() => setMoreSortOpen((v) => !v)}
-                {...stylex.props(styles.pillBtn)}
-              >
-                {moreSortOpen ? 'Hide More...' : 'More...'}
-              </button>
-              {moreSortOpen && (
+            <PraxisSurface variant="inset" padding="none" noise={false}>
+              <div {...stylex.props(styles.insetPad)}>
                 <div {...stylex.props(styles.sortGrid)}>
-                  <button
-                    type="button"
-                    onClick={() => void setSort('ext', sortOrder)}
-                    {...stylex.props(styles.pillBtn, sortField === 'ext' && styles.pillBtnActive)}
-                  >
-                    Type
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void setSort('width', sortOrder)}
-                    {...stylex.props(styles.pillBtn, sortField === 'width' && styles.pillBtnActive)}
-                  >
-                    Width
-                  </button>
+                  {sortPrimary.map((sf) => (
+                    <PraxisButton
+                      key={sf.value}
+                      label={sf.label}
+                      variant={sortField === sf.value ? 'secondary' : 'ghost'}
+                      onClick={() => void setSort(sf.value, sortOrder)}
+                    />
+                  ))}
                 </div>
-              )}
-              <div {...stylex.props(styles.orderRow)}>
-                <PraxisText size="xs" color="secondary">
-                  Order
-                </PraxisText>
-                <div style={{ display: 'inline-flex', gap: 4 }}>
-                  <button
-                    type="button"
-                    onClick={() => void setSort(sortField, 'asc')}
-                    {...stylex.props(styles.pillBtn, sortOrder === 'asc' && styles.pillBtnActive)}
-                  >
-                    Asc
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void setSort(sortField, 'desc')}
-                    {...stylex.props(styles.pillBtn, sortOrder === 'desc' && styles.pillBtnActive)}
-                  >
-                    Desc
-                  </button>
+                <PraxisButton
+                  label={moreSortOpen ? 'Hide More...' : 'More...'}
+                  variant="ghost"
+                  onClick={() => setMoreSortOpen((v) => !v)}
+                />
+                {moreSortOpen && (
+                  <div {...stylex.props(styles.sortGrid)}>
+                    <PraxisButton
+                      label="Type"
+                      variant={sortField === 'ext' ? 'secondary' : 'ghost'}
+                      onClick={() => void setSort('ext', sortOrder)}
+                    />
+                    <PraxisButton
+                      label="Width"
+                      variant={sortField === 'width' ? 'secondary' : 'ghost'}
+                      onClick={() => void setSort('width', sortOrder)}
+                    />
+                  </div>
+                )}
+                <div {...stylex.props(styles.orderRow)}>
+                  <PraxisText size="xs" color="secondary">
+                    Order
+                  </PraxisText>
+                  <PraxisSegmented<'asc' | 'desc'>
+                    ariaLabel="Sort order"
+                    value={sortOrder}
+                    onChange={(ord) => void setSort(sortField, ord)}
+                    options={[
+                      { value: 'asc', label: 'Asc' },
+                      { value: 'desc', label: 'Desc' },
+                    ]}
+                  />
                 </div>
               </div>
-            </div>
+            </PraxisSurface>
           </div>
 
           <div {...stylex.props(styles.section)}>
             <div {...stylex.props(styles.sectionHead)}>
               <FolderTree size={12} />
-              <span>Group By</span>
+              <PraxisText size="xs" weight="semibold" color="muted">
+                Group By
+              </PraxisText>
             </div>
-            <div {...stylex.props(styles.insetBox)}>
-              <div style={{ display: 'flex', gap: 2 }}>
-                {(
-                  [
+            <PraxisSurface variant="inset" padding="none" noise={false}>
+              <div {...stylex.props(styles.insetPad)}>
+                <PraxisSegmented<GroupByMode>
+                  ariaLabel="Primary group by"
+                  value={
+                    (['none', 'folder', 'fileType', 'dateModified'].includes(groupBy)
+                      ? groupBy
+                      : 'none') as GroupByMode
+                  }
+                  onChange={setGroupBy}
+                  options={[
                     { value: 'none', label: 'None' },
                     { value: 'folder', label: 'Folder' },
                     { value: 'fileType', label: 'Type' },
-                    { value: 'dateModified', label: 'Modified' },
-                  ] as Array<{ value: GroupByMode; label: string }>
-                ).map((gb) => (
-                  <button
-                    key={gb.value}
-                    type="button"
-                    onClick={() => setGroupBy(gb.value)}
-                    style={{ flex: 1 }}
-                    {...stylex.props(styles.pillBtn, groupBy === gb.value && styles.pillBtnActive)}
-                  >
-                    {gb.label}
-                  </button>
-                ))}
-                <button
-                  type="button"
+                    { value: 'dateModified', label: 'Mod' },
+                  ]}
+                />
+                <PraxisButton
+                  label={
+                    ['dateCreated', 'size', 'name'].includes(groupBy)
+                      ? `More: ${groupBy === 'dateCreated' ? 'Created' : groupBy === 'size' ? 'Size' : 'Name'}`
+                      : moreGroupOpen
+                        ? 'Hide More...'
+                        : 'More Grouping...'
+                  }
+                  variant={['dateCreated', 'size', 'name'].includes(groupBy) ? 'secondary' : 'ghost'}
                   onClick={() => setMoreGroupOpen((v) => !v)}
-                  {...stylex.props(
-                    styles.pillBtn,
-                    ['dateCreated', 'size', 'name'].includes(groupBy) && styles.pillBtnActive,
-                  )}
-                >
-                  More
-                </button>
-              </div>
-              {moreGroupOpen && (
-                <div style={{ display: 'flex', gap: 2, marginTop: 4 }}>
-                  {(
-                    [
+                />
+                {moreGroupOpen && (
+                  <PraxisSegmented<GroupByMode>
+                    ariaLabel="Additional group by"
+                    value={groupBy}
+                    onChange={setGroupBy}
+                    options={[
                       { value: 'dateCreated', label: 'Created' },
                       { value: 'size', label: 'Size' },
                       { value: 'name', label: 'Name' },
-                    ] as Array<{ value: GroupByMode; label: string }>
-                  ).map((gb) => (
-                    <button
-                      key={gb.value}
-                      type="button"
-                      onClick={() => setGroupBy(gb.value)}
-                      style={{ flex: 1 }}
-                      {...stylex.props(
-                        styles.pillBtn,
-                        groupBy === gb.value && styles.pillBtnActive,
-                      )}
-                    >
-                      {gb.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+                    ]}
+                  />
+                )}
+              </div>
+            </PraxisSurface>
           </div>
 
           <div {...stylex.props(styles.section)}>
             <div {...stylex.props(styles.sectionHead)}>
               <Check size={12} />
-              <span>Show</span>
+              <PraxisText size="xs" weight="semibold" color="muted">
+                Show
+              </PraxisText>
             </div>
-            <div {...stylex.props(styles.insetBox)}>
-              <div {...stylex.props(styles.switchRow)}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                  <Eye size={13} />
-                  <span>Name</span>
-                </span>
-                <PraxisSwitch label="" checked={showName} onChange={setShowName} />
-              </div>
+            <PraxisSurface variant="inset" padding="none" noise={false}>
+              <div {...stylex.props(styles.insetPad)}>
+                <div {...stylex.props(styles.switchRow)}>
+                  <span {...stylex.props(styles.inlineLabel)}>
+                    <Eye size={13} />
+                    <PraxisText size="xs">Name</PraxisText>
+                  </span>
+                  <PraxisSwitch label="" checked={showName} onChange={setShowName} />
+                </div>
 
-              <div style={{ padding: '4px 6px', display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <PraxisText size="xs" color="secondary">
-                  Extension
-                </PraxisText>
-                <PraxisSegmented<ExtensionDisplayMode>
-                  ariaLabel="Extension label display"
-                  value={extensionDisplay}
-                  onChange={setExtensionDisplay}
-                  options={[
-                    { value: 'none', label: 'None' },
-                    { value: 'onImage', label: 'Image' },
-                    { value: 'belowImage', label: 'Below' },
-                    { value: 'onLabel', label: 'Label' },
-                  ]}
-                />
-              </div>
+                <div style={{ padding: '4px 6px', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <PraxisText size="xs" color="secondary">
+                    Extension
+                  </PraxisText>
+                  <PraxisSegmented<ExtensionDisplayMode>
+                    ariaLabel="Extension label display"
+                    value={extensionDisplay}
+                    onChange={setExtensionDisplay}
+                    options={[
+                      { value: 'none', label: 'None' },
+                      { value: 'onImage', label: 'Image' },
+                      { value: 'belowImage', label: 'Below' },
+                      { value: 'onLabel', label: 'Label' },
+                    ]}
+                  />
+                </div>
 
-              <div {...stylex.props(styles.switchRow)}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                  <PanelLeft size={13} />
-                  <span>Left Sidebar</span>
-                </span>
-                <PraxisSwitch
-                  label=""
-                  checked={leftOpen}
-                  onChange={() => {
-                    togglePanelDeepCollapse('vvault-sidebar');
-                    setTick((n) => n + 1);
-                  }}
-                />
-              </div>
+                <div {...stylex.props(styles.switchRow)}>
+                  <span {...stylex.props(styles.inlineLabel)}>
+                    <PanelLeft size={13} />
+                    <PraxisText size="xs">Left Sidebar</PraxisText>
+                  </span>
+                  <PraxisSwitch
+                    label=""
+                    checked={leftOpen}
+                    onChange={() => {
+                      togglePanelDeepCollapse('vvault-sidebar');
+                      setTick((n) => n + 1);
+                    }}
+                  />
+                </div>
 
-              <div {...stylex.props(styles.switchRow)}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                  <PanelRight size={13} />
-                  <span>Right Sidebar</span>
-                </span>
-                <PraxisSwitch
-                  label=""
-                  checked={rightOpen}
-                  onChange={() => {
-                    togglePanelDeepCollapse('vvault-inspector');
-                    setTick((n) => n + 1);
-                  }}
-                />
+                <div {...stylex.props(styles.switchRow)}>
+                  <span {...stylex.props(styles.inlineLabel)}>
+                    <PanelRight size={13} />
+                    <PraxisText size="xs">Right Sidebar</PraxisText>
+                  </span>
+                  <PraxisSwitch
+                    label=""
+                    checked={rightOpen}
+                    onChange={() => {
+                      togglePanelDeepCollapse('vvault-inspector');
+                      setTick((n) => n + 1);
+                    }}
+                  />
+                </div>
               </div>
-            </div>
+            </PraxisSurface>
           </div>
         </div>
       }
     >
-      <button type="button" aria-label="View options" title="Display, Sort & Show Options" {...stylex.props(styles.triggerBtn)}>
-        <LayoutGrid size={14} />
-      </button>
+      <PraxisIconButton
+        size="sm"
+        variant="ghost"
+        icon={<LayoutGrid size={14} />}
+        ariaLabel="View options"
+      />
     </Popover>
   );
 };

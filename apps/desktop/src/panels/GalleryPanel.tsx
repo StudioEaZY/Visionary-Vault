@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
@@ -287,7 +287,7 @@ export const GalleryPanel: React.FC = () => {
   const cols = useMemo(() => {
     if (displayMode === 'list') return 1;
     const minCard = displayMode === 'landscape' ? Math.max(220, thumbSize * 1.25) : thumbSize;
-    return Math.max(1, Math.floor((viewportWidth + 12) / (minCard + 12)));
+    return Math.max(1, Math.floor((viewportWidth + 14) / (minCard + 14)));
   }, [displayMode, thumbSize, viewportWidth]);
 
   const rowCount = useMemo(() => {
@@ -323,24 +323,31 @@ export const GalleryPanel: React.FC = () => {
     ensureRangeLoaded(startIdx, endIdx);
   }, [displayMode, groupBy, virtualRows, cols, ensureRangeLoaded, totalCount]);
 
-  const handleCardSelect = (entryId: number, index: number, e: React.MouseEvent) => {
-    e.stopPropagation();
-    void selectEntry(entryId, index, {
-      ctrl: e.ctrlKey || e.metaKey,
-      shift: e.shiftKey,
-    });
-  };
+  const handleCardSelect = useCallback(
+    (entryId: number, index: number, e: React.MouseEvent) => {
+      e.stopPropagation();
+      void selectEntry(entryId, index, {
+        ctrl: e.ctrlKey || e.metaKey,
+        shift: e.shiftKey,
+      });
+    },
+    [selectEntry],
+  );
 
-  const handleCardContextMenu = (entryId: number, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!selectedIds.includes(entryId)) {
-      const matchEntry = Object.entries(cardsByIndex).find(([, c]) => c.id === entryId);
-      const idx = matchEntry ? Number(matchEntry[0]) : 0;
-      void selectEntry(entryId, idx);
-    }
-    setCtxMenu({ x: e.clientX, y: e.clientY, entryId });
-  };
+  const handleCardContextMenu = useCallback(
+    (entryId: number, e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const st = useVaultStore.getState();
+      if (!st.selectedIds.includes(entryId)) {
+        const matchEntry = Object.entries(st.cardsByIndex).find(([, c]) => c.id === entryId);
+        const idx = matchEntry ? Number(matchEntry[0]) : 0;
+        void st.selectEntry(entryId, idx);
+      }
+      setCtxMenu({ x: e.clientX, y: e.clientY, entryId });
+    },
+    [],
+  );
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const activeFolderId = useVaultStore((s) => s.activeFolderId);
@@ -540,6 +547,8 @@ export const GalleryPanel: React.FC = () => {
                   selected={selectedSet.has(card.id)}
                   mode="justified"
                   boxHeight={targetH}
+                  showName={showName}
+                  extensionDisplay={extensionDisplay}
                   selectedIds={selectedIds}
                   onSelect={handleCardSelect}
                   onDoubleClick={openLightbox}
@@ -565,6 +574,8 @@ export const GalleryPanel: React.FC = () => {
               index={index}
               selected={selectedSet.has(card.id)}
               mode={displayMode}
+              showName={showName}
+              extensionDisplay={extensionDisplay}
               selectedIds={selectedIds}
               onSelect={handleCardSelect}
               onDoubleClick={openLightbox}
@@ -796,6 +807,8 @@ export const GalleryPanel: React.FC = () => {
                       index={index}
                       selected={selectedSet.has(card.id)}
                       mode={displayMode}
+                      showName={showName}
+                      extensionDisplay={extensionDisplay}
                       selectedIds={selectedIds}
                       onSelect={handleCardSelect}
                       onDoubleClick={openLightbox}

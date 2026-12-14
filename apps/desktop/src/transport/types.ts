@@ -263,6 +263,7 @@ export interface VaultTransport {
   resolveAssetUrl(entryId: number): string;
   pickDirectory(title?: string): Promise<string | null>;
   revealInOs(entryId: number): Promise<void>;
+  openInOs(entryId: number): Promise<void>;
   startScan(
     rootId?: number,
     onProgress?: (status: ScanJobStatusDto) => void,

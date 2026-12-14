@@ -299,12 +299,13 @@ export interface VaultStoreState {
   batchDeleteTags: (tagIds: number[]) => Promise<void>;
   updateTagGroup: (groupId: string, patch: { name?: string; color?: string }) => Promise<void>;
   switchVault: (vaultDir: string) => Promise<void>;
+  deleteVault: (vaultDir: string) => Promise<void>;
   removeKnownVault: (vaultDir: string) => void;
   enterEagleGhostMode: (libraryPath: string) => Promise<void>;
   setGhostPortMode: (mode: 'in_place_readonly' | 'hardlink_shadow' | 'copy_to_vault') => void;
   setGhostIncludeTrashed: (val: boolean) => void;
   toggleGhostExcludedFolder: (folderId: string) => void;
-  commitEagleGhostToVault: (targetVaultDir?: string) => Promise<void>;
+  commitEagleGhostToVault: (targetVaultDir?: string, newVaultName?: string) => Promise<void>;
   exitEagleGhostMode: () => Promise<void>;
   notifyDocumentEdit: () => void;
   openLightbox: (entryId: number) => void;
@@ -333,7 +334,7 @@ export interface VaultStoreState {
   setCreateFolderModal: (state: { open: boolean; parentId: string | null }) => void;
 
   bootstrap: () => Promise<void>;
-  refreshSidebarData: () => Promise<void>;
+  refreshSidebarData: (skipStatsInfo?: boolean) => Promise<void>;
   fetchWindow: (offset: number, reset?: boolean) => Promise<void>;
   ensureRangeLoaded: (startIndex: number, endIndex: number) => void;
   applyDelta: (delta: StateDelta) => Promise<void>;
@@ -417,7 +418,12 @@ export interface VaultStoreState {
   mergeTags: (sourceTagId: number, targetTagId: number) => Promise<void>;
   linkTagParent: (childTagId: number, parentTagId: number) => Promise<void>;
   createTagGroup: (name: string, color: string) => Promise<void>;
-  ingestClipboard: (text?: string | null, html?: string | null) => Promise<void>;
+  ingestClipboard: (
+    text?: string | null,
+    html?: string | null,
+    imageBase64?: string | null,
+    imageExt?: string | null,
+  ) => Promise<void>;
   aiDescribeEntry: (entryId: number) => Promise<string | null>;
   aiSuggestTags: (entryId: number) => Promise<string[]>;
   aiSuggestFolders: (entryId: number) => Promise<Array<{ folder_id: string; name: string; score: number }>>;
@@ -681,37 +687,19 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   bootstrap: async () => {
     try {
-      const [ops, stats, vaultInfo, discovered] = await Promise.all([
-        vaultTransport.ops(),
+      const [stats, vaultInfo] = await Promise.all([
         vaultTransport.query<VaultStatsDto>('vault.stats'),
         vaultTransport.query<VaultInfoDto>('vault.info'),
-        vaultTransport.query<VaultDiscoverDto>('vault.discover').catch(() => null),
       ]);
-      const ghostDir = discovered?.ghost_vault_dir ?? get().ghostVaultDir;
-      const incoming = [...(discovered?.detected ?? [])];
-      if (stats.vault_open && vaultInfo.vault_dir && !isGhostPath(vaultInfo.vault_dir, ghostDir)) {
-        incoming.unshift({
-          vault_dir: vaultInfo.vault_dir,
-          name: vaultInfo.vault_name ?? 'Vault',
-          entry_count: stats.total_entries,
-        });
-      }
-      const merged = mergeKnownVaults(get().knownVaults, incoming, ghostDir);
-      persistKnownVaults(merged);
       set({
         connected: true,
         connectionError: null,
-        ops,
         stats,
         vaultInfo,
-        vaultPresets: discovered?.presets ?? get().vaultPresets,
-        ghostVaultDir: ghostDir,
-        knownVaults: merged,
       });
+
       if (stats.vault_open) {
-        await get().refreshSidebarData();
-        await get().fetchWindow(0, true);
-        void get().reconcileShadows(true);
+        await Promise.all([get().fetchWindow(0, true), get().refreshSidebarData(true)]);
       } else {
         set({
           roots: [],
@@ -725,6 +713,40 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           loadedPages: {},
         });
       }
+
+      // Defer non-critical catalog, filesystem discovery, and Shadow Guard reconciliation off startup
+      void (async () => {
+        const [opsRes, discovered] = await Promise.all([
+          vaultTransport.ops().catch(() => null),
+          vaultTransport.query<VaultDiscoverDto>('vault.discover').catch(() => null),
+        ]);
+        const ghostDir = discovered?.ghost_vault_dir ?? get().ghostVaultDir;
+        const incoming = [...(discovered?.detected ?? [])];
+        const curStats = get().stats;
+        const curInfo = get().vaultInfo;
+        if (
+          curStats?.vault_open &&
+          curInfo?.vault_dir &&
+          !isGhostPath(curInfo.vault_dir, ghostDir)
+        ) {
+          incoming.unshift({
+            vault_dir: curInfo.vault_dir,
+            name: curInfo.vault_name ?? 'Vault',
+            entry_count: curStats.total_entries,
+          });
+        }
+        const merged = mergeKnownVaults(get().knownVaults, incoming, ghostDir);
+        persistKnownVaults(merged);
+        set((st) => ({
+          ops: opsRes ?? st.ops,
+          vaultPresets: discovered?.presets ?? st.vaultPresets,
+          ghostVaultDir: ghostDir,
+          knownVaults: merged,
+        }));
+        if (curStats?.vault_open) {
+          void get().reconcileShadows(true);
+        }
+      })();
     } catch (err) {
       set({
         connected: false,
@@ -733,14 +755,16 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  refreshSidebarData: async () => {
-    const { stats } = get();
+  refreshSidebarData: async (skipStatsInfo = false) => {
+    const { stats, vaultInfo } = get();
     if (!stats?.vault_open) return;
     try {
       const [nextStats, info, roots, folders, tags, tagGroups, fieldDefs, facets, relinkQueue] =
         await Promise.all([
-          vaultTransport.query<VaultStatsDto>('vault.stats'),
-          vaultTransport.query<VaultInfoDto>('vault.info'),
+          skipStatsInfo ? Promise.resolve(stats) : vaultTransport.query<VaultStatsDto>('vault.stats'),
+          skipStatsInfo && vaultInfo
+            ? Promise.resolve(vaultInfo)
+            : vaultTransport.query<VaultInfoDto>('vault.info'),
           vaultTransport.query<RootDto[]>('root.list'),
           vaultTransport.query<FolderTreeNodeDto[]>('folder.tree_with_counts'),
           vaultTransport.query<TagDetailDto[]>('tag.list_all'),
@@ -1026,6 +1050,39 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     await get().openVault(vaultDir);
   },
 
+  deleteVault: async (vaultDir) => {
+    set({ busy: true });
+    try {
+      const res = await vaultTransport.dispatch<{ deleted: boolean; closed_active: boolean }>(
+        'vault.delete',
+        { vault_dir: vaultDir },
+      );
+      get().removeKnownVault(vaultDir);
+      if (res.payload.closed_active) {
+        set({
+          stats: null,
+          vaultInfo: null,
+          roots: [],
+          folders: [],
+          tags: [],
+          tagGroups: [],
+          cardsByIndex: {},
+          loadedPages: {},
+          loadingPages: {},
+          totalCount: 0,
+          selectedIds: [],
+          selectedDetail: null,
+        });
+      }
+      await get().bootstrap();
+      set({ busy: false });
+      get().addToast(`Deleted vault "${vaultDir}"`, 'success');
+    } catch (err) {
+      set({ busy: false });
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
   removeKnownVault: (vaultDir) => {
     const key = normalizePathKey(vaultDir);
     const next = get().knownVaults.filter((v) => normalizePathKey(v.vault_dir) !== key);
@@ -1100,7 +1157,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       return { ghostMode: { ...s.ghostMode, excludedFolderIds: next } };
     }),
 
-  commitEagleGhostToVault: async (targetVaultDir) => {
+  commitEagleGhostToVault: async (targetVaultDir, newVaultName) => {
     const gm = get().ghostMode;
     const dest = targetVaultDir ?? gm.previousVaultDir ?? get().knownVaults[0]?.vault_dir;
     if (!dest) {
@@ -1110,7 +1167,14 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
     set({ busy: true });
     try {
-      await vaultTransport.dispatch('vault.open', { vault_dir: dest });
+      if (newVaultName && newVaultName.trim()) {
+        await vaultTransport.dispatch('vault.create', {
+          vault_dir: dest,
+          name: newVaultName.trim(),
+        });
+      } else {
+        await vaultTransport.dispatch('vault.open', { vault_dir: dest });
+      }
       const res = await get().portEagleLibrary({
         libraryPath: gm.libraryPath,
         portMode: gm.portMode,
@@ -1868,7 +1932,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  ingestClipboard: async (text, html) => {
+  ingestClipboard: async (text, html, imageBase64, imageExt) => {
     if (!get().stats?.vault_open) return;
     try {
       const outcome = await vaultTransport.dispatch<{ mode?: string; url?: string; title?: string }>(
@@ -1876,6 +1940,9 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         {
           text: text ?? null,
           html: html ?? null,
+          image_base64: imageBase64 ?? null,
+          image_ext: imageExt ?? null,
+          folder_id: get().activeFolderId,
           selected_entry_ids: get().selectedIds,
         },
       );

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { ChevronLeft, ChevronRight, Layers, Pause, Play } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Layers, Pause, Play } from 'lucide-react';
 import {
   PraxisBadge,
   PraxisButton,
@@ -102,7 +102,7 @@ const styles = stylex.create({
 });
 
 const RASTER_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg']);
-const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv']);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']);
 const MODEL3D_EXTS = new Set(['glb', 'gltf']);
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
@@ -116,11 +116,20 @@ const CODE_EXTS = new Set([
   'json',
   'css',
   'html',
-  'txt',
+  'htm',
   'toml',
   'sql',
   'yaml',
   'yml',
+  'py',
+  'cpp',
+  'c',
+  'xml',
+  'sh',
+  'ps1',
+  'csv',
+  'ini',
+  'log',
 ]);
 
 interface PsdLayerInfo {
@@ -162,16 +171,26 @@ export const OfflineAssetViewer: React.FC<{
     );
   }
 
-  if (ext === 'md' || (isVirtual && !CODE_EXTS.has(ext) && ext !== 'colour')) {
-    return <MarkdownViewer assetUrl={isVirtual ? null : assetUrl} noteFallback={detail.note} />;
+  if (ext === 'url') {
+    return <UrlViewer detail={detail} assetUrl={isVirtual ? null : assetUrl} />;
+  }
+
+  if (ext === 'md' || ext === 'txt' || (isVirtual && !CODE_EXTS.has(ext) && ext !== 'colour')) {
+    return (
+      <MarkdownViewer
+        assetUrl={isVirtual ? null : assetUrl}
+        noteFallback={detail.note}
+        plainText={ext === 'txt'}
+      />
+    );
   }
 
   if (ext === 'psd' || ext === 'psb') {
-    return <PsdViewer assetUrl={assetUrl} />;
+    return <PsdViewer assetUrl={assetUrl} entryId={detail.id} filename={detail.filename} />;
   }
 
-  if (ext === 'pdf') {
-    return <PdfViewer assetUrl={assetUrl} />;
+  if (ext === 'pdf' || ext === 'ai') {
+    return <PdfViewer assetUrl={assetUrl} entryId={detail.id} ext={ext} />;
   }
 
   if (ext === 'docx') {
@@ -193,7 +212,15 @@ export const OfflineAssetViewer: React.FC<{
   if (VIDEO_EXTS.has(ext)) {
     return (
       <div {...stylex.props(styles.stage)}>
-        <video src={assetUrl} controls autoPlay={false} {...stylex.props(styles.media)} />
+        <video
+          key={assetUrl}
+          src={assetUrl}
+          controls
+          autoPlay
+          playsInline
+          preload="auto"
+          {...stylex.props(styles.media)}
+        />
       </div>
     );
   }
@@ -235,7 +262,73 @@ export const OfflineAssetViewer: React.FC<{
   );
 };
 
-const PsdViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
+const UrlViewer: React.FC<{ detail: EntryDetailDto; assetUrl: string | null }> = ({
+  detail,
+  assetUrl,
+}) => {
+  const [resolvedUrl, setResolvedUrl] = useState<string>(detail.links[0] ?? '');
+
+  useEffect(() => {
+    if (detail.links[0]) {
+      setResolvedUrl(detail.links[0]);
+      return;
+    }
+    if (detail.note && /^https?:\/\//i.test(detail.note.trim())) {
+      setResolvedUrl(detail.note.trim());
+      return;
+    }
+    if (!assetUrl) return;
+    let alive = true;
+    fetch(assetUrl)
+      .then((r) => (r.ok ? r.text() : ''))
+      .then((raw) => {
+        if (!alive || !raw) return;
+        const m = raw.match(/^URL=(.+)$/im);
+        if (m?.[1]) setResolvedUrl(m[1].trim());
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [detail.id, detail.links, detail.note, assetUrl]);
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <div style={{ width: 'min(540px, 90%)' }}>
+        <PraxisSurface variant="panel" padding="lg">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <PraxisBadge label="URL BOOKMARK" variant="info" />
+              <PraxisButton
+                label="Open Link"
+                variant="primary"
+                icon={<ExternalLink size={13} />}
+                onClick={() => {
+                  if (resolvedUrl) window.open(resolvedUrl, '_blank', 'noopener,noreferrer');
+                  else void vaultTransport.openInOs(detail.id);
+                }}
+              />
+            </div>
+            <PraxisText size="md" weight="semibold">
+              {detail.title}
+            </PraxisText>
+            {resolvedUrl && (
+              <PraxisText type="code" size="xs" color="secondary">
+                {resolvedUrl}
+              </PraxisText>
+            )}
+          </div>
+        </PraxisSurface>
+      </div>
+    </div>
+  );
+};
+
+const PsdViewer: React.FC<{ assetUrl: string; entryId: number; filename: string }> = ({
+  assetUrl,
+  entryId,
+  filename,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -305,7 +398,26 @@ const PsdViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
   }, [dims, layers, compositeCanvas, showLayers]);
 
   if (loading) return <PraxisText size="sm">Decoding PSD offline...</PraxisText>;
-  if (error) return <PraxisText size="sm">PSD Error: {error}</PraxisText>;
+  if (error) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        <img
+          src={vaultTransport.resolveThumbUrl(entryId, filename)}
+          alt={filename}
+          style={{ maxWidth: '75%', maxHeight: '70vh', objectFit: 'contain', borderRadius: 8 }}
+        />
+        <PraxisText size="xs" color="secondary">
+          Layer decode fallback ({error})
+        </PraxisText>
+        <PraxisButton
+          label="Open in OS"
+          variant="secondary"
+          icon={<ExternalLink size={13} />}
+          onClick={() => void vaultTransport.openInOs(entryId)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div {...stylex.props(styles.psdLayout)}>
@@ -349,7 +461,11 @@ const PsdViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
   );
 };
 
-const PdfViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
+const PdfViewer: React.FC<{ assetUrl: string; entryId: number; ext: string }> = ({
+  assetUrl,
+  entryId,
+  ext,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pageNum, setPageNum] = useState(1);
   const [numPages, setNumPages] = useState(1);
@@ -400,7 +516,28 @@ const PdfViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
     };
   }, [pageNum, numPages]);
 
-  if (error) return <PraxisText size="sm">PDF Error: {error}</PraxisText>;
+  if (error) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        {ext === 'ai' ? (
+          <img
+            src={vaultTransport.resolveThumbUrl(entryId)}
+            alt="Illustrator preview"
+            style={{ maxWidth: '75%', maxHeight: '70vh', objectFit: 'contain', borderRadius: 8 }}
+          />
+        ) : null}
+        <PraxisText size="xs" color="secondary">
+          {ext.toUpperCase()} preview note: {error}
+        </PraxisText>
+        <PraxisButton
+          label="Open in OS"
+          variant="secondary"
+          icon={<ExternalLink size={13} />}
+          onClick={() => void vaultTransport.openInOs(entryId)}
+        />
+      </div>
+    );
+  }
 
   return (
     <div {...stylex.props(styles.stage)}>
@@ -472,13 +609,14 @@ const DocxViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
   );
 };
 
-const MarkdownViewer: React.FC<{ assetUrl: string | null; noteFallback: string }> = ({
-  assetUrl,
-  noteFallback,
-}) => {
+const MarkdownViewer: React.FC<{
+  assetUrl: string | null;
+  noteFallback: string;
+  plainText?: boolean;
+}> = ({ assetUrl, noteFallback, plainText = false }) => {
   const [raw, setRaw] = useState(noteFallback);
   const [html, setHtml] = useState('');
-  const [showRaw, setShowRaw] = useState(false);
+  const [showRaw, setShowRaw] = useState(plainText);
 
   useEffect(() => {
     let alive = true;
@@ -627,6 +765,7 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
 
   useEffect(() => {
     let alive = true;
+    let addedFace: FontFace | null = null;
     (async () => {
       try {
         const [opentypeMod, resp] = await Promise.all([import('opentype.js'), fetch(assetUrl)]);
@@ -638,17 +777,20 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
         const font = parser.parse(buf);
         const face = new FontFace(family, buf);
         await face.load();
+        if (!alive) return;
         document.fonts.add(face);
-        if (alive) {
-          setGlyphCount(font.numGlyphs ?? font.glyphs?.length ?? null);
-          setLoaded(true);
-        }
+        addedFace = face;
+        setGlyphCount(font.numGlyphs ?? font.glyphs?.length ?? null);
+        setLoaded(true);
       } catch {
         // ignore parse errors
       }
     })();
     return () => {
       alive = false;
+      if (addedFace) {
+        document.fonts.delete(addedFace);
+      }
     };
   }, [assetUrl, family]);
 
@@ -691,17 +833,29 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
 
 const Model3DViewer: React.FC<{ assetUrl: string; title: string }> = ({ assetUrl, title }) => {
   const [ready, setReady] = useState(false);
+  const [modelErr, setModelErr] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
-    import('@google/model-viewer').then(() => {
-      if (alive) setReady(true);
-    });
+    import('@google/model-viewer')
+      .then(() => {
+        if (alive) setReady(true);
+      })
+      .catch((err) => {
+        if (alive) setModelErr(String(err));
+      });
     return () => {
       alive = false;
     };
   }, []);
 
+  if (modelErr) {
+    return (
+      <PraxisSurface variant="panel" padding="lg">
+        <PraxisText size="sm">3D viewer could not initialize: {modelErr}</PraxisText>
+      </PraxisSurface>
+    );
+  }
   if (!ready) return <PraxisText size="sm">Loading 3D viewport...</PraxisText>;
 
   return (

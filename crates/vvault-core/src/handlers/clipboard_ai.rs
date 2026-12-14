@@ -3,10 +3,71 @@ use rusqlite::params;
 use serde_json::{json, Value};
 
 use crate::db::{hex_to_rgb_oklab, now_iso, refresh_entry_fts, VaultDb};
+use crate::fs_engine::compute_quick_hash_blake3;
 use crate::handlers::HandlerResult;
-use crate::media::extract_colors_from_text;
+use crate::media::{extract_colors_from_text, generate_thumbnail_and_palette};
 use crate::messages::{AiAction, ClipboardAction, InternalAction, StateDelta, VaultMessage};
 use crate::CoreError;
+
+fn decode_base64_clean(input: &str) -> Result<Vec<u8>, CoreError> {
+    let raw = input
+        .split_once("base64,")
+        .map(|(_, b)| b)
+        .unwrap_or(input);
+    let mut out = Vec::with_capacity((raw.len() * 3) / 4);
+    let mut val: u32 = 0;
+    let mut valb: i32 = -8;
+    for b in raw.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let d = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => {
+                return Err(CoreError::Validation(
+                    "invalid base64 character in clipboard image".into(),
+                ))
+            }
+        };
+        val = (val << 6) | u32::from(d);
+        valb += 6;
+        if valb >= 0 {
+            out.push(((val >> valb) & 0xFF) as u8);
+            valb -= 8;
+        }
+    }
+    Ok(out)
+}
+
+fn assign_folder_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    entry_id: i64,
+    folder_id: Option<&str>,
+) -> Result<(), CoreError> {
+    if let Some(fid) = folder_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let exists: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM folders WHERE id = ?1 AND deletion_date IS NULL)",
+                params![fid],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if exists {
+            tx.execute(
+                "INSERT OR IGNORE INTO entry_folders (entry_id, folder_id) VALUES (?1, ?2)",
+                params![entry_id, fid],
+            )?;
+        }
+    }
+    Ok(())
+}
 
 fn html_to_markdown_basic(html: &str) -> String {
     let mut s = html.to_string();
@@ -76,16 +137,123 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
             text,
             html,
             selected_entry_ids,
+            image_base64,
+            image_ext,
+            folder_id,
         } => {
+            let now = now_iso();
+
+            // 0. Image / screenshot blob pasted -> persist into vault-owned `clipboard/` managed root
+            if let Some(b64) = image_base64.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let bytes = decode_base64_clean(b64)?;
+                if bytes.is_empty() {
+                    return Err(CoreError::Validation("clipboard image payload is empty".into()));
+                }
+                let ext = image_ext
+                    .as_deref()
+                    .unwrap_or("png")
+                    .trim()
+                    .trim_start_matches('.')
+                    .to_ascii_lowercase();
+                let safe_ext = match ext.as_str() {
+                    "jpg" | "jpeg" | "webp" | "gif" | "bmp" => ext,
+                    _ => "png".to_string(),
+                };
+                let clipboard_dir = vault.vault_dir.join("clipboard");
+                std::fs::create_dir_all(&clipboard_dir)?;
+                let canon_dir = std::fs::canonicalize(&clipboard_dir)
+                    .unwrap_or_else(|_| clipboard_dir.clone());
+                let canon_str = canon_dir.to_string_lossy().to_string();
+
+                let stamp = chrono::Utc::now().format("%Y%m%d_%H%M%S_%3f").to_string();
+                let filename = format!("pasted_{stamp}.{safe_ext}");
+                let file_path = canon_dir.join(&filename);
+                std::fs::write(&file_path, &bytes)?;
+
+                let quick_hash = compute_quick_hash_blake3(&file_path)
+                    .map(|(h, _)| h)
+                    .unwrap_or_else(|_| format!("clip_{stamp}"));
+                let thumbs_dir = vault.vault_dir.join("thumbs");
+                let thumb_res = generate_thumbnail_and_palette(
+                    &file_path,
+                    &safe_ext,
+                    &thumbs_dir,
+                    &quick_hash,
+                    480,
+                )
+                .unwrap_or_default();
+
+                let tx = vault.writer.transaction()?;
+                let root_id: i64 = match tx.query_row(
+                    "SELECT id FROM roots WHERE abs_path = ?1",
+                    params![canon_str],
+                    |r| r.get(0),
+                ) {
+                    Ok(id) => id,
+                    Err(_) => {
+                        tx.execute(
+                            "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at)
+                             VALUES ('Clipboard', ?1, 0, 0, ?2)",
+                            params![canon_str, now],
+                        )?;
+                        tx.last_insert_rowid()
+                    }
+                };
+                let title = format!("Pasted Image {stamp}");
+                tx.execute(
+                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, width, height, quick_hash_blake3, created_at, modified_at, indexed_at)
+                     VALUES (?1, ?2, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?9, ?9)",
+                    params![
+                        root_id,
+                        filename,
+                        safe_ext,
+                        title,
+                        bytes.len() as i64,
+                        thumb_res.width as i64,
+                        thumb_res.height as i64,
+                        quick_hash,
+                        now
+                    ],
+                )?;
+                let entry_id = tx.last_insert_rowid();
+                for (rank, hex) in thumb_res.palette.iter().enumerate() {
+                    if let Ok((r, g, b, l, a, b_ok)) = hex_to_rgb_oklab(hex) {
+                        tx.execute(
+                            "INSERT INTO entry_palettes (entry_id, rank, hex, r, g, b, l, a, b_ok)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                            params![entry_id, rank as i64, hex, r, g, b, l, a, b_ok],
+                        )?;
+                    }
+                }
+                assign_folder_in_tx(&tx, entry_id, folder_id.as_deref())?;
+                refresh_entry_fts(&tx, entry_id)?;
+                tx.commit()?;
+
+                return Ok((
+                    json!({
+                        "mode": "created_image",
+                        "entry_id": entry_id,
+                        "title": title,
+                        "ext": safe_ext,
+                    }),
+                    StateDelta {
+                        updated_entry_ids: vec![entry_id],
+                        facets_dirty: true,
+                        folders_dirty: folder_id.is_some(),
+                        ..Default::default()
+                    },
+                    vec![],
+                    None,
+                ));
+            }
+
             let clean_text = text.unwrap_or_default().trim().to_string();
             let clean_html = html.unwrap_or_default().trim().to_string();
             if clean_text.is_empty() && clean_html.is_empty() {
                 return Err(CoreError::Validation(
-                    "clipboard payload is empty (provide text or html)".into(),
+                    "clipboard payload is empty (provide image, text, or html)".into(),
                 ));
             }
-
-            let now = now_iso();
 
             // 1. Single URL: attach to selected entries or create a web-link virtual entry
             if is_single_url(&clean_text) {
@@ -161,6 +329,7 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                     "INSERT INTO entry_links (entry_id, url, label) VALUES (?1, ?2, 'Source')",
                     params![entry_id, clean_text],
                 )?;
+                assign_folder_in_tx(&tx, entry_id, folder_id.as_deref())?;
                 refresh_entry_fts(&tx, entry_id)?;
                 tx.commit()?;
 
@@ -201,6 +370,7 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                         params![entry_id, rank as i64, hex, r, g, b, l, a, b_ok],
                     )?;
                 }
+                assign_folder_in_tx(&tx, entry_id, folder_id.as_deref())?;
                 refresh_entry_fts(&tx, entry_id)?;
                 tx.commit()?;
 
@@ -241,6 +411,7 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                 params![filename, title, body_md, body_md.len() as i64, now],
             )?;
             let entry_id = tx.last_insert_rowid();
+            assign_folder_in_tx(&tx, entry_id, folder_id.as_deref())?;
             refresh_entry_fts(&tx, entry_id)?;
             tx.commit()?;
 

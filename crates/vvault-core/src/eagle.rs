@@ -63,6 +63,11 @@ fn is_natively_supported_ext(ext: &str) -> bool {
             | "tif"
             | "psd"
             | "psb"
+            | "ai"
+            | "afphoto"
+            | "afdesign"
+            | "afpub"
+            | "af"
             | "pdf"
             | "docx"
             | "md"
@@ -74,6 +79,7 @@ fn is_natively_supported_ext(ext: &str) -> bool {
             | "webm"
             | "mov"
             | "mkv"
+            | "avi"
             | "mp3"
             | "wav"
             | "ogg"
@@ -1468,8 +1474,10 @@ pub fn port_eagle_library(
                 }
             }
 
-            // Palettes directly from Eagle RGB metadata (0 image decode needed!)
-            if !it.palettes.is_empty() {
+            // Palettes directly from Eagle RGB metadata (0 image decode needed; skip fonts)
+            if !it.palettes.is_empty()
+                && !matches!(it.ext.as_str(), "ttf" | "otf" | "woff" | "woff2")
+            {
                 tx.execute(
                     "DELETE FROM entry_palettes WHERE entry_id = ?1",
                     params![entry_id],

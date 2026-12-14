@@ -94,6 +94,19 @@
   border-bottom-color: var(--praxis-border-subtle, rgba(255, 255, 255, 0.11));
 }
 
+.awe-app-dot {
+  width: 18px !important;
+  height: 18px !important;
+  border-radius: 4px !important;
+  background-color: transparent !important;
+  background-image: url('/vvault-logo.png') !important;
+  background-size: contain !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+  box-shadow: none !important;
+  flex-shrink: 0;
+}
+
 .awe-app-workspace-host {
   position: relative;
   z-index: 1;

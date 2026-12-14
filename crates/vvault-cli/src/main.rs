@@ -41,6 +41,9 @@ enum Commands {
     Serve {
         #[arg(long, default_value_t = 3400)]
         port: u16,
+        /// Optional path to built SPA directory (auto-detects `<exe_dir>/web` if present)
+        #[arg(long)]
+        web_dir: Option<PathBuf>,
     },
 }
 
@@ -75,8 +78,14 @@ fn main() -> Result<()> {
         Commands::Mcp => {
             run_mcp_stdio(&mut dispatcher)?;
         }
-        Commands::Serve { port } => {
-            serve::run_http_server(dispatcher, port)?;
+        Commands::Serve { port, web_dir } => {
+            let resolved_web_dir = web_dir.or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| exe.parent().map(|d| d.join("web")))
+                    .filter(|d| d.join("index.html").is_file())
+            });
+            serve::run_http_server(dispatcher, port, resolved_web_dir)?;
         }
     }
 

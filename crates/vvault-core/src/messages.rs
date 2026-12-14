@@ -36,6 +36,7 @@ pub enum VaultAction {
     Create { vault_dir: String, name: String },
     Open { vault_dir: String },
     Backup { dest_dir: Option<String> },
+    Delete { vault_dir: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -160,7 +161,17 @@ pub enum SnapshotAction {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum ClipboardAction {
-    IngestSmart { text: Option<String>, html: Option<String>, selected_entry_ids: Vec<i64> },
+    IngestSmart {
+        text: Option<String>,
+        html: Option<String>,
+        selected_entry_ids: Vec<i64>,
+        #[serde(default)]
+        image_base64: Option<String>,
+        #[serde(default)]
+        image_ext: Option<String>,
+        #[serde(default)]
+        folder_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -487,6 +498,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.create", OpKind::Message, "Create a new multi-root SQLite vault in a user-chosen folder", serde_json::json!({"type":"object","required":["vault_dir","name"]})),
         spec("vault.open", OpKind::Message, "Open an existing vault directory", serde_json::json!({"type":"object","required":["vault_dir"]})),
         spec("vault.backup", OpKind::Message, "Create a point-in-time SQLite vault backup", serde_json::json!({"type":"object"})),
+        spec("vault.delete", OpKind::Message, "Delete a vVault database folder cleanly without touching external attached roots", serde_json::json!({"type":"object","required":["vault_dir"]})),
         spec("vault.stats", OpKind::Query, "Return engine & vault statistics", serde_json::json!({"type":"object"})),
         spec("vault.info", OpKind::Query, "Return open vault metadata", serde_json::json!({"type":"object"})),
         spec("vault.ops_catalog", OpKind::Query, "Return all projected ops with schemas", serde_json::json!({"type":"object"})),

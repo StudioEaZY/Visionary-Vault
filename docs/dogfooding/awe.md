@@ -52,3 +52,12 @@
   - `onControllerReady`, `toggleCollapse(panelId, { deep: true })`, `onPanelContextMenu`, `addPanel({ type: 'submenu-palette', zone: 'floating', ... })`, `engine.serializeDocument` / `engine.restoreFromDocument`, `resetLayout()`, `history={{ documentAdapter }}`, and `renderBoundaryPrompt` all worked smoothly against compiled `@awe/core` + `@awe/react` with strict TS.
   - Verified live in Chromium: toggling `Left Sidebar` collapsed `Vault Tree` via `deepCollapse` (expanding Gallery from `545px` to `690px`), right-clicking `Gallery` opened fuzzy-searchable `AwePanelContextMenu`, and `Tear Off Floating Palette` spawned a live floating `Display & Filters` panel with `Column`/`Row` toggle.
 - **TURN_AUDIT:** `turn_necessary: true` — AWE v2's `WorkspaceController` and `onPanelContextMenu` APIs supported full Studio IDE docking workflows without workarounds.
+
+
+### [T-010] `FRICTION` — `AppFrameView` Hardcodes Blue `.awe-app-dot` Without an `appIcon` Prop; Titlebar & `deepCollapse` Stay Rock-Solid
+- **Context:** Integrating the Visionary Vault logo into AWE's custom AppFrame titlebar (`Visionary Vault`) alongside `GalleryHeader`/`ViewOptionsPopover` `deepCollapse` sidebar toggles and lazy-mounted modals.
+- **Detail:**
+  - `WIN`: `@awe/core` + `@awe/react` AppFrame & Praxis bridge styling + `deepCollapse` panel controls inside `ViewOptionsPopover` (`PraxisSwitch`) and `GalleryHeader` (`PraxisIconButton`) worked cleanly across standalone SPA builds served by `vvault.exe serve --web-dir`.
+  - `FRICTION`: `AppFrameView.renderDefaultTitlebar` (`packages/awe-dom/src/AppFrameView.ts:217-219`) hardcodes `<span class="awe-app-dot">` with no `appIcon` prop on `<AweWorkspace>`, forcing consumers to override `.awe-app-dot` (`width: 18px; height: 18px; background-image: url('/vvault-logo.png')`) in CSS to replace the default blue dot with their application logo.
+- **Upstream Recommendation:** Add an optional `appIcon?: React.ReactNode | string` prop on `<AweWorkspace>` / `AppFrameSlots` so desktop & web apps can pass their branded logo cleanly without `!important` `.awe-app-dot` overrides.
+- **TURN_AUDIT:** `turn_necessary: true` — verified `.awe-app-dot` logo replacement (`18×18`) and Praxis chrome live in Chromium (`http://127.0.0.1:3400/`).

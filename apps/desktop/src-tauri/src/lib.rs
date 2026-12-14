@@ -1,18 +1,41 @@
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{http::Response, Emitter, State};
 use vvault_core::{
-    mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range, query_vault_dir,
-    read_file_range, resolve_asset_file_for_dir, resolve_thumb_file_for_dir,
-    scan_roots_with_progress, Dispatcher, OpSpec, ParsedOp, ScanProgressEvent, VaultDb,
+    mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range, query_vault_dir, read_file_range,
+    resolve_asset_file_for_dir, resolve_thumb_file_for_dir, scan_roots_with_progress, Dispatcher,
+    EntryQuery, OpSpec, ParsedOp, ScanProgressEvent, VaultDb, VaultQuery,
 };
 
-const MAX_OPEN_RANGE_CHUNK: u64 = 4 * 1024 * 1024;
+const MAX_OPEN_RANGE_CHUNK: u64 = 2 * 1024 * 1024;
+
+static THUMB_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+static ASSET_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+
+fn thumb_pool() -> &'static rayon::ThreadPool {
+    THUMB_POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .thread_name(|i| format!("vvault-thumb-{i}"))
+            .build()
+            .expect("thumb pool")
+    })
+}
+
+fn asset_pool() -> &'static rayon::ThreadPool {
+    ASSET_POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(8)
+            .thread_name(|i| format!("vvault-asset-{i}"))
+            .build()
+            .expect("asset pool")
+    })
+}
 
 #[derive(Debug, Clone, Serialize, Default)]
 struct ScanJobStatus {
@@ -141,6 +164,81 @@ async fn vvault_reveal_in_os(
             .arg(parent)
             .spawn()
             .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn vvault_open_in_os(
+    state: State<'_, AppEngineState>,
+    entry_id: i64,
+) -> Result<(), String> {
+    let vdir = state
+        .active_vault_dir
+        .read()
+        .map_err(|_| "vault dir lock poisoned".to_string())?
+        .clone()
+        .ok_or_else(|| "no vault is currently open".to_string())?;
+
+    enum OpenTarget {
+        File(PathBuf),
+        Url(String),
+    }
+
+    let target = tauri::async_runtime::spawn_blocking(move || -> Result<OpenTarget, String> {
+        if let Some((path, ext)) =
+            resolve_asset_file_for_dir(&vdir, entry_id).map_err(|e| e.to_string())?
+        {
+            if ext.eq_ignore_ascii_case("url") {
+                if let Ok(raw) = std::fs::read_to_string(&path) {
+                    if let Some(u) = raw
+                        .lines()
+                        .find_map(|l| l.trim().strip_prefix("URL="))
+                        .map(str::trim)
+                        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                    {
+                        return Ok(OpenTarget::Url(u.to_string()));
+                    }
+                }
+            }
+            return Ok(OpenTarget::File(path));
+        }
+
+        let detail = query_vault_dir(Some(&vdir), 0, VaultQuery::Entry(EntryQuery::GetDetail { entry_id }))
+            .map_err(|e| e.to_string())?;
+        if let Some(url) = detail
+            .get("links")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.first())
+            .and_then(Value::as_str)
+            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        {
+            return Ok(OpenTarget::Url(url.to_string()));
+        }
+        Err(format!("entry {entry_id} has no physical file or URL to open"))
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))??;
+
+    let arg = match target {
+        OpenTarget::File(p) => p.to_string_lossy().to_string(),
+        OpenTarget::Url(u) => u,
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", &arg])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(&arg).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open").arg(&arg).spawn().map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -298,9 +396,20 @@ fn parse_vault_uri(uri: &tauri::http::Uri) -> Option<(&'static str, i64)> {
     }
 }
 
-fn build_empty_response(status: u16) -> Response<Vec<u8>> {
+fn cors_response_builder(status: u16) -> tauri::http::response::Builder {
     Response::builder()
         .status(status)
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+        .header("Access-Control-Allow-Headers", "Range, Content-Type")
+        .header(
+            "Access-Control-Expose-Headers",
+            "Content-Range, Content-Length, Accept-Ranges",
+        )
+}
+
+fn build_empty_response(status: u16) -> Response<Vec<u8>> {
+    cors_response_builder(status)
         .body(Vec::new())
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
@@ -320,6 +429,12 @@ pub fn run() {
             scan_status: Arc::new(Mutex::new(ScanJobStatus::default())),
         })
         .register_asynchronous_uri_scheme_protocol("vault", move |_ctx, request, responder| {
+            let method = request.method().clone();
+            if method == tauri::http::Method::OPTIONS {
+                responder.respond(build_empty_response(204));
+                return;
+            }
+
             let vdir_lock = Arc::clone(&protocol_vault_dir);
             let uri = request.uri().clone();
             let range_hdr = request
@@ -327,12 +442,12 @@ pub fn run() {
                 .get("range")
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
+            let Some((kind, entry_id)) = parse_vault_uri(&uri) else {
+                responder.respond(build_empty_response(400));
+                return;
+            };
 
-            std::thread::spawn(move || {
-                let Some((kind, entry_id)) = parse_vault_uri(&uri) else {
-                    responder.respond(build_empty_response(400));
-                    return;
-                };
+            let task = move || {
                 let Some(vdir) = vdir_lock.read().ok().and_then(|g| g.clone()) else {
                     responder.respond(build_empty_response(404));
                     return;
@@ -344,16 +459,21 @@ pub fn run() {
                             .ok()
                             .flatten();
                         let Some(path) = thumb_path else {
-                            responder.respond(build_empty_response(404));
+                            let resp = cors_response_builder(204)
+                                .header("Cache-Control", "no-store")
+                                .body(Vec::new())
+                                .unwrap_or_else(|_| build_empty_response(204));
+                            responder.respond(resp);
                             return;
                         };
                         let Ok(bytes) = std::fs::read(&path) else {
                             responder.respond(build_empty_response(404));
                             return;
                         };
-                        let resp = Response::builder()
-                            .status(200)
+                        let len_str = bytes.len().to_string();
+                        let resp = cors_response_builder(200)
                             .header("Content-Type", "image/webp")
+                            .header("Content-Length", len_str)
                             .header("Cache-Control", "public, max-age=31536000, immutable")
                             .body(bytes)
                             .unwrap_or_else(|_| build_empty_response(500));
@@ -374,15 +494,29 @@ pub fn run() {
                         let total = meta.len();
                         let mime = mime_type_for_ext(&ext);
 
+                        if method == tauri::http::Method::HEAD {
+                            let resp = cors_response_builder(200)
+                                .header("Content-Type", mime)
+                                .header("Content-Length", total.to_string())
+                                .header("Accept-Ranges", "bytes")
+                                .header("Cache-Control", "private, max-age=300")
+                                .body(Vec::new())
+                                .unwrap_or_else(|_| build_empty_response(500));
+                            responder.respond(resp);
+                            return;
+                        }
+
                         if let Some(hdr) = range_hdr {
                             if let Some(br) = parse_http_range(&hdr, total, MAX_OPEN_RANGE_CHUNK) {
                                 if let Ok(bytes) = read_file_range(&path, br) {
                                     let cr = format!("bytes {}-{}/{}", br.start, br.end, br.total);
-                                    let resp = Response::builder()
-                                        .status(206)
+                                    let len_str = bytes.len().to_string();
+                                    let resp = cors_response_builder(206)
                                         .header("Content-Type", mime)
                                         .header("Accept-Ranges", "bytes")
                                         .header("Content-Range", cr)
+                                        .header("Content-Length", len_str)
+                                        .header("Cache-Control", "private, max-age=300")
                                         .body(bytes)
                                         .unwrap_or_else(|_| build_empty_response(500));
                                     responder.respond(resp);
@@ -397,23 +531,32 @@ pub fn run() {
                             responder.respond(build_empty_response(404));
                             return;
                         };
-                        let resp = Response::builder()
-                            .status(200)
+                        let len_str = bytes.len().to_string();
+                        let resp = cors_response_builder(200)
                             .header("Content-Type", mime)
                             .header("Accept-Ranges", "bytes")
+                            .header("Content-Length", len_str)
+                            .header("Cache-Control", "private, max-age=300")
                             .body(bytes)
                             .unwrap_or_else(|_| build_empty_response(500));
                         responder.respond(resp);
                     }
                     _ => responder.respond(build_empty_response(404)),
                 }
-            });
+            };
+
+            if kind == "thumb" {
+                thumb_pool().spawn(task);
+            } else {
+                asset_pool().spawn(task);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             vvault_dispatch,
             vvault_query,
             vvault_ops,
             vvault_reveal_in_os,
+            vvault_open_in_os,
             vvault_scan_async,
             vvault_scan_status
         ])

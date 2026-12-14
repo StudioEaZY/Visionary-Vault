@@ -177,6 +177,7 @@ export const FilterBar: React.FC = () => {
         <Popover
           isOpen={openPop === 'color'}
           onOpenChange={(open) => setOpenPop(open ? 'color' : null)}
+          label="Color filter"
           placement="below"
           alignment="start"
           padding={3}
@@ -210,6 +211,7 @@ export const FilterBar: React.FC = () => {
         <Popover
           isOpen={openPop === 'tags'}
           onOpenChange={(open) => setOpenPop(open ? 'tags' : null)}
+          label="Tags filter"
           placement="below"
           alignment="start"
           padding={3}
@@ -238,6 +240,7 @@ export const FilterBar: React.FC = () => {
         <Popover
           isOpen={openPop === 'folders'}
           onOpenChange={(open) => setOpenPop(open ? 'folders' : null)}
+          label="Folders filter"
           placement="below"
           alignment="start"
           padding={3}
@@ -265,6 +268,7 @@ export const FilterBar: React.FC = () => {
         <Popover
           isOpen={openPop === 'fileType'}
           onOpenChange={(open) => setOpenPop(open ? 'fileType' : null)}
+          label="File type filter"
           placement="below"
           alignment="start"
           padding={3}
@@ -292,6 +296,7 @@ export const FilterBar: React.FC = () => {
         <Popover
           isOpen={openPop === 'dims'}
           onOpenChange={(open) => setOpenPop(open ? 'dims' : null)}
+          label="Dimensions filter"
           placement="below"
           alignment="start"
           padding={3}
@@ -317,6 +322,7 @@ export const FilterBar: React.FC = () => {
         <Popover
           isOpen={openPop === 'size'}
           onOpenChange={(open) => setOpenPop(open ? 'size' : null)}
+          label="File size filter"
           placement="below"
           alignment="start"
           padding={3}
@@ -342,6 +348,7 @@ export const FilterBar: React.FC = () => {
         <Popover
           isOpen={openPop === 'content'}
           onOpenChange={(open) => setOpenPop(open ? 'content' : null)}
+          label="Content filter"
           placement="below"
           alignment="start"
           padding={3}

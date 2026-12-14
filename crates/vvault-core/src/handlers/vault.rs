@@ -67,6 +67,41 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
                 None,
             ))
         }
+        VaultAction::Delete { vault_dir } => {
+            let target = Path::new(&vault_dir);
+            if !target.join("vault.sqlite").is_file() {
+                return Err(CoreError::Validation(format!(
+                    "refusing to delete non-vault folder (vault.sqlite missing): {vault_dir}"
+                )));
+            }
+            let target_canon = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+            let closed_active = db
+                .as_ref()
+                .map(|cur| {
+                    let cur_canon = fs::canonicalize(&cur.vault_dir)
+                        .unwrap_or_else(|_| cur.vault_dir.clone());
+                    cur_canon == target_canon
+                })
+                .unwrap_or(false);
+            if closed_active {
+                *db = None;
+            }
+            fs::remove_dir_all(&target_canon)?;
+            Ok((
+                json!({
+                    "deleted": true,
+                    "vault_dir": vault_dir,
+                    "closed_active": closed_active,
+                }),
+                StateDelta {
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
         VaultAction::Ping { .. } => unreachable!("handled in dispatcher"),
     }
 }

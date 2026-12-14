@@ -316,7 +316,159 @@ fn named_css_colors() -> HashMap<&'static str, &'static str> {
     ])
 }
 
-/// Decodes raster images or Photoshop `.psd` files, writes a WebP thumbnail into `thumbs_dir`,
+#[cfg(windows)]
+fn extract_windows_shell_thumbnail(path: &Path, max_dim: u32) -> Option<DynamicImage> {
+    use std::ffi::c_void;
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, SelectObject, BITMAP,
+        BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
+    };
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    };
+    use windows::Win32::UI::Shell::{
+        IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
+        SIIGBF_THUMBNAILONLY,
+    };
+
+    struct ComGuard(bool);
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    struct BitmapGuard(HBITMAP);
+    impl Drop for BitmapGuard {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(self.0.0));
+            }
+        }
+    }
+
+    let size_px = max_dim.clamp(64, 512) as i32;
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let wide = HSTRING::from(abs.as_os_str());
+
+    unsafe {
+        let hr_com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let _com_guard = ComGuard(hr_com.is_ok());
+
+        let factory: IShellItemImageFactory =
+            SHCreateItemFromParsingName(&wide, None).ok()?;
+        let hbmp = factory
+            .GetImage(
+                SIZE {
+                    cx: size_px,
+                    cy: size_px,
+                },
+                SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
+            )
+            .ok()?;
+        let _bmp_guard = BitmapGuard(hbmp);
+
+        let mut bm = BITMAP::default();
+        if GetObjectW(
+            HGDIOBJ(hbmp.0),
+            std::mem::size_of::<BITMAP>() as i32,
+            Some((&mut bm as *mut BITMAP).cast::<c_void>()),
+        ) == 0
+        {
+            return None;
+        }
+        let w = bm.bmWidth.max(0) as u32;
+        let h = bm.bmHeight.unsigned_abs();
+        if w == 0 || h == 0 || w > 4096 || h > 4096 {
+            return None;
+        }
+
+        let hdc = CreateCompatibleDC(None);
+        if hdc.is_invalid() {
+            return None;
+        }
+        let prev = SelectObject(hdc, HGDIOBJ(hbmp.0));
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32), // top-down DIB
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
+        let scan_lines = GetDIBits(
+            hdc,
+            hbmp,
+            0,
+            h,
+            Some(buf.as_mut_ptr().cast::<c_void>()),
+            &mut bi,
+            DIB_RGB_COLORS,
+        );
+        let _ = SelectObject(hdc, prev);
+        let _ = DeleteDC(hdc);
+        if scan_lines == 0 {
+            return None;
+        }
+
+        let mut has_nonzero_alpha = false;
+        let (chunks, _) = buf.as_chunks_mut::<4>();
+        for px in chunks {
+            px.swap(0, 2); // BGRA -> RGBA
+            if px[3] != 0 {
+                has_nonzero_alpha = true;
+            }
+        }
+        if !has_nonzero_alpha {
+            let (chunks, _) = buf.as_chunks_mut::<4>();
+            for px in chunks {
+                px[3] = 255;
+            }
+        }
+        RgbaImage::from_raw(w, h, buf).map(DynamicImage::ImageRgba8)
+    }
+}
+
+#[cfg(not(windows))]
+fn extract_windows_shell_thumbnail(_path: &Path, _max_dim: u32) -> Option<DynamicImage> {
+    None
+}
+
+fn extract_embedded_png_thumbnail(path: &Path) -> Option<DynamicImage> {
+    const PNG_SIG: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    const PNG_IEND: [u8; 8] = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
+    let mut f = File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(256 * 1024);
+    (&mut f).take(2 * 1024 * 1024).read_to_end(&mut buf).ok()?;
+    let mut pos = 0usize;
+    while let Some(rel_start) = buf[pos..].windows(8).position(|w| w == PNG_SIG) {
+        let start = pos + rel_start;
+        if let Some(rel_end) = buf[start + 8..].windows(8).position(|w| w == PNG_IEND) {
+            let end = start + 8 + rel_end + 8;
+            if let Ok(img) = image::load_from_memory_with_format(&buf[start..end], ImageFormat::Png)
+            {
+                if img.width() >= 32 && img.height() >= 32 {
+                    return Some(img);
+                }
+            }
+            pos = end;
+        } else {
+            break;
+        }
+    }
+    None
+}
+
+/// Decodes raster images, PSDs, Affinity/video/vector Windows shell previews, writes a WebP thumbnail,
 /// and extracts up to 7 palette colors.
 pub fn generate_thumbnail_and_palette(
     path: &Path,
@@ -325,7 +477,8 @@ pub fn generate_thumbnail_and_palette(
     thumb_key: &str,
     max_dim: u32,
 ) -> Result<MediaThumbResult, CoreError> {
-    if ext == "colour" {
+    let ext_lc = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+    if ext_lc == "colour" {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         return Ok(MediaThumbResult {
             width: 0,
@@ -335,15 +488,73 @@ pub fn generate_thumbnail_and_palette(
         });
     }
 
-    let dyn_img: Option<DynamicImage> = match ext {
+    // Fonts, URLs, plain text/code, audio, and archives carry no image thumbnail/color DNA
+    if matches!(
+        ext_lc.as_str(),
+        "ttf"
+            | "otf"
+            | "woff"
+            | "woff2"
+            | "url"
+            | "txt"
+            | "md"
+            | "json"
+            | "ts"
+            | "tsx"
+            | "js"
+            | "mjs"
+            | "rs"
+            | "css"
+            | "html"
+            | "htm"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "sql"
+            | "py"
+            | "cpp"
+            | "c"
+            | "xml"
+            | "csv"
+            | "log"
+            | "ini"
+            | "sh"
+            | "ps1"
+            | "cmd"
+            | "bat"
+            | "mp3"
+            | "wav"
+            | "ogg"
+            | "flac"
+            | "m4a"
+            | "zip"
+    ) {
+        return Ok(MediaThumbResult::default());
+    }
+
+    let dyn_img: Option<DynamicImage> = match ext_lc.as_str() {
         "psd" | "psb" => {
-            let bytes = std::fs::read(path)?;
-            let psd = Psd::from_bytes(&bytes)
-                .map_err(|e| CoreError::Validation(format!("PSD decode failed: {e}")))?;
-            let rgba = psd.rgba();
-            let img = RgbaImage::from_raw(psd.width(), psd.height(), rgba)
-                .ok_or_else(|| CoreError::Validation("invalid PSD RGBA buffer".into()))?;
-            Some(DynamicImage::ImageRgba8(img))
+            let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            if file_size > 40 * 1024 * 1024 {
+                extract_windows_shell_thumbnail(path, max_dim).or_else(|| {
+                    let bytes = std::fs::read(path).ok()?;
+                    let psd = Psd::from_bytes(&bytes).ok()?;
+                    RgbaImage::from_raw(psd.width(), psd.height(), psd.rgba())
+                        .map(DynamicImage::ImageRgba8)
+                })
+            } else {
+                let bytes = std::fs::read(path)?;
+                match Psd::from_bytes(&bytes) {
+                    Ok(psd) => RgbaImage::from_raw(psd.width(), psd.height(), psd.rgba())
+                        .map(DynamicImage::ImageRgba8),
+                    Err(_) => extract_windows_shell_thumbnail(path, max_dim),
+                }
+            }
+        }
+        "afphoto" | "afdesign" | "afpub" | "af" => extract_windows_shell_thumbnail(path, max_dim)
+            .or_else(|| extract_embedded_png_thumbnail(path)),
+        "mp4" | "mov" | "webm" | "mkv" | "avi" | "ai" | "pdf" | "svg" | "eps" | "fig" => {
+            extract_windows_shell_thumbnail(path, max_dim)
         }
         "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" => {
             image::open(path).ok()
@@ -402,6 +613,7 @@ pub fn mime_type_for_ext(ext: &str) -> &'static str {
         "webm" => "video/webm",
         "mov" => "video/quicktime",
         "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "ogg" => "audio/ogg",
@@ -410,9 +622,9 @@ pub fn mime_type_for_ext(ext: &str) -> &'static str {
         "glb" => "model/gltf-binary",
         "gltf" => "model/gltf+json",
         "obj" | "stl" | "fbx" => "application/octet-stream",
-        "pdf" => "application/pdf",
+        "pdf" | "ai" => "application/pdf",
         "md" => "text/markdown; charset=utf-8",
-        "txt" | "colour" => "text/plain; charset=utf-8",
+        "txt" | "colour" | "url" => "text/plain; charset=utf-8",
         "json" => "application/json; charset=utf-8",
         "html" | "htm" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",

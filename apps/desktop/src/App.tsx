@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { PraxisBadge, PraxisButton, PraxisProvider, PraxisSurface, PraxisText } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
@@ -13,21 +13,46 @@ import {
   AwePanelContextMenu,
   SubmenuPalettePanelView,
 } from './components/AwePanelContextMenu';
-import { CommandPaletteModal } from './components/CommandPaletteModal';
-import { EagleGhostHelper } from './components/EagleGhostHelper';
-import { EaglePortModal } from './components/EaglePortModal';
-import { EmmetFolderModal } from './components/EmmetFolderModal';
-import { FiltersModal } from './components/FiltersModal';
-import { FolderDeleteModal } from './components/FolderDeleteModal';
-import { LightboxModal } from './components/LightboxModal';
-import { ManageTagsModal } from './components/ManageTagsModal';
-import { SettingsSnapshotsModal } from './components/SettingsSnapshotsModal';
-import { ShadowGuardModal } from './components/ShadowGuardModal';
-import { VaultManagerModal } from './components/VaultManagerModal';
 import { GalleryPanel } from './panels/GalleryPanel';
 import { InspectorPanelView } from './panels/InspectorPanelView';
 import { SidebarPanel } from './panels/SidebarPanel';
 import { useVaultStore } from './store/vaultStore';
+
+const CommandPaletteModal = lazy(() =>
+  import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal })),
+);
+const EagleGhostHelper = lazy(() =>
+  import('./components/EagleGhostHelper').then((m) => ({ default: m.EagleGhostHelper })),
+);
+const EaglePortModal = lazy(() =>
+  import('./components/EaglePortModal').then((m) => ({ default: m.EaglePortModal })),
+);
+const EmmetFolderModal = lazy(() =>
+  import('./components/EmmetFolderModal').then((m) => ({ default: m.EmmetFolderModal })),
+);
+const FiltersModal = lazy(() =>
+  import('./components/FiltersModal').then((m) => ({ default: m.FiltersModal })),
+);
+const FolderDeleteModal = lazy(() =>
+  import('./components/FolderDeleteModal').then((m) => ({ default: m.FolderDeleteModal })),
+);
+const LightboxModal = lazy(() =>
+  import('./components/LightboxModal').then((m) => ({ default: m.LightboxModal })),
+);
+const ManageTagsModal = lazy(() =>
+  import('./components/ManageTagsModal').then((m) => ({ default: m.ManageTagsModal })),
+);
+const SettingsSnapshotsModal = lazy(() =>
+  import('./components/SettingsSnapshotsModal').then((m) => ({
+    default: m.SettingsSnapshotsModal,
+  })),
+);
+const ShadowGuardModal = lazy(() =>
+  import('./components/ShadowGuardModal').then((m) => ({ default: m.ShadowGuardModal })),
+);
+const VaultManagerModal = lazy(() =>
+  import('./components/VaultManagerModal').then((m) => ({ default: m.VaultManagerModal })),
+);
 
 const AWE_PRAXIS_THEME_VARS: React.CSSProperties = {
   '--awe-bg-canvas': praxisVars.surfaceCanvas,
@@ -167,6 +192,17 @@ export default function App() {
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
   const colorMode = useVaultStore((s) => s.colorMode);
   const aweVisualizer = useVaultStore((s) => s.aweVisualizer);
+  const ghostActive = useVaultStore((s) => s.ghostMode.active);
+  const vaultModalOpen = useVaultStore((s) => s.vaultModalOpen);
+  const shadowGuardOpen = useVaultStore((s) => s.shadowGuardOpen);
+  const eagleModalOpen = useVaultStore((s) => s.eagleModalOpen);
+  const filtersModalOpen = useVaultStore((s) => s.filtersModalOpen);
+  const manageTagsModalOpen = useVaultStore((s) => s.manageTagsModalOpen);
+  const commandPaletteOpen = useVaultStore((s) => s.commandPaletteOpen);
+  const emmetModalOpen = useVaultStore((s) => s.emmetModalOpen);
+  const folderDeleteOpen = useVaultStore((s) => s.folderDeleteModal.open);
+  const settingsModalOpen = useVaultStore((s) => s.settingsModalOpen);
+  const lightboxOpen = useVaultStore((s) => s.lightboxEntryId !== null);
 
   const [aweCtxTarget, setAweCtxTarget] = useState<{
     panel: Panel;
@@ -301,6 +337,22 @@ export default function App() {
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable);
       if (isInput) return;
+      const items = e.clipboardData?.items ? Array.from(e.clipboardData.items) : [];
+      const imgItem = items.find((it) => it.kind === 'file' && it.type.startsWith('image/'));
+      const imgFile = imgItem?.getAsFile();
+      if (imgFile) {
+        e.preventDefault();
+        const mimeExt = (imgFile.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '').toLowerCase();
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = typeof reader.result === 'string' ? reader.result : '';
+          if (res) {
+            void useVaultStore.getState().ingestClipboard(null, null, res, mimeExt || 'png');
+          }
+        };
+        reader.readAsDataURL(imgFile);
+        return;
+      }
       const text = e.clipboardData?.getData('text/plain') ?? '';
       const html = e.clipboardData?.getData('text/html') ?? '';
       if (text.trim() || html.trim()) {
@@ -351,17 +403,19 @@ export default function App() {
             </div>
           )}
         />
-        <EagleGhostHelper />
-        <VaultManagerModal />
-        <ShadowGuardModal />
-        <EaglePortModal />
-        <FiltersModal />
-        <ManageTagsModal />
-        <CommandPaletteModal />
-        <EmmetFolderModal />
-        <FolderDeleteModal />
-        <SettingsSnapshotsModal />
-        <LightboxModal />
+        <Suspense fallback={null}>
+          {ghostActive && <EagleGhostHelper />}
+          {vaultModalOpen && <VaultManagerModal />}
+          {shadowGuardOpen && <ShadowGuardModal />}
+          {eagleModalOpen && <EaglePortModal />}
+          {filtersModalOpen && <FiltersModal />}
+          {manageTagsModalOpen && <ManageTagsModal />}
+          {commandPaletteOpen && <CommandPaletteModal />}
+          {emmetModalOpen && <EmmetFolderModal />}
+          {folderDeleteOpen && <FolderDeleteModal />}
+          {settingsModalOpen && <SettingsSnapshotsModal />}
+          {lightboxOpen && <LightboxModal />}
+        </Suspense>
         <AwePanelContextMenu target={aweCtxTarget} onClose={() => setAweCtxTarget(null)} />
         {toasts.length > 0 && (
           <div {...stylex.props(styles.toastStack)}>

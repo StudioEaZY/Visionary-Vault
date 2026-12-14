@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { EntryCardDto } from '../../transport';
 import type { ExtensionDisplayMode } from '../../store/vaultStore';
 import { GalleryCard } from '../GalleryCard';
@@ -25,10 +25,21 @@ interface PlacedItem {
   left: number;
   top: number;
   width: number;
+  mediaHeight: number;
   height: number;
 }
 
-const GAP = 12;
+const GAP = 14;
+
+export function getWaterfallFooterHeight(
+  showName: boolean,
+  extensionDisplay: ExtensionDisplayMode,
+): number {
+  const belowExt = extensionDisplay === 'belowImage' ? 20 : 0;
+  const footerBox = showName || extensionDisplay !== 'belowImage' ? (showName ? 48 : 26) : 0;
+  // +2px for card top/bottom 1px borders
+  return 2 + belowExt + footerBox;
+}
 
 export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
   totalCount,
@@ -49,34 +60,52 @@ export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
     top: 0,
     height: 760,
   });
+  const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!scrollElement) return;
-    const sync = () => {
+    const syncImmediate = () => {
       setScrollState({
         top: scrollElement.scrollTop,
         height: scrollElement.clientHeight || 760,
       });
     };
-    sync();
-    scrollElement.addEventListener('scroll', sync, { passive: true });
-    const ro = new ResizeObserver(sync);
+    const onScroll = () => {
+      if (rafRef.current !== null) return;
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        const nextTop = scrollElement.scrollTop;
+        const nextH = scrollElement.clientHeight || 760;
+        setScrollState((prev) => {
+          if (Math.abs(nextTop - prev.top) < 16 && Math.abs(nextH - prev.height) < 8) {
+            return prev;
+          }
+          return { top: nextTop, height: nextH };
+        });
+      });
+    };
+    syncImmediate();
+    scrollElement.addEventListener('scroll', onScroll, { passive: true });
+    const ro = new ResizeObserver(syncImmediate);
     ro.observe(scrollElement);
     return () => {
-      scrollElement.removeEventListener('scroll', sync);
+      scrollElement.removeEventListener('scroll', onScroll);
       ro.disconnect();
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
     };
   }, [scrollElement]);
 
-  const footerOverhead = useMemo(() => {
-    const lineHeight = showName ? 26 : 0;
-    const belowExt = extensionDisplay === 'belowImage' ? 18 : 0;
-    return 14 + lineHeight + belowExt;
-  }, [showName, extensionDisplay]);
+  const footerOverhead = useMemo(
+    () => getWaterfallFooterHeight(showName, extensionDisplay),
+    [showName, extensionDisplay],
+  );
 
   const layout = useMemo(() => {
     const colCount = Math.max(1, cols);
-    const colWidth = Math.max(110, (viewportWidth - (colCount - 1) * GAP) / colCount);
+    const colWidth = Math.max(110, Math.floor((viewportWidth - (colCount - 1) * GAP) / colCount));
     const colHeights = new Array<number>(colCount).fill(0);
     const placed: PlacedItem[] = new Array(totalCount);
 
@@ -103,6 +132,7 @@ export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
         left,
         top,
         width: colWidth,
+        mediaHeight,
         height: itemHeight,
       };
       colHeights[shortestCol] = top + itemHeight + GAP;
@@ -113,7 +143,7 @@ export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
   }, [totalCount, cardsByIndex, viewportWidth, cols, footerOverhead]);
 
   const visibleItems = useMemo(() => {
-    const overscan = 380;
+    const overscan = 460;
     const minY = Math.max(0, scrollState.top - overscan);
     const maxY = scrollState.top + scrollState.height + overscan;
     const out: PlacedItem[] = [];
@@ -130,7 +160,7 @@ export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
     if (visibleItems.length === 0) return;
     const first = visibleItems[0].index;
     const last = visibleItems[visibleItems.length - 1].index;
-    ensureRangeLoaded(Math.max(0, first - cols * 2), Math.min(totalCount, last + cols * 4));
+    ensureRangeLoaded(Math.max(0, first - cols * 2), Math.min(totalCount, last + cols * 5));
   }, [visibleItems, cols, totalCount, ensureRangeLoaded]);
 
   return (
@@ -152,6 +182,9 @@ export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
               index={item.index}
               selected={selectedSet.has(item.card.id)}
               mode="waterfall"
+              boxHeight={item.mediaHeight}
+              showName={showName}
+              extensionDisplay={extensionDisplay}
               selectedIds={selectedIds}
               onSelect={onSelect}
               onDoubleClick={onDoubleClick}
@@ -161,7 +194,7 @@ export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
             <div
               style={{
                 width: '100%',
-                height: Math.max(120, item.height - 10),
+                height: Math.max(120, item.height),
                 borderRadius: 8,
                 backgroundColor: 'rgba(255,255,255,0.03)',
               }}

@@ -72,3 +72,14 @@
     2. Because `Popover` renders anchored DOM in-flow rather than portaling to `document.body`, putting `<Popover>` inside an `overflow-x: auto` container (`FilterBar`) clipped `Color Filter`; switching `FilterBar` to `flexWrap: 'wrap'` resolved it, while upstream portal support on `@praxis/core` `Popover` would protect scrollable toolbars automatically.
 - **Upstream Recommendation:** Add optional `width` / `size` prop to `PraxisAdaptiveDialog`, and portal `@praxis/core` `Popover` content (or expose `portal={true}`) so popovers never clip inside `overflow: auto`/`hidden` containers.
 - **TURN_AUDIT:** `turn_necessary: true` — 0 Sparkles/Star/Wand icons remain; Chromium visual verification confirmed unclipped `StudioDialog`, `Color Filter` popover, and flat Studio panels.
+
+
+### [T-010] `FRICTION` — `GalleryHeader` & `ViewOptionsPopover` Fully Migrated to `@praxis/core`; `Dialog` vs `Popover` Label & Button Size Inconsistencies
+- **Context:** Replacing raw HTML range inputs, buttons, and CSS keycaps in `GalleryHeader.tsx` and `ViewOptionsPopover.tsx` with authentic Praxis primitives (`PraxisIconButton`, `PraxisTextInput`, `PraxisSlider`, `PraxisDivider`, `PraxisText`, `PraxisDropdownMenuRadioItem` + `PraxisKbd`, `PraxisSegmented`, `PraxisSwitch`, `PraxisSurface`, `PraxisButton`), plus fixing `StudioDialog.tsx` TypeScript props.
+- **Detail:**
+  - `WIN`: `PraxisSlider` (`hideReadout`), `PraxisTextInput` (`clearable` + `leadingIcon`), `PraxisDropdownMenuRadioItem` (built-in `PraxisKbd` caps for `Alt+1`..`Alt+5`), `PraxisSegmented`, `PraxisSwitch`, and `PraxisSurface` (`variant="inset"`) produced cohesive Studio UI chrome with `0` console/popover accessibility warnings in Chromium.
+  - `FRICTION`:
+    1. `@praxis/core`'s `Dialog` (`DialogProps` from `@astryxdesign/core`) expects `aria-label`, whereas `Popover` expects `label` (mapped internally to `dialogLabel`) — passing `label` on `<Dialog>` in `StudioDialog.tsx` failed `tsc` with TS2322 (`aria-label` resolved it).
+    2. `PraxisIconButton` and `PraxisButton` don't spread DOM `...rest` props or `ref` onto their underlying `<button>` (and `PraxisButton` omits `size="sm"`), so wrapping `<PraxisIconButton>` inside `<Popover>` relies on Astryx's DOM-traversal trigger binder rather than React `cloneElement` props.
+- **Upstream Recommendation:** Align `label` / `ariaLabel` naming between `Dialog` and `Popover`, forward `ref` + `...rest` DOM props on `PraxisIconButton`/`PraxisButton`, and add `size?: 'sm' | 'md'` to `PraxisButton`.
+- **TURN_AUDIT:** `turn_necessary: true` — verified `0` `<input type="range">` elements, authentic `role="slider"` / `role="menuitemradio"` / `PraxisKbd` / `role="switch"` controls, and `0` console errors in Chromium.

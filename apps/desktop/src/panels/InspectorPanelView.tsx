@@ -29,12 +29,10 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type CustomFieldType, type FolderTreeNodeDto } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
-import {
-  formatBytes,
-  formatDateShort,
-  sharedStyles,
-  tagBadgeColor,
-} from '../styles/shared';
+import { formatBytes, formatDateShort, sharedStyles, tagBadgeColor } from '../styles/shared';
+import { THUMBNAILABLE_EXTS } from '../components/GalleryCard';
+
+const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
 
 const styles = stylex.create({
   root: {
@@ -333,12 +331,6 @@ export const InspectorPanelView: React.FC = () => {
                 {stats?.total_roots ?? 0} / {stats?.total_tags ?? 0} / {stats?.total_folders ?? 0}
               </PraxisText>
             </div>
-            <div {...stylex.props(styles.propRow)}>
-              <PraxisText size="xs" color="secondary">
-                Sidecar Files
-              </PraxisText>
-              <PraxisBadge label="0" variant="success" />
-            </div>
           </div>
         </div>
         <PraxisText type="supporting" size="xs">
@@ -493,13 +485,15 @@ export const InspectorPanelView: React.FC = () => {
               <div key={hex} style={{ flex: 1, backgroundColor: hex }} title={hex} />
             ))}
           </div>
-        ) : !imgErr ? (
+        ) : THUMBNAILABLE_EXTS.has(d.ext.toLowerCase()) && !imgErr ? (
           <img
             src={vaultTransport.resolveThumbUrl(d.id, d.filename)}
             alt={d.title}
             onError={() => setImgErr(true)}
             {...stylex.props(styles.previewImg)}
           />
+        ) : FONT_EXTS.has(d.ext.toLowerCase()) ? (
+          <span style={{ fontSize: 44, fontWeight: 700 }}>Aa</span>
         ) : (
           <PraxisHeading level={5}>.{d.ext.toUpperCase()}</PraxisHeading>
         )}
@@ -555,65 +549,67 @@ export const InspectorPanelView: React.FC = () => {
         )}
       </div>
 
-      <div {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHead)}>
-          <span {...stylex.props(styles.sectionTitle)}>Palette</span>
-          <button
-            type="button"
-            onClick={() => setPickerOpen((v) => !v)}
-            {...stylex.props(styles.miniBtn)}
-            aria-label="Add palette swatch"
-          >
-            <Palette size={11} />
-            <span>Add</span>
-          </button>
-        </div>
-        <div {...stylex.props(styles.recessedInset)}>
-          {d.palette.length === 0 ? (
-            <PraxisText size="xs" color="secondary">
-              No extracted colors yet
-            </PraxisText>
-          ) : (
-            <div {...stylex.props(styles.paletteStrip)}>
-              {d.palette.map((hex) => (
-                <button
-                  key={hex}
-                  type="button"
-                  title={`Copy ${hex} (Right-click to remove)`}
-                  style={{ backgroundColor: hex }}
-                  {...stylex.props(styles.swatchBtn)}
+      {!FONT_EXTS.has(d.ext.toLowerCase()) && (
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHead)}>
+            <span {...stylex.props(styles.sectionTitle)}>Palette</span>
+            <button
+              type="button"
+              onClick={() => setPickerOpen((v) => !v)}
+              {...stylex.props(styles.miniBtn)}
+              aria-label="Add palette swatch"
+            >
+              <Palette size={11} />
+              <span>Add</span>
+            </button>
+          </div>
+          <div {...stylex.props(styles.recessedInset)}>
+            {d.palette.length === 0 ? (
+              <PraxisText size="xs" color="secondary">
+                No extracted colors yet
+              </PraxisText>
+            ) : (
+              <div {...stylex.props(styles.paletteStrip)}>
+                {d.palette.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    title={`Copy ${hex} (Right-click to remove)`}
+                    style={{ backgroundColor: hex }}
+                    {...stylex.props(styles.swatchBtn)}
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(hex);
+                      addToast(`Copied ${hex}`, 'info');
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      void setEntryPalette(
+                        d.id,
+                        d.palette.filter((c) => c !== hex),
+                      );
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            {pickerOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
+                <ColorPalette value={pickedHex} onChange={setPickedHex} />
+                <PraxisButton
+                  label={`Add Swatch ${pickedHex}`}
+                  variant="primary"
                   onClick={() => {
-                    void navigator.clipboard?.writeText(hex);
-                    addToast(`Copied ${hex}`, 'info');
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    void setEntryPalette(
-                      d.id,
-                      d.palette.filter((c) => c !== hex),
-                    );
+                    if (!d.palette.includes(pickedHex)) {
+                      void setEntryPalette(d.id, [...d.palette, pickedHex]);
+                    }
+                    setPickerOpen(false);
                   }}
                 />
-              ))}
-            </div>
-          )}
-          {pickerOpen && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
-              <ColorPalette value={pickedHex} onChange={setPickedHex} />
-              <PraxisButton
-                label={`Add Swatch ${pickedHex}`}
-                variant="primary"
-                onClick={() => {
-                  if (!d.palette.includes(pickedHex)) {
-                    void setEntryPalette(d.id, [...d.palette, pickedHex]);
-                  }
-                  setPickerOpen(false);
-                }}
-              />
-            </div>
-          )}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <div {...stylex.props(styles.section)}>
         <div {...stylex.props(styles.sectionHead)}>
@@ -1110,7 +1106,11 @@ export const InspectorPanelView: React.FC = () => {
             label="Open Source"
             variant="ghost"
             icon={<ExternalLink size={13} />}
-            onClick={() => window.open(vaultTransport.resolveAssetUrl(d.id), '_blank')}
+            onClick={() =>
+              void vaultTransport
+                .openInOs(d.id)
+                .catch((e) => addToast(String(e), 'error'))
+            }
           />
         </div>
       </div>

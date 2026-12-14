@@ -718,3 +718,83 @@ fn vault_discover_multi_folder_search_and_common_colors() {
     let common = facets["common_colors"].as_array().unwrap();
     assert_eq!(common[0], json!("#ff0055"));
 }
+
+#[test]
+fn vault_delete_and_clipboard_screenshot_ingest_work() {
+    let vault_tmp = TempDir::new("vvault_p7_clip_del");
+    let non_vault = TempDir::new("vvault_p7_non_vault");
+    let mut d = Dispatcher::new();
+
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "DeleteClip Vault" }),
+    );
+    let fid = call_op(&mut d, "folder.create", json!({ "name": "Inbox", "parent_id": null }))
+        ["folder_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Generate valid tiny PNG bytes in temp path and encode base64
+    let sample_png = non_vault.0.join("clip.png");
+    write_tiny_png(&sample_png, 255, 64, 32);
+    let png_bytes = fs::read(&sample_png).unwrap();
+    let b64 = encode_base64_test(&png_bytes);
+
+    let clip_res = call_op(
+        &mut d,
+        "clipboard.ingest_smart",
+        json!({
+            "image_base64": b64,
+            "image_ext": "png",
+            "selected_entry_ids": [],
+            "folder_id": fid
+        }),
+    );
+    assert_eq!(clip_res["mode"], json!("created_image"));
+    let eid = clip_res["entry_id"].as_i64().unwrap();
+    let detail = call_op(&mut d, "entry.get_detail", json!({ "entry_id": eid }));
+    assert_eq!(detail["ext"], json!("png"));
+    assert_eq!(detail["folders"][0]["id"], json!(fid));
+
+    // Must refuse deleting a directory without vault.sqlite
+    let bad_del = parse_dot_op(
+        "vault.delete",
+        json!({ "vault_dir": non_vault.0.to_string_lossy() }),
+    )
+    .unwrap();
+    if let ParsedOp::Message(m) = bad_del {
+        assert!(d.dispatch(m).is_err());
+    }
+    assert!(sample_png.is_file());
+
+    // Delete the created vault cleanly
+    let ok_del = call_op(
+        &mut d,
+        "vault.delete",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy() }),
+    );
+    assert_eq!(ok_del["deleted"], json!(true));
+    assert!(!vault_tmp.0.exists());
+    // External non-vault folder remains completely untouched
+    assert!(sample_png.is_file());
+}
+
+fn encode_base64_test(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    let mut i = 0;
+    while i < data.len() {
+        let b0 = data[i];
+        let b1 = if i + 1 < data.len() { data[i + 1] } else { 0 };
+        let b2 = if i + 2 < data.len() { data[i + 2] } else { 0 };
+        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(if i + 1 < data.len() { TABLE[((n >> 6) & 0x3F) as usize] as char } else { '=' });
+        out.push(if i + 2 < data.len() { TABLE[(n & 0x3F) as usize] as char } else { '=' });
+        i += 3;
+    }
+    out
+}

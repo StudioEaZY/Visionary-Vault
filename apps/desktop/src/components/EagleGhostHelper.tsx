@@ -14,14 +14,21 @@ import {
   Popover,
   PraxisBadge,
   PraxisButton,
+  PraxisIconButton,
   PraxisSegmented,
   PraxisSelect,
   PraxisSurface,
   PraxisSwitch,
   PraxisText,
+  PraxisTextInput,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
-import type { EagleDiagnosticDto, EagleGhostFolderDto, EagleInspectionReportDto } from '../transport';
+import {
+  vaultTransport,
+  type EagleDiagnosticDto,
+  type EagleGhostFolderDto,
+  type EagleInspectionReportDto,
+} from '../transport';
 import { useVaultStore } from '../store/vaultStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
 import { StudioDialog } from './StudioDialog';
@@ -140,6 +147,7 @@ function diagVariant(severity: string): 'neutral' | 'info' | 'success' | 'warnin
 export const EagleGhostHelper: React.FC = () => {
   const ghostMode = useVaultStore((s) => s.ghostMode);
   const knownVaults = useVaultStore((s) => s.knownVaults);
+  const vaultPresets = useVaultStore((s) => s.vaultPresets);
   const busy = useVaultStore((s) => s.busy);
   const addToast = useVaultStore((s) => s.addToast);
   const setGhostPortMode = useVaultStore((s) => s.setGhostPortMode);
@@ -150,6 +158,15 @@ export const EagleGhostHelper: React.FC = () => {
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
+  const [commitOpen, setCommitOpen] = useState(false);
+  const [destKind, setDestKind] = useState<'existing' | 'new'>(
+    knownVaults.length > 0 ? 'existing' : 'new',
+  );
+  const [newPreset, setNewPreset] = useState<'documents' | 'appdata' | 'user' | 'custom'>('documents');
+  const [newVaultName, setNewVaultName] = useState(
+    () => (ghostMode.report ? `${ghostMode.report.library_name.replace(/\.library$/i, '')} Vault` : 'Eagle Port Vault'),
+  );
+  const [customNewDir, setCustomNewDir] = useState('');
   const [diagFilter, setDiagFilter] = useState<DiagFilter>('all');
   const [targetVault, setTargetVault] = useState<string>(
     ghostMode.previousVaultDir ?? knownVaults[0]?.vault_dir ?? '',
@@ -162,10 +179,24 @@ export const EagleGhostHelper: React.FC = () => {
     return diagFilter === 'all' ? list : list.filter((d) => d.severity === diagFilter);
   }, [report, diagFilter]);
 
+  const resolvedNewPath = useMemo(() => {
+    if (newPreset === 'custom') return customNewDir.trim();
+    const found = vaultPresets.find((p) => p.id === newPreset);
+    if (!found) return customNewDir.trim();
+    const sep = found.path.includes('\\') ? '\\' : '/';
+    const slug =
+      newVaultName
+        .trim()
+        .replace(/[<>:"/\\|?*]+/g, '_')
+        .replace(/\s+/g, '_') || 'EaglePortVault';
+    return `${found.path}${sep}${slug}`;
+  }, [newPreset, customNewDir, vaultPresets, newVaultName]);
+
   if (!ghostMode.active || !report) return null;
 
   const resolvedTarget =
     targetVault || ghostMode.previousVaultDir || knownVaults[0]?.vault_dir || '';
+  const targetVaultObj = knownVaults.find((v) => v.vault_dir === resolvedTarget);
 
   const renderFolderCheck = (node: EagleGhostFolderDto, depth: number): React.ReactNode => {
     const excluded = ghostMode.excludedFolderIds.includes(node.id);
@@ -223,6 +254,7 @@ export const EagleGhostHelper: React.FC = () => {
           <Popover
             isOpen={optionsOpen}
             onOpenChange={setOptionsOpen}
+            label="Ghost port options"
             placement="above"
             padding={3}
             content={
@@ -281,11 +313,18 @@ export const EagleGhostHelper: React.FC = () => {
           </Popover>
 
           <PraxisButton
-            label={busy ? 'Porting...' : 'Commit Port to Vault'}
+            label={
+              busy
+                ? 'Porting...'
+                : `Commit Port → ${targetVaultObj?.name ?? 'Choose Vault'}`
+            }
             variant="primary"
             icon={<Check size={12} />}
             isDisabled={busy}
-            onClick={() => void commitEagleGhostToVault(resolvedTarget || undefined)}
+            onClick={() => {
+              if (!resolvedTarget && knownVaults.length === 0) setDestKind('new');
+              setCommitOpen(true);
+            }}
           />
           <PraxisButton
             label="Exit Ghost"
@@ -296,6 +335,123 @@ export const EagleGhostHelper: React.FC = () => {
           />
         </div>
       </div>
+
+      <StudioDialog
+        isOpen={commitOpen}
+        onOpenChange={setCommitOpen}
+        title={`Commit "${report.library_name}" Port to Vault`}
+        subtitle="Choose exactly which Vault database receives these ported folders, tags, palettes, and assets."
+        width="min(580px, 92vw)"
+        footer={
+          <>
+            <PraxisButton label="Cancel" variant="ghost" onClick={() => setCommitOpen(false)} />
+            <PraxisButton
+              label={destKind === 'new' ? 'Create Vault & Commit Port' : 'Commit to Selected Vault'}
+              variant="primary"
+              icon={<Check size={13} />}
+              isDisabled={
+                busy ||
+                (destKind === 'existing' ? !resolvedTarget : !resolvedNewPath || !newVaultName.trim())
+              }
+              onClick={() => {
+                setCommitOpen(false);
+                if (destKind === 'new') {
+                  void commitEagleGhostToVault(resolvedNewPath, newVaultName.trim());
+                } else {
+                  void commitEagleGhostToVault(resolvedTarget);
+                }
+              }}
+            />
+          </>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <PraxisSegmented<'existing' | 'new'>
+            ariaLabel="Destination vault choice"
+            value={destKind}
+            onChange={setDestKind}
+            options={[
+              { value: 'existing', label: `Existing Vault (${knownVaults.length})` },
+              { value: 'new', label: 'Create New Vault' },
+            ]}
+          />
+
+          {destKind === 'existing' ? (
+            knownVaults.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <PraxisSelect<string>
+                  size="sm"
+                  ariaLabel="Existing destination vault"
+                  value={resolvedTarget}
+                  options={knownVaults.map((v) => ({
+                    value: v.vault_dir,
+                    label: `${v.name} — ${v.vault_dir}`,
+                  }))}
+                  onChange={setTargetVault}
+                  fullWidth
+                />
+                <PraxisText type="code" size="xs" color="secondary">
+                  Exact DB Path: {resolvedTarget}
+                </PraxisText>
+              </div>
+            ) : (
+              <PraxisText size="xs" color="secondary">
+                No existing vaults found yet. Switch to &quot;Create New Vault&quot; above.
+              </PraxisText>
+            )
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <PraxisSegmented<'documents' | 'appdata' | 'user' | 'custom'>
+                ariaLabel="New vault storage preset"
+                value={newPreset}
+                onChange={setNewPreset}
+                options={[
+                  { value: 'documents', label: 'Documents' },
+                  { value: 'appdata', label: 'AppData' },
+                  { value: 'user', label: 'User Folder' },
+                  { value: 'custom', label: 'Custom Path' },
+                ]}
+              />
+              <PraxisTextInput
+                value={newVaultName}
+                onChange={setNewVaultName}
+                placeholder="New vault name"
+                ariaLabel="New destination vault name"
+              />
+              {newPreset === 'custom' && (
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <PraxisTextInput
+                    value={customNewDir}
+                    onChange={setCustomNewDir}
+                    placeholder="C:\\Path\\To\\NewVault"
+                    ariaLabel="Custom destination vault path"
+                  />
+                  {vaultTransport.runtimeKind === 'tauri' && (
+                    <PraxisIconButton
+                      icon={<FolderInput size={14} />}
+                      ariaLabel="Browse vault directory"
+                      onClick={() => {
+                        void vaultTransport
+                          .pickDirectory('Select Destination Vault Folder')
+                          .then((p) => p && setCustomNewDir(p));
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+              <PraxisText type="code" size="xs" color="secondary">
+                Target DB Folder: {resolvedNewPath}
+              </PraxisText>
+            </div>
+          )}
+
+          <PraxisText size="xs" color="secondary">
+            Mode: <strong>{ghostMode.portMode}</strong> · Excluded folders:{' '}
+            <strong>{ghostMode.excludedFolderIds.length}</strong> · Include trashed:{' '}
+            <strong>{ghostMode.includeTrashed ? 'Yes' : 'No'}</strong>
+          </PraxisText>
+        </div>
+      </StudioDialog>
 
       <StudioDialog
         isOpen={diagOpen}

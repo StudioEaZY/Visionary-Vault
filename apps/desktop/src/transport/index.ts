@@ -58,6 +58,10 @@ class TauriTransport implements VaultTransport {
     return invoke<void>('vvault_reveal_in_os', { entryId });
   }
 
+  openInOs(entryId: number): Promise<void> {
+    return invoke<void>('vvault_open_in_os', { entryId });
+  }
+
   getScanStatus(): Promise<ScanJobStatusDto> {
     return invoke<ScanJobStatusDto>('vvault_scan_status');
   }
@@ -226,6 +230,10 @@ class HttpVaultTransport implements VaultTransport {
 
   async revealInOs(entryId: number): Promise<void> {
     throw new Error(`Reveal in OS is available in Desktop mode (entry ${entryId})`);
+  }
+
+  async openInOs(entryId: number): Promise<void> {
+    window.open(this.resolveAssetUrl(entryId), '_blank');
   }
 
   async getScanStatus(): Promise<ScanJobStatusDto> {

@@ -38,17 +38,20 @@ struct ServeContext {
     active_vault_dir: Arc<RwLock<Option<PathBuf>>>,
     processed_messages: Arc<AtomicU64>,
     scan_status: Arc<Mutex<ServeScanStatus>>,
+    web_dir: Option<PathBuf>,
 }
 
 impl ServeContext {
-    fn new(dispatcher: Dispatcher) -> Self {
+    fn new(dispatcher: Dispatcher, web_dir: Option<PathBuf>) -> Self {
         let initial_dir = dispatcher.vault_dir().map(PathBuf::from);
         let initial_seq = dispatcher.processed_messages();
+        let canonical_web = web_dir.and_then(|p| std::fs::canonicalize(p).ok());
         Self {
             dispatcher: Arc::new(Mutex::new(dispatcher)),
             active_vault_dir: Arc::new(RwLock::new(initial_dir)),
             processed_messages: Arc::new(AtomicU64::new(initial_seq)),
             scan_status: Arc::new(Mutex::new(ServeScanStatus::default())),
+            web_dir: canonical_web,
         }
     }
 
@@ -57,16 +60,22 @@ impl ServeContext {
     }
 }
 
-pub fn run_http_server(dispatcher: Dispatcher, port: u16) -> Result<()> {
+pub fn run_http_server(
+    dispatcher: Dispatcher,
+    port: u16,
+    web_dir: Option<PathBuf>,
+) -> Result<()> {
     let addr = format!("127.0.0.1:{port}");
-    let shared = Arc::new(ServeContext::new(dispatcher));
+    let shared = Arc::new(ServeContext::new(dispatcher, web_dir));
     let server = Server::http(&addr).map_err(|e| anyhow::anyhow!("failed to bind {addr}: {e}"))?;
 
     let vault_open = shared.current_vault_dir().is_some();
+    let web_enabled = shared.web_dir.is_some();
     let startup = json!({
         "status": "listening",
         "url": format!("http://{addr}"),
         "vault_open": vault_open,
+        "web_enabled": web_enabled,
     });
     println!("{startup}");
     let _ = std::io::stdout().flush();
@@ -322,11 +331,21 @@ fn handle_http_request(ctx: Arc<ServeContext>, mut req: Request) {
                 return;
             };
             let Ok(Some(path)) = resolve_thumb_file_for_dir(&vdir, entry_id) else {
-                respond_empty(req, 404);
+                let mut resp = Response::empty(StatusCode(204));
+                resp.add_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap());
+                for h in cors_headers() {
+                    resp.add_header(h);
+                }
+                let _ = req.respond(resp);
                 return;
             };
             let Ok(file) = File::open(&path) else {
-                respond_empty(req, 404);
+                let mut resp = Response::empty(StatusCode(204));
+                resp.add_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap());
+                for h in cors_headers() {
+                    resp.add_header(h);
+                }
+                let _ = req.respond(resp);
                 return;
             };
             let mut resp = Response::from_file(file).with_status_code(StatusCode(200));
@@ -408,8 +427,101 @@ fn handle_http_request(ctx: Arc<ServeContext>, mut req: Request) {
             }
             let _ = req.respond(resp);
         }
+        (&Method::Get, req_path) if !req_path.starts_with("/api/") => {
+            if let Some(ref web_root) = ctx.web_dir {
+                serve_static_web(req, web_root, req_path);
+                return;
+            }
+            respond_json(req, 404, &json!({ "error": "not found" }));
+        }
         _ => respond_json(req, 404, &json!({ "error": "not found" })),
     }
+}
+
+fn static_mime_type(path: &std::path::Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "wasm" => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+fn serve_static_web(req: Request, web_root: &std::path::Path, req_path: &str) {
+    let trimmed = req_path.trim_start_matches('/');
+    if trimmed
+        .split(['/', '\\'])
+        .any(|seg| seg == ".." || seg.contains('\0'))
+    {
+        respond_empty(req, 403);
+        return;
+    }
+
+    let rel = if trimmed.is_empty() {
+        "index.html"
+    } else {
+        trimmed
+    };
+    let candidate = web_root.join(rel);
+    let target = match std::fs::canonicalize(&candidate) {
+        Ok(canon) if canon.starts_with(web_root) && canon.is_file() => canon,
+        Ok(_) => {
+            respond_empty(req, 403);
+            return;
+        }
+        Err(_) => {
+            if trimmed.starts_with("assets/") || candidate.extension().is_some() {
+                respond_empty(req, 404);
+                return;
+            }
+            let index = web_root.join("index.html");
+            match std::fs::canonicalize(&index) {
+                Ok(canon) if canon.starts_with(web_root) && canon.is_file() => canon,
+                _ => {
+                    respond_empty(req, 404);
+                    return;
+                }
+            }
+        }
+    };
+
+    let Ok(file) = File::open(&target) else {
+        respond_empty(req, 404);
+        return;
+    };
+    let mime = static_mime_type(&target);
+    let is_html = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("html"));
+    let cache = if is_html {
+        "no-cache"
+    } else if trimmed.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "public, max-age=3600"
+    };
+
+    let mut resp = Response::from_file(file).with_status_code(StatusCode(200));
+    resp.add_header(Header::from_bytes(&b"Content-Type"[..], mime.as_bytes()).unwrap());
+    resp.add_header(Header::from_bytes(&b"Cache-Control"[..], cache.as_bytes()).unwrap());
+    for h in cors_headers() {
+        resp.add_header(h);
+    }
+    let _ = req.respond(resp);
 }
 
 #[cfg(test)]
@@ -471,7 +583,7 @@ mod tests {
             tiny_http::ListenAddr::IP(sa) => sa,
             _ => panic!("expected IP socket addr"),
         };
-        let shared = Arc::new(ServeContext::new(Dispatcher::new()));
+        let shared = Arc::new(ServeContext::new(Dispatcher::new(), None));
         let shared_srv = Arc::clone(&shared);
 
         std::thread::spawn(move || {
@@ -529,6 +641,68 @@ mod tests {
         assert!(rng_head.contains("bytes 0-15/67"));
         assert_eq!(rng_bytes.len(), 16);
         assert_eq!(&rng_bytes[..8], &tiny_png[..8]);
+
+        drop(shared);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn http_server_serves_static_web_and_rejects_traversal() {
+        let tmp = std::env::temp_dir().join(format!(
+            "vvault_serve_web_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let web_dir = tmp.join("web");
+        std::fs::create_dir_all(web_dir.join("assets")).unwrap();
+        std::fs::write(web_dir.join("index.html"), "<!doctype html><html><body>vVault</body></html>")
+            .unwrap();
+        std::fs::write(web_dir.join("assets").join("app.js"), "console.log('vvault');").unwrap();
+
+        let server = Server::http("127.0.0.1:0").unwrap();
+        #[allow(unreachable_patterns)]
+        let addr = match server.server_addr() {
+            tiny_http::ListenAddr::IP(sa) => sa,
+            _ => panic!("expected IP socket addr"),
+        };
+        let shared = Arc::new(ServeContext::new(Dispatcher::new(), Some(web_dir)));
+        let shared_srv = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            for req in server.incoming_requests() {
+                handle_http_request(Arc::clone(&shared_srv), req);
+            }
+        });
+
+        let (st_idx, h_idx, b_idx) = send_raw_http(
+            addr,
+            &format!("GET / HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(st_idx, 200);
+        assert!(h_idx.to_ascii_lowercase().contains("text/html"));
+        assert!(String::from_utf8_lossy(&b_idx).contains("vVault"));
+
+        let (st_js, h_js, b_js) = send_raw_http(
+            addr,
+            &format!("GET /assets/app.js HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(st_js, 200);
+        assert!(h_js.to_ascii_lowercase().contains("application/javascript"));
+        assert_eq!(String::from_utf8_lossy(&b_js), "console.log('vvault');");
+
+        let (st_spa, _, b_spa) = send_raw_http(
+            addr,
+            &format!("GET /workspace/popout HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(st_spa, 200);
+        assert!(String::from_utf8_lossy(&b_spa).contains("vVault"));
+
+        let (st_trav, _, _) = send_raw_http(
+            addr,
+            &format!("GET /../secret.txt HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"),
+        );
+        assert_eq!(st_trav, 403);
 
         drop(shared);
         let _ = std::fs::remove_dir_all(&tmp);

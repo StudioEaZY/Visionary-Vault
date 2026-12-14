@@ -85,6 +85,7 @@ export const VaultManagerModal: React.FC = () => {
   const createVault = useVaultStore((s) => s.createVault);
   const openVault = useVaultStore((s) => s.openVault);
   const switchVault = useVaultStore((s) => s.switchVault);
+  const deleteVault = useVaultStore((s) => s.deleteVault);
   const backupVault = useVaultStore((s) => s.backupVault);
   const addRoot = useVaultStore((s) => s.addRoot);
   const removeRoot = useVaultStore((s) => s.removeRoot);
@@ -98,6 +99,10 @@ export const VaultManagerModal: React.FC = () => {
   const [openDir, setOpenDir] = useState('');
   const [rootLabel, setRootLabel] = useState('Assets');
   const [rootPath, setRootPath] = useState('');
+  const [confirmDeleteVault, setConfirmDeleteVault] = useState<{
+    name: string;
+    vault_dir: string;
+  } | null>(null);
 
   const resolvedCreatePath = useMemo(() => {
     if (preset === 'custom') return customVaultDir.trim();
@@ -135,7 +140,6 @@ export const VaultManagerModal: React.FC = () => {
                 status={stats?.vault_open ? 'success' : 'warning'}
               />
               <div {...stylex.props(sharedStyles.rowWrap)}>
-                <PraxisBadge label="0 Sidecars" variant="info" />
                 <PraxisButton
                   label="Port Eagle .library..."
                   variant="secondary"
@@ -193,12 +197,22 @@ export const VaultManagerModal: React.FC = () => {
                         {v.vault_dir}
                       </PraxisText>
                     </div>
-                    <PraxisButton
-                      label={isActive ? 'Reopen' : 'Open'}
-                      variant={isActive ? 'ghost' : 'secondary'}
-                      isDisabled={busy}
-                      onClick={() => void switchVault(v.vault_dir)}
-                    />
+                    <div {...stylex.props(sharedStyles.rowCompact)}>
+                      <PraxisButton
+                        label={isActive ? 'Reopen' : 'Open'}
+                        variant={isActive ? 'ghost' : 'secondary'}
+                        isDisabled={busy}
+                        onClick={() => void switchVault(v.vault_dir)}
+                      />
+                      <PraxisIconButton
+                        size="sm"
+                        variant="ghost"
+                        icon={<Trash2 size={12} />}
+                        ariaLabel={`Delete vault ${v.name}`}
+                        isDisabled={busy}
+                        onClick={() => setConfirmDeleteVault({ name: v.name, vault_dir: v.vault_dir })}
+                      />
+                    </div>
                   </div>
                 );
               })
@@ -410,6 +424,45 @@ export const VaultManagerModal: React.FC = () => {
           </PraxisSurface>
         )}
       </div>
+
+      <StudioDialog
+        isOpen={Boolean(confirmDeleteVault)}
+        onOpenChange={(v) => !v && setConfirmDeleteVault(null)}
+        title="Delete Vault Database?"
+        subtitle="Only the SQLite vault database folder (thumbs, snapshots, shadows) will be removed. Your attached external folders and original media files remain completely untouched."
+        width="min(480px, 92vw)"
+        footer={
+          <>
+            <PraxisButton
+              label="Cancel"
+              variant="ghost"
+              onClick={() => setConfirmDeleteVault(null)}
+            />
+            <PraxisButton
+              label="Delete Vault DB"
+              variant="primary"
+              isDisabled={busy}
+              onClick={() => {
+                if (!confirmDeleteVault) return;
+                const dir = confirmDeleteVault.vault_dir;
+                setConfirmDeleteVault(null);
+                void deleteVault(dir);
+              }}
+            />
+          </>
+        }
+      >
+        {confirmDeleteVault && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <PraxisText size="sm" weight="semibold">
+              {confirmDeleteVault.name}
+            </PraxisText>
+            <PraxisText type="code" size="xs" color="secondary">
+              {confirmDeleteVault.vault_dir}
+            </PraxisText>
+          </div>
+        )}
+      </StudioDialog>
     </StudioDialog>
   );
 };

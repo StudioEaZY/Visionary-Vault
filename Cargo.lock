@@ -4260,12 +4260,14 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+ "windows",
 ]
 
 [[package]]
 name = "vvault-desktop"
 version = "0.1.0"
 dependencies = [
+ "rayon",
  "serde",
  "serde_json",
  "tauri",

@@ -196,7 +196,24 @@ export const LightboxModal: React.FC = () => {
   useEffect(() => {
     if (lightboxEntryId === null) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeLightbox();
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+      if (e.key === 'Escape') {
+        closeLightbox();
+        return;
+      }
+      if (isInput) return;
+      if (e.code === 'Space') {
+        const tag = target?.tagName;
+        if (tag === 'VIDEO' || tag === 'AUDIO') return;
+        e.preventDefault();
+        closeLightbox();
+        return;
+      }
       if (e.key === 'ArrowRight') stepAdjacent(1);
       if (e.key === 'ArrowLeft') stepAdjacent(-1);
     };
