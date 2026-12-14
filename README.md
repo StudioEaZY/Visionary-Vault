@@ -2,7 +2,7 @@
 
 # Visionary Vault
 
-**A fast, non-destructive, zero-sidecar Digital Asset Manager (DAM) built in Rust & Tauri v2.**
+**A fast, non-destructive, zero-sidecar Digital Asset Manager (DAM) built in Rust and Tauri v2.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Status: Alpha](https://img.shields.io/badge/Status-Alpha%200.1.0-orange.svg)](FEATURE_TRACKER.md)
@@ -12,23 +12,33 @@
 </div>
 
 > [!WARNING]
-> **Alpha Release (`0.1.0-alpha`)**: Visionary Vault is in active early development. Expect breaking changes, rough edges, and rapid iteration as we stabilize the engine and UI. See the [Feature & Success Tracker](FEATURE_TRACKER.md) for what works today and what is coming next.
+> **Alpha Release (`0.1.0-alpha`)**: Visionary Vault is in active early development. Core workflows are usable and tested at 10,000+ asset scale, while a lot more is still in the works (pure-Rust creative format decoders, live watcher indexing, startup optimization, and cross-platform builds). Expect rough edges and rapid iteration. See [FEATURE_TRACKER.md](FEATURE_TRACKER.md) for what works today and what is next.
 
 ---
 
 ## Why Visionary Vault?
 
-Most asset managers force a bad trade-off: either lock your files inside a proprietary library folder (duplicating gigabytes of source files) or scatter hidden `.json` sidecars across your project directories.
+Most asset managers force an ugly trade-off: either lock your files inside a proprietary library folder (duplicating gigabytes of source files) or scatter hidden sidecar files across your project directories.
 
-While Visionary Vault predates TagStudio, its redesigned Rust/SQLite engine draws heavy architectural inspiration from [Discussion #1022](https://github.com/TagStudioDev/TagStudio/discussions/1022) and TagStudio's core data-model ideas — built around a small set of clean primitives:
+Visionary Vault predates [TagStudio](https://github.com/TagStudioDev/TagStudio), though the redesigned Rust/SQLite engine behind this rewrite draws heavy architectural inspiration from [Discussion #1022](https://github.com/TagStudioDev/TagStudio/discussions/1022) and TagStudio's data-model ideas. Instead of piling up one-off features, the engine is built around a tight set of core primitives:
 
-- **Zero-Sidecar, Multi-Root Architecture**: Attach existing folders anywhere on disk. Visionary Vault **never** writes sidecars or hidden metadata into your media directories.
-- **Engineered for 10,000+ Assets**: Pure Rust headless core (`vvault-core`) with a sequential `Dispatcher`, concurrent SQLite WAL read pool, FTS5 full-text search, and virtualized gallery views.
-- **BLAKE3 Auto-Relinking & Hardlink Shadow Guard**: Detect moved/renamed files by fast partial BLAKE3 fingerprints, with opt-in zero-KB same-volume hardlink shadows to protect against accidental deletion.
-- **OKLab Color DNA & Salvage Yard**: Extract perceptual OKLab palettes for color similarity search, and preserve deleted asset palettes in the Salvage Yard.
-- **Git-Friendly Snapshots**: Export deterministic, sorted JSONL and RDF/Turtle (`.ttl`) snapshots for clean version control without binary SQLite diffs.
-- **Headless CLI & MCP Server**: Every engine operation is available in `vvault` CLI, HTTP server (`vvault serve`), and stdio Model Context Protocol (`vvault mcp`).
-- **Non-Destructive Eagle `.library` Porting**: Inspect and port Eagle libraries with schema diagnostics, Ghost Preview mode, and optional verified cleanup.
+- **Zero-Sidecar, Multi-Root Vaults**: Attach existing folders anywhere on disk. Visionary Vault never writes sidecars or hidden metadata into your media directories.
+- **Built for 10,000+ Assets**: A pure Rust headless core (`vvault-core`) using a sequential `Dispatcher`, concurrent SQLite WAL reads, FTS5 full-text search, and virtualized gallery layouts.
+- **BLAKE3 Auto-Relinking & Hardlink Shadow Guard**: Fast partial BLAKE3 fingerprints detect moved or renamed files, with opt-in zero-KB same-volume hardlink shadows to protect against accidental external deletion.
+- **OKLab Color DNA & Salvage Yard**: Automatic perceptual OKLab palette extraction for color similarity search, plus a Salvage Yard that preserves palettes from deleted assets.
+- **Git-Friendly Snapshots**: Deterministic, sorted JSONL and RDF/Turtle (`.ttl`) exports so metadata can live in version control without binary SQLite diffs.
+- **Headless CLI, HTTP & MCP**: Every engine operation is projected 1:1 to `vvault` CLI, an HTTP media/API server (`vvault serve`), and a stdio Model Context Protocol server (`vvault mcp`).
+- **Non-Destructive Eagle `.library` Porting**: Inspect and port Eagle libraries with schema diagnostics, read-only Ghost Preview mode, and verified cleanup audits.
+
+---
+
+## Built With Our Own Stack (Dogfooding)
+
+Visionary Vault also serves as a live proving ground for our internal studio tools. Building a real 10k+ asset desktop app on top of them surfaced both real wins and real friction (full logs live in [`docs/dogfooding/`](docs/dogfooding)):
+
+- **AWE (`@awe/core`, `@awe/dom`, `@awe/react`)**: Powers the docked multi-pane workspace, custom window chrome, panel collapsing, and command bus. Moving to AWE v2 dropped Tailwind completely, cut bundle size, and handled multi-view panel switching cleanly. On the pain side, default `SeamGrid` fractional weights under `1fr` left dead space when sidebars hit `minWidth`, and layout serialization still needs engine-level fixes to preserve exact sidebar pixel widths and collapsed rail state across resizes.
+- **Praxis (`@praxis/core`, `@praxis/themes`)**: Supplies the adaptive desktop/web/mobile components, StyleX tokens, and specular surface materiality. Once Batch 3 landed, it eliminated all Astryx component fallbacks and passed strict TypeScript cleanly. The main friction points were bridging Praxis noise/gradient styles into external shells like `.awe-panel`, and `PraxisSelect` menus portaling at `z-index: 140` behind native Top Layer dialogs.
+- **AFWE (`.afwe/`)**: Kept the rewrite indexed and structurally mapped (sub-second symbol sync across Rust and TypeScript). Early on, strict blueprint gates (`DEAD_ON_ARRIVAL` on serde-dispatched Rust enums and `PARTIAL_LOSS` on freshly created files) caused enough ceremony that we had to fall back to plain git commits during heavy scaffolding.
 
 ---
 
@@ -36,11 +46,12 @@ While Visionary Vault predates TagStudio, its redesigned Rust/SQLite engine draw
 
 | Path | Description |
 | :--- | :--- |
-| [`crates/vvault-core`](crates/vvault-core) | Pure Rust headless DAM engine (SQLite WAL + FTS5, BLAKE3, media/thumbnails, Eagle porter) |
+| [`crates/vvault-core`](crates/vvault-core) | Pure Rust headless DAM engine (SQLite WAL + FTS5, BLAKE3, safe thumbnails, Eagle porter) |
 | [`crates/vvault-cli`](crates/vvault-cli) | Headless CLI, HTTP media/API server (`vvault serve`), and stdio MCP server (`vvault mcp`) |
 | [`apps/desktop`](apps/desktop) | Tauri v2 desktop shell + React/TypeScript UI |
-| [`FEATURE_TRACKER.md`](FEATURE_TRACKER.md) | Alpha status, implemented capabilities, and upcoming roadmap |
-| [`docs/roadmap`](docs/roadmap) | Post-alpha technical roadmap (including pure-Rust format decoders) |
+| [`FEATURE_TRACKER.md`](FEATURE_TRACKER.md) | Alpha status, implemented capabilities, and roadmap guide |
+| [`docs/roadmap`](docs/roadmap) | Post-alpha technical roadmap (including pure-Rust creative format decoders) |
+| [`docs/dogfooding`](docs/dogfooding) | Engineering logs for AWE, Praxis, and AFWE |
 | [`docs/UBIQUITOUS_LANGUAGE.md`](docs/UBIQUITOUS_LANGUAGE.md) | Domain terminology and architectural contracts |
 
 > **Looking for the original web prototype?** It is preserved on the [`old_Prototype`](../../tree/old_Prototype) branch.
@@ -49,7 +60,7 @@ While Visionary Vault predates TagStudio, its redesigned Rust/SQLite engine draw
 
 ## Quick Start (Development)
 
-**Prerequisites:** Rust toolchain (`cargo`), Node.js, `pnpm`, and Tauri v2 Windows prerequisites (WebView2 / MSVC build tools).
+**Prerequisites:** Rust toolchain (`cargo`), Node.js, `pnpm`, and Tauri v2 platform prerequisites (WebView2 and MSVC build tools on Windows).
 
 ```powershell
 # Verify Rust core & CLI
