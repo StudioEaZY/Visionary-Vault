@@ -20,7 +20,7 @@
 
 Most asset managers force a bad trade-off: either lock your files inside a proprietary library folder (duplicating gigabytes of source files) or scatter hidden `.json` sidecars across your project directories.
 
-Inspired by the ideas discussed in [TagStudio](https://github.com/TagStudioDev/TagStudio) and [Discussion #1022](https://github.com/TagStudioDev/TagStudio/discussions/1022), Visionary Vault is engineered from the ground up around a small set of core primitives:
+While Visionary Vault predates TagStudio, its redesigned Rust/SQLite engine draws heavy architectural inspiration from [Discussion #1022](https://github.com/TagStudioDev/TagStudio/discussions/1022) and TagStudio's core data-model ideas — built around a small set of clean primitives:
 
 - **Zero-Sidecar, Multi-Root Architecture**: Attach existing folders anywhere on disk. Visionary Vault **never** writes sidecars or hidden metadata into your media directories.
 - **Engineered for 10,000+ Assets**: Pure Rust headless core (`vvault-core`) with a sequential `Dispatcher`, concurrent SQLite WAL read pool, FTS5 full-text search, and virtualized gallery views.
