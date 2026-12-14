@@ -1,0 +1,5 @@
+# GitHub Linguist overrides
+docs/** linguist-documentation
+.afwe/** linguist-vendored
+*.lock linguist-generated
+*.jsonl linguist-generated
