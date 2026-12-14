@@ -1,0 +1,19 @@
+id: bootstrap-detached-gallery
+title: Move Gallery Vault provisioning after first paint without switching the active Dispatcher DB
+statement: Open a valid last-used vault immediately, defer vault.discover and Gallery Vault provisioning, and provision the gallery vault without changing the active vault.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/store/vaultStore.ts
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/vault.rs
+from_turns:
+- t0003
+history:
+- turn: t0003
+  ts: 2026-12-14T22:44:15Z
+  statement: Open a valid last-used vault immediately, defer vault.discover and Gallery Vault provisioning, and provision the gallery vault without changing the active vault.
+created: 2026-12-14T22:44:15Z
+updated: 2026-12-14T22:44:15Z
+task: task-t0003

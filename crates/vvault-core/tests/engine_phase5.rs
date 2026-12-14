@@ -784,7 +784,7 @@ fn vault_delete_and_clipboard_screenshot_ingest_work() {
 }
 
 #[test]
-fn import_paths_attaches_folders_copies_files_and_clears_classification() {
+fn import_paths_stages_async_scans_and_reuses_attached_roots() {
     let vault_tmp = TempDir::new("vvault_p7_import_vault");
     let drop_tmp = TempDir::new("vvault_p7_import_drop");
     let mut d = Dispatcher::new();
@@ -800,25 +800,42 @@ fn import_paths_attaches_folders_copies_files_and_clears_classification() {
         .unwrap()
         .to_string();
 
+    // A dropped external file is copied into the Library root and staged for the
+    // async scanner; import_paths itself must not index it synchronously.
     let dropped_png = drop_tmp.0.join("dropped-shot.png");
     write_tiny_png(&dropped_png, 30, 144, 255);
     let imported = call_op(
         &mut d,
         "vault.import_paths",
-        json!({
-            "paths": [dropped_png.to_string_lossy()],
-            "folder_id": fid
-        }),
+        json!({ "paths": [dropped_png.to_string_lossy()] }),
     );
     assert_eq!(imported["imported_files"], json!(1));
-    assert_eq!(imported["added_entries"], json!(1));
     assert_eq!(imported["attached_roots"].as_array().unwrap().len(), 1);
-    let entry_id = imported["entry_ids"][0].as_i64().unwrap();
+    assert_eq!(imported["roots_to_scan"].as_array().unwrap().len(), 1);
+    let library_root_id = imported["roots_to_scan"][0].as_i64().unwrap();
     assert!(dropped_png.is_file(), "external source must remain untouched");
     assert!(vault_tmp.0.join("library").join("dropped-shot.png").is_file());
+    let staged_paths = imported["vault_paths"].clone();
+    let before_scan = call_op(&mut d, "vault.resolve_paths", json!({ "paths": staged_paths }));
+    assert!(before_scan["entry_ids"].as_array().unwrap().is_empty());
+
+    call_op(&mut d, "root.scan", json!({ "root_id": library_root_id }));
+    let resolved = call_op(
+        &mut d,
+        "vault.resolve_paths",
+        json!({ "paths": imported["vault_paths"] }),
+    );
+    assert_eq!(resolved["entry_ids"].as_array().unwrap().len(), 1);
+    let entry_id = resolved["entry_ids"][0].as_i64().unwrap();
+    call_op(
+        &mut d,
+        "folder.assign_entries",
+        json!({ "folder_id": fid, "entry_ids": [entry_id] }),
+    );
     let detail = call_op(&mut d, "entry.get_detail", json!({ "entry_id": entry_id }));
     assert_eq!(detail["folders"][0]["id"], json!(fid));
 
+    // A dropped folder is attached as a new root and staged for scanning.
     let album = drop_tmp.0.join("album");
     fs::create_dir_all(&album).unwrap();
     write_tiny_png(&album.join("one.png"), 240, 100, 30);
@@ -826,20 +843,84 @@ fn import_paths_attaches_folders_copies_files_and_clears_classification() {
     let attached = call_op(
         &mut d,
         "vault.import_paths",
-        json!({ "paths": [album.to_string_lossy()], "folder_id": null }),
+        json!({ "paths": [album.to_string_lossy()] }),
     );
     assert_eq!(attached["imported_files"], json!(0));
     assert_eq!(attached["attached_roots"].as_array().unwrap().len(), 1);
-    assert_eq!(attached["added_entries"], json!(2));
+    assert_eq!(attached["roots_to_scan"].as_array().unwrap().len(), 1);
+    let album_root_id = attached["roots_to_scan"][0].as_i64().unwrap();
+    let before_album_scan =
+        call_op(&mut d, "vault.resolve_paths", json!({ "paths": attached["vault_paths"] }));
+    assert!(before_album_scan["entry_ids"].as_array().unwrap().is_empty());
 
-    // Dropping the same directory again is idempotent and must not add a root.
+    call_op(&mut d, "root.scan", json!({ "root_id": album_root_id }));
+    let resolved_album = call_op(
+        &mut d,
+        "vault.resolve_paths",
+        json!({ "paths": attached["vault_paths"] }),
+    );
+    assert_eq!(resolved_album["entry_ids"].as_array().unwrap().len(), 2);
+    call_op(
+        &mut d,
+        "folder.assign_entries",
+        json!({ "folder_id": fid, "entry_ids": resolved_album["entry_ids"] }),
+    );
+
+    // Re-dropping the indexed folder must not add roots, copy files, or rescan.
     let again = call_op(
         &mut d,
         "vault.import_paths",
-        json!({ "paths": [album.to_string_lossy()], "folder_id": null }),
+        json!({ "paths": [album.to_string_lossy()] }),
     );
+    assert_eq!(again["imported_files"], json!(0));
     assert_eq!(again["attached_roots"].as_array().unwrap().len(), 0);
-    assert_eq!(again["added_entries"], json!(0));
+    assert_eq!(again["roots_to_scan"].as_array().unwrap().len(), 0);
+
+    // A subfolder inside an already-indexed root must resolve to its existing
+    // entries instead of producing "nothing new".
+    let album_set = album.join("set");
+    fs::create_dir_all(&album_set).unwrap();
+    write_tiny_png(&album_set.join("three.png"), 90, 30, 200);
+    write_tiny_png(&album_set.join("four.png"), 20, 180, 220);
+    call_op(&mut d, "root.scan", json!({ "root_id": album_root_id }));
+    let subfolder = call_op(
+        &mut d,
+        "vault.import_paths",
+        json!({ "paths": [album_set.to_string_lossy()] }),
+    );
+    assert_eq!(subfolder["imported_files"], json!(0));
+    assert_eq!(subfolder["attached_roots"].as_array().unwrap().len(), 0);
+    assert_eq!(subfolder["roots_to_scan"].as_array().unwrap().len(), 0);
+    let resolved_subfolder = call_op(
+        &mut d,
+        "vault.resolve_paths",
+        json!({ "paths": subfolder["vault_paths"] }),
+    );
+    assert_eq!(resolved_subfolder["entry_ids"].as_array().unwrap().len(), 2);
+    call_op(
+        &mut d,
+        "folder.assign_entries",
+        json!({ "folder_id": fid, "entry_ids": resolved_subfolder["entry_ids"] }),
+    );
+
+    // A file that already lives in an attached root must be referenced, not copied
+    // into the vault-owned Library root.
+    let indexed_file = album.join("one.png");
+    let reused = call_op(
+        &mut d,
+        "vault.import_paths",
+        json!({ "paths": [indexed_file.to_string_lossy()] }),
+    );
+    assert_eq!(reused["imported_files"], json!(0));
+    assert_eq!(reused["attached_roots"].as_array().unwrap().len(), 0);
+    assert_eq!(reused["roots_to_scan"].as_array().unwrap().len(), 0);
+    assert!(!vault_tmp.0.join("library").join("one.png").exists());
+    let reused_resolved = call_op(
+        &mut d,
+        "vault.resolve_paths",
+        json!({ "paths": reused["vault_paths"] }),
+    );
+    assert_eq!(reused_resolved["entry_ids"].as_array().unwrap().len(), 1);
 
     // The Uncategorized and Untagged Library View drop semantics.
     let unassigned = call_op(
@@ -872,6 +953,68 @@ fn import_paths_attaches_folders_copies_files_and_clears_classification() {
     assert!(cleared["tag_links_removed"].as_u64().unwrap() >= 1);
     let detail_after_clear = call_op(&mut d, "entry.get_detail", json!({ "entry_id": entry_id }));
     assert!(detail_after_clear["tags"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn provision_gallery_keeps_the_active_vault_untouched() {
+    let active_tmp = TempDir::new("vvault_p7_active_vault");
+    let gallery_tmp = TempDir::new("vvault_p7_gallery_vault");
+    let pictures_tmp = TempDir::new("vvault_p7_gallery_pictures");
+    let sharex_tmp = TempDir::new("vvault_p7_gallery_sharex");
+    let mut d = Dispatcher::new();
+
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": active_tmp.0.to_string_lossy(), "name": "Active Vault" }),
+    );
+    let provisioned = call_op(
+        &mut d,
+        "vault.provision_gallery",
+        json!({
+            "vault_dir": gallery_tmp.0.to_string_lossy(),
+            "name": "Gallery Vault",
+            "roots": [
+                { "label": "Pictures", "path": pictures_tmp.0.to_string_lossy() },
+                { "label": "ShareX", "path": sharex_tmp.0.to_string_lossy() }
+            ]
+        }),
+    );
+    assert_eq!(provisioned["created"], json!(true));
+    assert_eq!(provisioned["attached_roots"], json!(2));
+
+    let info = call_op(&mut d, "vault.info", json!({}));
+    assert_eq!(info["vault_name"], json!("Active Vault"));
+    assert_eq!(info["vault_dir"], json!(active_tmp.0.to_string_lossy()));
+
+    // Provisioning the same gallery again is detached and idempotent.
+    let again = call_op(
+        &mut d,
+        "vault.provision_gallery",
+        json!({
+            "vault_dir": gallery_tmp.0.to_string_lossy(),
+            "name": "Gallery Vault",
+            "roots": [
+                { "label": "Pictures", "path": pictures_tmp.0.to_string_lossy() },
+                { "label": "ShareX", "path": sharex_tmp.0.to_string_lossy() }
+            ]
+        }),
+    );
+    assert_eq!(again["created"], json!(false));
+    assert_eq!(again["attached_roots"], json!(0));
+    assert_eq!(again["existing_roots"], json!(2));
+    let still_active = call_op(&mut d, "vault.info", json!({}));
+    assert_eq!(still_active["vault_name"], json!("Active Vault"));
+
+    call_op(
+        &mut d,
+        "vault.open",
+        json!({ "vault_dir": gallery_tmp.0.to_string_lossy() }),
+    );
+    let gallery_info = call_op(&mut d, "vault.info", json!({}));
+    assert_eq!(gallery_info["vault_name"], json!("Gallery Vault"));
+    let roots = call_op(&mut d, "root.list", json!({}));
+    assert_eq!(roots.as_array().unwrap().len(), 2);
 }
 
 fn encode_base64_test(data: &[u8]) -> String {

@@ -1,0 +1,22 @@
+id: async-import-paths
+title: Make external import staging non-blocking and resolve existing paths without copying
+statement: vault.import_paths must not scan under the dispatcher lock. It stages roots and files, returns vault paths and root ids for the existing async scanner, and avoids duplicating files already inside attached roots. A new vault.resolve_paths query resolves dropped subfolders and files after scanning; folder drops assign all resolved entries.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/App.tsx
+  - crates/vvault-core/tests/engine_phase5.rs
+from_turns:
+- t0003
+history:
+- turn: t0003
+  ts: 2026-12-14T22:44:15Z
+  statement: vault.import_paths must not scan under the dispatcher lock. It stages roots and files, returns vault paths and root ids for the existing async scanner, and avoids duplicating files already inside attached roots. A new vault.resolve_paths query resolves dropped subfolders and files after scanning; folder drops assign all resolved entries.
+created: 2026-12-14T22:44:15Z
+updated: 2026-12-14T22:44:15Z
+task: task-t0003

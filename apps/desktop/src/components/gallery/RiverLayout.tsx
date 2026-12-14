@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { EntryCardDto } from '../../transport';
 import type { ExtensionDisplayMode } from '../../store/vaultStore';
 import { GalleryCard } from '../GalleryCard';
@@ -70,6 +70,7 @@ export const RiverLayout: React.FC<RiverLayoutProps> = ({
     height: 760,
   });
   const rafRef = useRef<number | null>(null);
+  const previousLayoutRef = useRef<{ rows: RiverRow[]; placed: PlacedItem[] } | null>(null);
 
   useEffect(() => {
     if (!scrollElement) return;
@@ -173,6 +174,39 @@ export const RiverLayout: React.FC<RiverLayoutProps> = ({
       totalHeight: Math.max(240, top - GAP),
     };
   }, [totalCount, cardsByIndex, viewportWidth, targetHeight, footerOverhead]);
+
+  // Lazy pages replace UNKNOWN_ASPECT with real dimensions, which can reflow rows
+  // above the fold. Keep the first visible row anchored so the viewport does not
+  // jump while the user is reading the gallery.
+  useLayoutEffect(() => {
+    const element = scrollElement;
+    const previous = previousLayoutRef.current;
+    if (element && previous && previous.rows.length > 0) {
+      const scrollTop = element.scrollTop;
+      const anchorRow =
+        previous.rows.find((row) => row.top + row.height > scrollTop + 1) ??
+        previous.rows[previous.rows.length - 1];
+      const anchor = anchorRow.items[0];
+      if (anchor) {
+        const offset = anchor.top - scrollTop;
+        const next = layout.placed[anchor.index];
+        if (next) {
+          const desiredTop = Math.max(0, next.top - offset);
+          if (Math.abs(desiredTop - scrollTop) > 0.5) {
+            const previousBehavior = element.style.scrollBehavior;
+            element.style.scrollBehavior = 'auto';
+            element.scrollTop = desiredTop;
+            element.style.scrollBehavior = previousBehavior;
+            setScrollState({
+              top: element.scrollTop,
+              height: element.clientHeight || 760,
+            });
+          }
+        }
+      }
+    }
+    previousLayoutRef.current = { rows: layout.rows, placed: layout.placed };
+  }, [layout, scrollElement]);
 
   const visibleItems = useMemo(() => {
     const overscan = 560;

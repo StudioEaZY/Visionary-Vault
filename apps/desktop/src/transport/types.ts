@@ -269,12 +269,15 @@ export interface VaultDiscoverDto {
 
 export interface ImportPathsResultDto {
   imported_files: number;
-  added_entries: number;
-  entry_ids: number[];
   attached_roots: number[];
-  scanned_roots: unknown[];
+  roots_to_scan: number[];
+  vault_paths: string[];
   skipped: Array<{ path: string; reason: string }>;
-  folder_id: string | null;
+}
+
+export interface ResolvePathsResultDto {
+  entry_ids: number[];
+  unresolved: string[];
 }
 
 export interface VaultCheckPathResultDto {

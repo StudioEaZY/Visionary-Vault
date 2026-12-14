@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,8 @@ use crate::db::{now_iso, VaultDb};
 use crate::fs_engine::{relink_apply, scan_roots};
 use crate::handlers::HandlerResult;
 use crate::messages::{
-    op_catalog, RootAction, RootQuery, StateDelta, VaultAction, VaultQueryOp, VaultStatsDto,
+    op_catalog, GalleryRootSpec, RootAction, RootQuery, StateDelta, VaultAction, VaultQueryOp,
+    VaultStatsDto,
 };
 use crate::shadow;
 use crate::CoreError;
@@ -155,64 +156,119 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
                 None,
             ))
         }
-        VaultAction::ImportPaths { paths, folder_id } => {
+        VaultAction::ImportPaths { paths } => {
             let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
-            let (payload, delta) = import_external_paths(vault, &paths, folder_id.as_deref())?;
+            let (payload, delta) = import_external_paths(vault, &paths)?;
+            Ok((payload, delta, vec![], None))
+        }
+        VaultAction::ProvisionGallery {
+            vault_dir,
+            name,
+            roots,
+        } => {
+            let (payload, delta) = provision_gallery_vault(&vault_dir, &name, &roots)?;
             Ok((payload, delta, vec![], None))
         }
         VaultAction::Ping { .. } => unreachable!("handled in dispatcher"),
     }
 }
 
-fn ensure_directory_root(
+fn list_roots(vault: &VaultDb) -> Result<Vec<(i64, PathBuf)>, CoreError> {
+    let mut stmt = vault
+        .reader
+        .prepare("SELECT id, abs_path FROM roots ORDER BY id")?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                PathBuf::from(r.get::<_, String>(1)?),
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn find_containing_root(
+    roots: &[(i64, PathBuf)],
+    path: &Path,
+) -> Option<(i64, PathBuf)> {
+    roots
+        .iter()
+        .filter(|(_, root)| path.starts_with(root))
+        .max_by_key(|(_, root)| root.components().count())
+        .map(|(id, root)| (*id, root.clone()))
+}
+
+fn normalized_rel(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(Path::new(""))
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn active_entry_exists_for_file(
+    vault: &VaultDb,
+    root_id: i64,
+    rel_path: &str,
+) -> Result<bool, CoreError> {
+    let exists: bool = vault.reader.query_row(
+        "SELECT EXISTS(SELECT 1 FROM entries
+         WHERE root_id = ?1 AND rel_path = ?2 AND deletion_date IS NULL)",
+        rusqlite::params![root_id, rel_path],
+        |r| r.get(0),
+    )?;
+    Ok(exists)
+}
+
+fn has_active_entries_under(
+    vault: &VaultDb,
+    root_id: i64,
+    rel_prefix: &str,
+) -> Result<bool, CoreError> {
+    let mut stmt = vault.reader.prepare(
+        "SELECT rel_path FROM entries
+         WHERE root_id = ?1 AND deletion_date IS NULL AND rel_path IS NOT NULL",
+    )?;
+    let rows = stmt.query_map(rusqlite::params![root_id], |r| r.get::<_, String>(0))?;
+    let child_prefix = format!("{rel_prefix}/");
+    for row in rows {
+        let rel = row?;
+        if rel_prefix.is_empty() || rel == rel_prefix || rel.starts_with(&child_prefix) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn attach_directory_root(
     vault: &mut VaultDb,
-    source: &Path,
+    roots: &mut Vec<(i64, PathBuf)>,
+    dir: &Path,
     now: &str,
-) -> Result<(i64, bool), CoreError> {
-    let dir = fs::canonicalize(source)?;
-    if !dir.is_dir() {
+) -> Result<i64, CoreError> {
+    if let Some((id, _)) = roots.iter().find(|(_, root)| root == dir) {
+        return Ok(*id);
+    }
+    if roots.iter().any(|(_, root)| root.starts_with(dir)) {
         return Err(CoreError::Validation(format!(
-            "source path is not a directory: {}",
-            source.display()
+            "dropped folder {} already contains an attached root",
+            dir.display()
         )));
-    }
-    let dir_str = dir.to_string_lossy().to_string();
-    let existing: Vec<(i64, String)> = {
-        let mut stmt = vault
-            .reader
-            .prepare("SELECT id, abs_path FROM roots ORDER BY id")?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows
-    };
-    if let Some((id, _)) = existing.iter().find(|(_, abs)| Path::new(abs) == dir) {
-        return Ok((*id, false));
-    }
-    for (id, abs) in &existing {
-        if dir.starts_with(Path::new(abs)) {
-            return Ok((*id, false));
-        }
-    }
-    for (_, abs) in &existing {
-        if Path::new(abs).starts_with(&dir) {
-            return Err(CoreError::Validation(format!(
-                "dropped folder {} already contains an attached root",
-                source.display()
-            )));
-        }
     }
     let label = dir
         .file_name()
         .and_then(|name| name.to_str())
         .filter(|name| !name.trim().is_empty())
         .unwrap_or("Dropped Folder");
+    let dir_str = dir.to_string_lossy().to_string();
     vault.writer.execute(
         "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at)
          VALUES (?1, ?2, 1, 0, ?3)",
         rusqlite::params![label, dir_str, now],
     )?;
-    Ok((vault.writer.last_insert_rowid(), true))
+    let root_id = vault.writer.last_insert_rowid();
+    roots.push((root_id, dir.to_path_buf()));
+    Ok(root_id)
 }
 
 fn ensure_managed_library_root(
@@ -290,79 +346,98 @@ fn copy_file_into_unique(dir: &Path, source: &Path) -> Result<PathBuf, CoreError
     Ok(destination)
 }
 
-fn root_entry_ids(vault: &VaultDb, root_id: i64) -> Result<HashSet<i64>, CoreError> {
-    let mut stmt = vault
-        .reader
-        .prepare("SELECT id FROM entries WHERE root_id = ?1")?;
-    let ids = stmt
-        .query_map(rusqlite::params![root_id], |r| r.get::<_, i64>(0))?
-        .collect::<Result<HashSet<_>, _>>()?;
-    Ok(ids)
-}
-
 fn import_external_paths(
     vault: &mut VaultDb,
     paths: &[String],
-    folder_id: Option<&str>,
 ) -> Result<(Value, StateDelta), CoreError> {
     if paths.is_empty() {
         return Err(CoreError::Validation("no dropped paths supplied".into()));
     }
-    let target_folder = folder_id.map(str::trim).filter(|id| !id.is_empty());
-    if let Some(fid) = target_folder {
-        let exists: bool = vault.reader.query_row(
-            "SELECT EXISTS(SELECT 1 FROM folders WHERE id = ?1 AND deletion_date IS NULL)",
-            rusqlite::params![fid],
-            |r| r.get(0),
-        )?;
-        if !exists {
-            return Err(CoreError::Validation(format!(
-                "target virtual folder does not exist: {fid}"
-            )));
-        }
-    }
 
     let now = now_iso();
+    let mut roots = list_roots(vault)?;
     let mut roots_to_scan: Vec<i64> = Vec::new();
     let mut new_roots: Vec<i64> = Vec::new();
     let mut skipped: Vec<Value> = Vec::new();
+    let mut vault_paths: Vec<PathBuf> = Vec::new();
     let mut imported_files = 0usize;
     let mut library_root: Option<(i64, PathBuf)> = None;
 
     for raw in paths {
-        let source = PathBuf::from(raw);
-        if source.is_dir() {
-            match ensure_directory_root(vault, &source, &now) {
-                Ok((root_id, created)) => {
-                    if created {
-                        new_roots.push(root_id);
+        let canonical = match fs::canonicalize(Path::new(raw)) {
+            Ok(path) => path,
+            Err(err) => {
+                skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                continue;
+            }
+        };
+
+        if canonical.is_file() {
+            if let Some((root_id, root_abs)) = find_containing_root(&roots, &canonical) {
+                let rel = normalized_rel(&root_abs, &canonical);
+                if !active_entry_exists_for_file(vault, root_id, &rel)?
+                    && !roots_to_scan.contains(&root_id)
+                {
+                    roots_to_scan.push(root_id);
+                }
+                if !vault_paths.contains(&canonical) {
+                    vault_paths.push(canonical);
+                }
+            } else {
+                let (root_id, library_dir) = match library_root.clone() {
+                    Some(found) => found,
+                    None => {
+                        let (id, dir, created) = ensure_managed_library_root(vault, &now)?;
+                        if created {
+                            new_roots.push(id);
+                        }
+                        if !roots.iter().any(|(existing, _)| *existing == id) {
+                            roots.push((id, dir.clone()));
+                        }
+                        library_root = Some((id, dir.clone()));
+                        (id, dir)
                     }
-                    if !roots_to_scan.contains(&root_id) {
-                        roots_to_scan.push(root_id);
+                };
+                match copy_file_into_unique(&library_dir, &canonical) {
+                    Ok(destination) => {
+                        imported_files += 1;
+                        if !roots_to_scan.contains(&root_id) {
+                            roots_to_scan.push(root_id);
+                        }
+                        if !vault_paths.contains(&destination) {
+                            vault_paths.push(destination);
+                        }
+                    }
+                    Err(err) => {
+                        skipped.push(json!({ "path": raw, "reason": err.to_string() }));
                     }
                 }
-                Err(err) => skipped.push(json!({ "path": raw, "reason": err.to_string() })),
             }
-        } else if source.is_file() {
-            let library = match library_root.as_ref() {
-                Some((root_id, dir)) => (*root_id, dir.clone()),
-                None => {
-                    let (root_id, dir, created) = ensure_managed_library_root(vault, &now)?;
-                    if created {
-                        new_roots.push(root_id);
-                    }
-                    library_root = Some((root_id, dir.clone()));
-                    (root_id, dir)
+        } else if canonical.is_dir() {
+            if let Some((root_id, root_abs)) = find_containing_root(&roots, &canonical) {
+                let rel = normalized_rel(&root_abs, &canonical);
+                if !has_active_entries_under(vault, root_id, &rel)?
+                    && !roots_to_scan.contains(&root_id)
+                {
+                    roots_to_scan.push(root_id);
                 }
-            };
-            let root_id = library.0;
-            if !roots_to_scan.contains(&root_id) {
-                roots_to_scan.push(root_id);
-            }
-            if let Some((_, dir)) = library_root.as_ref() {
-                match copy_file_into_unique(dir, &source) {
-                    Ok(_) => imported_files += 1,
-                    Err(err) => skipped.push(json!({ "path": raw, "reason": err.to_string() })),
+                if !vault_paths.contains(&canonical) {
+                    vault_paths.push(canonical);
+                }
+            } else {
+                match attach_directory_root(vault, &mut roots, &canonical, &now) {
+                    Ok(root_id) => {
+                        new_roots.push(root_id);
+                        if !roots_to_scan.contains(&root_id) {
+                            roots_to_scan.push(root_id);
+                        }
+                        if !vault_paths.contains(&canonical) {
+                            vault_paths.push(canonical);
+                        }
+                    }
+                    Err(err) => {
+                        skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                    }
                 }
             }
         } else {
@@ -373,62 +448,104 @@ fn import_external_paths(
         }
     }
 
-    let mut before_ids: HashMap<i64, HashSet<i64>> = HashMap::new();
-    for root_id in &roots_to_scan {
-        before_ids.insert(*root_id, root_entry_ids(vault, *root_id)?);
-    }
+    Ok((
+        json!({
+            "imported_files": imported_files,
+            "attached_roots": new_roots,
+            "roots_to_scan": roots_to_scan,
+            "vault_paths": vault_paths
+                .iter()
+                .map(|path| path.to_string_lossy().to_string())
+                .collect::<Vec<_>>(),
+            "skipped": skipped,
+        }),
+        StateDelta {
+            facets_dirty: true,
+            ..Default::default()
+        },
+    ))
+}
 
-    let mut new_entry_ids: Vec<i64> = Vec::new();
-    let mut scanned_roots: Vec<Value> = Vec::new();
-    let mut merged = StateDelta {
-        facets_dirty: true,
-        ..Default::default()
+fn provision_gallery_vault(
+    vault_dir: &str,
+    name: &str,
+    roots: &[GalleryRootSpec],
+) -> Result<(Value, StateDelta), CoreError> {
+    let vault_path = Path::new(vault_dir);
+    let existed = vault_path.join("vault.sqlite").is_file();
+    let detached = if existed {
+        VaultDb::open(vault_path)?
+    } else {
+        VaultDb::create(vault_path, name)?
     };
+    let now = now_iso();
+    let mut attached_roots = 0usize;
+    let mut existing_roots = 0usize;
+    let mut skipped: Vec<Value> = Vec::new();
 
-    for root_id in &roots_to_scan {
-        let (scan_payload, delta) = scan_roots(vault, Some(*root_id))?;
-        let after = root_entry_ids(vault, *root_id)?;
-        if let Some(before) = before_ids.get(root_id) {
-            new_entry_ids.extend(after.into_iter().filter(|id| !before.contains(id)));
+    for root in roots {
+        let root_path = Path::new(root.path.trim());
+        if !root_path.is_dir() {
+            skipped.push(json!({ "path": root.path, "reason": "folder does not exist" }));
+            continue;
         }
-        merged.updated_entry_ids.extend(delta.updated_entry_ids);
-        merged.removed_entry_ids.extend(delta.removed_entry_ids);
-        merged.facets_dirty |= delta.facets_dirty;
-        merged.folders_dirty |= delta.folders_dirty;
-        scanned_roots.push(json!({
-            "root_id": root_id,
-            "scan": scan_payload,
-        }));
-    }
-
-    new_entry_ids.sort_unstable();
-    new_entry_ids.dedup();
-
-    if let Some(fid) = target_folder {
-        if !new_entry_ids.is_empty() {
-            let tx = vault.writer.transaction()?;
-            for entry_id in &new_entry_ids {
-                tx.execute(
-                    "INSERT OR IGNORE INTO entry_folders (entry_id, folder_id) VALUES (?1, ?2)",
-                    rusqlite::params![entry_id, fid],
-                )?;
+        let canonical = fs::canonicalize(root_path)?;
+        let canonical_str = canonical.to_string_lossy().to_string();
+        let already: bool = detached.reader.query_row(
+            "SELECT EXISTS(SELECT 1 FROM roots WHERE abs_path = ?1)",
+            rusqlite::params![canonical_str],
+            |r| r.get(0),
+        )?;
+        if already {
+            existing_roots += 1;
+            continue;
+        }
+        let overlaps = {
+            let mut stmt = detached.reader.prepare("SELECT abs_path FROM roots")?;
+            let mut overlap = false;
+            for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+                let existing = PathBuf::from(row?);
+                if canonical.starts_with(&existing) || existing.starts_with(&canonical) {
+                    overlap = true;
+                    break;
+                }
             }
-            tx.commit()?;
-            merged.folders_dirty = true;
+            overlap
+        };
+        if overlaps {
+            skipped.push(json!({
+                "path": root.path,
+                "reason": "folder overlaps an already attached root",
+            }));
+            continue;
         }
+        let label = root.label.trim();
+        let label = if label.is_empty() {
+            canonical
+                .file_name()
+                .and_then(|file_name| file_name.to_str())
+                .unwrap_or("Gallery Folder")
+        } else {
+            label
+        };
+        detached.writer.execute(
+            "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at)
+             VALUES (?1, ?2, 1, 0, ?3)",
+            rusqlite::params![label, canonical_str, now],
+        )?;
+        attached_roots += 1;
     }
 
     Ok((
         json!({
-            "imported_files": imported_files,
-            "added_entries": new_entry_ids.len(),
-            "entry_ids": new_entry_ids,
-            "attached_roots": new_roots,
-            "scanned_roots": scanned_roots,
+            "created": !existed,
+            "vault_dir": detached.vault_dir.to_string_lossy(),
+            "name": detached.vault_name()?,
+            "attached_roots": attached_roots,
+            "existing_roots": existing_roots,
             "skipped": skipped,
-            "folder_id": target_folder,
         }),
-        merged,
+        StateDelta::default(),
     ))
 }
 
@@ -727,6 +844,73 @@ pub fn query_vault(
                 .collect();
             Ok(Value::Array(results))
         }
+        VaultQueryOp::ResolvePaths { paths } => {
+            let vault = db.ok_or(CoreError::VaultNotOpen)?;
+            let roots = list_roots(vault)?;
+            let mut entry_ids: HashSet<i64> = HashSet::new();
+            let mut unresolved: Vec<String> = Vec::new();
+
+            for raw in paths {
+                let canonical = match fs::canonicalize(Path::new(&raw)) {
+                    Ok(path) => path,
+                    Err(_) => {
+                        unresolved.push(raw);
+                        continue;
+                    }
+                };
+                let Some((root_id, root_abs)) = find_containing_root(&roots, &canonical) else {
+                    unresolved.push(raw);
+                    continue;
+                };
+                let rel = normalized_rel(&root_abs, &canonical);
+
+                if canonical.is_file() {
+                    let entry_id: Option<i64> = vault
+                        .reader
+                        .query_row(
+                            "SELECT id FROM entries
+                             WHERE root_id = ?1 AND rel_path = ?2 AND deletion_date IS NULL
+                             LIMIT 1",
+                            rusqlite::params![root_id, rel],
+                            |r| r.get(0),
+                        )
+                        .ok();
+                    if let Some(entry_id) = entry_id {
+                        entry_ids.insert(entry_id);
+                    } else {
+                        unresolved.push(raw);
+                    }
+                } else if canonical.is_dir() {
+                    let mut stmt = vault.reader.prepare(
+                        "SELECT id, rel_path FROM entries
+                         WHERE root_id = ?1 AND deletion_date IS NULL AND rel_path IS NOT NULL",
+                    )?;
+                    let child_prefix = format!("{rel}/");
+                    let mut found = false;
+                    for row in stmt.query_map(rusqlite::params![root_id], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                    })? {
+                        let (entry_id, entry_rel) = row?;
+                        if rel.is_empty()
+                            || entry_rel == rel
+                            || entry_rel.starts_with(&child_prefix)
+                        {
+                            entry_ids.insert(entry_id);
+                            found = true;
+                        }
+                    }
+                    if !found {
+                        unresolved.push(raw);
+                    }
+                } else {
+                    unresolved.push(raw);
+                }
+            }
+
+            let mut entry_ids: Vec<i64> = entry_ids.into_iter().collect();
+            entry_ids.sort_unstable();
+            Ok(json!({ "entry_ids": entry_ids, "unresolved": unresolved }))
+        }
     }
 }
 
@@ -888,11 +1072,53 @@ fn gallery_root_candidates() -> Vec<(String, PathBuf)> {
         home.join("Pictures").join("Camera Roll"),
     );
     push_gallery_root(&mut candidates, "Videos", home.join("Videos"));
+    push_gallery_root(&mut candidates, "Downloads", home.join("Downloads"));
     push_gallery_root(&mut candidates, "ShareX", documents.join("ShareX"));
     push_gallery_root(
         &mut candidates,
         "ShareX Screenshots",
         documents.join("ShareX").join("Screenshots"),
+    );
+
+    let google_drive = home.join("Google Drive");
+    let google_drive_my_drive = google_drive.join("My Drive");
+    if google_drive_my_drive.is_dir() {
+        push_gallery_root(&mut candidates, "Google Drive", google_drive_my_drive);
+    } else {
+        push_gallery_root(&mut candidates, "Google Drive", google_drive);
+    }
+
+    let dropbox = home.join("Dropbox");
+    let dropbox_camera_uploads = dropbox.join("Camera Uploads");
+    let dropbox_screenshots = dropbox.join("Screenshots");
+    let has_dropbox_photo_folders =
+        dropbox_camera_uploads.is_dir() || dropbox_screenshots.is_dir();
+    if dropbox_camera_uploads.is_dir() {
+        push_gallery_root(&mut candidates, "Dropbox Camera Uploads", dropbox_camera_uploads);
+    }
+    if dropbox_screenshots.is_dir() {
+        push_gallery_root(&mut candidates, "Dropbox Screenshots", dropbox_screenshots);
+    }
+    if !has_dropbox_photo_folders {
+        push_gallery_root(&mut candidates, "Dropbox", dropbox);
+    }
+
+    push_gallery_root(&mut candidates, "iCloud Photos", home.join("iCloudPhotos"));
+    let icloud_drive = home.join("iCloud Drive");
+    push_gallery_root(
+        &mut candidates,
+        "iCloud Drive Photos",
+        icloud_drive.join("iCloud Photos"),
+    );
+    push_gallery_root(
+        &mut candidates,
+        "iCloud Drive Photos",
+        icloud_drive.join("Photos"),
+    );
+    push_gallery_root(
+        &mut candidates,
+        "iCloud Photos",
+        home.join("Pictures").join("iCloud Photos"),
     );
 
     let mut one_drive_dirs: Vec<PathBuf> = Vec::new();

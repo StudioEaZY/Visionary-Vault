@@ -27,7 +27,7 @@ Most asset managers force an ugly trade-off: either lock your files inside a pro
 Visionary Vault is built around a tight set of core primitives instead of piling up one-off features:
 
 - **Zero-Sidecar, Multi-Root Vaults**: Attach existing folders anywhere on disk. Visionary Vault never writes sidecars or hidden metadata into your media directories.
-- **Default Gallery Vault & River View**: Automatic setup points a dedicated Gallery Vault at standard Pictures, Videos, ShareX, and OneDrive Pictures folders. River is a virtualized row-justified layout that preserves both landscape and portrait aspect ratios without cropping thumbnails.
+- **Default Gallery Vault & River View**: Automatic setup points a dedicated Gallery Vault at standard Pictures, Videos, Downloads, ShareX, OneDrive Pictures, and local Google Drive, iCloud Photos, and Dropbox photo folders. River is a virtualized row-justified layout that preserves both landscape and portrait aspect ratios without cropping thumbnails.
 - **Gallery-Native Drag & Drop**: Drop OS files or folders onto the window, or drag selections onto virtual folders and Library Views such as Trash, Uncategorized, Untagged, and Tag Manager.
 - **Built for 10,000+ Assets**: A pure Rust headless core (`vvault-core`) using a sequential `Dispatcher`, concurrent SQLite WAL reads, FTS5 full-text search, and virtualized gallery layouts.
 - **BLAKE3 Auto-Relinking & Hardlink Shadow Guard**: Fast partial BLAKE3 fingerprints detect moved or renamed files, with opt-in zero-KB same-volume hardlink shadows to protect against accidental external deletion.

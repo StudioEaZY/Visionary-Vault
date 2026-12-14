@@ -1,0 +1,320 @@
+id: t0003
+turn_hash: turn-cc6abb210db8
+alias: t0003
+epoch_id: epoch-81afff
+token_hash: ee7e1831206781c68e49514ebecd2093c1cec36a6015e5de712e4f5d4d13f6ff
+base_head: ef72f2cf9c8feb00065871a499412d89bd3ea1ff
+last_activity: 2026-12-14T22:58:30Z
+ts: 2026-12-14T22:43:52Z
+origin: llm:deepseek-flash
+prompt: "I went through your work and first of all NICE JOB... SECOND THOUGH I HAVE VERY HIGH STANDARDS\n\nOverall, the branch is cleanly structured. The unified pointer DnD contract (dragDrop.ts + dropActions.ts + DragOverlay.tsx), the Tauri native external file drop bridge, RiverLayout, and the backend ops (vault.import_paths, folder.unassign_all_entries, tag.clear_entries) are well separated and idiomatic.\n\nThat said, I caught 4 real hidden bugs and a few worthwhile improvements:\n\nHidden Bugs / Regressions to Fix\n\nCRITICAL: TrashView can permanently purge the wrong selected items on drag (TrashView.tsx)\n\nIn buildPointerTrashPayload: if you have a folder selected and drag an unselected entry to the Incinerator, entryIds becomes [draggedEntryId], while folderIds falls into : selectedFolders and still includes the selected folder. Dropping that single entry permanently purges the selected folder too (and vice versa when an entry is selected and you drag an unselected folder).\nFix: When the dragged item is NOT in the current selection (!entrySet.has(...) / !folderSet.has(...)), return only that dragged item (folderIds: [] for an unselected entry, entryIds: [] for an unselected folder).\n\nCRITICAL: bootstrap() can silently switch the Rust backend to Gallery Vault behind the UI's back (vaultStore.ts)\n\nIf bootstrap() is called while a vault is already open (stats.vault_open === true, which happens inside createVault, openVault, deleteVault, and enterEagleGhostMode) and hasSeededGalleryVault() is still false:\nLine 869 dispatches vault.create(\"Gallery Vault\"), which switches the Rust Dispatcher's active DB to Gallery Vault.\nLine 894 then checks if (!stats.vault_open) against the stale stats from line 851, skips reopening the user's vault, and never re-fetches stats/vaultInfo. The UI still thinks your vault is open while Rust is pointing at Gallery Vault.\nFix: Only run the Gallery Vault seeding block inside if (!stats.vault_open) (or re-open the previously active stats.vault_dir after seeding).\n\nDragging an asset onto a folder shows the wrong visual drop indicator (dragDrop.ts)\n\nresolveDropTargetAt computes position: 'above' | 'below' | 'on' for every drag over a folder, including payload.kind === 'entries' and 'external'.\nHovering near the top/bottom 28% of a folder row while dragging an asset shows the folder-reorder insertion line instead of highlighting the folder as an assignment target (even though dropping always assigns to that folder).\nFix: Only compute 'above' | 'below' when payload !== 'external' && payload.kind === 'folder'; force position = 'on' for entries and external drops.\n\nExternal drop edge cases in vault.import_paths (vault.rs)\n\nBlocks the whole Dispatcher: Dropping a large folder calls scan_roots synchronously inside handle_vault_action while holding Mutex<Dispatcher>, freezing all other mutations until the scan finishes.\nAlready-attached subfolder dropped onto a virtual folder: If you drop a subfolder that lives inside an existing root onto a sidebar virtual folder, before_ids already contains those entries, so new_entry_ids is empty and nothing gets assigned to the virtual folder (shows \"Nothing new to import\").\nDropping a file already inside an attached root: Copies the file into <vault_dir>/library/, creating a duplicate on disk instead of indexing/referencing the existing file.\n\n---- THEN ADD THESE WORTWHILE IMPORVMENTS ---\n\nStartup latency regression in bootstrap() (vaultStore.ts): vault.discover was moved back onto the synchronous startup critical path (walking Documents, AppData, Home, and OneDrive before opening lastVaultDir and fetching the first gallery window). If lastVaultDir is already saved and valid, you can open it immediately and defer vault.discover / Gallery Vault seeding until after first paint.\nDead duplicate check (vaultStore.ts): Lines 971-975 immediately re-check the exact condition that was just verified on line 965.\nTrashEntryPreview polish (TrashView.tsx): Reset failed in a useEffect on entry.id, and add the same <video src=\"...#t=0.5\"> / AVIF fallback used in GalleryCard so trashed videos/AVIFs without .webp thumbs still show real previews.\nRiverLayout scroll stability (RiverLayout.tsx): Recomputing all rows from index 0 whenever a new page loads in cardsByIndex can shift rows above the viewport when unloaded items switch from UNKNOWN_ASPECT (16/9) to their actual aspect ratios. Worth keeping an eye on with 5k+ mixed-aspect libraries.\ngallery_root_candidates() scope (vault.rs): Currently checks Pictures, Videos, ShareX, and OneDrive (with nice parent/child dedup). Downloads, Google Drive, iCloud, and Dropbox aren't wired in yet if you wanted those in this branch.\r\n"
+prompt_hash: 51503221b41920d9
+task: task-t0003
+targets:
+- apps/desktop/src/views/TrashView.tsx
+- apps/desktop/src/store/vaultStore.ts
+- apps/desktop/src/dnd/dragDrop.ts
+- apps/desktop/src/dnd/dropActions.ts
+- apps/desktop/src/App.tsx
+- apps/desktop/src/transport/types.ts
+- apps/desktop/src/components/gallery/RiverLayout.tsx
+- apps/desktop/src/panels/GalleryPanel.tsx
+- crates/vvault-core/src/handlers/vault.rs
+- crates/vvault-core/src/messages.rs
+- crates/vvault-core/tests/engine_phase5.rs
+scope:
+  files:
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+intents:
+- id: trash-payload-safety
+  action: update
+  targets:
+  - apps/desktop/src/views/TrashView.tsx
+  title: Make the Trash drop payload contain only the dragged item when it is unselected
+- id: bootstrap-detached-gallery
+  action: update
+  targets:
+  - apps/desktop/src/store/vaultStore.ts
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  title: Move Gallery Vault provisioning after first paint without switching the active Dispatcher DB
+  statement: Open a valid last-used vault immediately, defer vault.discover and Gallery Vault provisioning, and provision the gallery vault without changing the active vault.
+- id: drop-indicator-fix
+  action: update
+  targets:
+  - apps/desktop/src/dnd/dragDrop.ts
+  title: Only compute folder insertion positions for folder drags
+  statement: Asset and external drops on folder rows must always resolve to the whole-row assignment target.
+- id: async-import-paths
+  action: update
+  targets:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/App.tsx
+  - crates/vvault-core/tests/engine_phase5.rs
+  title: Make external import staging non-blocking and resolve existing paths without copying
+  statement: vault.import_paths must not scan under the dispatcher lock. It stages roots and files, returns vault paths and root ids for the existing async scanner, and avoids duplicating files already inside attached roots. A new vault.resolve_paths query resolves dropped subfolders and files after scanning; folder drops assign all resolved entries.
+- id: trash-preview-polish
+  action: update
+  targets:
+  - apps/desktop/src/views/TrashView.tsx
+  title: Reset Trash preview failures per entry and support video/AVIF previews
+- id: river-scroll-anchor
+  action: update
+  targets:
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  title: Anchor the River viewport when lazy pages change rows above the fold
+- id: gallery-root-scope
+  action: update
+  targets:
+  - crates/vvault-core/src/handlers/vault.rs
+  title: Add Downloads, Google Drive, iCloud Photos, and Dropbox gallery candidates
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/async-import-paths.yaml
+  - .afwe/intents/bootstrap-detached-gallery.yaml
+  - .afwe/intents/drop-indicator-fix.yaml
+  - .afwe/intents/gallery-root-scope.yaml
+  - .afwe/intents/river-scroll-anchor.yaml
+  - .afwe/intents/trash-payload-safety.yaml
+  - .afwe/intents/trash-preview-polish.yaml
+  - .gitattributes
+  - .gitignore
+  - FEATURE_TRACKER.md
+  - README.md
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/TrashView.tsx
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src/App.tsx::App
+  - apps/desktop/src/components/gallery/RiverLayout.tsx::RiverLayout
+  - apps/desktop/src/dnd/dragDrop.ts::resolveDropTargetAt
+  - apps/desktop/src/store/vaultStore.ts::VaultStoreState
+  - apps/desktop/src/store/vaultStore.ts::useVaultStore
+  - apps/desktop/src/transport/types.ts::ImportPathsResultDto
+  - apps/desktop/src/transport/types.ts::ResolvePathsResultDto
+  - apps/desktop/src/views/TrashView.tsx::TrashEntryPreview
+  - apps/desktop/src/views/TrashView.tsx::TrashView
+  - crates/vvault-core/src/handlers/vault.rs::active_entry_exists_for_file
+  - crates/vvault-core/src/handlers/vault.rs::attach_directory_root
+  - crates/vvault-core/src/handlers/vault.rs::find_containing_root
+  - crates/vvault-core/src/handlers/vault.rs::gallery_root_candidates
+  - crates/vvault-core/src/handlers/vault.rs::handle_vault_action
+  - crates/vvault-core/src/handlers/vault.rs::has_active_entries_under
+  - crates/vvault-core/src/handlers/vault.rs::import_external_paths
+  - crates/vvault-core/src/handlers/vault.rs::list_roots
+  - crates/vvault-core/src/handlers/vault.rs::normalized_rel
+  - crates/vvault-core/src/handlers/vault.rs::provision_gallery_vault
+  - crates/vvault-core/src/handlers/vault.rs::query_vault
+  - crates/vvault-core/src/messages.rs::GalleryRootSpec
+  - crates/vvault-core/src/messages.rs::VaultAction
+  - crates/vvault-core/src/messages.rs::VaultQueryOp
+  - crates/vvault-core/src/messages.rs::op_catalog
+  - crates/vvault-core/src/messages.rs::parse_dot_op
+  - crates/vvault-core/tests/engine_phase5.rs::import_paths_stages_async_scans_and_reuses_attached_roots
+  - crates/vvault-core/tests/engine_phase5.rs::provision_gallery_keeps_the_active_vault_untouched
+  - crates/vvault-core/src/handlers/vault.rs::ensure_directory_root
+  - crates/vvault-core/src/handlers/vault.rs::root_entry_ids
+  - crates/vvault-core/tests/engine_phase5.rs::import_paths_attaches_folders_copies_files_and_clears_classification
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .gitignore
+  - AGENTS.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: Fix Trash payload safety, detached Gallery provisioning, async import staging, folder drop indicators, and polish Trash/River behavior
+committed_at: 2026-12-14T22:58:33Z
+turn_token: afwe_tok_2759dbfc584aa46cc7b5131c36ec494a
+post_hashes:
+  .afwe/intents/async-import-paths.yaml: 3a4419f1299263e8
+  .afwe/intents/bootstrap-detached-gallery.yaml: c5cc1c3fe1dc7599
+  .afwe/intents/drop-indicator-fix.yaml: 2bed5b53047c2fc5
+  .afwe/intents/gallery-root-scope.yaml: c943634b8f1ac71d
+  .afwe/intents/river-scroll-anchor.yaml: 63cb2168b5def21e
+  .afwe/intents/trash-payload-safety.yaml: 40cba6639addad35
+  .afwe/intents/trash-preview-polish.yaml: eeb326521a38133a
+  .gitattributes: 21316a75c1ce7711
+  .gitignore: 84fd00ec68b6eb3d
+  FEATURE_TRACKER.md: 27396145538be478
+  README.md: 480e1660f2b3d514
+  apps/desktop/src/App.tsx: 719ebcd90682042f
+  apps/desktop/src/components/gallery/RiverLayout.tsx: a30d8cb308a4b6aa
+  apps/desktop/src/dnd/dragDrop.ts: a827900228246a36
+  apps/desktop/src/store/vaultStore.ts: c935e22ad312b017
+  apps/desktop/src/transport/types.ts: 5cdce12a143cbbad
+  apps/desktop/src/views/TrashView.tsx: b0611192438b77dc
+  crates/vvault-core/src/handlers/vault.rs: 04e79a3bef444ca2
+  crates/vvault-core/src/messages.rs: 038a5ac326238454
+  crates/vvault-core/tests/engine_phase5.rs: 424790654f1f6a77
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

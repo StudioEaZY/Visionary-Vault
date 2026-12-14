@@ -90,7 +90,7 @@ export function resolveDropTargetAt(
 
   const rawKind = zone.dataset.vvaultDrop as DropTargetKind | undefined;
   const id = zone.dataset.vvaultDropId ?? '';
-  if (!rawKind || !id && rawKind !== 'gallery' && rawKind !== 'folder-root') return null;
+  if (!rawKind || (!id && rawKind !== 'gallery' && rawKind !== 'folder-root')) return null;
 
   const target: DropTarget = {
     kind: rawKind,
@@ -99,9 +99,14 @@ export function resolveDropTargetAt(
   };
 
   if (rawKind === 'folder') {
-    const rect = zone.getBoundingClientRect();
-    const ratio = (y - rect.top) / Math.max(1, rect.height);
-    target.position = ratio < 0.28 ? 'above' : ratio > 0.72 ? 'below' : 'on';
+    if (payload !== 'external' && payload.kind === 'folder') {
+      const rect = zone.getBoundingClientRect();
+      const ratio = (y - rect.top) / Math.max(1, rect.height);
+      target.position = ratio < 0.28 ? 'above' : ratio > 0.72 ? 'below' : 'on';
+    } else {
+      // Assets and external drops always target the whole folder row.
+      target.position = 'on';
+    }
   }
 
   if (payload === 'external') return target;

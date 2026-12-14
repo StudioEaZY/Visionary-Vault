@@ -245,11 +245,12 @@ export default function App() {
   const handleExternalDrop = async (paths: string[], target: DropTarget | null) => {
     if (paths.length === 0) return;
     const store = useVaultStore.getState();
-    const folderId = target?.kind === 'folder' ? target.id : null;
-    const result = await store.importExternalPaths(paths, folderId);
+    const result = await store.importExternalPaths(paths);
     if (!result) return;
 
-    if (target?.kind === 'library' && target.id === 'trash' && result.entry_ids.length > 0) {
+    if (target?.kind === 'folder' && result.entry_ids.length > 0) {
+      await store.assignEntriesToFolder(target.id, result.entry_ids);
+    } else if (target?.kind === 'library' && target.id === 'trash' && result.entry_ids.length > 0) {
       await store.softDeleteEntries(result.entry_ids);
     } else if (
       target?.kind === 'library' &&

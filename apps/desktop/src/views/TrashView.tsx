@@ -218,24 +218,60 @@ const IMAGE_PREVIEW_EXTS = new Set([
 ]);
 
 const TrashEntryPreview: React.FC<{ entry: TrashEntryDto }> = ({ entry }) => {
-  const [failed, setFailed] = useState(false);
+  const [phase, setPhase] = useState<'thumb' | 'asset' | 'failed'>('thumb');
   const ext = entry.ext.toLowerCase();
-  if (failed) {
-    if (VIDEO_PREVIEW_EXTS.has(ext)) return <Film size={24} color="#94a3b8" />;
-    if (IMAGE_PREVIEW_EXTS.has(ext)) return <ImageIcon size={24} color="#94a3b8" />;
-    return <FileText size={24} color="#94a3b8" />;
+  const isVideo = VIDEO_PREVIEW_EXTS.has(ext);
+  const isAvif = ext === 'avif';
+
+  useEffect(() => {
+    setPhase('thumb');
+  }, [entry.id]);
+
+  if (phase === 'thumb') {
+    return (
+      <img
+        src={vaultTransport.resolveThumbUrl(entry.id, entry.thumb_key)}
+        alt={entry.title}
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onError={() => setPhase(isVideo || isAvif ? 'asset' : 'failed')}
+        {...stylex.props(styles.previewImg)}
+      />
+    );
   }
-  return (
-    <img
-      src={vaultTransport.resolveThumbUrl(entry.id, entry.thumb_key)}
-      alt={entry.title}
-      loading="lazy"
-      decoding="async"
-      draggable={false}
-      onError={() => setFailed(true)}
-      {...stylex.props(styles.previewImg)}
-    />
-  );
+
+  if (phase === 'asset') {
+    if (isVideo) {
+      return (
+        <video
+          src={`${vaultTransport.resolveAssetUrl(entry.id)}#t=0.5`}
+          muted
+          playsInline
+          preload="metadata"
+          onError={() => setPhase('failed')}
+          {...stylex.props(styles.previewImg)}
+        />
+      );
+    }
+    if (isAvif) {
+      return (
+        <img
+          src={vaultTransport.resolveAssetUrl(entry.id)}
+          alt={entry.title}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => setPhase('failed')}
+          {...stylex.props(styles.previewImg)}
+        />
+      );
+    }
+  }
+
+  if (isVideo) return <Film size={24} color="#94a3b8" />;
+  if (IMAGE_PREVIEW_EXTS.has(ext)) return <ImageIcon size={24} color="#94a3b8" />;
+  return <FileText size={24} color="#94a3b8" />;
 };
 
 export const TrashView: React.FC = () => {
@@ -388,19 +424,33 @@ export const TrashView: React.FC = () => {
     setSelectionAnchor(key);
   };
 
+  const buildTrashSelection = (fallback: TrashSelectionKey): TrashSelectionKey[] => {
+    if (fallback.kind === 'entry') {
+      const draggedSelected = entrySet.has(Number(fallback.id));
+      if (!draggedSelected) return [{ kind: 'entry', id: String(fallback.id) }];
+      const selected: TrashSelectionKey[] = [
+        ...selectedEntries.map((id) => ({ kind: 'entry' as const, id: String(id) })),
+        ...selectedFolders.map((id) => ({ kind: 'folder' as const, id })),
+      ];
+      return selected.length > 0 ? selected : [{ kind: 'entry', id: String(fallback.id) }];
+    }
+    const draggedSelected = folderSet.has(fallback.id);
+    if (!draggedSelected) return [{ kind: 'folder', id: fallback.id }];
+    const selected: TrashSelectionKey[] = [
+      ...selectedEntries.map((id) => ({ kind: 'entry' as const, id: String(id) })),
+      ...selectedFolders.map((id) => ({ kind: 'folder' as const, id })),
+    ];
+    return selected.length > 0 ? selected : [{ kind: 'folder', id: fallback.id }];
+  };
+
   const buildPointerTrashPayload = (fallback: TrashSelectionKey) => {
-    const entryIds =
-      fallback.kind === 'entry' && entrySet.has(Number(fallback.id))
-        ? selectedEntries
-        : fallback.kind === 'entry'
-          ? [Number(fallback.id)]
-          : selectedEntries;
-    const folderIds =
-      fallback.kind === 'folder' && folderSet.has(fallback.id)
-        ? selectedFolders
-        : fallback.kind === 'folder'
-          ? [fallback.id]
-          : selectedFolders;
+    const selection = buildTrashSelection(fallback);
+    const entryIds = selection
+      .filter((item) => item.kind === 'entry')
+      .map((item) => Number(item.id));
+    const folderIds = selection
+      .filter((item) => item.kind === 'folder')
+      .map((item) => item.id);
     return {
       kind: 'trash' as const,
       entryIds,
@@ -410,19 +460,15 @@ export const TrashView: React.FC = () => {
   };
 
   const buildDragPayload = (fallback: TrashSelectionKey) => {
-    const eIds =
-      fallback.kind === 'entry' && entrySet.has(Number(fallback.id))
-        ? selectedEntries
-        : fallback.kind === 'entry'
-          ? [Number(fallback.id)]
-          : selectedEntries;
-    const fIds =
-      fallback.kind === 'folder' && folderSet.has(fallback.id)
-        ? selectedFolders
-        : fallback.kind === 'folder'
-          ? [fallback.id]
-          : selectedFolders;
-    return JSON.stringify({ entryIds: eIds, folderIds: fIds });
+    const selection = buildTrashSelection(fallback);
+    return JSON.stringify({
+      entryIds: selection
+        .filter((item) => item.kind === 'entry')
+        .map((item) => Number(item.id)),
+      folderIds: selection
+        .filter((item) => item.kind === 'folder')
+        .map((item) => item.id),
+    });
   };
 
   const ctxQuickActions = useMemo<VaultQuickAction[]>(() => {

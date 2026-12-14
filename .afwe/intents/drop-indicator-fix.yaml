@@ -1,0 +1,17 @@
+id: drop-indicator-fix
+title: Only compute folder insertion positions for folder drags
+statement: Asset and external drops on folder rows must always resolve to the whole-row assignment target.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/dnd/dragDrop.ts
+from_turns:
+- t0003
+history:
+- turn: t0003
+  ts: 2026-12-14T22:44:15Z
+  statement: Asset and external drops on folder rows must always resolve to the whole-row assignment target.
+created: 2026-12-14T22:44:15Z
+updated: 2026-12-14T22:44:15Z
+task: task-t0003

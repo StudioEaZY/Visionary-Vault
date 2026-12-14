@@ -16,7 +16,7 @@ This tracker documents what is **implemented today** in the Rust/Tauri engine an
 - **Deterministic Git-Friendly Snapshots**: Export and diff sorted JSONL and RDF/Turtle (`.ttl`) metadata snapshots without binary SQLite merge conflicts.
 - **Tag & Relation Primitives**: Hierarchical compositional tags (`tag_parents`), aliases, tag groups, typed `(subject, predicate, object)` relations, and custom metadata fields (`text`, `multiline`, `dropdown`, `number`, `date`, `url`, `boolean`).
 - **Trash Policies & Salvage Yard**: Soft-delete policies (`today`, `14d`, `forever`) and automatic color palette preservation in the Salvage Yard.
-- **External Path Import**: `vault.import_paths` copies dropped files into a vault-owned Library root, attaches dropped directories as scanned roots, and optionally assigns newly indexed entries to a virtual folder.
+- **External Path Import**: `vault.import_paths` stages dropped files (copied into a vault-owned Library root) and folders (attached as roots) for the existing async scanner instead of scanning under the Dispatcher lock. `vault.resolve_paths` resolves dropped subfolders and files inside already-attached roots without copying them again, and `vault.provision_gallery` maintains the Gallery Vault without switching the active DB.
 
 ### 2. Media, Thumbnails & Eagle Migration
 - **Safe Parallel Thumbnailing**: Bounded 2-thread background WebP thumbnailer with serialized heavy-format locking, PSD/PSB `8BIM` embedded preview extraction (falling back to Windows Shell COM or bounded decode), and panic recovery.
@@ -28,11 +28,11 @@ This tracker documents what is **implemented today** in the Rust/Tauri engine an
 - **1:1 Dot-Op Parity**: Every `VaultMessage` and `VaultQuery` is exposed via `vvault ops`, `vvault call`, `vvault serve` (HTTP + `206 Partial Content` range streaming), and `vvault mcp` (Model Context Protocol stdio server).
 
 ### 4. Desktop Shell (`apps/desktop`)
-- **Default Gallery Vault**: Automatic provisioning creates a dedicated Gallery Vault pointed at discovered Pictures, Videos, ShareX, and OneDrive Pictures folders, attaches them as roots, and scans them without copying media.
+- **Default Gallery Vault**: Automatic provisioning creates a dedicated Gallery Vault pointed at discovered Pictures, Videos, Downloads, ShareX, OneDrive Pictures, and local Google Drive, iCloud Photos, and Dropbox photo folders, attaches them as roots, and scans them without copying media. A valid last-used vault opens immediately; discovery and detached Gallery Vault provisioning are deferred until after the first gallery window paints.
 - **River Display Mode**: Row-justified flow that solves each row's height to fill the available width, preserving true landscape and portrait aspect ratios via `object-fit: contain` (no thumbnail cropping); virtualized with the other display modes.
 - **Drag & Drop**: Native OS file/folder drops import files into the vault-owned Library root or attach folders as roots. Internal pointer-driven drag and drop moves assets into virtual folders and applicable Library Views (Trash, Uncategorized, Untagged, Tag Manager), plus reorders Library Views and reparents folders.
 - **Docked Multi-Pane Workspace**: Built on `@awe/core` + `@praxis/core` with Grid, Landscape, Waterfall, River, List, and Justified virtualized layouts; the three main panel containers use square corners while controls keep their own radii.
-- **Trash Previews & Range Selection**: Trash entries show WebP-capable thumbnail previews with graceful fallbacks; Ctrl/Cmd toggles and Shift selects a contiguous range across entries and folders.
+- **Trash Previews & Range Selection**: Trash entries show WebP-capable thumbnail previews with video-frame and AVIF source fallbacks plus graceful icons; Ctrl/Cmd toggles and Shift selects a contiguous range across entries and folders.
 - **Session Persistence & Crash Diagnostics**: Remembers last opened vault, view, filters, sort, and display options; logs Rust panics, thumbnail errors, and frontend exceptions to `%LOCALAPPDATA%\vVault\logs\crash.log` with a recovery banner.
 
 ---

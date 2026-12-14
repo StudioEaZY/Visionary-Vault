@@ -40,9 +40,19 @@ pub enum VaultAction {
     Delete { vault_dir: String },
     ImportPaths {
         paths: Vec<String>,
-        #[serde(default)]
-        folder_id: Option<String>,
     },
+    ProvisionGallery {
+        vault_dir: String,
+        name: String,
+        #[serde(default)]
+        roots: Vec<GalleryRootSpec>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct GalleryRootSpec {
+    pub label: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -277,6 +287,10 @@ pub enum VaultQueryOp {
     Themes,
     Discover,
     CheckPaths {
+        #[serde(default)]
+        paths: Vec<String>,
+    },
+    ResolvePaths {
         #[serde(default)]
         paths: Vec<String>,
     },
@@ -519,7 +533,9 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.themes", OpKind::Query, "Return installed and custom themes", serde_json::json!({"type":"object"})),
         spec("vault.discover", OpKind::Query, "Discover OS preset locations, existing vaults, and hidden ghost vault path", serde_json::json!({"type":"object"})),
         spec("vault.check_paths", OpKind::Query, "Verify which vault directories still exist on disk and read their live metadata", serde_json::json!({"type":"object","required":["paths"]})),
-        spec("vault.import_paths", OpKind::Message, "Import external dropped files into the vault-owned Library root and attach dropped directories as scanned roots", serde_json::json!({"type":"object","required":["paths"]})),
+        spec("vault.import_paths", OpKind::Message, "Stage external dropped files and folders: copy files into the Library root, attach new roots, and return vault paths plus roots for the async scanner", serde_json::json!({"type":"object","required":["paths"]})),
+        spec("vault.provision_gallery", OpKind::Message, "Create or attach roots to the Gallery Vault without changing the currently open vault", serde_json::json!({"type":"object","required":["vault_dir","name"]})),
+        spec("vault.resolve_paths", OpKind::Query, "Resolve files or folders inside attached roots to active entry ids after an async scan", serde_json::json!({"type":"object","required":["paths"]})),
         // Roots
         spec("root.add", OpKind::Message, "Attach an additional filesystem root folder without copying files", serde_json::json!({"type":"object","required":["label","abs_path"]})),
         spec("root.update", OpKind::Message, "Update root label or watcher state", serde_json::json!({"type":"object","required":["root_id"]})),
@@ -631,7 +647,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
 
     // Query domains/ops check first
     let query_envelope = match (domain, action) {
-        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths")
+        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths")
         | ("search", "window" | "facets")
         | ("entry", "get_detail" | "get_batch_cards" | "get_comments")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview")
