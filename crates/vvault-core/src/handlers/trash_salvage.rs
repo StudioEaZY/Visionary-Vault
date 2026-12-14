@@ -273,6 +273,18 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
             entry_ids,
             folder_ids,
         } => {
+            let mut shadow_rels: Vec<String> = Vec::new();
+            {
+                let mut stmt = vault.reader.prepare(
+                    "SELECT shadow_rel_path FROM entries WHERE id = ?1 AND deletion_date IS NOT NULL AND shadow_rel_path IS NOT NULL",
+                )?;
+                for &eid in &entry_ids {
+                    if let Ok(rel) = stmt.query_row(params![eid], |r| r.get::<_, String>(0)) {
+                        shadow_rels.push(rel);
+                    }
+                }
+            }
+
             let tx = vault.writer.transaction()?;
             for &eid in &entry_ids {
                 tx.execute("DELETE FROM entries_fts WHERE entry_id = ?1", params![eid])?;
@@ -288,6 +300,14 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                 )?;
             }
             tx.commit()?;
+
+            let shadow_root = vault.vault_dir.join("shadow");
+            for rel in shadow_rels {
+                let p = shadow_root.join(&rel);
+                if p.is_file() {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
             Ok((
                 json!({ "purged_entries": entry_ids.len(), "purged_folders": folder_ids.len() }),
                 StateDelta {

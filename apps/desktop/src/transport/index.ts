@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import type { DispatchOutcome, OpSpec, VaultTransport } from './types';
+import type { DispatchOutcome, OpSpec, ScanJobStatusDto, VaultTransport } from './types';
 
 function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -55,6 +56,79 @@ class TauriTransport implements VaultTransport {
 
   revealInOs(entryId: number): Promise<void> {
     return invoke<void>('vvault_reveal_in_os', { entryId });
+  }
+
+  getScanStatus(): Promise<ScanJobStatusDto> {
+    return invoke<ScanJobStatusDto>('vvault_scan_status');
+  }
+
+  async startScan(
+    rootId?: number,
+    onProgress?: (status: ScanJobStatusDto) => void,
+  ): Promise<ScanJobStatusDto> {
+    return new Promise<ScanJobStatusDto>((resolve, reject) => {
+      let unlisten: (() => void) | null = null;
+      let done = false;
+
+      const finish = (status: ScanJobStatusDto, err?: string) => {
+        if (done) return;
+        done = true;
+        if (unlisten) unlisten();
+        if (err) reject(new Error(err));
+        else resolve(status);
+      };
+
+      void listen<{
+        running?: boolean;
+        phase?: string;
+        progress?: Partial<ScanJobStatusDto>;
+        status?: ScanJobStatusDto;
+        error?: string;
+      }>('vvault://scan-progress', (ev) => {
+        const p = ev.payload;
+        if (p.progress && onProgress) {
+          onProgress({
+            running: true,
+            phase: p.progress.phase ?? 'indexing',
+            root_id: p.progress.root_id ?? null,
+            processed: p.progress.processed ?? 0,
+            total: p.progress.total ?? 0,
+            inserted: p.progress.inserted ?? 0,
+            updated: p.progress.updated ?? 0,
+            relinked: p.progress.relinked ?? 0,
+            missing: p.progress.missing ?? 0,
+            ignored_junk: p.progress.ignored_junk ?? 0,
+            eagle_libraries_detected: p.progress.eagle_libraries_detected ?? [],
+            error: null,
+            finished_seq: 0,
+          });
+        }
+        if (p.running === false) {
+          const st = p.status ?? {
+            running: false,
+            phase: p.phase ?? 'completed',
+            root_id: rootId ?? null,
+            processed: 0,
+            total: 0,
+            inserted: 0,
+            updated: 0,
+            relinked: 0,
+            missing: 0,
+            ignored_junk: 0,
+            eagle_libraries_detected: [],
+            error: p.error ?? null,
+            finished_seq: 0,
+          };
+          onProgress?.(st);
+          finish(st, p.error);
+        }
+      })
+        .then((fn) => {
+          unlisten = fn;
+          return invoke('vvault_scan_async', { rootId: rootId ?? null });
+        })
+        .catch((err) => finish({} as ScanJobStatusDto, String(err)));
+    });
   }
 }
 
@@ -152,6 +226,37 @@ class HttpVaultTransport implements VaultTransport {
 
   async revealInOs(entryId: number): Promise<void> {
     throw new Error(`Reveal in OS is available in Desktop mode (entry ${entryId})`);
+  }
+
+  async getScanStatus(): Promise<ScanJobStatusDto> {
+    const resp = await fetch(`${this.apiBase}/api/scan/status`);
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch scan status (HTTP ${resp.status})`);
+    }
+    return (await resp.json()) as ScanJobStatusDto;
+  }
+
+  async startScan(
+    rootId?: number,
+    onProgress?: (status: ScanJobStatusDto) => void,
+  ): Promise<ScanJobStatusDto> {
+    const startResp = await fetch(`${this.apiBase}/api/scan/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ root_id: rootId ?? null }),
+    });
+    if (!startResp.ok) {
+      throw new Error(`Failed to start background scan (HTTP ${startResp.status})`);
+    }
+    while (true) {
+      await new Promise((r) => setTimeout(r, 180));
+      const st = await this.getScanStatus();
+      onProgress?.(st);
+      if (!st.running) {
+        if (st.error) throw new Error(st.error);
+        return st;
+      }
+    }
   }
 }
 

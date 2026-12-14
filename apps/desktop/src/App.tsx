@@ -6,10 +6,12 @@ import type { Panel } from '@awe/core';
 import { AweWorkspace, type ReactPanelComponent } from '@awe/react';
 import { registerVaultCommands } from './commands/registerCommands';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { EaglePortModal } from './components/EaglePortModal';
 import { EmmetFolderModal } from './components/EmmetFolderModal';
 import { FolderDeleteModal } from './components/FolderDeleteModal';
 import { LightboxModal } from './components/LightboxModal';
 import { SettingsSnapshotsModal } from './components/SettingsSnapshotsModal';
+import { ShadowGuardModal } from './components/ShadowGuardModal';
 import { VaultManagerModal } from './components/VaultManagerModal';
 import { GalleryPanel } from './panels/GalleryPanel';
 import { InspectorPanelView } from './panels/InspectorPanelView';
@@ -205,6 +207,8 @@ export default function App() {
           history={false}
         />
         <VaultManagerModal />
+        <ShadowGuardModal />
+        <EaglePortModal />
         <CommandPaletteModal />
         <EmmetFolderModal />
         <FolderDeleteModal />

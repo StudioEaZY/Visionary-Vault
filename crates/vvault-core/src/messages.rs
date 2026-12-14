@@ -23,6 +23,8 @@ pub enum VaultMessage {
     Ai(AiAction),
     Settings(SettingsAction),
     History(HistoryAction),
+    Shadow(ShadowAction),
+    Eagle(EagleAction),
     #[serde(skip)]
     Internal(InternalAction),
 }
@@ -39,8 +41,21 @@ pub enum VaultAction {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum RootAction {
-    Add { label: String, abs_path: String, #[serde(default = "default_true")] watch_enabled: bool },
-    Update { root_id: i64, label: Option<String>, watch_enabled: Option<bool> },
+    Add {
+        label: String,
+        abs_path: String,
+        #[serde(default = "default_true")]
+        watch_enabled: bool,
+        #[serde(default)]
+        shadow_enabled: bool,
+    },
+    Update {
+        root_id: i64,
+        label: Option<String>,
+        watch_enabled: Option<bool>,
+        #[serde(default)]
+        shadow_enabled: Option<bool>,
+    },
     Remove { root_id: i64 },
     Scan { root_id: Option<i64> },
     RelinkApply { entry_id: i64, new_root_id: i64, new_rel_path: String },
@@ -49,6 +64,7 @@ pub enum RootAction {
 fn default_true() -> bool { true }
 fn default_limit() -> u32 { 100 }
 fn default_depth() -> u8 { 2 }
+fn default_eagle_port_mode() -> String { "hardlink_shadow".to_string() }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
@@ -172,6 +188,37 @@ pub enum HistoryAction {
     Redo,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum ShadowAction {
+    EnableRoot { root_id: i64, enabled: bool },
+    Reconcile,
+    ResolveBatch {
+        entry_ids: Vec<i64>,
+        resolution: String,
+        #[serde(default)]
+        policy: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum EagleAction {
+    Port {
+        library_path: String,
+        #[serde(default = "default_eagle_port_mode")]
+        port_mode: String,
+        #[serde(default)]
+        excluded_folder_ids: Vec<String>,
+        #[serde(default = "default_true")]
+        include_trashed: bool,
+    },
+    CleanupExecute {
+        library_path: String,
+        confirm_token: String,
+    },
+}
+
 /// Internal messages emitted by async workers back into the sequential dispatcher.
 #[derive(Debug, Clone)]
 pub enum InternalAction {
@@ -197,6 +244,8 @@ pub enum VaultQuery {
     Salvage(SalvageQuery),
     Root(RootQuery),
     Snapshot(SnapshotQuery),
+    Shadow(ShadowQuery),
+    Eagle(EagleQuery),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -325,6 +374,20 @@ pub enum RootQuery {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum SnapshotQuery {
     Diff,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum ShadowQuery {
+    CheckVolume { path: String },
+    ReconcileQueue,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum EagleQuery {
+    Inspect { library_path: String },
+    CleanupAudit { library_path: String },
 }
 
 /// Lean (~120B) Gallery Card projection strictly used for 10k+ virtualized scrolling over IPC.
@@ -507,6 +570,17 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("settings.import_theme", OpKind::Message, "Import theme JSON", serde_json::json!({"type":"object","required":["json"]})),
         spec("history.undo", OpKind::Message, "Undo last reversible VaultMessage", msg_schema),
         spec("history.redo", OpKind::Message, "Redo last undone VaultMessage", qry_schema),
+        // Hardlink Shadow Guard
+        spec("shadow.enable_root", OpKind::Message, "Toggle same-volume zero-KB hardlink shadow guard for a root", serde_json::json!({"type":"object","required":["root_id","enabled"]})),
+        spec("shadow.reconcile", OpKind::Message, "Sweep shadow-protected entries for externally deleted originals", serde_json::json!({"type":"object"})),
+        spec("shadow.resolve_batch", OpKind::Message, "Batch restore, keep managed, or trash shadow-backed missing entries", serde_json::json!({"type":"object","required":["entry_ids","resolution"]})),
+        spec("shadow.check_volume", OpKind::Query, "Check whether a filesystem path shares the vault volume for zero-KB hardlinks", serde_json::json!({"type":"object","required":["path"]})),
+        spec("shadow.reconcile_queue", OpKind::Query, "List missing originals with intact shadow copies", serde_json::json!({"type":"object"})),
+        // Eagle .library Porting & Audit
+        spec("eagle.inspect", OpKind::Query, "Read-only Ghost Preview and schema anomaly diagnostic audit of an Eagle .library", serde_json::json!({"type":"object","required":["library_path"]})),
+        spec("eagle.port", OpKind::Message, "Non-destructively port an Eagle .library into vVault", serde_json::json!({"type":"object","required":["library_path"]})),
+        spec("eagle.cleanup_audit", OpKind::Query, "Audit ported Eagle entries against shadow/copy hashes before optional cleanup", serde_json::json!({"type":"object","required":["library_path"]})),
+        spec("eagle.cleanup_execute", OpKind::Message, "Delete verified source Eagle .info folders after explicit confirmation", serde_json::json!({"type":"object","required":["library_path","confirm_token"]})),
     ]
 }
 
@@ -534,7 +608,9 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("trash", "list_by_policy")
         | ("salvage", "list_window")
         | ("root", "list" | "relink_queue")
-        | ("snapshot", "diff") => Some(serde_json::json!({
+        | ("snapshot", "diff")
+        | ("shadow", "check_volume" | "reconcile_queue")
+        | ("eagle", "inspect" | "cleanup_audit") => Some(serde_json::json!({
             "domain": domain,
             "query": { "op": action, "params": params_obj }
         })),
@@ -551,6 +627,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
             | ("trash", "list_by_policy")
             | ("root", "list" | "relink_queue")
             | ("snapshot", "diff")
+            | ("shadow", "reconcile_queue")
     );
 
     if let Some(env) = query_envelope {
@@ -567,7 +644,10 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         return Ok(ParsedOp::Query(q));
     }
 
-    let msg_envelope = if matches!((domain, action), ("history", "undo" | "redo")) {
+    let msg_envelope = if matches!(
+        (domain, action),
+        ("history", "undo" | "redo") | ("shadow", "reconcile")
+    ) {
         serde_json::json!({
             "domain": domain,
             "action": { "op": action }

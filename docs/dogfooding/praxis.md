@@ -50,3 +50,15 @@
   - `PraxisAdaptiveDialog`, `PraxisSegmented`, `PraxisSelect`, `PraxisTextInput`, `PraxisTextArea`, `PraxisCheckboxListItem`, `PraxisSlider`, `PraxisSurface`, `PraxisBadge`, `PraxisHeading`, and `PraxisText` composed cleanly under strict TypeScript (`noUnusedLocals: true`, `noUnusedParameters: true`) with dynamic `platform` (`desktop`/`web`/`mobile`) and `colorMode` (`dark`/`light`) switching.
   - **Minor Friction Notes:** `PraxisText` `color` union (`inherit | disabled | primary | secondary | muted | accent`) omits `'error'`/`'danger'` (used `PraxisBadge variant="error"` cleanly instead), and `PraxisText` weights/tags remain cohesive via `PraxisHeading` + `PraxisBadge`.
 - **TURN_AUDIT:** `turn_necessary: true` — zero Astryx component fallbacks required throughout all of Phase 4.
+
+### [T-008] `WIN` / `FRICTION` — Praxis Built Phase 5 Shadow Guard & Eagle Port Wizard With Strict TS Token Audit
+- **Context:** Authoring `ShadowGuardModal.tsx` and `EaglePortModal.tsx` plus updating `VaultManagerModal.tsx`, `SidebarPanel.tsx`, and `GalleryPanel.tsx` using only `@praxis/core`, `@praxis/themes`, and StyleX (`0` Tailwind classes).
+- **Detail:**
+  - Strict TypeScript (`noUnusedLocals: true`, `noUnusedParameters: true`) caught 3 ergonomic API differences against consumer intuition:
+    1. `PraxisButtonProps` supports `variant?: 'primary' | 'secondary' | 'ghost'` (no `'danger'` / `'destructive'` variant and no `size` prop unlike `PraxisIconButton`).
+    2. `PraxisSwitchProps` accepts `{ label, checked, onChange }` with no `isDisabled` prop (unlike `PraxisButton`, forcing a consumer wrapper with `pointerEvents: 'none'` + reduced opacity for cross-volume disabled root Shadow Guard switches).
+    3. `PraxisSurface` uses `variant: 'inset' | 'panel' | 'elevated'` (with `praxisVars.surfacePanel`) and `PraxisText` uses `weight: 'normal' | 'medium' | 'semibold' | 'bold'` (not `'regular'`).
+  - Once aligned, `tsc --noEmit`, `vite build`, and live Chromium inspection of both multi-step dialogs passed with `0` console errors and `0` failed requests.
+- **Upstream Recommendation:**
+  - Add `variant?: 'danger'` (or `tone?: 'destructive'`) to `PraxisButtonProps` for irreversible confirmation actions (e.g., Purge Trash / Delete Originals), and add optional `isDisabled?: boolean` to `PraxisSwitchProps` for consistent accessibility (`disabled` / `aria-disabled`).
+- **TURN_AUDIT:** `turn_necessary: true` — zero Astryx component fallbacks used; clean StyleX compilation throughout.

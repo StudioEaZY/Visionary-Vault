@@ -40,3 +40,8 @@
 - **Context:** Wiring Phase 4's dedicated center views (`TagManagerView`, `RelationsGraphView`, `TrashView`, `SalvageYardView`), global `paste`/`Space` listeners, and 4 new modal dialogs around `<AweWorkspace>`.
 - **Detail:** Swapping center panel views inside `vvault.gallery`, registering 7 new `vvault.*` commands onto `globalCommandRegistry`, and switching `AweWorkspace`'s `theme` prop dynamically (`dark` / `light`) from `SettingsSnapshotsModal` worked seamlessly with `0` panel remounts, `0` console errors, and `0` layout regressions across `50/50` verified HTTP requests in Chromium.
 - **TURN_AUDIT:** `turn_necessary: true` — confirmed AWE v2 handles rich multi-view DAM applications cleanly.
+
+### [T-008] `WIN` — `<AweWorkspace>` Handled Live Non-Blocking Scan Banners, Shadow Guard & Multi-Stage Eagle Port Modals
+- **Context:** Mounting `ShadowGuardModal` (`> 7` grouped batch & Focus Deck triage), `EaglePortModal` (Ghost Preview, Pinpoint Diagnostics, Cleanup Audit), and non-blocking scan banners over `<AweWorkspace>` while registering `vvault.eagle.port` and `vvault.shadow.reconcile`.
+- **Detail:** Both modals opened cleanly over AWE panels with live background state updates (`scanProgress`, `shadowQueue` updates restoring entries back to the gallery in real time, and `1,512` ported Eagle items updating Sidebar folders & Gallery tiles immediately) with `0` layout shifts, `0` console errors, and clean keyboard shortcut isolation inside the Shadow Guard Focus Deck.
+- **TURN_AUDIT:** `turn_necessary: true` — AWE v2 panel persistence and command registry scaled smoothly through heavy multi-modal DAM porting flows.

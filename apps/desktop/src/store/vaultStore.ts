@@ -4,6 +4,9 @@ import {
   vaultTransport,
   type CustomFieldDefDto,
   type CustomFieldType,
+  type EagleCleanupAuditDto,
+  type EagleInspectionReportDto,
+  type EaglePortResultDto,
   type EntryCardDto,
   type EntryDetailDto,
   type FolderTreeNodeDto,
@@ -11,9 +14,11 @@ import {
   type RelinkItemDto,
   type RootDto,
   type SalvageWindowDto,
+  type ScanJobStatusDto,
   type SearchFacetsDto,
   type SearchWindowParams,
   type SearchWindowResult,
+  type ShadowReconcileItemDto,
   type SnapshotDiffDto,
   type StateDelta,
   type TagDetailDto,
@@ -129,6 +134,11 @@ export interface VaultStoreState {
   praxisPlatform: 'desktop' | 'web' | 'mobile';
   colorMode: 'dark' | 'light';
   aweVisualizer: DomVisualizerId;
+  scanProgress: ScanJobStatusDto | null;
+  shadowGuardOpen: boolean;
+  shadowQueue: ShadowReconcileItemDto[];
+  eagleModalOpen: boolean;
+  eaglePresetPath: string;
   trashData: TrashListByPolicyDto;
   salvageData: SalvageWindowDto;
   createFolderModal: { open: boolean; parentId: string | null };
@@ -146,6 +156,24 @@ export interface VaultStoreState {
   setPraxisPlatform: (platform: 'desktop' | 'web' | 'mobile') => void;
   setColorMode: (mode: 'dark' | 'light') => void;
   setAweVisualizer: (visualizer: DomVisualizerId) => void;
+  setShadowGuardOpen: (open: boolean) => void;
+  setEagleModalOpen: (open: boolean, presetPath?: string) => void;
+  reconcileShadows: (autoOpenModal?: boolean) => Promise<void>;
+  resolveShadowBatch: (
+    entryIds: number[],
+    resolution: 'restore' | 'keep_managed' | 'trash',
+    policy?: TrashPolicy,
+  ) => Promise<void>;
+  setRootShadowEnabled: (rootId: number, enabled: boolean) => Promise<void>;
+  inspectEagleLibrary: (libraryPath: string) => Promise<EagleInspectionReportDto>;
+  portEagleLibrary: (params: {
+    libraryPath: string;
+    portMode: 'hardlink_shadow' | 'in_place_readonly' | 'copy_to_vault';
+    excludedFolderIds: string[];
+    includeTrashed: boolean;
+  }) => Promise<EaglePortResultDto>;
+  auditEagleCleanup: (libraryPath: string) => Promise<EagleCleanupAuditDto>;
+  executeEagleCleanup: (libraryPath: string, confirmToken: string) => Promise<void>;
   setCreateFolderModal: (state: { open: boolean; parentId: string | null }) => void;
 
   bootstrap: () => Promise<void>;
@@ -333,6 +361,11 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
     return 'awe.viz.edge-line';
   })(),
+  scanProgress: null,
+  shadowGuardOpen: false,
+  shadowQueue: [],
+  eagleModalOpen: false,
+  eaglePresetPath: '',
   trashData: { entries: [], folders: [] },
   salvageData: { total_count: 0, window: [] },
   createFolderModal: { open: false, parentId: null },
@@ -371,6 +404,12 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     set({ aweVisualizer });
   },
   setCreateFolderModal: (createFolderModal) => set({ createFolderModal }),
+  setShadowGuardOpen: (shadowGuardOpen) => set({ shadowGuardOpen }),
+  setEagleModalOpen: (eagleModalOpen, presetPath) =>
+    set((s) => ({
+      eagleModalOpen,
+      eaglePresetPath: presetPath !== undefined ? presetPath : s.eaglePresetPath,
+    })),
 
   bootstrap: async () => {
     try {
@@ -389,6 +428,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       if (stats.vault_open) {
         await get().refreshSidebarData();
         await get().fetchWindow(0, true);
+        void get().reconcileShadows(true);
       } else {
         set({
           roots: [],
@@ -725,27 +765,134 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   },
 
   scanRoots: async (rootId) => {
-    set({ busy: true });
     try {
-      const params = typeof rootId === 'number' ? { root_id: rootId } : {};
-      const outcome = await vaultTransport.dispatch<{
-        scanned_files?: number;
-        added_or_updated?: number;
-        relinked?: number;
-        missing?: number;
-      }>('root.scan', params);
+      let lastWindowRefresh = 0;
+      const finalStatus = await vaultTransport.startScan(rootId, (st) => {
+        set({ scanProgress: st });
+        const now = Date.now();
+        if (st.running && now - lastWindowRefresh > 750) {
+          lastWindowRefresh = now;
+          void get().refreshSidebarData();
+          void get().fetchWindow(0, true);
+        }
+      });
       await get().refreshSidebarData();
       await get().fetchWindow(0, true);
-      set({ busy: false });
-      const p = outcome.payload;
+      set({ scanProgress: { ...finalStatus, running: false } });
+
+      const added = (finalStatus.inserted ?? 0) + (finalStatus.updated ?? 0);
+      if (finalStatus.eagle_libraries_detected?.length > 0) {
+        get().addToast(
+          `Detected Eagle .library (${finalStatus.ignored_junk} internal files skipped). Use "Port Eagle .library" to import folders & tags.`,
+          'info',
+        );
+      } else {
+        get().addToast(
+          `Scan complete: ${finalStatus.processed ?? 0} files (${added} synced, ${finalStatus.relinked ?? 0} relinked)`,
+          'success',
+        );
+      }
+      void get().reconcileShadows(true);
+    } catch (err) {
+      set({ scanProgress: null });
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  reconcileShadows: async (autoOpenModal = false) => {
+    if (!get().stats?.vault_open) return;
+    try {
+      await vaultTransport.dispatch('shadow.reconcile', {});
+      const queue = await vaultTransport.query<ShadowReconcileItemDto[]>('shadow.reconcile_queue');
+      set({ shadowQueue: queue });
+      if (autoOpenModal && queue.length > 0) {
+        set({ shadowGuardOpen: true });
+      }
+    } catch {
+      // ignore if unsupported or vault closed
+    }
+  },
+
+  resolveShadowBatch: async (entryIds, resolution, policy = '14d') => {
+    try {
+      const outcome = await vaultTransport.dispatch<{ resolved?: number }>('shadow.resolve_batch', {
+        entry_ids: entryIds,
+        resolution,
+        policy,
+      });
+      await get().applyDelta(outcome.delta);
+      const queue = await vaultTransport.query<ShadowReconcileItemDto[]>('shadow.reconcile_queue');
+      set({ shadowQueue: queue, shadowGuardOpen: queue.length > 0 });
+      await get().fetchWindow(0, true);
       get().addToast(
-        `Scan complete: ${p.scanned_files ?? 0} files (${p.added_or_updated ?? 0} synced, ${p.relinked ?? 0} relinked)`,
+        `Resolved ${outcome.payload.resolved ?? entryIds.length} shadow item(s) (${resolution})`,
         'success',
       );
     } catch (err) {
-      set({ busy: false });
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
+  },
+
+  setRootShadowEnabled: async (rootId, enabled) => {
+    try {
+      const res = await vaultTransport.dispatch<{ linked_entries?: number }>('shadow.enable_root', {
+        root_id: rootId,
+        enabled,
+      });
+      await get().refreshSidebarData();
+      get().addToast(
+        enabled
+          ? `Enabled 0-KB hardlink Shadow Guard (${res.payload.linked_entries ?? 0} linked)`
+          : 'Disabled Shadow Guard for root',
+        'success',
+      );
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  inspectEagleLibrary: async (libraryPath) => {
+    return vaultTransport.query<EagleInspectionReportDto>('eagle.inspect', {
+      library_path: libraryPath,
+    });
+  },
+
+  portEagleLibrary: async ({ libraryPath, portMode, excludedFolderIds, includeTrashed }) => {
+    const outcome = await vaultTransport.dispatch<EaglePortResultDto>('eagle.port', {
+      library_path: libraryPath,
+      port_mode: portMode,
+      excluded_folder_ids: excludedFolderIds,
+      include_trashed: includeTrashed,
+    });
+    await get().refreshSidebarData();
+    await get().fetchWindow(0, true);
+    get().addToast(
+      `Ported ${outcome.payload.ported_count} new + ${outcome.payload.updated_count} updated Eagle assets`,
+      'success',
+    );
+    return outcome.payload;
+  },
+
+  auditEagleCleanup: async (libraryPath) => {
+    return vaultTransport.query<EagleCleanupAuditDto>('eagle.cleanup_audit', {
+      library_path: libraryPath,
+    });
+  },
+
+  executeEagleCleanup: async (libraryPath, confirmToken) => {
+    const outcome = await vaultTransport.dispatch<{ removed_info_dirs?: number }>(
+      'eagle.cleanup_execute',
+      {
+        library_path: libraryPath,
+        confirm_token: confirmToken,
+      },
+    );
+    await get().refreshSidebarData();
+    await get().fetchWindow(0, true);
+    get().addToast(
+      `Cleaned up ${outcome.payload.removed_info_dirs ?? 0} verified Eagle .info directories`,
+      'success',
+    );
   },
 
   createVirtualEntry: async (title, fileType, note = '') => {

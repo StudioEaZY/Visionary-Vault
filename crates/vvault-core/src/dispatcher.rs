@@ -5,6 +5,9 @@ use rusqlite::params;
 use serde_json::{json, Value};
 
 use crate::db::{refresh_entry_fts, VaultDb};
+use crate::eagle::{
+    audit_eagle_cleanup, execute_eagle_cleanup, inspect_eagle_library, port_eagle_library,
+};
 use crate::handlers::{
     clipboard_ai::{handle_ai_action, handle_clipboard_action},
     entries::{handle_entry_action, query_entry},
@@ -17,9 +20,10 @@ use crate::handlers::{
     UndoRecord,
 };
 use crate::messages::{
-    DispatchOutcome, HistoryAction, InternalAction, SnapshotAction, SnapshotQuery, StateDelta,
-    VaultAction, VaultMessage, VaultQuery,
+    DispatchOutcome, EagleAction, EagleQuery, HistoryAction, InternalAction, ShadowAction,
+    ShadowQuery, SnapshotAction, SnapshotQuery, StateDelta, VaultAction, VaultMessage, VaultQuery,
 };
+use crate::shadow;
 use crate::snapshot::{diff_snapshot, export_snapshot, import_snapshot};
 use crate::CoreError;
 
@@ -217,6 +221,59 @@ impl Dispatcher {
             }
             VaultMessage::Clipboard(action) => handle_clipboard_action(&mut self.db, action),
             VaultMessage::Ai(action) => handle_ai_action(&mut self.db, action),
+            VaultMessage::Shadow(action) => match action {
+                ShadowAction::EnableRoot { root_id, enabled } => {
+                    let vault = self.db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+                    let (payload, delta) = shadow::set_root_shadow_enabled(vault, root_id, enabled)?;
+                    Ok((payload, delta, vec![], None))
+                }
+                ShadowAction::Reconcile => {
+                    let vault = self.db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+                    let (payload, delta) = shadow::reconcile_shadow_entries(vault)?;
+                    Ok((payload, delta, vec![], None))
+                }
+                ShadowAction::ResolveBatch {
+                    entry_ids,
+                    resolution,
+                    policy,
+                } => {
+                    let (payload, delta) = shadow::resolve_shadow_batch(
+                        &mut self.db,
+                        &entry_ids,
+                        &resolution,
+                        policy.as_deref(),
+                    )?;
+                    Ok((payload, delta, vec![], None))
+                }
+            },
+            VaultMessage::Eagle(action) => {
+                let vault = self.db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+                match action {
+                    EagleAction::Port {
+                        library_path,
+                        port_mode,
+                        excluded_folder_ids,
+                        include_trashed,
+                    } => {
+                        let (payload, delta) = port_eagle_library(
+                            vault,
+                            Path::new(&library_path),
+                            &port_mode,
+                            &excluded_folder_ids,
+                            include_trashed,
+                        )?;
+                        Ok((payload, delta, vec![], None))
+                    }
+                    EagleAction::CleanupExecute {
+                        library_path,
+                        confirm_token,
+                    } => {
+                        let (payload, delta) =
+                            execute_eagle_cleanup(vault, Path::new(&library_path), &confirm_token)?;
+                        Ok((payload, delta, vec![], None))
+                    }
+                }
+            }
             VaultMessage::Internal(InternalAction::PingTelemetryRecorded { echo }) => Ok((
                 json!({
                     "pong": true,
@@ -267,89 +324,178 @@ impl Dispatcher {
 
     /// Executes a concurrent read-only query against the WAL reader connection.
     pub fn query(&self, q: VaultQuery) -> Result<Value, CoreError> {
-        match q {
-            VaultQuery::Vault(op) => query_vault(self.db.as_ref(), self.processed_messages, op),
-            VaultQuery::Root(q) => query_root(self.db.as_ref(), q),
-            VaultQuery::Entry(q) => query_entry(self.db.as_ref(), q),
-            VaultQuery::Folder(q) => query_folder(self.db.as_ref(), q),
-            VaultQuery::Tag(q) => query_tag_wrap(self.db.as_ref(), q),
-            VaultQuery::Relation(q) => query_relation(self.db.as_ref(), q),
-            VaultQuery::Field(q) => query_field(self.db.as_ref(), q),
-            VaultQuery::Search(q) => query_search(self.db.as_ref(), q),
-            VaultQuery::Trash(q) => query_trash(self.db.as_ref(), q),
-            VaultQuery::Salvage(q) => query_salvage(self.db.as_ref(), q),
-            VaultQuery::Snapshot(SnapshotQuery::Diff) => {
-                let vault = self.db.as_ref().ok_or(CoreError::VaultNotOpen)?;
-                diff_snapshot(vault)
-            }
-        }
+        query_with_db(self.db.as_ref(), self.processed_messages, q)
     }
 
-    /// Resolves the physical source file path and lowercase extension for an entry (for HTTP/custom-protocol streaming).
+    /// Resolves the physical source file path (falling back to shadow hardlink/copy) and lowercase extension.
     pub fn resolve_asset_file(&self, entry_id: i64) -> Result<Option<(PathBuf, String)>, CoreError> {
         let vault = self.db.as_ref().ok_or(CoreError::VaultNotOpen)?;
-        let row: Option<(Option<String>, Option<String>, String)> = vault
-            .reader
-            .query_row(
-                "SELECT r.abs_path, e.rel_path, e.ext
-                 FROM entries e
-                 LEFT JOIN roots r ON r.id = e.root_id
-                 WHERE e.id = ?1",
-                params![entry_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .ok();
-        let Some((Some(abs_path), Some(rel_path), ext)) = row else {
-            return Ok(None);
-        };
-        let full = PathBuf::from(abs_path).join(rel_path);
-        if full.is_file() {
-            Ok(Some((full, ext)))
-        } else {
-            Ok(None)
-        }
+        resolve_asset_file_for_db(vault, entry_id)
     }
 
-    /// Resolves `<vault_dir>/thumbs/<thumb_key>.webp`, generating it on demand from disk if supported.
+    /// Resolves `<vault_dir>/thumbs/<thumb_key>.webp`, generating it on demand from disk (or shadow) if supported.
     pub fn resolve_thumb_file(&self, entry_id: i64) -> Result<Option<PathBuf>, CoreError> {
         let vault = self.db.as_ref().ok_or(CoreError::VaultNotOpen)?;
-        let row: Option<(Option<String>, Option<String>, String, String)> = vault
-            .reader
-            .query_row(
-                "SELECT r.abs_path, e.rel_path, e.ext, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT))
-                 FROM entries e
-                 LEFT JOIN roots r ON r.id = e.root_id
-                 WHERE e.id = ?1",
-                params![entry_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .ok();
-        let Some((root_abs, rel_path, ext, thumb_key)) = row else {
-            return Ok(None);
-        };
-        let thumbs_dir = vault.vault_dir.join("thumbs");
-        let thumb_path = thumbs_dir.join(format!("{thumb_key}.webp"));
-        if thumb_path.is_file() {
-            return Ok(Some(thumb_path));
-        }
+        resolve_thumb_file_for_db(vault, entry_id)
+    }
+}
 
-        if let (Some(abs), Some(rel)) = (root_abs, rel_path) {
-            let disk_path = PathBuf::from(abs).join(rel);
-            if disk_path.is_file() {
-                let res = crate::media::generate_thumbnail_and_palette(
-                    &disk_path,
-                    &ext,
-                    &thumbs_dir,
-                    &thumb_key,
-                    480,
-                )?;
-                if res.thumb_written && thumb_path.is_file() {
-                    return Ok(Some(thumb_path));
+/// Runs a read-only `VaultQuery` against an already-open `VaultDb` reference.
+pub fn query_with_db(
+    db: Option<&VaultDb>,
+    processed_messages: u64,
+    q: VaultQuery,
+) -> Result<Value, CoreError> {
+    match q {
+        VaultQuery::Vault(op) => query_vault(db, processed_messages, op),
+        VaultQuery::Root(q) => query_root(db, q),
+        VaultQuery::Entry(q) => query_entry(db, q),
+        VaultQuery::Folder(q) => query_folder(db, q),
+        VaultQuery::Tag(q) => query_tag_wrap(db, q),
+        VaultQuery::Relation(q) => query_relation(db, q),
+        VaultQuery::Field(q) => query_field(db, q),
+        VaultQuery::Search(q) => query_search(db, q),
+        VaultQuery::Trash(q) => query_trash(db, q),
+        VaultQuery::Salvage(q) => query_salvage(db, q),
+        VaultQuery::Snapshot(SnapshotQuery::Diff) => {
+            let vault = db.ok_or(CoreError::VaultNotOpen)?;
+            diff_snapshot(vault)
+        }
+        VaultQuery::Shadow(sq) => {
+            let vault = db.ok_or(CoreError::VaultNotOpen)?;
+            match sq {
+                ShadowQuery::CheckVolume { path } => {
+                    let info = shadow::check_same_volume(
+                        Path::new(&path),
+                        &vault.vault_dir.join("shadow"),
+                    );
+                    Ok(serde_json::to_value(info)?)
                 }
+                ShadowQuery::ReconcileQueue => shadow::query_shadow_reconcile_queue(vault),
             }
         }
-        Ok(None)
+        VaultQuery::Eagle(eq) => match eq {
+            EagleQuery::Inspect { library_path } => inspect_eagle_library(
+                db.map(|v| v.vault_dir.as_path()),
+                Path::new(&library_path),
+            ),
+            EagleQuery::CleanupAudit { library_path } => {
+                let vault = db.ok_or(CoreError::VaultNotOpen)?;
+                audit_eagle_cleanup(vault, Path::new(&library_path))
+            }
+        },
     }
+}
+
+/// Opens a concurrent WAL read-only connection and executes `q` without acquiring any write lock.
+pub fn query_vault_dir(
+    vault_dir: Option<&Path>,
+    processed_messages: u64,
+    q: VaultQuery,
+) -> Result<Value, CoreError> {
+    let ro = vault_dir.map(VaultDb::open_readonly).transpose()?;
+    query_with_db(ro.as_ref(), processed_messages, q)
+}
+
+type AssetResolveRow = (Option<String>, Option<String>, Option<String>, String);
+type ThumbResolveRow = (Option<String>, Option<String>, Option<String>, String, String);
+
+pub fn resolve_asset_file_for_db(
+    vault: &VaultDb,
+    entry_id: i64,
+) -> Result<Option<(PathBuf, String)>, CoreError> {
+    let row: Option<AssetResolveRow> = vault
+        .reader
+        .query_row(
+            "SELECT r.abs_path, e.rel_path, e.shadow_rel_path, e.ext
+             FROM entries e
+             LEFT JOIN roots r ON r.id = e.root_id
+             WHERE e.id = ?1",
+            params![entry_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .ok();
+    let Some((abs_path, rel_path, shadow_rel, ext)) = row else {
+        return Ok(None);
+    };
+    if let (Some(abs), Some(rel)) = (abs_path, rel_path) {
+        let full = PathBuf::from(abs).join(rel);
+        if full.is_file() {
+            return Ok(Some((full, ext)));
+        }
+    }
+    if let Some(srel) = shadow_rel {
+        let shadow_full = vault.vault_dir.join("shadow").join(srel);
+        if shadow_full.is_file() {
+            return Ok(Some((shadow_full, ext)));
+        }
+    }
+    Ok(None)
+}
+
+pub fn resolve_asset_file_for_dir(
+    vault_dir: &Path,
+    entry_id: i64,
+) -> Result<Option<(PathBuf, String)>, CoreError> {
+    let vault = VaultDb::open_readonly(vault_dir)?;
+    resolve_asset_file_for_db(&vault, entry_id)
+}
+
+pub fn resolve_thumb_file_for_db(
+    vault: &VaultDb,
+    entry_id: i64,
+) -> Result<Option<PathBuf>, CoreError> {
+    let row: Option<ThumbResolveRow> = vault
+        .reader
+        .query_row(
+            "SELECT r.abs_path, e.rel_path, e.shadow_rel_path, e.ext, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT))
+             FROM entries e
+             LEFT JOIN roots r ON r.id = e.root_id
+             WHERE e.id = ?1",
+            params![entry_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .ok();
+    let Some((root_abs, rel_path, shadow_rel, ext, thumb_key)) = row else {
+        return Ok(None);
+    };
+    let thumbs_dir = vault.vault_dir.join("thumbs");
+    let thumb_path = thumbs_dir.join(format!("{thumb_key}.webp"));
+    if thumb_path.is_file() {
+        return Ok(Some(thumb_path));
+    }
+
+    let disk_candidate = root_abs
+        .zip(rel_path)
+        .map(|(abs, rel)| PathBuf::from(abs).join(rel))
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            shadow_rel
+                .map(|srel| vault.vault_dir.join("shadow").join(srel))
+                .filter(|p| p.is_file())
+        });
+
+    if let Some(disk_path) = disk_candidate {
+        let res = crate::media::generate_thumbnail_and_palette(
+            &disk_path,
+            &ext,
+            &thumbs_dir,
+            &thumb_key,
+            480,
+        )?;
+        if res.thumb_written && thumb_path.is_file() {
+            return Ok(Some(thumb_path));
+        }
+    }
+    Ok(None)
+}
+
+pub fn resolve_thumb_file_for_dir(
+    vault_dir: &Path,
+    entry_id: i64,
+) -> Result<Option<PathBuf>, CoreError> {
+    let vault = VaultDb::open_readonly(vault_dir)?;
+    resolve_thumb_file_for_db(&vault, entry_id)
 }
 
 fn handle_tag_action_wrap(

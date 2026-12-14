@@ -105,6 +105,9 @@ export interface RootDto {
   label: string;
   abs_path: string;
   watch_enabled: boolean;
+  shadow_enabled: boolean;
+  same_volume_shadow: boolean;
+  volume_reason?: string;
   status: string;
   created_at: string;
   entry_count: number;
@@ -252,6 +255,11 @@ export interface VaultTransport {
   resolveAssetUrl(entryId: number): string;
   pickDirectory(title?: string): Promise<string | null>;
   revealInOs(entryId: number): Promise<void>;
+  startScan(
+    rootId?: number,
+    onProgress?: (status: ScanJobStatusDto) => void,
+  ): Promise<ScanJobStatusDto>;
+  getScanStatus(): Promise<ScanJobStatusDto>;
 }
 
 export type TrashPolicy = 'today' | '14d' | 'forever';
@@ -335,4 +343,126 @@ export interface SnapshotDiffDto {
   added: number;
   removed: number;
   unchanged: number;
+}
+
+export interface ScanJobStatusDto {
+  running: boolean;
+  phase: string;
+  root_id: number | null;
+  processed: number;
+  total: number;
+  inserted: number;
+  updated: number;
+  relinked: number;
+  missing: number;
+  ignored_junk: number;
+  eagle_libraries_detected: string[];
+  error: string | null;
+  finished_seq: number;
+}
+
+export interface VolumeCheckDto {
+  same_volume: boolean;
+  src_volume: string;
+  dst_volume: string;
+  hardlink_supported: boolean;
+  reason: string;
+}
+
+export interface ShadowReconcileItemDto {
+  entry_id: number;
+  title: string;
+  filename: string;
+  ext: string;
+  original_path: string;
+  parent_dir: string;
+  size_bytes: number;
+  shadow_rel_path: string;
+  shadow_mode: string;
+  original_missing_since: string | null;
+  thumb_key: string;
+}
+
+export interface EagleSampleItemDto {
+  id: string;
+  name: string;
+  ext: string;
+  has_url: boolean;
+}
+
+export interface EagleGhostFolderDto {
+  id: string;
+  name: string;
+  description: string;
+  color: string | null;
+  icon_color_name: string | null;
+  tags: string[];
+  quick_access: boolean;
+  has_password: boolean;
+  direct_count: number;
+  recursive_count: number;
+  sample_items: EagleSampleItemDto[];
+  children: EagleGhostFolderDto[];
+}
+
+export interface EagleDiagnosticDto {
+  severity: 'new_schema' | 'quirk_handled' | 'unsupported_ext' | 'warning' | 'error' | string;
+  code: string;
+  count: number;
+  eagle_id: string | null;
+  rel_path: string | null;
+  summary: string;
+  raw_excerpt: string | null;
+  recommendation: string;
+}
+
+export interface EagleInspectionReportDto {
+  library_path: string;
+  library_name: string;
+  application_version: string;
+  total_assets: number;
+  active_assets: number;
+  deleted_assets: number;
+  uncategorized_count: number;
+  url_bookmarks: number;
+  with_source_url_count: number;
+  missing_media_count: number;
+  total_size_bytes: number;
+  folder_count: number;
+  same_volume_check: VolumeCheckDto | null;
+  ext_counts: Array<{ ext: string; count: number }>;
+  tags_groups: Array<{ id: string; name: string; tags: string[] }>;
+  history_tags: string[];
+  folder_tree: EagleGhostFolderDto[];
+  diagnostics: EagleDiagnosticDto[];
+}
+
+export interface EaglePortResultDto {
+  library_path: string;
+  port_mode: string;
+  ported_count: number;
+  updated_count: number;
+  skipped_excluded: number;
+  deleted_imported: number;
+  folders_created: number;
+  tags_created: number;
+  links_imported: number;
+  shadow_links_created: number;
+  log_path: string;
+  diagnostics: EagleDiagnosticDto[];
+}
+
+export interface EagleCleanupAuditDto {
+  library_path: string;
+  safe_to_delete_count: number;
+  blocked_count: number;
+  reclaimable_bytes: number;
+  blocked_items: Array<{ entry_id: number; eagle_id: string; title: string; reason: string }>;
+  safe_items: Array<{
+    entry_id: number;
+    eagle_id: string;
+    title: string;
+    shadow_mode: string;
+    info_dir: string;
+  }>;
 }

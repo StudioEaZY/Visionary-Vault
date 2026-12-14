@@ -15,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  ShieldAlert,
   Sparkles,
   Tag,
   Trash2,
@@ -164,6 +165,7 @@ export const SidebarPanel: React.FC = () => {
   const facets = useVaultStore((s) => s.facets);
   const folders = useVaultStore((s) => s.folders);
   const relinkQueue = useVaultStore((s) => s.relinkQueue);
+  const shadowQueue = useVaultStore((s) => s.shadowQueue);
   const activeView = useVaultStore((s) => s.activeView);
   const activeFolderId = useVaultStore((s) => s.activeFolderId);
   const includeSubfolders = useVaultStore((s) => s.includeSubfolders);
@@ -172,6 +174,8 @@ export const SidebarPanel: React.FC = () => {
   const setView = useVaultStore((s) => s.setView);
   const setIncludeSubfolders = useVaultStore((s) => s.setIncludeSubfolders);
   const setVaultModalOpen = useVaultStore((s) => s.setVaultModalOpen);
+  const setShadowGuardOpen = useVaultStore((s) => s.setShadowGuardOpen);
+  const setEagleModalOpen = useVaultStore((s) => s.setEagleModalOpen);
   const setEmmetModalOpen = useVaultStore((s) => s.setEmmetModalOpen);
   const setSettingsModalOpen = useVaultStore((s) => s.setSettingsModalOpen);
   const setFolderDeleteModal = useVaultStore((s) => s.setFolderDeleteModal);
@@ -372,6 +376,14 @@ export const SidebarPanel: React.FC = () => {
           <PraxisIconButton
             size="sm"
             variant="secondary"
+            icon={<Sparkles size={13} />}
+            ariaLabel="Port Eagle .library (Ghost Preview)"
+            isDisabled={!stats?.vault_open}
+            onClick={() => setEagleModalOpen(true)}
+          />
+          <PraxisIconButton
+            size="sm"
+            variant="secondary"
             icon={<FolderPlus size={13} />}
             ariaLabel="Manage Vault and Roots"
             onClick={() => setVaultModalOpen(true)}
@@ -393,6 +405,24 @@ export const SidebarPanel: React.FC = () => {
           />
         </div>
       </div>
+
+      {shadowQueue.length > 0 && (
+        <div style={{ paddingInline: 8, paddingTop: 6 }}>
+          <PraxisSurface variant="inset" padding="sm" noise={false}>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <div {...stylex.props(sharedStyles.rowCompact)}>
+                <ShieldAlert size={13} />
+                <PraxisBadge label={`Shadow Guard (${shadowQueue.length})`} variant="warning" />
+              </div>
+              <PraxisButton
+                label="Triage"
+                variant="primary"
+                onClick={() => setShadowGuardOpen(true)}
+              />
+            </div>
+          </PraxisSurface>
+        </div>
+      )}
 
       <div {...stylex.props(styles.scrollArea)}>
         <div {...stylex.props(styles.treeGroup)}>

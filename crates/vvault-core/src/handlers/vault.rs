@@ -6,6 +6,7 @@ use crate::db::{now_iso, VaultDb};
 use crate::fs_engine::{relink_apply, scan_roots};
 use crate::handlers::HandlerResult;
 use crate::messages::{op_catalog, RootAction, RootQuery, StateDelta, VaultAction, VaultQueryOp, VaultStatsDto};
+use crate::shadow;
 use crate::CoreError;
 
 pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> HandlerResult {
@@ -75,6 +76,7 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
             label,
             abs_path,
             watch_enabled,
+            shadow_enabled,
         } => {
             if label.trim().is_empty() {
                 return Err(CoreError::Validation("root label cannot be empty".into()));
@@ -88,10 +90,14 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
             let canonical = std::fs::canonicalize(root_path)?
                 .to_string_lossy()
                 .to_string();
+            let vol = shadow::check_same_volume(Path::new(&canonical), &vault.vault_dir.join("shadow"));
+            if shadow_enabled && !vol.hardlink_supported {
+                return Err(CoreError::Validation(vol.reason));
+            }
             let now = now_iso();
             vault.writer.execute(
-                "INSERT INTO roots (label, abs_path, watch_enabled, created_at) VALUES (?1, ?2, ?3, ?4)",
-                rusqlite::params![label.trim(), canonical, i64::from(watch_enabled), now],
+                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![label.trim(), canonical, i64::from(watch_enabled), i64::from(shadow_enabled), now],
             )?;
             let root_id = vault.writer.last_insert_rowid();
             Ok((
@@ -99,7 +105,9 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                     "root_id": root_id,
                     "label": label.trim(),
                     "abs_path": canonical,
-                    "watch_enabled": watch_enabled
+                    "watch_enabled": watch_enabled,
+                    "shadow_enabled": shadow_enabled,
+                    "same_volume_shadow": vol.hardlink_supported
                 }),
                 StateDelta {
                     facets_dirty: true,
@@ -113,25 +121,38 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
             root_id,
             label,
             watch_enabled,
+            shadow_enabled,
         } => {
-            let existing: Option<(String, i64)> = vault
+            let existing: Option<(String, i64, i64, String)> = vault
                 .reader
                 .query_row(
-                    "SELECT label, watch_enabled FROM roots WHERE id = ?1",
+                    "SELECT label, watch_enabled, shadow_enabled, abs_path FROM roots WHERE id = ?1",
                     rusqlite::params![root_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .ok();
-            let (cur_label, cur_watch) = existing
+            let (cur_label, cur_watch, cur_shadow, abs_path) = existing
                 .ok_or_else(|| CoreError::NotFound(format!("root {root_id} not found")))?;
             let new_label = label.unwrap_or(cur_label);
             let new_watch = watch_enabled.map(i64::from).unwrap_or(cur_watch);
+            let new_shadow = shadow_enabled.map(i64::from).unwrap_or(cur_shadow);
+            if new_shadow != 0 {
+                let vol = shadow::check_same_volume(Path::new(&abs_path), &vault.vault_dir.join("shadow"));
+                if !vol.hardlink_supported {
+                    return Err(CoreError::Validation(vol.reason));
+                }
+            }
             vault.writer.execute(
-                "UPDATE roots SET label = ?1, watch_enabled = ?2 WHERE id = ?3",
-                rusqlite::params![new_label.trim(), new_watch, root_id],
+                "UPDATE roots SET label = ?1, watch_enabled = ?2, shadow_enabled = ?3 WHERE id = ?4",
+                rusqlite::params![new_label.trim(), new_watch, new_shadow, root_id],
             )?;
             Ok((
-                json!({ "root_id": root_id, "label": new_label.trim(), "watch_enabled": new_watch != 0 }),
+                json!({
+                    "root_id": root_id,
+                    "label": new_label.trim(),
+                    "watch_enabled": new_watch != 0,
+                    "shadow_enabled": new_shadow != 0
+                }),
                 StateDelta::default(),
                 vec![],
                 None,
@@ -298,22 +319,28 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
     let vault = db.ok_or(CoreError::VaultNotOpen)?;
     match q {
         RootQuery::List => {
+            let shadow_dir = vault.vault_dir.join("shadow");
             let mut stmt = vault.reader.prepare(
-                "SELECT r.id, r.label, r.abs_path, r.watch_enabled, r.status, r.created_at,
+                "SELECT r.id, r.label, r.abs_path, r.watch_enabled, r.shadow_enabled, r.status, r.created_at,
                         (SELECT COUNT(*) FROM entries e WHERE e.root_id = r.id AND e.deletion_date IS NULL)
                  FROM roots r
                  ORDER BY r.id",
             )?;
             let rows: Vec<Value> = stmt
                 .query_map([], |r| {
+                    let abs_path: String = r.get(2)?;
+                    let vol = shadow::check_same_volume(Path::new(&abs_path), &shadow_dir);
                     Ok(json!({
                         "id": r.get::<_, i64>(0)?,
                         "label": r.get::<_, String>(1)?,
-                        "abs_path": r.get::<_, String>(2)?,
+                        "abs_path": abs_path,
                         "watch_enabled": r.get::<_, i64>(3)? != 0,
-                        "status": r.get::<_, String>(4)?,
-                        "created_at": r.get::<_, String>(5)?,
-                        "entry_count": r.get::<_, i64>(6)?,
+                        "shadow_enabled": r.get::<_, i64>(4)? != 0,
+                        "same_volume_shadow": vol.hardlink_supported,
+                        "volume_reason": vol.reason,
+                        "status": r.get::<_, String>(5)?,
+                        "created_at": r.get::<_, String>(6)?,
+                        "entry_count": r.get::<_, i64>(7)?,
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

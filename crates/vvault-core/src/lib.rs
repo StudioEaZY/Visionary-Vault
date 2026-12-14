@@ -1,17 +1,30 @@
 pub mod db;
 pub mod dispatcher;
+pub mod eagle;
 pub mod emmet;
 pub mod fs_engine;
 pub mod handlers;
 pub mod media;
 pub mod messages;
+pub mod shadow;
 pub mod snapshot;
 
 pub use db::{hex_to_rgb_oklab, normalize_hex, refresh_entry_fts, slugify_tag, VaultDb};
-pub use dispatcher::Dispatcher;
+pub use dispatcher::{
+    query_vault_dir, query_with_db, resolve_asset_file_for_db, resolve_asset_file_for_dir,
+    resolve_thumb_file_for_db, resolve_thumb_file_for_dir, Dispatcher,
+};
+pub use eagle::{
+    audit_eagle_cleanup, execute_eagle_cleanup, inspect_eagle_library, port_eagle_library,
+};
 pub use emmet::{analyze_emmet_tree, parse_folder_emmet, EmmetAnalysis, EmmetNode};
 pub use fs_engine::{
-    compute_full_hash_blake3, compute_quick_hash_blake3, scan_roots, FsWatchEvent, VaultWatcher,
+    compute_full_hash_blake3, compute_quick_hash_blake3, scan_roots, scan_roots_with_progress,
+    FsWatchEvent, ScanProgressEvent, VaultWatcher,
+};
+pub use shadow::{
+    check_same_volume, ensure_shadow_copy, ensure_shadow_hardlink, query_shadow_reconcile_queue,
+    reconcile_shadow_entries, resolve_shadow_batch, set_root_shadow_enabled, VolumeCheckInfo,
 };
 pub use media::{
     extract_colors_from_text, extract_palette_from_rgba, generate_thumbnail_and_palette,
@@ -19,12 +32,12 @@ pub use media::{
     probe_dimensions, read_file_range, ByteRange,
 };
 pub use messages::{
-    op_catalog, parse_dot_op, DispatchOutcome, EntryAction, EntryCardDto, EntryQuery, FieldAction,
-    FieldQuery, FolderAction, FolderQuery, HistoryAction, OpKind, OpSpec, PaletteAction, ParsedOp,
-    RelationAction, RelationQuery, RootAction, RootQuery, SalvageAction, SalvageQuery, SearchQuery,
-    SearchWindowParams, SettingsAction, SnapshotAction, SnapshotFormat, SnapshotQuery, StateDelta,
-    TagAction, TagQuery, TrashAction, TrashQuery, VaultAction, VaultMessage, VaultQuery,
-    VaultQueryOp, VaultStatsDto,
+    op_catalog, parse_dot_op, DispatchOutcome, EagleAction, EagleQuery, EntryAction, EntryCardDto,
+    EntryQuery, FieldAction, FieldQuery, FolderAction, FolderQuery, HistoryAction, OpKind, OpSpec,
+    PaletteAction, ParsedOp, RelationAction, RelationQuery, RootAction, RootQuery, SalvageAction,
+    SalvageQuery, SearchQuery, SearchWindowParams, SettingsAction, ShadowAction, ShadowQuery,
+    SnapshotAction, SnapshotFormat, SnapshotQuery, StateDelta, TagAction, TagQuery, TrashAction,
+    TrashQuery, VaultAction, VaultMessage, VaultQuery, VaultQueryOp, VaultStatsDto,
 };
 
 use thiserror::Error;

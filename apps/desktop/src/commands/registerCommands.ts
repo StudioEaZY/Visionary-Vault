@@ -77,4 +77,15 @@ export function registerVaultCommands(): void {
         useVaultStore.getState().addToast(String(err), 'error');
       });
   });
+
+  reg('vvault.eagle.port', 'Port Eagle .library (Ghost Preview)', 'Import', () => {
+    useVaultStore.getState().setEagleModalOpen(true);
+  });
+
+  reg('vvault.shadow.reconcile', 'Check Shadow Guard / Vanished Originals', 'Vault', () => {
+    const store = useVaultStore.getState();
+    void store.reconcileShadows(true).then(() => {
+      useVaultStore.getState().setShadowGuardOpen(true);
+    });
+  });
 }

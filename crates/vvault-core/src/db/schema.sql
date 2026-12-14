@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS roots (
     label TEXT NOT NULL,
     abs_path TEXT NOT NULL UNIQUE,
     watch_enabled INTEGER NOT NULL DEFAULT 1,
+    shadow_enabled INTEGER NOT NULL DEFAULT 0,
     ignore_globs TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'ok',
     created_at TEXT NOT NULL
@@ -33,6 +34,10 @@ CREATE TABLE IF NOT EXISTS entries (
     full_hash_blake3 TEXT,
     is_animated INTEGER NOT NULL DEFAULT 0,
     link_status TEXT NOT NULL DEFAULT 'ok',
+    shadow_rel_path TEXT,
+    shadow_mode TEXT NOT NULL DEFAULT 'none',
+    original_missing_since TEXT,
+    source_external_id TEXT,
     created_at TEXT NOT NULL,
     modified_at TEXT NOT NULL,
     indexed_at TEXT NOT NULL,
@@ -45,6 +50,8 @@ CREATE INDEX IF NOT EXISTS idx_entries_active_mod ON entries(deletion_date, modi
 CREATE INDEX IF NOT EXISTS idx_entries_active_ext ON entries(deletion_date, ext);
 CREATE INDEX IF NOT EXISTS idx_entries_hash ON entries(quick_hash_blake3, size_bytes);
 CREATE INDEX IF NOT EXISTS idx_entries_root_status ON entries(root_id, link_status);
+CREATE INDEX IF NOT EXISTS idx_entries_source_external_id ON entries(source_external_id);
+CREATE INDEX IF NOT EXISTS idx_entries_shadow_missing ON entries(link_status, shadow_rel_path);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
     entry_id UNINDEXED,

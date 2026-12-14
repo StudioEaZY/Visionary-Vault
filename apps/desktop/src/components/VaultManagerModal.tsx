@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { FolderOpen, FolderPlus, HardDrive, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { FolderOpen, FolderPlus, HardDrive, RefreshCw, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import {
   PraxisAdaptiveDialog,
   PraxisBadge,
@@ -8,6 +8,7 @@ import {
   PraxisIconButton,
   PraxisStatusDot,
   PraxisSurface,
+  PraxisSwitch,
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
@@ -64,6 +65,8 @@ export const VaultManagerModal: React.FC = () => {
   const addRoot = useVaultStore((s) => s.addRoot);
   const removeRoot = useVaultStore((s) => s.removeRoot);
   const scanRoots = useVaultStore((s) => s.scanRoots);
+  const setRootShadowEnabled = useVaultStore((s) => s.setRootShadowEnabled);
+  const setEagleModalOpen = useVaultStore((s) => s.setEagleModalOpen);
 
   const [openDir, setOpenDir] = useState(vaultInfo?.vault_dir ?? '');
   const [newVaultDir, setNewVaultDir] = useState('');
@@ -93,12 +96,23 @@ export const VaultManagerModal: React.FC = () => {
               <div {...stylex.props(sharedStyles.rowCompact)}>
                 <PraxisBadge label="0 Sidecars" variant="info" />
                 {stats?.vault_open && (
-                  <PraxisButton
-                    label="Backup DB"
-                    variant="ghost"
-                    icon={<ShieldCheck size={13} />}
-                    onClick={() => void backupVault()}
-                  />
+                  <>
+                    <PraxisButton
+                      label="Port Eagle .library..."
+                      variant="secondary"
+                      icon={<Sparkles size={13} />}
+                      onClick={() => {
+                        setOpen(false);
+                        setEagleModalOpen(true);
+                      }}
+                    />
+                    <PraxisButton
+                      label="Backup DB"
+                      variant="ghost"
+                      icon={<ShieldCheck size={13} />}
+                      onClick={() => void backupVault()}
+                    />
+                  </>
                 )}
               </div>
             </div>
@@ -206,12 +220,34 @@ export const VaultManagerModal: React.FC = () => {
                         {r.label}
                       </PraxisText>
                       <PraxisBadge label={`${r.entry_count}`} />
+                      <PraxisBadge
+                        label={r.same_volume_shadow ? '0-KB Hardlink Ready' : 'Different Drive'}
+                        variant={r.same_volume_shadow ? 'success' : 'warning'}
+                      />
                     </div>
                     <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
                       {r.abs_path}
                     </PraxisText>
                   </div>
                   <div {...stylex.props(sharedStyles.rowCompact)}>
+                    <div
+                      style={
+                        !r.same_volume_shadow || busy
+                          ? { opacity: 0.55, pointerEvents: 'none' }
+                          : undefined
+                      }
+                      title={r.volume_reason ?? 'Opt-in 0-KB same-volume hardlink shadow'}
+                    >
+                      <PraxisSwitch
+                        label="Shadow Guard"
+                        checked={r.shadow_enabled}
+                        onChange={(next) => {
+                          if (r.same_volume_shadow && !busy) {
+                            void setRootShadowEnabled(r.id, next);
+                          }
+                        }}
+                      />
+                    </div>
                     <PraxisIconButton
                       size="sm"
                       variant="ghost"

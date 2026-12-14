@@ -1,0 +1,597 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use image::{ImageBuffer, Rgba};
+use serde_json::{json, Value};
+use vvault_core::{
+    parse_dot_op, query_vault_dir, resolve_asset_file_for_dir, scan_roots_with_progress,
+    CoreError, Dispatcher, ParsedOp, RootAction, VaultDb, VaultMessage,
+};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let p = std::env::temp_dir().join(format!("{prefix}_{nanos}_{}", std::process::id()));
+        fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn call_op(dispatcher: &mut Dispatcher, op: &str, params: Value) -> Value {
+    match parse_dot_op(op, params).expect("parse_dot_op should succeed") {
+        ParsedOp::Message(m) => dispatcher.dispatch(m).expect("dispatch should succeed").payload,
+        ParsedOp::Query(q) => dispatcher.query(q).expect("query should succeed"),
+    }
+}
+
+fn write_tiny_png(path: &Path, r: u8, g: u8, b: u8) {
+    let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
+        ImageBuffer::from_pixel(4, 4, Rgba([r, g, b, 255]));
+    img.save(path).unwrap();
+}
+
+#[test]
+fn concurrent_wal_reads_during_chunked_scan_and_eagle_junk_filter() {
+    let vault_tmp = TempDir::new("vvault_p5_wal_vault");
+    let root_tmp = TempDir::new("vvault_p5_wal_root");
+
+    // Seed 600 small files across folders (> 500-row chunk size)
+    for idx in 0..600usize {
+        let sub = root_tmp.0.join(format!("batch_{}", idx / 100));
+        fs::create_dir_all(&sub).unwrap();
+        let p = sub.join(format!("asset_{idx:04}.txt"));
+        fs::write(&p, format!("Asset payload #{idx}")).unwrap();
+    }
+
+    // Seed OS junk & nested Eagle .library clutter that MUST be ignored by directory scanner
+    fs::write(root_tmp.0.join(".DS_Store"), b"macjunk").unwrap();
+    fs::write(root_tmp.0.join("Thumbs.db"), b"winjunk").unwrap();
+    let sample_lib = root_tmp.0.join("Sample.library");
+    let sample_info = sample_lib.join("images").join("ABC123.info");
+    fs::create_dir_all(&sample_info).unwrap();
+    fs::write(
+        sample_lib.join("metadata.json"),
+        json!({ "folders": [], "tagsGroups": [], "modificationTime": 1700000000000i64 })
+            .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        sample_info.join("metadata.json"),
+        json!({ "id": "ABC123", "name": "IgnoredInner", "ext": "png" }).to_string(),
+    )
+    .unwrap();
+    write_tiny_png(&sample_info.join("foo_thumbnail.png"), 20, 40, 200);
+    write_tiny_png(&sample_info.join("photo.png"), 200, 40, 20);
+
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "WAL Concurrency Vault" }),
+    );
+    d.dispatch(VaultMessage::Root(RootAction::Add {
+        label: "ChunkRoot".into(),
+        abs_path: root_tmp.0.to_string_lossy().to_string(),
+        watch_enabled: false,
+        shadow_enabled: false,
+    }))
+    .unwrap();
+    drop(d);
+
+    let scanning = Arc::new(AtomicBool::new(true));
+    let scanning_bg = Arc::clone(&scanning);
+    let vdir_bg = vault_tmp.0.clone();
+
+    let writer_handle = std::thread::spawn(move || {
+        let mut scan_db = VaultDb::open(&vdir_bg).expect("background writer opens VaultDb");
+        let mut events = 0usize;
+        let (res, _) = scan_roots_with_progress(
+            &mut scan_db,
+            None,
+            Some(&mut |_ev| {
+                events += 1;
+            }),
+        )
+        .expect("chunked background scan succeeds");
+        scanning_bg.store(false, Ordering::SeqCst);
+        (res, events)
+    });
+
+    // Concurrently execute WAL read queries without locking the scanner writer
+    let mut read_ops = 0usize;
+    while scanning.load(Ordering::SeqCst) || read_ops < 5 {
+        let stats = query_vault_dir(
+            Some(&vault_tmp.0),
+            0,
+            parse_dot_op("vault.stats", json!({}))
+                .unwrap()
+                .into_query()
+                .unwrap(),
+        )
+        .expect("concurrent vault.stats read must never fail");
+        assert_eq!(stats["vault_open"], json!(true));
+
+        let win = query_vault_dir(
+            Some(&vault_tmp.0),
+            0,
+            parse_dot_op(
+                "search.window",
+                json!({ "offset": 0, "limit": 25, "query_seq": read_ops + 1 }),
+            )
+            .unwrap()
+            .into_query()
+            .unwrap(),
+        )
+        .expect("concurrent search.window read must never fail");
+        assert!(win["window"].is_array());
+        read_ops += 1;
+        if !scanning.load(Ordering::SeqCst) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let (scan_payload, _events) = writer_handle.join().expect("scanner thread joined cleanly");
+    assert_eq!(scan_payload["inserted"], json!(601));
+    assert!(scan_payload["ignored_junk"].as_u64().unwrap() >= 4);
+    let detected = scan_payload["eagle_libraries_detected"]
+        .as_array()
+        .expect("eagle_libraries_detected array");
+    assert!(detected
+        .iter()
+        .any(|v| v.as_str().unwrap_or("").contains("Sample.library")));
+
+    // Confirm zero Eagle metadata or OS junk entries leaked into gallery
+    let final_stats = query_vault_dir(
+        Some(&vault_tmp.0),
+        0,
+        parse_dot_op("vault.stats", json!({}))
+            .unwrap()
+            .into_query()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(final_stats["total_entries"], json!(601));
+}
+
+trait IntoQueryExt {
+    fn into_query(self) -> Option<vvault_core::VaultQuery>;
+}
+impl IntoQueryExt for ParsedOp {
+    fn into_query(self) -> Option<vvault_core::VaultQuery> {
+        match self {
+            ParsedOp::Query(q) => Some(q),
+            ParsedOp::Message(_) => None,
+        }
+    }
+}
+
+#[test]
+fn shadow_guard_hardlink_reconcile_restore_keep_and_purge() {
+    let vault_tmp = TempDir::new("vvault_p5_shadow_vault");
+    let root_tmp = TempDir::new("vvault_p5_shadow_root");
+
+    let mut original_paths = Vec::new();
+    for idx in 0..9usize {
+        let p = root_tmp.0.join(format!("shot_{idx:02}.png"));
+        write_tiny_png(&p, (20 * idx) as u8, 120, 220);
+        original_paths.push(p);
+    }
+    let sample_bytes_0 = fs::read(&original_paths[0]).unwrap();
+
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "Shadow Vault" }),
+    );
+    let add_res = d
+        .dispatch(VaultMessage::Root(RootAction::Add {
+            label: "ShadowRoot".into(),
+            abs_path: root_tmp.0.to_string_lossy().to_string(),
+            watch_enabled: false,
+            shadow_enabled: true,
+        }))
+        .unwrap();
+    let root_id = add_res.payload["root_id"].as_i64().unwrap();
+    let roots = call_op(&mut d, "root.list", json!({}));
+    assert_eq!(roots[0]["shadow_enabled"], json!(true));
+    assert_eq!(roots[0]["same_volume_shadow"], json!(true));
+
+    let scan = call_op(&mut d, "root.scan", json!({ "root_id": root_id }));
+    assert_eq!(scan["inserted"], json!(9));
+
+    // Verify 9 shadow hardlink files exist under <vault_dir>/shadow/
+    let shadow_files: Vec<_> = fs::read_dir(vault_tmp.0.join("shadow"))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(shadow_files.len(), 9);
+
+    // Delete all 9 originals on disk externally!
+    for p in &original_paths {
+        fs::remove_file(p).unwrap();
+    }
+
+    let reconcile = call_op(&mut d, "shadow.reconcile", json!({}));
+    assert_eq!(reconcile["newly_missing"], json!(9));
+    assert_eq!(reconcile["pending_count"], json!(9));
+
+    let queue = call_op(&mut d, "shadow.reconcile_queue", json!({}));
+    let items = queue.as_array().unwrap();
+    assert_eq!(items.len(), 9);
+
+    let all_ids: Vec<i64> = items
+        .iter()
+        .map(|it| it["entry_id"].as_i64().unwrap())
+        .collect();
+    let first_orig_path = PathBuf::from(items[0]["original_path"].as_str().unwrap());
+
+    // Media resolver must still serve the file via shadow fallback while original is gone!
+    let (resolved, ext) = resolve_asset_file_for_dir(&vault_tmp.0, all_ids[0])
+        .unwrap()
+        .expect("shadow fallback resolves vanished original");
+    assert!(resolved.starts_with(vault_tmp.0.join("shadow")));
+    assert_eq!(ext, "png");
+
+    // 1. Restore first 3 back onto disk
+    let restore_ids = all_ids[0..3].to_vec();
+    let res_restore = call_op(
+        &mut d,
+        "shadow.resolve_batch",
+        json!({ "entry_ids": restore_ids, "resolution": "restore" }),
+    );
+    assert_eq!(res_restore["resolved"], json!(3));
+    assert!(first_orig_path.is_file());
+    if first_orig_path == original_paths[0] {
+        assert_eq!(fs::read(&first_orig_path).unwrap(), sample_bytes_0);
+    }
+
+    // 2. Keep next 3 managed in vault
+    let keep_ids = all_ids[3..6].to_vec();
+    let res_keep = call_op(
+        &mut d,
+        "shadow.resolve_batch",
+        json!({ "entry_ids": keep_ids, "resolution": "keep_managed" }),
+    );
+    assert_eq!(res_keep["resolved"], json!(3));
+    let (kept_path, _) = resolve_asset_file_for_dir(&vault_tmp.0, keep_ids[0])
+        .unwrap()
+        .expect("kept entry remains served from shadow");
+    assert!(kept_path.is_file());
+
+    // 3. Trash final 3, then Purge and verify shadow files unlinked!
+    let trash_ids = all_ids[6..9].to_vec();
+    let queue_before_trash = call_op(&mut d, "shadow.reconcile_queue", json!({}));
+    let trashed_shadow_paths: Vec<PathBuf> = queue_before_trash
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|it| trash_ids.contains(&it["entry_id"].as_i64().unwrap()))
+        .map(|it| vault_tmp.0.join("shadow").join(it["shadow_rel_path"].as_str().unwrap()))
+        .collect();
+    assert_eq!(trashed_shadow_paths.len(), 3);
+
+    call_op(
+        &mut d,
+        "shadow.resolve_batch",
+        json!({ "entry_ids": trash_ids, "resolution": "trash", "policy": "14d" }),
+    );
+    let queue_after = call_op(&mut d, "shadow.reconcile_queue", json!({}));
+    assert_eq!(queue_after.as_array().unwrap().len(), 0);
+
+    call_op(
+        &mut d,
+        "trash.purge",
+        json!({ "entry_ids": trash_ids, "folder_ids": [] }),
+    );
+    for sp in trashed_shadow_paths {
+        assert!(
+            !sp.exists(),
+            "purging entry must unlink its shadow file at {}",
+            sp.display()
+        );
+    }
+}
+
+#[test]
+fn real_assets_library_readonly_inspect_and_inplace_port() {
+    let lib_path = Path::new(r"C:\Users\eazy4\Documents\Eagle\Assets.library");
+    if !lib_path.is_dir() {
+        return;
+    }
+
+    let root_entries_before: Vec<String> = fs::read_dir(lib_path)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|x| x.file_name().to_string_lossy().to_string()))
+        .collect();
+    let meta_mtime_before = fs::metadata(lib_path.join("metadata.json"))
+        .unwrap()
+        .modified()
+        .unwrap();
+
+    let vault_tmp = TempDir::new("vvault_p5_real_eagle");
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "Real Eagle Check" }),
+    );
+
+    let inspect = call_op(
+        &mut d,
+        "eagle.inspect",
+        json!({ "library_path": lib_path.to_string_lossy() }),
+    );
+    assert_eq!(inspect["total_assets"], json!(1517));
+    assert_eq!(inspect["deleted_assets"], json!(5));
+    assert!(inspect["folder_count"].as_u64().unwrap() > 0);
+    assert!(!inspect["diagnostics"].as_array().unwrap().is_empty());
+
+    let port = call_op(
+        &mut d,
+        "eagle.port",
+        json!({
+            "library_path": lib_path.to_string_lossy(),
+            "port_mode": "in_place_readonly",
+            "excluded_folder_ids": [],
+            "include_trashed": true
+        }),
+    );
+    assert!(port["ported_count"].as_u64().unwrap() > 1000);
+    assert!(port["folders_created"].as_u64().unwrap() > 0);
+    assert!(port["tags_created"].as_u64().unwrap() > 0);
+    assert!(port["links_imported"].as_u64().unwrap() > 0);
+    let log_path = PathBuf::from(port["log_path"].as_str().unwrap());
+    assert!(log_path.is_file(), "port audit log should exist");
+
+    // Verify in-place ported entries actually populate rel_path and resolve original media on disk
+    let win = call_op(
+        &mut d,
+        "search.window",
+        json!({ "offset": 0, "limit": 5, "query_seq": 1 }),
+    );
+    let first_eid = win["window"][0]["id"].as_i64().unwrap();
+    let detail = call_op(&mut d, "entry.get_detail", json!({ "entry_id": first_eid }));
+    assert!(
+        detail["rel_path"].as_str().is_some_and(|s| !s.is_empty()),
+        "in-place Eagle port must populate rel_path for lazy thumb/media resolution: {detail:#}"
+    );
+    let (resolved_asset, _) = resolve_asset_file_for_dir(&vault_tmp.0, first_eid)
+        .unwrap()
+        .expect("in-place ported entry resolves original file on disk");
+    assert!(resolved_asset.is_file());
+
+    // Verify Assets.library was NEVER written to!
+    let root_entries_after: Vec<String> = fs::read_dir(lib_path)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|x| x.file_name().to_string_lossy().to_string()))
+        .collect();
+    let meta_mtime_after = fs::metadata(lib_path.join("metadata.json"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(root_entries_before, root_entries_after);
+    assert_eq!(meta_mtime_before, meta_mtime_after);
+}
+
+#[test]
+fn synthetic_eagle_hardlink_port_and_gated_cleanup() {
+    let lib_tmp = TempDir::new("vvault_p5_synth_eagle_lib");
+    let vault_tmp = TempDir::new("vvault_p5_synth_eagle_vault");
+
+    let images_dir = lib_tmp.0.join("images");
+    fs::create_dir_all(&images_dir).unwrap();
+
+    // Master metadata.json with "" array quirks and tagsGroups
+    fs::write(
+        lib_tmp.0.join("metadata.json"),
+        json!({
+            "applicationVersion": "4.0.0",
+            "modificationTime": 1753973616348i64,
+            "folders": [{
+                "id": "FOL1",
+                "name": "Illustrations",
+                "description": "Hero illustrations",
+                "children": "",
+                "tags": "",
+                "iconColor": "blue",
+                "modificationTime": 1753973616348i64
+            }],
+            "quickAccess": [{ "type": "folder", "id": "FOL1" }],
+            "smartFolders": [],
+            "tagsGroups": [{
+                "id": "TG1",
+                "name": "Styles",
+                "color": "#3b82f6",
+                "tags": ["Vector", "Hero"]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        lib_tmp.0.join("tags.json"),
+        json!({ "historyTags": ["Vector", "Hero", "Archived"], "starredTags": ["Hero"] })
+            .to_string(),
+    )
+    .unwrap();
+
+    // Active item 1 with _thumbnail.png and unknown schema key "futureField"
+    let info1 = images_dir.join("EAGLE_ITEM_1.info");
+    fs::create_dir_all(&info1).unwrap();
+    write_tiny_png(&info1.join("concept_art.png"), 250, 90, 40);
+    write_tiny_png(&info1.join("concept_art_thumbnail.png"), 250, 90, 40);
+    fs::write(
+        info1.join("metadata.json"),
+        json!({
+            "id": "EAGLE_ITEM_1",
+            "name": "Concept Art",
+            "size": fs::metadata(info1.join("concept_art.png")).unwrap().len(),
+            "btime": 1753973614036i64,
+            "mtime": 1753973616027i64,
+            "ext": "png",
+            "tags": ["Vector"],
+            "folders": ["FOL1"],
+            "isDeleted": false,
+            "url": "https://studioeazy.dev/art/1",
+            "annotation": "Hand-checked concept",
+            "width": 4,
+            "height": 4,
+            "palettes": [{"color": [250, 90, 40], "ratio": 100, "$$hashKey": "object:1"}],
+            "futureField": 42
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Active item 2
+    let info2 = images_dir.join("EAGLE_ITEM_2.info");
+    fs::create_dir_all(&info2).unwrap();
+    write_tiny_png(&info2.join("hero_badge.png"), 40, 180, 240);
+    fs::write(
+        info2.join("metadata.json"),
+        json!({
+            "id": "EAGLE_ITEM_2",
+            "name": "Hero Badge",
+            "size": fs::metadata(info2.join("hero_badge.png")).unwrap().len(),
+            "btime": 1753973614036i64,
+            "mtime": 1753973616027i64,
+            "ext": "png",
+            "tags": ["Hero"],
+            "folders": ["FOL1"],
+            "isDeleted": false,
+            "url": "",
+            "annotation": "",
+            "width": 4,
+            "height": 4,
+            "palettes": [{"color": [40, 180, 240], "ratio": 100}]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // Trashed item 3
+    let info3 = images_dir.join("EAGLE_ITEM_3.info");
+    fs::create_dir_all(&info3).unwrap();
+    write_tiny_png(&info3.join("old_draft.png"), 100, 100, 100);
+    fs::write(
+        info3.join("metadata.json"),
+        json!({
+            "id": "EAGLE_ITEM_3",
+            "name": "Old Draft",
+            "size": fs::metadata(info3.join("old_draft.png")).unwrap().len(),
+            "btime": 1753973614036i64,
+            "mtime": 1753973616027i64,
+            "ext": "png",
+            "tags": [],
+            "folders": [],
+            "isDeleted": true,
+            "deletedTime": 1753973616027i64,
+            "url": "",
+            "annotation": "",
+            "width": 4,
+            "height": 4,
+            "palettes": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "Synth Eagle Vault" }),
+    );
+
+    let inspect = call_op(
+        &mut d,
+        "eagle.inspect",
+        json!({ "library_path": lib_tmp.0.to_string_lossy() }),
+    );
+    assert_eq!(inspect["total_assets"], json!(3));
+    assert_eq!(inspect["deleted_assets"], json!(1));
+    let diags = inspect["diagnostics"].as_array().unwrap();
+    assert!(diags.iter().any(|x| x["severity"] == json!("new_schema")));
+    assert!(diags.iter().any(|x| x["severity"] == json!("quirk_handled")));
+
+    let port = call_op(
+        &mut d,
+        "eagle.port",
+        json!({
+            "library_path": lib_tmp.0.to_string_lossy(),
+            "port_mode": "hardlink_shadow",
+            "excluded_folder_ids": [],
+            "include_trashed": false
+        }),
+    );
+    assert_eq!(port["ported_count"], json!(2));
+    assert_eq!(port["shadow_links_created"], json!(2));
+
+    let audit = call_op(
+        &mut d,
+        "eagle.cleanup_audit",
+        json!({ "library_path": lib_tmp.0.to_string_lossy() }),
+    );
+    assert_eq!(
+        audit["safe_to_delete_count"],
+        json!(2),
+        "unexpected cleanup_audit response: {audit:#}"
+    );
+    assert_eq!(audit["blocked_count"], json!(0));
+
+    // Wrong confirm token must be rejected
+    let wrong_msg = parse_dot_op(
+        "eagle.cleanup_execute",
+        json!({ "library_path": lib_tmp.0.to_string_lossy(), "confirm_token": "WRONG_TOKEN" }),
+    )
+    .unwrap();
+    if let ParsedOp::Message(m) = wrong_msg {
+        let err = d.dispatch(m).unwrap_err();
+        assert!(matches!(err, CoreError::Validation(_)));
+    }
+
+    // Valid token removes verified active .info dirs while keeping shadow files readable
+    let cleanup = call_op(
+        &mut d,
+        "eagle.cleanup_execute",
+        json!({
+            "library_path": lib_tmp.0.to_string_lossy(),
+            "confirm_token": "DELETE_VERIFIED_EAGLE_ORIGINALS"
+        }),
+    );
+    assert_eq!(cleanup["removed_info_dirs"], json!(2));
+    assert!(!info1.exists());
+    assert!(!info2.exists());
+
+    let win = call_op(
+        &mut d,
+        "search.window",
+        json!({ "offset": 0, "limit": 10, "query_seq": 1 }),
+    );
+    assert_eq!(win["total_count"], json!(2));
+    for item in win["window"].as_array().unwrap() {
+        let eid = item["id"].as_i64().unwrap();
+        let (resolved, _) = resolve_asset_file_for_dir(&vault_tmp.0, eid)
+            .unwrap()
+            .expect("shadow file remains readable after cleanup");
+        assert!(resolved.is_file());
+    }
+}

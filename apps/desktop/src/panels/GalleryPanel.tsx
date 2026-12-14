@@ -9,7 +9,9 @@ import {
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Undo2,
+  X,
 } from 'lucide-react';
 import {
   PraxisAdaptiveDialog,
@@ -144,6 +146,7 @@ export const GalleryPanel: React.FC = () => {
   const stats = useVaultStore((s) => s.stats);
   const activeView = useVaultStore((s) => s.activeView);
   const relinkQueue = useVaultStore((s) => s.relinkQueue);
+  const scanProgress = useVaultStore((s) => s.scanProgress);
   const searchText = useVaultStore((s) => s.searchText);
   const filters = useVaultStore((s) => s.filters);
   const sortField = useVaultStore((s) => s.sortField);
@@ -163,6 +166,7 @@ export const GalleryPanel: React.FC = () => {
   const setSort = useVaultStore((s) => s.setSort);
   const setThumbSize = useVaultStore((s) => s.setThumbSize);
   const setVaultModalOpen = useVaultStore((s) => s.setVaultModalOpen);
+  const setEagleModalOpen = useVaultStore((s) => s.setEagleModalOpen);
   const setCommandPaletteOpen = useVaultStore((s) => s.setCommandPaletteOpen);
   const openLightbox = useVaultStore((s) => s.openLightbox);
   const selectEntry = useVaultStore((s) => s.selectEntry);
@@ -202,6 +206,7 @@ export const GalleryPanel: React.FC = () => {
     return () => ro.disconnect();
   }, []);
 
+  const [dismissedEagleBanner, setDismissedEagleBanner] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
     y: number;
@@ -455,6 +460,58 @@ export const GalleryPanel: React.FC = () => {
       </div>
 
       {showFilterBar && <FilterBar />}
+
+      {scanProgress?.running && (
+        <div style={{ paddingInline: 10, paddingTop: 6 }}>
+          <PraxisSurface variant="inset" padding="sm" noise={false}>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <div {...stylex.props(sharedStyles.rowCompact)}>
+                <RefreshCw size={13} />
+                <PraxisBadge label={`Scanning (${scanProgress.phase})`} variant="info" />
+                <PraxisText size="xs">
+                  {scanProgress.processed} / {scanProgress.total || '?'} files · +
+                  {scanProgress.inserted} added · {scanProgress.updated} updated
+                </PraxisText>
+              </div>
+              {scanProgress.ignored_junk > 0 && (
+                <PraxisBadge label={`${scanProgress.ignored_junk} OS/Eagle junk ignored`} variant="neutral" />
+              )}
+            </div>
+          </PraxisSurface>
+        </div>
+      )}
+
+      {(scanProgress?.eagle_libraries_detected?.length ?? 0) > 0 && !dismissedEagleBanner && (
+        <div style={{ paddingInline: 10, paddingTop: 6 }}>
+          <PraxisSurface variant="inset" padding="sm" noise={false}>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <div {...stylex.props(sharedStyles.rowCompact)} style={{ minWidth: 0 }}>
+                <Sparkles size={13} />
+                <PraxisBadge label="Eagle .library Detected" variant="info" />
+                <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
+                  {scanProgress!.eagle_libraries_detected[0]}
+                </PraxisText>
+              </div>
+              <div {...stylex.props(sharedStyles.rowCompact)}>
+                <PraxisButton
+                  label="Open in Eagle Port Wizard"
+                  variant="primary"
+                  onClick={() =>
+                    setEagleModalOpen(true, scanProgress!.eagle_libraries_detected[0])
+                  }
+                />
+                <PraxisIconButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<X size={12} />}
+                  ariaLabel="Dismiss Eagle library banner"
+                  onClick={() => setDismissedEagleBanner(true)}
+                />
+              </div>
+            </div>
+          </PraxisSurface>
+        </div>
+      )}
 
       <div ref={viewportRef} {...stylex.props(styles.viewport)}>
         {!connected ? (

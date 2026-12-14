@@ -54,6 +54,7 @@ fn zero_sidecars_and_multi_root_attachment() {
         label: "Drive A".into(),
         abs_path: root_a.0.to_string_lossy().to_string(),
         watch_enabled: true,
+        shadow_enabled: false,
     }))
     .unwrap();
 
@@ -61,6 +62,7 @@ fn zero_sidecars_and_multi_root_attachment() {
         label: "Drive B".into(),
         abs_path: root_b.0.to_string_lossy().to_string(),
         watch_enabled: true,
+        shadow_enabled: false,
     }))
     .unwrap();
 

@@ -1,26 +1,68 @@
 use std::fs::File;
 use std::io::{Cursor, Write};
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::Result;
+use serde::Serialize;
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 use vvault_core::{
-    mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range, read_file_range, Dispatcher,
-    ParsedOp,
+    mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range, query_vault_dir,
+    read_file_range, resolve_asset_file_for_dir, resolve_thumb_file_for_dir,
+    scan_roots_with_progress, Dispatcher, ParsedOp, ScanProgressEvent, VaultDb,
 };
 
 const MAX_OPEN_RANGE_CHUNK: u64 = 4 * 1024 * 1024;
 
+#[derive(Debug, Clone, Serialize, Default)]
+struct ServeScanStatus {
+    running: bool,
+    phase: String,
+    root_id: Option<i64>,
+    processed: usize,
+    total: usize,
+    inserted: usize,
+    updated: usize,
+    relinked: usize,
+    missing: usize,
+    ignored_junk: usize,
+    eagle_libraries_detected: Vec<String>,
+    error: Option<String>,
+    finished_seq: u64,
+}
+
+struct ServeContext {
+    dispatcher: Arc<Mutex<Dispatcher>>,
+    active_vault_dir: Arc<RwLock<Option<PathBuf>>>,
+    processed_messages: Arc<AtomicU64>,
+    scan_status: Arc<Mutex<ServeScanStatus>>,
+}
+
+impl ServeContext {
+    fn new(dispatcher: Dispatcher) -> Self {
+        let initial_dir = dispatcher.vault_dir().map(PathBuf::from);
+        let initial_seq = dispatcher.processed_messages();
+        Self {
+            dispatcher: Arc::new(Mutex::new(dispatcher)),
+            active_vault_dir: Arc::new(RwLock::new(initial_dir)),
+            processed_messages: Arc::new(AtomicU64::new(initial_seq)),
+            scan_status: Arc::new(Mutex::new(ServeScanStatus::default())),
+        }
+    }
+
+    fn current_vault_dir(&self) -> Option<PathBuf> {
+        self.active_vault_dir.read().ok().and_then(|g| g.clone())
+    }
+}
+
 pub fn run_http_server(dispatcher: Dispatcher, port: u16) -> Result<()> {
     let addr = format!("127.0.0.1:{port}");
-    let shared = Arc::new(Mutex::new(dispatcher));
+    let shared = Arc::new(ServeContext::new(dispatcher));
     let server = Server::http(&addr).map_err(|e| anyhow::anyhow!("failed to bind {addr}: {e}"))?;
 
-    let vault_open = shared
-        .lock()
-        .map(|d| d.vault_dir().is_some())
-        .unwrap_or(false);
+    let vault_open = shared.current_vault_dir().is_some();
     let startup = json!({
         "status": "listening",
         "url": format!("http://{addr}"),
@@ -88,7 +130,7 @@ fn read_json_body(req: &mut Request) -> Result<Value, String> {
     serde_json::from_str(&raw).map_err(|e| format!("invalid JSON body: {e}"))
 }
 
-fn handle_http_request(engine: Arc<Mutex<Dispatcher>>, mut req: Request) {
+fn handle_http_request(ctx: Arc<ServeContext>, mut req: Request) {
     if req.method() == &Method::Options {
         respond_empty(req, 204);
         return;
@@ -103,6 +145,94 @@ fn handle_http_request(engine: Arc<Mutex<Dispatcher>>, mut req: Request) {
         }
         (&Method::Get, "/api/ops") => {
             respond_json(req, 200, &json!(op_catalog()));
+        }
+        (&Method::Get, "/api/scan/status") => {
+            let status = ctx
+                .scan_status
+                .lock()
+                .map(|g| json!(*g))
+                .unwrap_or_else(|_| json!({ "running": false }));
+            respond_json(req, 200, &status);
+        }
+        (&Method::Post, "/api/scan/start") => {
+            let body = read_json_body(&mut req).unwrap_or_else(|_| json!({}));
+            let root_id = body.get("root_id").and_then(Value::as_i64);
+            let Some(vdir) = ctx.current_vault_dir() else {
+                respond_json(req, 400, &json!({ "error": "no vault is currently open" }));
+                return;
+            };
+            {
+                let Ok(mut st) = ctx.scan_status.lock() else {
+                    respond_json(req, 500, &json!({ "error": "scan status lock poisoned" }));
+                    return;
+                };
+                if st.running {
+                    respond_json(req, 200, &json!({ "started": false, "already_running": true }));
+                    return;
+                }
+                *st = ServeScanStatus {
+                    running: true,
+                    phase: "starting".into(),
+                    root_id,
+                    finished_seq: st.finished_seq,
+                    ..Default::default()
+                };
+            }
+            let scan_ctx = Arc::clone(&ctx.scan_status);
+            std::thread::spawn(move || {
+                let res = (|| -> std::result::Result<Value, String> {
+                    let mut bg_db = VaultDb::open(&vdir).map_err(|e| e.to_string())?;
+                    let mut cb = |ev: ScanProgressEvent| {
+                        if let Ok(mut st) = scan_ctx.lock() {
+                            st.phase = ev.phase;
+                            st.root_id = ev.root_id;
+                            st.processed = ev.processed;
+                            st.total = ev.total;
+                            st.inserted = ev.inserted;
+                            st.updated = ev.updated;
+                            st.relinked = ev.relinked;
+                            st.missing = ev.missing;
+                            st.ignored_junk = ev.ignored_junk;
+                            st.eagle_libraries_detected = ev.eagle_libraries_detected;
+                        }
+                    };
+                    let (payload, _) = scan_roots_with_progress(&mut bg_db, root_id, Some(&mut cb))
+                        .map_err(|e| e.to_string())?;
+                    Ok(payload)
+                })();
+                if let Ok(mut st) = scan_ctx.lock() {
+                    st.running = false;
+                    st.finished_seq = st.finished_seq.saturating_add(1);
+                    match res {
+                        Ok(p) => {
+                            st.phase = "completed".into();
+                            st.processed = p.get("scanned").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            st.total = st.processed;
+                            st.inserted = p.get("inserted").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            st.updated = p.get("updated").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            st.relinked = p.get("relinked").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            st.missing = p.get("missing").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            st.ignored_junk = p.get("ignored_junk").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            st.eagle_libraries_detected = p
+                                .get("eagle_libraries_detected")
+                                .and_then(Value::as_array)
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(Value::as_str)
+                                        .map(str::to_string)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            st.error = None;
+                        }
+                        Err(e) => {
+                            st.phase = "error".into();
+                            st.error = Some(e);
+                        }
+                    }
+                }
+            });
+            respond_json(req, 200, &json!({ "started": true, "root_id": root_id }));
         }
         (&Method::Post, "/api/dispatch") => {
             let body = match read_json_body(&mut req) {
@@ -129,8 +259,16 @@ fn handle_http_request(engine: Arc<Mutex<Dispatcher>>, mut req: Request) {
                     return;
                 }
             };
-            let res = match engine.lock() {
-                Ok(mut guard) => guard.dispatch(parsed).map(|o| json!(o)),
+            let res = match ctx.dispatcher.lock() {
+                Ok(mut guard) => {
+                    let out = guard.dispatch(parsed).map(|o| json!(o));
+                    if let Ok(mut vd) = ctx.active_vault_dir.write() {
+                        *vd = guard.vault_dir().map(PathBuf::from);
+                    }
+                    ctx.processed_messages
+                        .store(guard.processed_messages(), Ordering::Relaxed);
+                    out
+                }
                 Err(_) => {
                     respond_json(req, 500, &json!({ "error": "dispatcher mutex poisoned" }));
                     return;
@@ -166,14 +304,9 @@ fn handle_http_request(engine: Arc<Mutex<Dispatcher>>, mut req: Request) {
                     return;
                 }
             };
-            let res = match engine.lock() {
-                Ok(guard) => guard.query(parsed),
-                Err(_) => {
-                    respond_json(req, 500, &json!({ "error": "dispatcher mutex poisoned" }));
-                    return;
-                }
-            };
-            match res {
+            let vdir = ctx.current_vault_dir();
+            let seq = ctx.processed_messages.load(Ordering::Relaxed);
+            match query_vault_dir(vdir.as_deref(), seq, parsed) {
                 Ok(v) => respond_json(req, 200, &v),
                 Err(e) => respond_json(req, 400, &json!({ "error": e.to_string() })),
             }
@@ -184,14 +317,11 @@ fn handle_http_request(engine: Arc<Mutex<Dispatcher>>, mut req: Request) {
                 respond_empty(req, 400);
                 return;
             };
-            let thumb_opt = match engine.lock() {
-                Ok(guard) => guard.resolve_thumb_file(entry_id),
-                Err(_) => {
-                    respond_empty(req, 500);
-                    return;
-                }
+            let Some(vdir) = ctx.current_vault_dir() else {
+                respond_empty(req, 404);
+                return;
             };
-            let Ok(Some(path)) = thumb_opt else {
+            let Ok(Some(path)) = resolve_thumb_file_for_dir(&vdir, entry_id) else {
                 respond_empty(req, 404);
                 return;
             };
@@ -219,14 +349,11 @@ fn handle_http_request(engine: Arc<Mutex<Dispatcher>>, mut req: Request) {
                 respond_empty(req, 400);
                 return;
             };
-            let asset_opt = match engine.lock() {
-                Ok(guard) => guard.resolve_asset_file(entry_id),
-                Err(_) => {
-                    respond_empty(req, 500);
-                    return;
-                }
+            let Some(vdir) = ctx.current_vault_dir() else {
+                respond_empty(req, 404);
+                return;
             };
-            let Ok(Some((path, ext))) = asset_opt else {
+            let Ok(Some((path, ext))) = resolve_asset_file_for_dir(&vdir, entry_id) else {
                 respond_empty(req, 404);
                 return;
             };
@@ -344,7 +471,7 @@ mod tests {
             tiny_http::ListenAddr::IP(sa) => sa,
             _ => panic!("expected IP socket addr"),
         };
-        let shared = Arc::new(Mutex::new(Dispatcher::new()));
+        let shared = Arc::new(ServeContext::new(Dispatcher::new()));
         let shared_srv = Arc::clone(&shared);
 
         std::thread::spawn(move || {

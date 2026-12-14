@@ -3,18 +3,22 @@ use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use ignore::WalkBuilder;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use rayon::prelude::*;
 use rusqlite::params;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::db::{hex_to_rgb_oklab, now_iso, refresh_entry_fts, VaultDb};
 use crate::handlers::UndoRecord;
-use crate::media::{generate_thumbnail_and_palette, is_animated_file, probe_dimensions};
+use crate::media::{
+    extract_colors_from_text, generate_thumbnail_and_palette, is_animated_file, probe_dimensions,
+};
 use crate::messages::{EntryAction, InternalAction, StateDelta, VaultMessage};
+use crate::shadow;
 use crate::CoreError;
 
 const CHUNK_SIZE: usize = 65_536;
@@ -122,6 +126,22 @@ pub fn compute_full_hash_blake3(path: &Path) -> Result<String, CoreError> {
     Ok(hasher.finalize().to_hex().to_string())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ScanProgressEvent {
+    pub phase: String,
+    pub root_id: Option<i64>,
+    pub processed: usize,
+    pub total: usize,
+    pub inserted: usize,
+    pub updated: usize,
+    pub relinked: usize,
+    pub missing: usize,
+    pub ignored_junk: usize,
+    pub eagle_libraries_detected: Vec<String>,
+}
+
+pub type ScanProgressCallback<'a> = &'a mut dyn FnMut(ScanProgressEvent);
+
 #[derive(Debug)]
 struct ScannedFile {
     rel_path: String,
@@ -137,27 +157,97 @@ struct ScannedFile {
     palette: Vec<String>,
 }
 
+fn is_os_or_eagle_junk(path: &Path, root_path: &Path, eagle_libs: &[PathBuf]) -> bool {
+    let fname_lower = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        fname_lower.as_str(),
+        "desktop.ini" | "thumbs.db" | "ehthumbs.db" | ".ds_store" | ".localized"
+    ) {
+        return true;
+    }
+
+    for lib in eagle_libs {
+        if let Ok(rel) = path.strip_prefix(lib) {
+            let rel_str = rel.to_string_lossy().replace('\\', "/");
+            if matches!(
+                rel_str.as_str(),
+                "metadata.json" | "mtime.json" | "actions.json" | "saved-filters.json" | "tags.json"
+            ) || rel_str.starts_with("backup/")
+            {
+                return true;
+            }
+            if rel_str.starts_with("images/")
+                && (fname_lower == "metadata.json" || fname_lower.ends_with("_thumbnail.png"))
+            {
+                return true;
+            }
+        }
+    }
+
+    // Even if user attached `<lib>/images` directly without root `metadata.json`:
+    if let Ok(rel) = path.strip_prefix(root_path) {
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.contains(".info/")
+            && (fname_lower == "metadata.json" || fname_lower.ends_with("_thumbnail.png"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn detect_eagle_libraries_in_root(root_path: &Path) -> Vec<PathBuf> {
+    let mut libs = Vec::new();
+    if root_path.join("metadata.json").is_file() && root_path.join("images").is_dir() {
+        libs.push(root_path.to_path_buf());
+        return libs;
+    }
+    if let Ok(entries) = fs::read_dir(root_path) {
+        for ent in entries.flatten() {
+            let p = ent.path();
+            if p.is_dir() && p.join("metadata.json").is_file() && p.join("images").is_dir() {
+                libs.push(p);
+            }
+        }
+    }
+    libs
+}
+
 /// Scans one or all attached roots in parallel using `ignore` + `rayon`.
 /// Never writes any file inside monitored root directories!
 pub fn scan_roots(
     vault: &mut VaultDb,
     target_root_id: Option<i64>,
 ) -> Result<(Value, StateDelta), CoreError> {
-    let roots: Vec<(i64, String)> = {
+    scan_roots_with_progress(vault, target_root_id, None)
+}
+
+/// Non-blocking friendly chunked scanner (`500` rows per SQLite transaction, `<= 15 Hz` progress).
+/// Defers heavy WebP decoding/palette generation to background/on-demand so queries never stall.
+pub fn scan_roots_with_progress(
+    vault: &mut VaultDb,
+    target_root_id: Option<i64>,
+    mut on_progress: Option<ScanProgressCallback<'_>>,
+) -> Result<(Value, StateDelta), CoreError> {
+    let roots: Vec<(i64, String, bool)> = {
         let mut stmt = if target_root_id.is_some() {
             vault
                 .reader
-                .prepare("SELECT id, abs_path FROM roots WHERE id = ?1")?
+                .prepare("SELECT id, abs_path, shadow_enabled FROM roots WHERE id = ?1")?
         } else {
             vault
                 .reader
-                .prepare("SELECT id, abs_path FROM roots ORDER BY id")?
+                .prepare("SELECT id, abs_path, shadow_enabled FROM roots ORDER BY id")?
         };
         let rows = if let Some(rid) = target_root_id {
-            stmt.query_map(params![rid], |r| Ok((r.get(0)?, r.get(1)?)))?
+            stmt.query_map(params![rid], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?
                 .collect::<Result<Vec<_>, _>>()?
         } else {
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?
                 .collect::<Result<Vec<_>, _>>()?
         };
         rows
@@ -175,9 +265,15 @@ pub fn scan_roots(
     let mut total_updated = 0usize;
     let mut total_relinked = 0usize;
     let mut total_missing = 0usize;
+    let mut total_ignored_junk = 0usize;
+    let mut eagle_libs_found: Vec<String> = Vec::new();
     let mut updated_ids = Vec::new();
+    let mut thumb_jobs: Vec<(i64, PathBuf, String, String)> = Vec::new();
+    let mut last_emit = Instant::now()
+        .checked_sub(Duration::from_millis(200))
+        .unwrap_or_else(Instant::now);
 
-    for (root_id, abs_root) in roots {
+    for (root_id, abs_root, shadow_enabled) in roots {
         let root_path = PathBuf::from(&abs_root);
         if !root_path.exists() || !root_path.is_dir() {
             vault.writer.execute(
@@ -191,7 +287,15 @@ pub fn scan_roots(
             params![root_id],
         )?;
 
-        // Collect all files on disk (read-only)
+        let root_eagle_libs = detect_eagle_libraries_in_root(&root_path);
+        for lib in &root_eagle_libs {
+            let s = lib.to_string_lossy().to_string();
+            if !eagle_libs_found.contains(&s) {
+                eagle_libs_found.push(s);
+            }
+        }
+
+        // Collect non-junk files on disk (read-only)
         let mut disk_paths: Vec<PathBuf> = Vec::new();
         let walker = WalkBuilder::new(&root_path)
             .hidden(true)
@@ -200,8 +304,29 @@ pub fn scan_roots(
             .build();
         for dent in walker.flatten() {
             if dent.file_type().is_some_and(|ft| ft.is_file()) {
-                disk_paths.push(dent.into_path());
+                let p = dent.into_path();
+                if is_os_or_eagle_junk(&p, &root_path, &root_eagle_libs) {
+                    total_ignored_junk += 1;
+                } else {
+                    disk_paths.push(p);
+                }
             }
+        }
+
+        if let Some(cb) = on_progress.as_deref_mut() {
+            cb(ScanProgressEvent {
+                phase: "hashing".into(),
+                root_id: Some(root_id),
+                processed: 0,
+                total: disk_paths.len(),
+                inserted: total_inserted,
+                updated: total_updated,
+                relinked: total_relinked,
+                missing: total_missing,
+                ignored_junk: total_ignored_junk,
+                eagle_libraries_detected: eagle_libs_found.clone(),
+            });
+            last_emit = Instant::now();
         }
 
         // Load existing DB entries for this root to skip unchanged files quickly
@@ -226,7 +351,7 @@ pub fn scan_roots(
             }
         }
 
-        // Parallel metadata, hashing, thumbnailing & palette extraction
+        // Stage 1 Parallel: fast metadata + quick BLAKE3 hash + header-only dimension probe (no full image decode)
         let scanned_files: Vec<ScannedFile> = disk_paths
             .par_iter()
             .filter_map(|p| {
@@ -252,7 +377,7 @@ pub fn scan_roots(
                     .map(|d| d.as_millis() as i64)
                     .unwrap_or(0);
 
-                // Skip heavy hashing/thumbing if unchanged
+                // Skip heavy hashing if unchanged
                 if let Some((_, prev_sz, Some(prev_mt), Some(_))) = existing_by_rel.get(&rel_path) {
                     if *prev_sz == size_bytes as i64 && *prev_mt == mtime_ms {
                         return Some(ScannedFile {
@@ -273,11 +398,13 @@ pub fn scan_roots(
 
                 let (quick_hash, _) = compute_quick_hash_blake3(p).ok()?;
                 let is_animated = is_animated_file(p, &ext);
-                let dims = probe_dimensions(p, &ext);
-                let thumb_res =
-                    generate_thumbnail_and_palette(p, &ext, &thumbs_dir, &quick_hash, 320)
-                        .unwrap_or_default();
-                let (width, height) = dims.unwrap_or((thumb_res.width, thumb_res.height));
+                let (width, height) = probe_dimensions(p, &ext).unwrap_or((0, 0));
+                let palette = if ext == "colour" {
+                    let txt = fs::read_to_string(p).unwrap_or_default();
+                    extract_colors_from_text(&txt).into_iter().take(7).collect()
+                } else {
+                    vec![]
+                };
 
                 Some(ScannedFile {
                     rel_path,
@@ -290,7 +417,7 @@ pub fn scan_roots(
                     width,
                     height,
                     is_animated,
-                    palette: thumb_res.palette,
+                    palette,
                 })
             })
             .collect();
@@ -300,154 +427,231 @@ pub fn scan_roots(
             scanned_files.iter().map(|s| s.rel_path.clone()).collect();
         let now = now_iso();
 
-        let tx = vault.writer.transaction()?;
-
-        // 1. Mark vanished entries in this root as 'missing'
-        for (rel, (eid, _, _, _)) in &existing_by_rel {
-            if !seen_rels.contains(rel) {
-                tx.execute(
-                    "UPDATE entries SET link_status = 'missing' WHERE id = ?1",
-                    params![eid],
-                )?;
-                total_missing += 1;
-            } else {
-                tx.execute(
-                    "UPDATE entries SET link_status = 'ok' WHERE id = ?1 AND link_status = 'missing'",
-                    params![eid],
-                )?;
-            }
-        }
-
-        // Load missing entries across ALL roots for smart BLAKE3 auto-relink
+        // Mark vanished entries + load missing pool for 1:1 BLAKE3 relink
         let mut missing_by_hash_size: HashMap<(String, i64), Vec<i64>> = HashMap::new();
         {
-            let mut mstmt = tx.prepare(
-                "SELECT id, quick_hash_blake3, size_bytes
-                 FROM entries
-                 WHERE link_status = 'missing' AND quick_hash_blake3 IS NOT NULL AND deletion_date IS NULL",
-            )?;
-            for row in mstmt.query_map([], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
-            })? {
-                let (eid, qh, sz) = row?;
-                missing_by_hash_size.entry((qh, sz)).or_default().push(eid);
+            let tx = vault.writer.transaction()?;
+            for (rel, (eid, _, _, _)) in &existing_by_rel {
+                if !seen_rels.contains(rel) {
+                    tx.execute(
+                        "UPDATE entries
+                         SET link_status = 'missing',
+                             original_missing_since = COALESCE(original_missing_since, ?1)
+                         WHERE id = ?2",
+                        params![now, eid],
+                    )?;
+                    total_missing += 1;
+                } else {
+                    tx.execute(
+                        "UPDATE entries
+                         SET link_status = 'ok', original_missing_since = NULL
+                         WHERE id = ?1 AND link_status = 'missing'",
+                        params![eid],
+                    )?;
+                }
             }
+            {
+                let mut mstmt = tx.prepare(
+                    "SELECT id, quick_hash_blake3, size_bytes
+                     FROM entries
+                     WHERE link_status = 'missing' AND quick_hash_blake3 IS NOT NULL AND deletion_date IS NULL",
+                )?;
+                for row in mstmt.query_map([], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+                })? {
+                    let (eid, qh, sz) = row?;
+                    missing_by_hash_size.entry((qh, sz)).or_default().push(eid);
+                }
+            }
+            tx.commit()?;
         }
 
-        // Count how many brand-new disk files claim each (quick_hash, size) so we only auto-relink 1:1 unambiguous matches
         let mut new_hash_counts: HashMap<(String, i64), usize> = HashMap::new();
         for sf in &scanned_files {
-            if !existing_by_rel.contains_key(&sf.rel_path) {
+            if !sf.quick_hash.is_empty() && !existing_by_rel.contains_key(&sf.rel_path) {
                 *new_hash_counts
                     .entry((sf.quick_hash.clone(), sf.size_bytes as i64))
                     .or_insert(0) += 1;
             }
         }
 
-        // 2. Process scanned files: skip unchanged, update modified, auto-relink unique moves/renames, or insert new
-        for sf in scanned_files {
-            if sf.quick_hash.is_empty() {
-                // Unchanged on disk
-                continue;
-            }
-            if let Some((eid, _, _, _)) = existing_by_rel.get(&sf.rel_path) {
-                tx.execute(
-                    "UPDATE entries
-                     SET filename = ?1, ext = ?2, size_bytes = ?3, width = ?4, height = ?5,
-                         file_mtime_ms = ?6, quick_hash_blake3 = ?7, is_animated = ?8,
-                         link_status = 'ok', indexed_at = ?9
-                     WHERE id = ?10",
-                    params![
-                        sf.filename,
-                        sf.ext,
-                        sf.size_bytes as i64,
-                        sf.width as i64,
-                        sf.height as i64,
-                        sf.mtime_ms,
-                        sf.quick_hash,
-                        i64::from(sf.is_animated),
-                        now,
-                        eid
-                    ],
-                )?;
-                if !sf.palette.is_empty() {
-                    write_palette(&tx, *eid, &sf.palette)?;
+        // Chunked DB commits (500 rows/tx) so concurrent WAL readers see entries immediately
+        let total_files = scanned_files.len();
+        let mut processed_files = 0usize;
+        let can_shadow = shadow_enabled
+            && shadow::check_same_volume(&root_path, &vault.vault_dir.join("shadow")).hardlink_supported;
+
+        for chunk in scanned_files.chunks(500) {
+            let tx = vault.writer.transaction()?;
+            for sf in chunk {
+                processed_files += 1;
+                if sf.quick_hash.is_empty() {
+                    continue;
                 }
-                refresh_entry_fts(&tx, *eid)?;
-                updated_ids.push(*eid);
-                total_updated += 1;
-                continue;
-            }
+                if let Some((eid, _, _, _)) = existing_by_rel.get(&sf.rel_path) {
+                    tx.execute(
+                        "UPDATE entries
+                         SET filename = ?1, ext = ?2, size_bytes = ?3, width = ?4, height = ?5,
+                             file_mtime_ms = ?6, quick_hash_blake3 = ?7, is_animated = ?8,
+                             link_status = 'ok', original_missing_since = NULL, indexed_at = ?9
+                         WHERE id = ?10",
+                        params![
+                            sf.filename,
+                            sf.ext,
+                            sf.size_bytes as i64,
+                            sf.width as i64,
+                            sf.height as i64,
+                            sf.mtime_ms,
+                            sf.quick_hash,
+                            i64::from(sf.is_animated),
+                            now,
+                            eid
+                        ],
+                    )?;
+                    if !sf.palette.is_empty() {
+                        write_palette(&tx, *eid, &sf.palette)?;
+                    }
+                    refresh_entry_fts(&tx, *eid)?;
+                    let abs_file = root_path.join(&sf.rel_path);
+                    if can_shadow {
+                        if let Ok(srel) = shadow::ensure_shadow_hardlink(
+                            &vault.vault_dir,
+                            *eid,
+                            &abs_file,
+                            &sf.ext,
+                            &sf.quick_hash,
+                        ) {
+                            let _ = tx.execute(
+                                "UPDATE entries SET shadow_rel_path = ?1, shadow_mode = 'hardlink' WHERE id = ?2",
+                                params![srel, eid],
+                            );
+                        }
+                    }
+                    if needs_thumb_queue(&sf.ext, &thumbs_dir, &sf.quick_hash) {
+                        thumb_jobs.push((*eid, abs_file, sf.ext.clone(), sf.quick_hash.clone()));
+                    }
+                    updated_ids.push(*eid);
+                    total_updated += 1;
+                    continue;
+                }
 
-            let key = (sf.quick_hash.clone(), sf.size_bytes as i64);
-            let is_unique_new = new_hash_counts.get(&key).copied().unwrap_or(0) == 1;
-            let missing_candidates = missing_by_hash_size.get(&key).map(Vec::as_slice).unwrap_or(&[]);
+                let key = (sf.quick_hash.clone(), sf.size_bytes as i64);
+                let is_unique_new = new_hash_counts.get(&key).copied().unwrap_or(0) == 1;
+                let missing_candidates = missing_by_hash_size.get(&key).map(Vec::as_slice).unwrap_or(&[]);
 
-            if is_unique_new && missing_candidates.len() == 1 {
-                let relink_eid = missing_candidates[0];
-                let abs_file = root_path.join(&sf.rel_path);
-                let full_hash = compute_full_hash_blake3(&abs_file).ok();
+                if is_unique_new && missing_candidates.len() == 1 {
+                    let relink_eid = missing_candidates[0];
+                    let abs_file = root_path.join(&sf.rel_path);
+                    let full_hash = compute_full_hash_blake3(&abs_file).ok();
+                    tx.execute(
+                        "UPDATE entries
+                         SET root_id = ?1, rel_path = ?2, filename = ?3, ext = ?4,
+                             size_bytes = ?5, width = ?6, height = ?7, file_mtime_ms = ?8,
+                             quick_hash_blake3 = ?9, full_hash_blake3 = COALESCE(?10, full_hash_blake3),
+                             is_animated = ?11, link_status = 'ok', original_missing_since = NULL,
+                             modified_at = ?12, indexed_at = ?12
+                         WHERE id = ?13",
+                        params![
+                            root_id,
+                            sf.rel_path,
+                            sf.filename,
+                            sf.ext,
+                            sf.size_bytes as i64,
+                            sf.width as i64,
+                            sf.height as i64,
+                            sf.mtime_ms,
+                            sf.quick_hash,
+                            full_hash,
+                            i64::from(sf.is_animated),
+                            now,
+                            relink_eid
+                        ],
+                    )?;
+                    refresh_entry_fts(&tx, relink_eid)?;
+                    updated_ids.push(relink_eid);
+                    total_relinked += 1;
+                    missing_by_hash_size.remove(&key);
+                    total_missing = total_missing.saturating_sub(1);
+                    continue;
+                }
+
                 tx.execute(
-                    "UPDATE entries
-                     SET root_id = ?1, rel_path = ?2, filename = ?3, ext = ?4,
-                         size_bytes = ?5, width = ?6, height = ?7, file_mtime_ms = ?8,
-                         quick_hash_blake3 = ?9, full_hash_blake3 = COALESCE(?10, full_hash_blake3),
-                         is_animated = ?11, link_status = 'ok', modified_at = ?12, indexed_at = ?12
-                     WHERE id = ?13",
+                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, width, height, file_mtime_ms, quick_hash_blake3, is_animated, link_status, created_at, modified_at, indexed_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11, 'ok', ?12, ?12, ?12)",
                     params![
                         root_id,
                         sf.rel_path,
                         sf.filename,
                         sf.ext,
+                        sf.title,
                         sf.size_bytes as i64,
                         sf.width as i64,
                         sf.height as i64,
                         sf.mtime_ms,
                         sf.quick_hash,
-                        full_hash,
                         i64::from(sf.is_animated),
-                        now,
-                        relink_eid
+                        now
                     ],
                 )?;
-                refresh_entry_fts(&tx, relink_eid)?;
-                updated_ids.push(relink_eid);
-                total_relinked += 1;
-                // Remove from missing map so it isn't reused
-                missing_by_hash_size.remove(&key);
-                total_missing = total_missing.saturating_sub(1);
-                continue;
+                let new_eid = tx.last_insert_rowid();
+                if !sf.palette.is_empty() {
+                    write_palette(&tx, new_eid, &sf.palette)?;
+                }
+                refresh_entry_fts(&tx, new_eid)?;
+                let abs_file = root_path.join(&sf.rel_path);
+                if can_shadow {
+                    if let Ok(srel) = shadow::ensure_shadow_hardlink(
+                        &vault.vault_dir,
+                        new_eid,
+                        &abs_file,
+                        &sf.ext,
+                        &sf.quick_hash,
+                    ) {
+                        let _ = tx.execute(
+                            "UPDATE entries SET shadow_rel_path = ?1, shadow_mode = 'hardlink' WHERE id = ?2",
+                            params![srel, new_eid],
+                        );
+                    }
+                }
+                if needs_thumb_queue(&sf.ext, &thumbs_dir, &sf.quick_hash) {
+                    thumb_jobs.push((new_eid, abs_file, sf.ext.clone(), sf.quick_hash.clone()));
+                }
+                updated_ids.push(new_eid);
+                total_inserted += 1;
             }
+            tx.commit()?;
 
-            // Brand new file
-            tx.execute(
-                "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, width, height, file_mtime_ms, quick_hash_blake3, is_animated, link_status, created_at, modified_at, indexed_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11, 'ok', ?12, ?12, ?12)",
-                params![
-                    root_id,
-                    sf.rel_path,
-                    sf.filename,
-                    sf.ext,
-                    sf.title,
-                    sf.size_bytes as i64,
-                    sf.width as i64,
-                    sf.height as i64,
-                    sf.mtime_ms,
-                    sf.quick_hash,
-                    i64::from(sf.is_animated),
-                    now
-                ],
-            )?;
-            let new_eid = tx.last_insert_rowid();
-            if !sf.palette.is_empty() {
-                write_palette(&tx, new_eid, &sf.palette)?;
+            if let Some(cb) = on_progress.as_deref_mut() {
+                if last_emit.elapsed() >= Duration::from_millis(66) {
+                    cb(ScanProgressEvent {
+                        phase: "indexing".into(),
+                        root_id: Some(root_id),
+                        processed: processed_files,
+                        total: total_files,
+                        inserted: total_inserted,
+                        updated: total_updated,
+                        relinked: total_relinked,
+                        missing: total_missing,
+                        ignored_junk: total_ignored_junk,
+                        eagle_libraries_detected: eagle_libs_found.clone(),
+                    });
+                    last_emit = Instant::now();
+                }
             }
-            refresh_entry_fts(&tx, new_eid)?;
-            updated_ids.push(new_eid);
-            total_inserted += 1;
         }
+    }
 
-        tx.commit()?;
+    // Stage 2: Decoupled low-priority background thumbnail & OKLab palette warm-up (zero lock contention!)
+    if !thumb_jobs.is_empty() {
+        let sync_small_batch = on_progress.is_none() && thumb_jobs.len() <= 24;
+        let handle = spawn_background_thumb_worker_with_palettes(
+            vault.vault_dir.clone(),
+            thumbs_dir,
+            thumb_jobs,
+        );
+        if sync_small_batch {
+            let _ = handle.join();
+        }
     }
 
     Ok((
@@ -457,6 +661,8 @@ pub fn scan_roots(
             "updated": total_updated,
             "relinked": total_relinked,
             "missing": total_missing,
+            "ignored_junk": total_ignored_junk,
+            "eagle_libraries_detected": eagle_libs_found,
         }),
         StateDelta {
             updated_entry_ids: updated_ids,
@@ -465,6 +671,80 @@ pub fn scan_roots(
             ..Default::default()
         },
     ))
+}
+
+fn needs_thumb_queue(ext: &str, thumbs_dir: &Path, quick_hash: &str) -> bool {
+    if quick_hash.is_empty() {
+        return false;
+    }
+    let supported = matches!(
+        ext,
+        "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" | "psd" | "psb"
+    );
+    supported && !thumbs_dir.join(format!("{quick_hash}.webp")).is_file()
+}
+
+/// Decoupled background thumbnail generator: renders missing WebP thumbnails onto `<vault_dir>/thumbs/`
+/// cleanly without holding `Mutex<Dispatcher>` or blocking SQLite queries.
+pub fn spawn_background_thumb_worker(thumbs_dir: PathBuf, jobs: Vec<(PathBuf, String, String)>) {
+    std::thread::spawn(move || {
+        jobs.into_par_iter().for_each(|(path, ext, thumb_key)| {
+            let target = thumbs_dir.join(format!("{thumb_key}.webp"));
+            if target.is_file() || !path.is_file() {
+                return;
+            }
+            let _ = generate_thumbnail_and_palette(&path, &ext, &thumbs_dir, &thumb_key, 320);
+        });
+    });
+}
+
+/// Decoupled background Stage 2 worker that renders thumbnails in parallel AND persists extracted
+/// OKLab color palettes into SQLite in short WAL batches without blocking concurrent queries.
+pub fn spawn_background_thumb_worker_with_palettes(
+    vault_dir: PathBuf,
+    thumbs_dir: PathBuf,
+    jobs: Vec<(i64, PathBuf, String, String)>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let extracted: Vec<(i64, Vec<String>)> = jobs
+            .into_par_iter()
+            .filter_map(|(entry_id, path, ext, thumb_key)| {
+                if !path.is_file() {
+                    return None;
+                }
+                let res =
+                    generate_thumbnail_and_palette(&path, &ext, &thumbs_dir, &thumb_key, 320).ok()?;
+                if res.palette.is_empty() {
+                    None
+                } else {
+                    Some((entry_id, res.palette))
+                }
+            })
+            .collect();
+
+        if extracted.is_empty() {
+            return;
+        }
+        if let Ok(mut db) = VaultDb::open(&vault_dir) {
+            for chunk in extracted.chunks(500) {
+                if let Ok(tx) = db.writer.transaction() {
+                    for (entry_id, pal) in chunk {
+                        let existing_count: i64 = tx
+                            .query_row(
+                                "SELECT COUNT(*) FROM entry_palettes WHERE entry_id = ?1",
+                                params![entry_id],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(0);
+                        if existing_count == 0 {
+                            let _ = write_palette(&tx, *entry_id, pal);
+                        }
+                    }
+                    let _ = tx.commit();
+                }
+            }
+        }
+    })
 }
 
 fn write_palette(

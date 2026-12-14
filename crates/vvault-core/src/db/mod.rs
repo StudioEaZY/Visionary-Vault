@@ -25,6 +25,8 @@ impl VaultDb {
         fs::create_dir_all(vault_dir.join("thumbs"))?;
         fs::create_dir_all(vault_dir.join("snapshots"))?;
         fs::create_dir_all(vault_dir.join("backups"))?;
+        fs::create_dir_all(vault_dir.join("shadow"))?;
+        fs::create_dir_all(vault_dir.join("logs"))?;
 
         let db_path = vault_dir.join("vault.sqlite");
         if db_path.exists() {
@@ -36,6 +38,7 @@ impl VaultDb {
 
         let writer = open_writer(&db_path)?;
         writer.execute_batch(SCHEMA_SQL)?;
+        apply_migrations(&writer)?;
         let now = now_iso();
         writer.execute(
             "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('schema_version', ?1)",
@@ -71,11 +74,33 @@ impl VaultDb {
         fs::create_dir_all(vault_dir.join("thumbs"))?;
         fs::create_dir_all(vault_dir.join("snapshots"))?;
         fs::create_dir_all(vault_dir.join("backups"))?;
+        fs::create_dir_all(vault_dir.join("shadow"))?;
+        fs::create_dir_all(vault_dir.join("logs"))?;
 
         let writer = open_writer(&db_path)?;
         writer.execute_batch(SCHEMA_SQL)?;
+        apply_migrations(&writer)?;
         let reader = open_reader(&db_path)?;
 
+        Ok(Self {
+            vault_dir: vault_dir.to_path_buf(),
+            db_path,
+            writer,
+            reader,
+        })
+    }
+
+    /// Opens a concurrent read-only WAL handle (`SQLITE_OPEN_READ_ONLY`) without acquiring any write lock.
+    pub fn open_readonly(vault_dir: &Path) -> Result<Self, CoreError> {
+        let db_path = vault_dir.join("vault.sqlite");
+        if !db_path.exists() {
+            return Err(CoreError::NotFound(format!(
+                "vault.sqlite not found in {}",
+                vault_dir.display()
+            )));
+        }
+        let reader = open_reader(&db_path)?;
+        let writer = open_reader(&db_path)?;
         Ok(Self {
             vault_dir: vault_dir.to_path_buf(),
             db_path,
@@ -142,6 +167,40 @@ fn open_reader(db_path: &Path) -> Result<Connection, CoreError> {
          PRAGMA busy_timeout = 5000;",
     )?;
     Ok(conn)
+}
+
+fn table_has_column(conn: &Connection, table: &str, col: &str) -> Result<bool, CoreError> {
+    let sql = format!("PRAGMA table_info({table})");
+    let mut stmt = conn.prepare(&sql)?;
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(cols.iter().any(|c| c == col))
+}
+
+fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
+    if !table_has_column(conn, "roots", "shadow_enabled")? {
+        conn.execute_batch("ALTER TABLE roots ADD COLUMN shadow_enabled INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    if !table_has_column(conn, "entries", "shadow_rel_path")? {
+        conn.execute_batch("ALTER TABLE entries ADD COLUMN shadow_rel_path TEXT;")?;
+    }
+    if !table_has_column(conn, "entries", "shadow_mode")? {
+        conn.execute_batch(
+            "ALTER TABLE entries ADD COLUMN shadow_mode TEXT NOT NULL DEFAULT 'none';",
+        )?;
+    }
+    if !table_has_column(conn, "entries", "original_missing_since")? {
+        conn.execute_batch("ALTER TABLE entries ADD COLUMN original_missing_since TEXT;")?;
+    }
+    if !table_has_column(conn, "entries", "source_external_id")? {
+        conn.execute_batch("ALTER TABLE entries ADD COLUMN source_external_id TEXT;")?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_entries_source_external_id ON entries(source_external_id);
+         CREATE INDEX IF NOT EXISTS idx_entries_shadow_missing ON entries(link_status, shadow_rel_path);",
+    )?;
+    Ok(())
 }
 
 pub fn now_iso() -> String {

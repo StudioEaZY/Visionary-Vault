@@ -366,9 +366,13 @@ pub fn generate_thumbnail_and_palette(
     std::fs::create_dir_all(thumbs_dir)?;
     let thumb_path = thumbs_dir.join(format!("{thumb_key}.webp"));
     if !thumb_path.exists() {
+        let tmp_name = format!("{thumb_key}.{}.tmp.webp", std::process::id());
+        let tmp_path = thumbs_dir.join(tmp_name);
         resized
-            .save_with_format(&thumb_path, ImageFormat::WebP)
+            .save_with_format(&tmp_path, ImageFormat::WebP)
             .map_err(|e| CoreError::Validation(format!("thumbnail save failed: {e}")))?;
+        let _ = std::fs::rename(&tmp_path, &thumb_path);
+        let _ = std::fs::remove_file(&tmp_path);
     }
 
     let rgba_small = resized.to_rgba8();
