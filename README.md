@@ -9,10 +9,14 @@
 [![Rust](https://img.shields.io/badge/Core-Rust%20%2B%20SQLite%20WAL-000000.svg)](crates/vvault-core)
 [![Tauri v2](https://img.shields.io/badge/Shell-Tauri%20v2-24C8DB.svg)](apps/desktop)
 
+<br />
+
+<img src="docs/assets/screenshot-main.jpg" alt="Visionary Vault Desktop Workspace" width="100%" />
+
 </div>
 
 > [!WARNING]
-> **Alpha Release (`0.1.0-alpha`)**: Visionary Vault is in active early development. Core workflows are usable and tested at 10,000+ asset scale, while a lot more is still in the works (pure-Rust creative format decoders, live watcher indexing, startup optimization, and cross-platform builds). Expect rough edges and rapid iteration. See [FEATURE_TRACKER.md](FEATURE_TRACKER.md) for what works today and what is next.
+> **Alpha Release (`0.1.0-alpha`)**: Visionary Vault is in active early development. Core workflows are usable and tested at 10,000+ asset scale, while a lot more is still in the works (hundreds of tracked folders per vault, an everyday default gallery experience, pure-Rust creative format decoders, and cross-platform builds). Expect rough edges and rapid iteration. See [FEATURE_TRACKER.md](FEATURE_TRACKER.md) for what works today and what is next.
 
 ---
 
@@ -20,7 +24,7 @@
 
 Most asset managers force an ugly trade-off: either lock your files inside a proprietary library folder (duplicating gigabytes of source files) or scatter hidden sidecar files across your project directories.
 
-Visionary Vault predates [TagStudio](https://github.com/TagStudioDev/TagStudio), though the redesigned Rust/SQLite engine behind this rewrite draws heavy architectural inspiration from [Discussion #1022](https://github.com/TagStudioDev/TagStudio/discussions/1022) and TagStudio's data-model ideas. Instead of piling up one-off features, the engine is built around a tight set of core primitives:
+Visionary Vault is built around a tight set of core primitives instead of piling up one-off features:
 
 - **Zero-Sidecar, Multi-Root Vaults**: Attach existing folders anywhere on disk. Visionary Vault never writes sidecars or hidden metadata into your media directories.
 - **Built for 10,000+ Assets**: A pure Rust headless core (`vvault-core`) using a sequential `Dispatcher`, concurrent SQLite WAL reads, FTS5 full-text search, and virtualized gallery layouts.
@@ -29,6 +33,29 @@ Visionary Vault predates [TagStudio](https://github.com/TagStudioDev/TagStudio),
 - **Git-Friendly Snapshots**: Deterministic, sorted JSONL and RDF/Turtle (`.ttl`) exports so metadata can live in version control without binary SQLite diffs.
 - **Headless CLI, HTTP & MCP**: Every engine operation is projected 1:1 to `vvault` CLI, an HTTP media/API server (`vvault serve`), and a stdio Model Context Protocol server (`vvault mcp`).
 - **Non-Destructive Eagle `.library` Porting**: Inspect and port Eagle libraries with schema diagnostics, read-only Ghost Preview mode, and verified cleanup audits.
+
+---
+
+## Installation & First-Time Setup
+
+Getting started takes less than a minute:
+
+1. **Install Visionary Vault**: Download and run the Windows installer (`Visionary Vault_*_x64-setup.exe`) from Releases, or build it locally from source below.
+2. **Create Your Vault**: Launch the app, open **Manage Vaults**, type a name for your vault, pick a storage preset (`Documents`, `AppData`, or custom path), and click **Create Vault**.
+3. **Add Your Files**:
+   - **Point at existing folders**: Attach one or more folders under **Attached Roots** and click **Scan All**. Your original files stay untouched where they live.
+   - **Or port an Eagle `.library`**: Click **Port Eagle .library...** to preview the folder tree and diagnostics in read-only Ghost Mode before porting.
+4. **Browse, Tag & Filter**: Use the left Vault Tree, color/dimension/tag filters, `Ctrl+K` command palette, or Spacebar Lightbox. Your last vault, filters, and display options are remembered automatically on next launch.
+
+---
+
+## What's Next (Roadmap Highlights)
+
+- **Default Everyday Gallery Experience**: Out of the box, ship a default gallery vault that automatically discovers standard media folders (Pictures, Videos, Downloads, Screenshots) alongside synced cloud folders (**OneDrive**, **Google Drive**, **iCloud**, **Dropbox**) and displays them cleanly without requiring hardlinks or manual setup.
+- **Hundreds of Tracked Folders per Vault**: Scale multi-root tracking, scanning, and filesystem watching so a single vault can effortlessly index hundreds of folders at once.
+- **Pure-Rust Creative Format Decoders**: Read-only layer and composite previews for proprietary formats like `.afphoto`, `.afdesign`, and `.afpub` (see [docs/roadmap/future-photocraft-decoders.md](docs/roadmap/future-photocraft-decoders.md)).
+
+Full milestone details live in [FEATURE_TRACKER.md](FEATURE_TRACKER.md).
 
 ---
 
@@ -58,7 +85,7 @@ Visionary Vault also serves as a live proving ground for our internal studio too
 
 ---
 
-## Quick Start (Development)
+## Build From Source (Development)
 
 **Prerequisites:** Rust toolchain (`cargo`), Node.js, `pnpm`, and Tauri v2 platform prerequisites (WebView2 and MSVC build tools on Windows).
 

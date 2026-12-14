@@ -34,6 +34,8 @@ This tracker documents what is **implemented today** in the Rust/Tauri engine an
 
 ## What's Next (Roadmap)
 
+- [ ] **Scale Multi-Root Tracking to Hundreds of Folders**: Support attaching, scanning, and watching hundreds of folders per vault cleanly without watcher or UI bottlenecks.
+- [ ] **Default Everyday Gallery Mode**: Make Visionary Vault work as a normal photos/gallery app out of the box via a default gallery vault that automatically discovers standard OS media folders (Pictures, Videos, Downloads, Screenshots) and synced cloud drives (**OneDrive**, **Google Drive**, **iCloud**, **Dropbox**) without requiring hardlinks or manual setup.
 - [ ] **Pure-Rust Creative Format Decoders**: Read-only layer/composite decoders for `.afphoto`, `.afdesign`, `.afpub` (and standalone MIT crates adapted from [`storytold/photocraft`](https://github.com/storytold/photocraft); see [future-photocraft-decoders.md](docs/roadmap/future-photocraft-decoders.md)).
 - [ ] **Startup & Bundle Optimization**: Single-call Rust bootstrapper and lazy-loading heavy Lightbox viewers (`model-viewer`, `pdfjs-dist`, `opentype.js`).
 - [ ] **Live Filesystem Sync**: Automatic incremental re-indexing wired directly to `VaultWatcher` (`notify`) events.
