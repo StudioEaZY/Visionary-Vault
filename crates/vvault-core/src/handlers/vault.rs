@@ -1,4 +1,6 @@
-use std::path::Path;
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -312,7 +314,116 @@ pub fn query_vault(
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Value::Array(items))
         }
+        VaultQueryOp::Discover => Ok(discover_vaults_and_presets()),
     }
+}
+
+fn discover_vaults_and_presets() -> Value {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let documents = home.join("Documents");
+    let appdata = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    let local_appdata = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".vvault"));
+
+    let presets = vec![
+        json!({
+            "id": "documents",
+            "label": "Documents",
+            "path": documents.join("vVault").to_string_lossy(),
+            "base_dir": documents.to_string_lossy(),
+        }),
+        json!({
+            "id": "appdata",
+            "label": "AppData",
+            "path": appdata.join("vVault").to_string_lossy(),
+            "base_dir": appdata.to_string_lossy(),
+        }),
+        json!({
+            "id": "user",
+            "label": "User Folder",
+            "path": home.join("vVault").to_string_lossy(),
+            "base_dir": home.to_string_lossy(),
+        }),
+    ];
+
+    let ghost_vault_dir = local_appdata.join("vVault").join("ghost_eagle_preview");
+    let ghost_canon = fs::canonicalize(&ghost_vault_dir).unwrap_or_else(|_| ghost_vault_dir.clone());
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let scan_parents = [documents.clone(), appdata.clone(), home.clone()];
+    for parent in &scan_parents {
+        if !parent.is_dir() {
+            continue;
+        }
+        if parent.join("vault.sqlite").is_file() {
+            candidates.push(parent.clone());
+        }
+        if let Ok(rd) = fs::read_dir(parent) {
+            for ent in rd.flatten() {
+                let p = ent.path();
+                if p.is_dir() && p.join("vault.sqlite").is_file() {
+                    candidates.push(p);
+                }
+            }
+        }
+    }
+    for extra_parent in [documents.join("vVault"), appdata.join("vVault"), home.join("vVault")] {
+        if extra_parent.is_dir() {
+            if let Ok(rd) = fs::read_dir(&extra_parent) {
+                for ent in rd.flatten() {
+                    let p = ent.path();
+                    if p.is_dir() && p.join("vault.sqlite").is_file() {
+                        candidates.push(p);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut detected: Vec<Value> = Vec::new();
+    for dir in candidates {
+        let canon = fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        if canon == ghost_canon
+            || canon
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n == "ghost_eagle_preview")
+        {
+            continue;
+        }
+        if !seen.insert(canon.clone()) {
+            continue;
+        }
+        if let Ok(vdb) = VaultDb::open_readonly(&dir) {
+            let name = vdb.vault_name().unwrap_or_else(|_| "Vault".into());
+            let entry_count: i64 = vdb
+                .reader
+                .query_row(
+                    "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            detected.push(json!({
+                "vault_dir": dir.to_string_lossy(),
+                "name": name,
+                "entry_count": entry_count,
+            }));
+        }
+    }
+
+    json!({
+        "presets": presets,
+        "detected": detected,
+        "ghost_vault_dir": ghost_vault_dir.to_string_lossy(),
+    })
 }
 
 pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError> {

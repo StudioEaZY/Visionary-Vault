@@ -595,3 +595,126 @@ fn synthetic_eagle_hardlink_port_and_gated_cleanup() {
         assert!(resolved.is_file());
     }
 }
+
+#[test]
+fn legacy_pre_phase5_db_migrates_cleanly() {
+    let vault_tmp = TempDir::new("vvault_p6_legacy_db");
+    let db_path = vault_tmp.0.join("vault.sqlite");
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE vault_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO vault_meta (key, value) VALUES ('vault_name', 'Legacy Studio');
+             CREATE TABLE roots (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 label TEXT NOT NULL,
+                 abs_path TEXT NOT NULL UNIQUE,
+                 watch_enabled INTEGER NOT NULL DEFAULT 1,
+                 status TEXT NOT NULL DEFAULT 'ok',
+                 created_at TEXT NOT NULL
+             );
+             CREATE TABLE entries (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 root_id INTEGER REFERENCES roots(id) ON DELETE SET NULL,
+                 rel_path TEXT,
+                 filename TEXT NOT NULL,
+                 ext TEXT NOT NULL,
+                 title TEXT NOT NULL,
+                 note TEXT NOT NULL DEFAULT '',
+                 size_bytes INTEGER NOT NULL DEFAULT 0,
+                 width INTEGER NOT NULL DEFAULT 0,
+                 height INTEGER NOT NULL DEFAULT 0,
+                 duration_ms INTEGER,
+                 file_mtime_ms INTEGER NOT NULL DEFAULT 0,
+                 quick_hash_blake3 TEXT,
+                 full_hash_blake3 TEXT,
+                 is_animated INTEGER NOT NULL DEFAULT 0,
+                 link_status TEXT NOT NULL DEFAULT 'ok',
+                 created_at TEXT NOT NULL,
+                 modified_at TEXT NOT NULL,
+                 indexed_at TEXT NOT NULL,
+                 deletion_date TEXT,
+                 deletion_policy TEXT,
+                 UNIQUE(root_id, rel_path)
+             );",
+        )
+        .unwrap();
+    }
+
+    let mut d = Dispatcher::new();
+    let open_res = call_op(
+        &mut d,
+        "vault.open",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy() }),
+    );
+    assert_eq!(open_res["opened"], json!(true));
+    assert_eq!(open_res["name"], json!("Legacy Studio"));
+
+    let stats = call_op(&mut d, "vault.stats", json!({}));
+    assert_eq!(stats["vault_open"], json!(true));
+}
+
+#[test]
+fn vault_discover_multi_folder_search_and_common_colors() {
+    let vault_tmp = TempDir::new("vvault_p6_multi_folder");
+    let mut d = Dispatcher::new();
+
+    // vault.discover must work before any vault is opened
+    let disc = call_op(&mut d, "vault.discover", json!({}));
+    assert_eq!(disc["presets"].as_array().unwrap().len(), 3);
+    assert!(disc["ghost_vault_dir"].as_str().unwrap().contains("ghost_eagle_preview"));
+
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "Phase 6 Multi" }),
+    );
+    let f1 = call_op(&mut d, "folder.create", json!({ "name": "Alpha", "parent_id": null }))
+        ["folder_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let f2 = call_op(&mut d, "folder.create", json!({ "name": "Beta", "parent_id": null }))
+        ["folder_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let f3 = call_op(&mut d, "folder.create", json!({ "name": "Gamma", "parent_id": null }))
+        ["folder_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let e1 = call_op(
+        &mut d,
+        "entry.create_virtual",
+        json!({ "title": "A1", "file_type": "colour", "note": "#FF0055", "folder_ids": [f1] }),
+    )["entry_id"]
+        .as_i64()
+        .unwrap();
+    let e2 = call_op(
+        &mut d,
+        "entry.create_virtual",
+        json!({ "title": "B1", "file_type": "colour", "note": "#00FFAA", "folder_ids": [f2] }),
+    )["entry_id"]
+        .as_i64()
+        .unwrap();
+    let _e3 = call_op(
+        &mut d,
+        "entry.create_virtual",
+        json!({ "title": "C1", "file_type": "md", "note": "third", "folder_ids": [f3] }),
+    );
+    call_op(&mut d, "palette.set", json!({ "entry_id": e1, "colors": ["#ff0055", "#112233"] }));
+    call_op(&mut d, "palette.set", json!({ "entry_id": e2, "colors": ["#ff0055", "#00ffaa"] }));
+
+    let multi = call_op(
+        &mut d,
+        "search.window",
+        json!({ "folder_ids": [f1, f2], "offset": 0, "limit": 20, "query_seq": 1 }),
+    );
+    assert_eq!(multi["total_count"], json!(2));
+
+    let facets = call_op(&mut d, "search.facets", json!({}));
+    let common = facets["common_colors"].as_array().unwrap();
+    assert_eq!(common[0], json!("#ff0055"));
+}

@@ -11,7 +11,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  PraxisAdaptiveDialog,
   PraxisBadge,
   PraxisButton,
   PraxisHeading,
@@ -20,6 +19,7 @@ import {
   PraxisSurface,
   PraxisText,
 } from '@praxis/core';
+import { StudioDialog } from './StudioDialog';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import {
   vaultTransport,
@@ -36,9 +36,6 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: '12px',
-    maxHeight: '78vh',
-    overflowY: 'auto',
-    minWidth: '580px',
   },
   headerBar: {
     display: 'flex',
@@ -258,10 +255,12 @@ export const ShadowGuardModal: React.FC = () => {
   }, [queue]);
 
   return (
-    <PraxisAdaptiveDialog
+    <StudioDialog
       isOpen={open}
       onOpenChange={setOpen}
       title="Shadow Guard — Missing Originals Detected"
+      width="min(740px, 92vw)"
+      maxHeight="86dvh"
     >
       <div {...stylex.props(styles.bodyCol)}>
         <PraxisSurface variant="inset" padding="sm" noise={false}>
@@ -590,6 +589,6 @@ export const ShadowGuardModal: React.FC = () => {
           </>
         )}
       </div>
-    </PraxisAdaptiveDialog>
+    </StudioDialog>
   );
 };

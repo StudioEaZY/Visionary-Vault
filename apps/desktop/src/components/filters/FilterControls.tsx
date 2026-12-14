@@ -1,0 +1,824 @@
+import React, { useMemo, useRef, useState } from 'react';
+import * as stylex from '@stylexjs/stylex';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import {
+  PraxisButton,
+  PraxisSegmented,
+  PraxisSelect,
+  PraxisText,
+  PraxisTextInput,
+} from '@praxis/core';
+import { praxisVars } from '@praxis/themes/tokens.stylex';
+import type { FolderTreeNodeDto, SearchFacetsDto, TagDetailDto, TagGroupDto } from '../../transport';
+import type { ActiveFiltersState, ShapeFilter, TriFlag } from '../../store/vaultStore';
+
+const styles = stylex.create({
+  col: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+    fontFamily: praxisVars.fontUi,
+  },
+  svBoxWrap: {
+    display: 'flex',
+    gap: '10px',
+    height: '150px',
+    userSelect: 'none',
+  },
+  svSquare: {
+    flex: 1,
+    position: 'relative',
+    borderRadius: '8px',
+    overflow: 'hidden',
+    cursor: 'crosshair',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+  },
+  svHandle: {
+    position: 'absolute',
+    width: '14px',
+    height: '14px',
+    borderRadius: '999px',
+    border: '2px solid #ffffff',
+    boxShadow: '0 0 4px rgba(0,0,0,0.8)',
+    transform: 'translate(-50%, -50%)',
+    pointerEvents: 'none',
+  },
+  hueBar: {
+    width: '22px',
+    position: 'relative',
+    borderRadius: '999px',
+    background:
+      'linear-gradient(to bottom, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)',
+    cursor: 'ns-resize',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+  },
+  hueCursor: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: '3px',
+    backgroundColor: '#ffffff',
+    boxShadow: '0 0 3px rgba(0,0,0,0.85)',
+    transform: 'translateY(-50%)',
+    pointerEvents: 'none',
+  },
+  hexRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+  },
+  swatchPreview: {
+    width: '32px',
+    height: '32px',
+    borderRadius: '7px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderStrong,
+    flexShrink: 0,
+  },
+  commonGrid: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '6px',
+  },
+  commonDot: {
+    width: '22px',
+    height: '22px',
+    borderRadius: '999px',
+    borderWidth: '1.5px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(255,255,255,0.2)',
+    cursor: 'pointer',
+    padding: 0,
+    ':hover': {
+      transform: 'scale(1.12)',
+    },
+  },
+  commonDotActive: {
+    borderColor: praxisVars.accentPrimary,
+    boxShadow: `0 0 0 2px ${praxisVars.accentPrimary}`,
+    transform: 'scale(1.1)',
+  },
+  chipGrid: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '6px',
+    maxHeight: '260px',
+    overflowY: 'auto',
+  },
+  twoColGrid: {
+    display: 'grid',
+    gridTemplateColumns: '1fr 1fr',
+    gap: '6px',
+    maxHeight: '280px',
+    overflowY: 'auto',
+  },
+  pillBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    padding: '5px 9px',
+    borderRadius: '999px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    backgroundColor: praxisVars.surfaceInset,
+    color: praxisVars.textSecondary,
+    fontSize: '12px',
+    cursor: 'pointer',
+    ':hover': {
+      color: praxisVars.textPrimary,
+      borderColor: praxisVars.borderStrong,
+    },
+  },
+  pillBtnActive: {
+    backgroundColor: praxisVars.accentSoft,
+    color: praxisVars.textPrimary,
+    borderColor: praxisVars.accentPrimary,
+    fontWeight: 600,
+  },
+  groupHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    fontSize: '11px',
+    fontWeight: 700,
+    letterSpacing: '0.05em',
+    textTransform: 'uppercase',
+    cursor: 'pointer',
+    padding: '4px 0',
+  },
+  numRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+  },
+  numInput: {
+    flex: 1,
+    minWidth: 0,
+    height: '30px',
+    paddingInline: '8px',
+    borderRadius: praxisVars.radiusControl,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    backgroundColor: praxisVars.surfaceInset,
+    color: praxisVars.textPrimary,
+    fontSize: '12px',
+    fontFamily: praxisVars.fontMono,
+  },
+});
+
+function hsvToHex(h: number, s: number, v: number): string {
+  const sn = s / 100;
+  const vn = v / 100;
+  const c = vn * sn;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = vn - c;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  const toHex = (n: number) =>
+    Math.round((n + m) * 255)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function hexToHsv(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return [210, 70, 90];
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  let h = 0;
+  if (d !== 0) {
+    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+    else if (max === g) h = ((b - r) / d + 2) * 60;
+    else h = ((r - g) / d + 4) * 60;
+  }
+  const s = max === 0 ? 0 : (d / max) * 100;
+  return [h, s, max * 100];
+}
+
+export const ColorFilterControl: React.FC<{
+  filters: ActiveFiltersState;
+  facets: SearchFacetsDto | null;
+  onChange: (patch: Partial<ActiveFiltersState>) => void;
+}> = ({ filters, facets, onChange }) => {
+  const initial = hexToHsv(filters.colorHex ?? '#3b82f6');
+  const [hsv, setHsv] = useState<[number, number, number]>(initial);
+  const [hexDraft, setHexDraft] = useState((filters.colorHex ?? '').replace('#', ''));
+  const svRef = useRef<HTMLDivElement>(null);
+  const hueRef = useRef<HTMLDivElement>(null);
+
+  const commitHsv = (h: number, s: number, v: number) => {
+    setHsv([h, s, v]);
+    const hex = hsvToHex(h, s, v);
+    setHexDraft(hex.replace('#', ''));
+    onChange({ colorHex: hex });
+  };
+
+  const handleSvDrag = (clientX: number, clientY: number) => {
+    const rect = svRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const s = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+    const v = Math.max(0, Math.min(100, 100 - ((clientY - rect.top) / rect.height) * 100));
+    commitHsv(hsv[0], s, v);
+  };
+
+  const handleHueDrag = (clientY: number) => {
+    const rect = hueRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const h = Math.max(0, Math.min(359, ((clientY - rect.top) / rect.height) * 360));
+    commitHsv(h, hsv[1], hsv[2]);
+  };
+
+  const bindDrag = (fn: (cx: number, cy: number) => void) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    fn(e.clientX, e.clientY);
+    const onMove = (ev: MouseEvent) => fn(ev.clientX, ev.clientY);
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const strictnessPct = Math.round(Math.max(0, Math.min(100, (1 - filters.colorTolerance / 0.5) * 100)));
+  const commonColors = facets?.common_colors?.length
+    ? facets.common_colors
+    : ['#ffffff', '#000000', '#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7', '#ec4899'];
+
+  return (
+    <div {...stylex.props(styles.col)}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <PraxisText size="sm" weight="semibold">
+          Color Filter
+        </PraxisText>
+        {filters.colorHex && (
+          <PraxisButton label="Clear" variant="ghost" onClick={() => onChange({ colorHex: null })} />
+        )}
+      </div>
+
+      <div {...stylex.props(styles.svBoxWrap)}>
+        <div
+          ref={svRef}
+          onMouseDown={bindDrag(handleSvDrag)}
+          style={{ backgroundColor: `hsl(${hsv[0]}, 100%, 50%)` }}
+          {...stylex.props(styles.svSquare)}
+        >
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'linear-gradient(to right, #ffffff, transparent)',
+            }}
+          />
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'linear-gradient(to top, #000000, transparent)',
+            }}
+          />
+          <div
+            style={{ left: `${hsv[1]}%`, top: `${100 - hsv[2]}%` }}
+            {...stylex.props(styles.svHandle)}
+          />
+        </div>
+        <div
+          ref={hueRef}
+          onMouseDown={bindDrag((_, cy) => handleHueDrag(cy))}
+          {...stylex.props(styles.hueBar)}
+        >
+          <div style={{ top: `${(hsv[0] / 360) * 100}%` }} {...stylex.props(styles.hueCursor)} />
+        </div>
+      </div>
+
+      <div {...stylex.props(styles.hexRow)}>
+        <div
+          style={{ backgroundColor: filters.colorHex ?? hsvToHex(...hsv) }}
+          {...stylex.props(styles.swatchPreview)}
+        />
+        <div style={{ flex: 1 }}>
+          <PraxisTextInput
+            value={hexDraft}
+            onChange={(val) => {
+              const cleaned = val.replace(/[^0-9a-fA-F]/g, '').slice(0, 6);
+              setHexDraft(cleaned);
+              if (cleaned.length === 6) {
+                const hex = `#${cleaned.toLowerCase()}`;
+                setHsv(hexToHsv(hex));
+                onChange({ colorHex: hex });
+              }
+            }}
+            placeholder="# HEX"
+            ariaLabel="Color filter hex code"
+          />
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <PraxisText size="xs" weight="semibold" color="muted">
+          COMMON COLORS
+        </PraxisText>
+        <div {...stylex.props(styles.commonGrid)}>
+          {commonColors.map((hex) => {
+            const active = filters.colorHex?.toLowerCase() === hex.toLowerCase();
+            return (
+              <button
+                key={hex}
+                type="button"
+                aria-label={`Filter color ${hex}`}
+                onClick={() => {
+                  setHsv(hexToHsv(hex));
+                  setHexDraft(hex.replace('#', ''));
+                  onChange({ colorHex: hex });
+                }}
+                style={{ backgroundColor: hex }}
+                {...stylex.props(styles.commonDot, active && styles.commonDotActive)}
+              />
+            );
+          })}
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <PraxisText size="xs" weight="semibold" color="muted">
+            MATCH STRICTNESS
+          </PraxisText>
+          <PraxisText type="code" size="xs" color="secondary">
+            {strictnessPct}%
+          </PraxisText>
+        </div>
+        <input
+          type="range"
+          min={5}
+          max={45}
+          step={1}
+          value={Math.round((0.5 - filters.colorTolerance) * 100)}
+          aria-label="Color match strictness"
+          style={{ width: '100%', accentColor: praxisVars.accentPrimary }}
+          onChange={(e) => {
+            const pct = Number(e.target.value);
+            onChange({ colorTolerance: Math.max(0.05, Number(((50 - pct) / 100).toFixed(2))) });
+          }}
+        />
+        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+          <PraxisText size="xs" color="muted">
+            Broad (Similar)
+          </PraxisText>
+          <PraxisText size="xs" color="muted">
+            Exact
+          </PraxisText>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const TagsFilterControl: React.FC<{
+  filters: ActiveFiltersState;
+  tags: TagDetailDto[];
+  tagGroups: TagGroupDto[];
+  onChange: (patch: Partial<ActiveFiltersState>) => void;
+}> = ({ filters, tags, tagGroups, onChange }) => {
+  const [q, setQ] = useState('');
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  const filtered = useMemo(() => {
+    const clean = q.trim().toLowerCase();
+    return clean ? tags.filter((t) => t.name.toLowerCase().includes(clean)) : tags;
+  }, [tags, q]);
+
+  const toggle = (name: string) => {
+    const exists = filters.tags.includes(name);
+    onChange({
+      tags: exists ? filters.tags.filter((t) => t !== name) : [...filters.tags, name],
+    });
+  };
+
+  const groupsById = useMemo(() => new Map(tagGroups.map((g) => [g.id, g])), [tagGroups]);
+  const ungrouped = filtered.filter((t) => !t.group_id || !groupsById.has(t.group_id));
+
+  return (
+    <div {...stylex.props(styles.col)}>
+      <PraxisTextInput
+        type="search"
+        value={q}
+        onChange={setQ}
+        placeholder="Search tags..."
+        ariaLabel="Filter tags"
+      />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 300, overflowY: 'auto' }}>
+        {tagGroups.map((g) => {
+          const list = filtered.filter((t) => t.group_id === g.id);
+          if (list.length === 0) return null;
+          const isOpen = !collapsed[g.id];
+          return (
+            <div key={g.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <button
+                type="button"
+                onClick={() => setCollapsed((s) => ({ ...s, [g.id]: !s[g.id] }))}
+                style={{ color: g.color }}
+                {...stylex.props(styles.groupHeader)}
+              >
+                {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                <span>{g.name}</span>
+              </button>
+              {isOpen && (
+                <div {...stylex.props(styles.chipGrid)}>
+                  {list.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => toggle(t.name)}
+                      {...stylex.props(
+                        styles.pillBtn,
+                        filters.tags.includes(t.name) && styles.pillBtnActive,
+                      )}
+                    >
+                      <span
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: '999px',
+                          backgroundColor: g.color,
+                        }}
+                      />
+                      <span>{t.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {ungrouped.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ color: praxisVars.textMuted }} {...stylex.props(styles.groupHeader)}>
+              Uncategorized ({ungrouped.length})
+            </span>
+            <div {...stylex.props(styles.chipGrid)}>
+              {ungrouped.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => toggle(t.name)}
+                  {...stylex.props(
+                    styles.pillBtn,
+                    filters.tags.includes(t.name) && styles.pillBtnActive,
+                  )}
+                >
+                  <span>{t.name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+function flattenFolders(nodes: FolderTreeNodeDto[], prefix = ''): Array<{ id: string; name: string; color: string | null }> {
+  const out: Array<{ id: string; name: string; color: string | null }> = [];
+  for (const n of nodes) {
+    out.push({ id: n.id, name: prefix ? `${prefix} / ${n.name}` : n.name, color: n.color });
+    out.push(...flattenFolders(n.children, prefix ? `${prefix} / ${n.name}` : n.name));
+  }
+  return out;
+}
+
+export const FoldersFilterControl: React.FC<{
+  folders: FolderTreeNodeDto[];
+  selectedFolderIds: string[];
+  onSelectFolders: (ids: string[]) => void;
+}> = ({ folders, selectedFolderIds, onSelectFolders }) => {
+  const [q, setQ] = useState('');
+  const flat = useMemo(() => flattenFolders(folders), [folders]);
+  const list = useMemo(
+    () => (q.trim() ? flat.filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase())) : flat),
+    [flat, q],
+  );
+  const toggle = (id: string) => {
+    const exists = selectedFolderIds.includes(id);
+    onSelectFolders(exists ? selectedFolderIds.filter((x) => x !== id) : [...selectedFolderIds, id]);
+  };
+  return (
+    <div {...stylex.props(styles.col)}>
+      <PraxisTextInput
+        type="search"
+        value={q}
+        onChange={setQ}
+        placeholder="Search folders..."
+        ariaLabel="Filter folders"
+      />
+      <div {...stylex.props(styles.twoColGrid)}>
+        {list.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            onClick={() => toggle(f.id)}
+            {...stylex.props(
+              styles.pillBtn,
+              selectedFolderIds.includes(f.id) && styles.pillBtnActive,
+            )}
+          >
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: '999px',
+                backgroundColor: f.color ?? '#94a3b8',
+                flexShrink: 0,
+              }}
+            />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {f.name}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+export const ShapeFilterControl: React.FC<{
+  filters: ActiveFiltersState;
+  onChange: (patch: Partial<ActiveFiltersState>) => void;
+}> = ({ filters, onChange }) => (
+  <div {...stylex.props(styles.col)}>
+    <PraxisText size="xs" weight="semibold" color="muted">
+      ASPECT RATIO / SHAPE
+    </PraxisText>
+    <PraxisSegmented<ShapeFilter>
+      ariaLabel="Shape filter"
+      value={filters.shape}
+      onChange={(shape) => onChange({ shape })}
+      options={[
+        { value: 'any', label: 'Any' },
+        { value: 'horizontal', label: 'Horizontal' },
+        { value: 'vertical', label: 'Vertical' },
+        { value: 'square', label: 'Square' },
+      ]}
+    />
+  </div>
+);
+
+export const FileTypeFilterControl: React.FC<{
+  filters: ActiveFiltersState;
+  facets: SearchFacetsDto | null;
+  onChange: (patch: Partial<ActiveFiltersState>) => void;
+}> = ({ filters, facets, onChange }) => {
+  const [q, setQ] = useState('');
+  const list = (facets?.file_types ?? []).filter((ft) =>
+    q.trim() ? ft.ext.toLowerCase().includes(q.trim().toLowerCase()) : true,
+  );
+  const toggle = (ext: string) => {
+    const low = ext.toLowerCase();
+    const exists = filters.fileTypes.includes(low);
+    onChange({
+      fileTypes: exists ? filters.fileTypes.filter((x) => x !== low) : [...filters.fileTypes, low],
+    });
+  };
+  return (
+    <div {...stylex.props(styles.col)}>
+      <PraxisTextInput
+        type="search"
+        value={q}
+        onChange={setQ}
+        placeholder="Search extensions..."
+        ariaLabel="Filter extensions"
+      />
+      <div {...stylex.props(styles.twoColGrid)}>
+        {list.map((ft) => {
+          const low = ft.ext.toLowerCase();
+          return (
+            <button
+              key={ft.ext}
+              type="button"
+              onClick={() => toggle(ft.ext)}
+              {...stylex.props(
+                styles.pillBtn,
+                filters.fileTypes.includes(low) && styles.pillBtnActive,
+              )}
+            >
+              <span style={{ flex: 1, textAlign: 'left' }}>{ft.ext}</span>
+              <PraxisText type="code" size="xs" color="muted">
+                {ft.count}
+              </PraxisText>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+export const DimensionsFilterControl: React.FC<{
+  filters: ActiveFiltersState;
+  onChange: (patch: Partial<ActiveFiltersState>) => void;
+}> = ({ filters, onChange }) => (
+  <div {...stylex.props(styles.col)}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <PraxisText size="xs" color="secondary">
+        Width (px)
+      </PraxisText>
+      <div {...stylex.props(styles.numRow)}>
+        <input
+          type="number"
+          placeholder="Min"
+          value={filters.minWidth ?? ''}
+          onChange={(e) => onChange({ minWidth: e.target.value ? Number(e.target.value) : null })}
+          {...stylex.props(styles.numInput)}
+        />
+        <span>–</span>
+        <input
+          type="number"
+          placeholder="Max"
+          value={filters.maxWidth ?? ''}
+          onChange={(e) => onChange({ maxWidth: e.target.value ? Number(e.target.value) : null })}
+          {...stylex.props(styles.numInput)}
+        />
+      </div>
+    </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <PraxisText size="xs" color="secondary">
+        Height (px)
+      </PraxisText>
+      <div {...stylex.props(styles.numRow)}>
+        <input
+          type="number"
+          placeholder="Min"
+          value={filters.minHeight ?? ''}
+          onChange={(e) => onChange({ minHeight: e.target.value ? Number(e.target.value) : null })}
+          {...stylex.props(styles.numInput)}
+        />
+        <span>–</span>
+        <input
+          type="number"
+          placeholder="Max"
+          value={filters.maxHeight ?? ''}
+          onChange={(e) => onChange({ maxHeight: e.target.value ? Number(e.target.value) : null })}
+          {...stylex.props(styles.numInput)}
+        />
+      </div>
+    </div>
+  </div>
+);
+
+type SizeUnit = 'B' | 'KB' | 'MB' | 'GB';
+const UNIT_MULT: Record<SizeUnit, number> = {
+  B: 1,
+  KB: 1024,
+  MB: 1024 * 1024,
+  GB: 1024 * 1024 * 1024,
+};
+
+export const SizeFilterControl: React.FC<{
+  filters: ActiveFiltersState;
+  onChange: (patch: Partial<ActiveFiltersState>) => void;
+}> = ({ filters, onChange }) => {
+  const [unit, setUnit] = useState<SizeUnit>('KB');
+  const mult = UNIT_MULT[unit];
+
+  return (
+    <div {...stylex.props(styles.col)}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <PraxisText size="xs" color="secondary">
+          File Size Range
+        </PraxisText>
+        <PraxisSelect<SizeUnit>
+          size="sm"
+          ariaLabel="Size unit"
+          value={unit}
+          options={[
+            { value: 'B', label: 'B' },
+            { value: 'KB', label: 'KB' },
+            { value: 'MB', label: 'MB' },
+            { value: 'GB', label: 'GB' },
+          ]}
+          onChange={setUnit}
+        />
+      </div>
+      <div {...stylex.props(styles.numRow)}>
+        <input
+          type="number"
+          placeholder={`Min (${unit})`}
+          value={filters.minSizeBytes !== null ? Math.round(filters.minSizeBytes / mult) : ''}
+          onChange={(e) =>
+            onChange({ minSizeBytes: e.target.value ? Number(e.target.value) * mult : null })
+          }
+          {...stylex.props(styles.numInput)}
+        />
+        <span>–</span>
+        <input
+          type="number"
+          placeholder={`Max (${unit})`}
+          value={filters.maxSizeBytes !== null ? Math.round(filters.maxSizeBytes / mult) : ''}
+          onChange={(e) =>
+            onChange({ maxSizeBytes: e.target.value ? Number(e.target.value) * mult : null })
+          }
+          {...stylex.props(styles.numInput)}
+        />
+      </div>
+      <div {...stylex.props(styles.twoColGrid)}>
+        <button
+          type="button"
+          onClick={() => onChange({ minSizeBytes: null, maxSizeBytes: 100 * 1024 })}
+          {...stylex.props(styles.pillBtn)}
+        >
+          Tiny (&lt;100KB)
+        </button>
+        <button
+          type="button"
+          onClick={() => onChange({ minSizeBytes: 100 * 1024, maxSizeBytes: 1024 * 1024 })}
+          {...stylex.props(styles.pillBtn)}
+        >
+          Small (100K–1MB)
+        </button>
+        <button
+          type="button"
+          onClick={() => onChange({ minSizeBytes: 1024 * 1024, maxSizeBytes: 25 * 1024 * 1024 })}
+          {...stylex.props(styles.pillBtn)}
+        >
+          Medium (1–25MB)
+        </button>
+        <button
+          type="button"
+          onClick={() => onChange({ minSizeBytes: 25 * 1024 * 1024, maxSizeBytes: null })}
+          {...stylex.props(styles.pillBtn)}
+        >
+          Large (&gt;25MB)
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const TRI_OPTIONS: ReadonlyArray<{ value: TriFlag; label: string }> = [
+  { value: 'any', label: 'Any' },
+  { value: 'yes', label: 'Yes' },
+  { value: 'no', label: 'No' },
+];
+
+export const ContentFilterControl: React.FC<{
+  filters: ActiveFiltersState;
+  onChange: (patch: Partial<ActiveFiltersState>) => void;
+}> = ({ filters, onChange }) => (
+  <div {...stylex.props(styles.col)}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <PraxisText size="xs" color="secondary">
+        Has Note
+      </PraxisText>
+      <PraxisSegmented<TriFlag>
+        ariaLabel="Has note"
+        value={filters.hasNote}
+        onChange={(hasNote) => onChange({ hasNote })}
+        options={[...TRI_OPTIONS]}
+      />
+    </div>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <PraxisText size="xs" color="secondary">
+        Has Links
+      </PraxisText>
+      <PraxisSegmented<TriFlag>
+        ariaLabel="Has links"
+        value={filters.hasLinks}
+        onChange={(hasLinks) => onChange({ hasLinks })}
+        options={[...TRI_OPTIONS]}
+      />
+    </div>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <PraxisText size="xs" color="secondary">
+        Has Comments
+      </PraxisText>
+      <PraxisSegmented<TriFlag>
+        ariaLabel="Has comments"
+        value={filters.hasComments}
+        onChange={(hasComments) => onChange({ hasComments })}
+        options={[...TRI_OPTIONS]}
+      />
+    </div>
+  </div>
+);

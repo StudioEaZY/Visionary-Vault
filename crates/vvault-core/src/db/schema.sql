@@ -50,8 +50,6 @@ CREATE INDEX IF NOT EXISTS idx_entries_active_mod ON entries(deletion_date, modi
 CREATE INDEX IF NOT EXISTS idx_entries_active_ext ON entries(deletion_date, ext);
 CREATE INDEX IF NOT EXISTS idx_entries_hash ON entries(quick_hash_blake3, size_bytes);
 CREATE INDEX IF NOT EXISTS idx_entries_root_status ON entries(root_id, link_status);
-CREATE INDEX IF NOT EXISTS idx_entries_source_external_id ON entries(source_external_id);
-CREATE INDEX IF NOT EXISTS idx_entries_shadow_missing ON entries(link_status, shadow_rel_path);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
     entry_id UNINDEXED,

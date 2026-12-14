@@ -4,6 +4,7 @@ import { AlertTriangle, FileCode, FileText, Film, Music, Box } from 'lucide-reac
 import { mergeSx, PraxisBadge } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type EntryCardDto } from '../transport';
+import { useVaultStore } from '../store/vaultStore';
 import { formatBytes } from '../styles/shared';
 
 const styles = stylex.create({
@@ -45,6 +46,26 @@ const styles = stylex.create({
     height: '100%',
     objectFit: 'cover',
     display: 'block',
+  },
+  imgContain: {
+    objectFit: 'contain',
+  },
+  belowExtRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: '4px 8px 0',
+    fontSize: '10px',
+    fontWeight: 600,
+    letterSpacing: '0.04em',
+    color: praxisVars.textMuted,
+    textTransform: 'uppercase',
+  },
+  inlineExt: {
+    marginLeft: '5px',
+    fontSize: '10.5px',
+    fontWeight: 500,
+    color: praxisVars.textMuted,
   },
   placeholder: {
     display: 'flex',
@@ -179,6 +200,8 @@ export interface GalleryCardProps {
 
 export const GalleryCard = React.memo<GalleryCardProps>(
   ({ card, index, selected, mode, boxHeight, selectedIds, onSelect, onDoubleClick, onContextMenu }) => {
+    const showName = useVaultStore((s) => s.showName);
+    const extensionDisplay = useVaultStore((s) => s.extensionDisplay);
     const [imgFailed, setImgFailed] = useState(false);
     const hasRaster = RASTER_OR_PSD.has(card.ext.toLowerCase()) && !imgFailed;
     const isColour = card.ext.toLowerCase() === 'colour';
@@ -193,6 +216,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     if (mode === 'list') {
       return (
         <div
+          data-entry-id={card.id}
           draggable
           onDragStart={handleDragStart}
           onClick={(e) => onSelect(card.id, index, e)}
@@ -241,13 +265,16 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       mode === 'landscape'
         ? { aspectRatio: '16 / 9' }
         : mode === 'waterfall' && card.w > 0 && card.h > 0
-          ? { aspectRatio: `${card.w} / ${card.h}`, maxHeight: 380, minHeight: 90 }
-          : mode === 'justified' && boxHeight
-            ? { height: boxHeight }
-            : { aspectRatio: '1 / 1' };
+          ? { aspectRatio: `${card.w} / ${card.h}` }
+          : mode === 'waterfall'
+            ? { aspectRatio: '1 / 0.9' }
+            : mode === 'justified' && boxHeight
+              ? { height: boxHeight }
+              : { aspectRatio: '1 / 1' };
 
     return (
       <div
+        data-entry-id={card.id}
         draggable
         onDragStart={handleDragStart}
         onClick={(e) => onSelect(card.id, index, e)}
@@ -286,10 +313,17 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             </div>
           )}
 
-          <div {...stylex.props(styles.badgeTopLeft)}>
-            <PraxisBadge label={card.ext.toUpperCase()} />
-            {card.is_animated && <PraxisBadge label="ANIM" variant="info" />}
-          </div>
+          {extensionDisplay === 'onImage' && (
+            <div {...stylex.props(styles.badgeTopLeft)}>
+              <PraxisBadge label={card.ext.toUpperCase()} />
+              {card.is_animated && <PraxisBadge label="ANIM" variant="info" />}
+            </div>
+          )}
+          {extensionDisplay !== 'onImage' && card.is_animated && (
+            <div {...stylex.props(styles.badgeTopLeft)}>
+              <PraxisBadge label="ANIM" variant="info" />
+            </div>
+          )}
           {card.link_status !== 'ok' && (
             <div {...stylex.props(styles.badgeTopRight)} title={`Link status: ${card.link_status}`}>
               <AlertTriangle size={14} color="#f59e0b" />
@@ -297,30 +331,44 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           )}
         </div>
 
-        <div {...stylex.props(styles.footer)}>
-          <div {...stylex.props(styles.title)} title={card.title}>
-            {card.title}
+        {extensionDisplay === 'belowImage' && (
+          <div {...stylex.props(styles.belowExtRow)}>
+            <span>.{card.ext}</span>
+            <span>{card.w > 0 && card.h > 0 ? `${card.w}×${card.h}` : formatBytes(card.size_bytes)}</span>
           </div>
-          <div {...stylex.props(styles.metaRow)}>
-            <span>
-              {card.w > 0 && card.h > 0
-                ? `${card.w}×${card.h}`
-                : formatBytes(card.size_bytes)}
-            </span>
-            {card.top_colors.length > 0 && (
-              <div {...stylex.props(styles.dotsRow)}>
-                {card.top_colors.slice(0, 3).map((hex) => (
-                  <span
-                    key={hex}
-                    style={{ backgroundColor: hex }}
-                    {...stylex.props(styles.dot)}
-                    title={hex}
-                  />
-                ))}
+        )}
+
+        {(showName || extensionDisplay !== 'belowImage') && (
+          <div {...stylex.props(styles.footer)}>
+            {showName && (
+              <div {...stylex.props(styles.title)} title={`${card.title}.${card.ext}`}>
+                {card.title}
+                {extensionDisplay === 'onLabel' && (
+                  <span {...stylex.props(styles.inlineExt)}>.{card.ext}</span>
+                )}
               </div>
             )}
+            <div {...stylex.props(styles.metaRow)}>
+              <span>
+                {card.w > 0 && card.h > 0
+                  ? `${card.w}×${card.h}`
+                  : formatBytes(card.size_bytes)}
+              </span>
+              {card.top_colors.length > 0 && (
+                <div {...stylex.props(styles.dotsRow)}>
+                  {card.top_colors.slice(0, 3).map((hex) => (
+                    <span
+                      key={hex}
+                      style={{ backgroundColor: hex }}
+                      {...stylex.props(styles.dot)}
+                      title={hex}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     );
   },

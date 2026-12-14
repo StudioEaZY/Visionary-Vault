@@ -176,6 +176,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             let SearchWindowParams {
                 text,
                 folder_id,
+                folder_ids,
                 include_subfolders,
                 tags,
                 file_types,
@@ -242,13 +243,25 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 }
             }
 
+            let mut target_folder_ids = folder_ids;
             if let Some(ref fid) = folder_id {
-                let idx = bind_params.len() + 1;
-                bind_params.push(SqlValue::Text(fid.clone()));
+                if !fid.trim().is_empty() && !target_folder_ids.contains(fid) {
+                    target_folder_ids.push(fid.clone());
+                }
+            }
+            if !target_folder_ids.is_empty() {
+                let start_idx = bind_params.len() + 1;
+                for fid in &target_folder_ids {
+                    bind_params.push(SqlValue::Text(fid.clone()));
+                }
+                let f_ph = (start_idx..start_idx + target_folder_ids.len())
+                    .map(|i| format!("?{i}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
                 if include_subfolders {
                     ctes.push(format!(
                         "target_folders(id) AS (
-                            SELECT id FROM folders WHERE id = ?{idx} AND deletion_date IS NULL
+                            SELECT id FROM folders WHERE id IN ({f_ph}) AND deletion_date IS NULL
                             UNION ALL
                             SELECT f.id FROM folders f JOIN target_folders tf ON f.parent_id = tf.id WHERE f.deletion_date IS NULL
                         )"
@@ -259,7 +272,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                     );
                 } else {
                     wheres.push(format!(
-                        "EXISTS (SELECT 1 FROM entry_folders ef WHERE ef.entry_id = e.id AND ef.folder_id = ?{idx})"
+                        "EXISTS (SELECT 1 FROM entry_folders ef WHERE ef.entry_id = e.id AND ef.folder_id IN ({f_ph}))"
                     ));
                 }
             }
@@ -632,6 +645,18 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
 
+            let mut color_stmt = vault.reader.prepare(
+                "SELECT ep.hex
+                 FROM entry_palettes ep
+                 JOIN entries e ON e.id = ep.entry_id AND e.deletion_date IS NULL
+                 GROUP BY ep.hex
+                 ORDER BY COUNT(*) DESC
+                 LIMIT 16",
+            )?;
+            let common_colors: Vec<String> = color_stmt
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+
             Ok(json!({
                 "total_active": total_active,
                 "total_trashed": total_trashed,
@@ -639,6 +664,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 "untagged_count": untagged_count,
                 "file_types": file_types,
                 "tags": tags,
+                "common_colors": common_colors,
             }))
         }
     }

@@ -5,16 +5,16 @@ import {
   CheckCircle2,
   ClipboardCopy,
   Download,
+  Eye,
   Folder,
+  FolderInput,
   FolderOpen,
   HardDrive,
   Search,
   ShieldAlert,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import {
-  PraxisAdaptiveDialog,
   PraxisBadge,
   PraxisButton,
   PraxisHeading,
@@ -26,6 +26,7 @@ import {
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
+import { StudioDialog } from './StudioDialog';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import {
   vaultTransport,
@@ -49,9 +50,6 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: '12px',
-    maxHeight: '80vh',
-    overflowY: 'auto',
-    minWidth: '680px',
   },
   inputRow: {
     display: 'flex',
@@ -197,6 +195,7 @@ export const EaglePortModal: React.FC = () => {
   const setOpen = useVaultStore((s) => s.setEagleModalOpen);
   const busy = useVaultStore((s) => s.busy);
   const inspectEagleLibrary = useVaultStore((s) => s.inspectEagleLibrary);
+  const enterEagleGhostMode = useVaultStore((s) => s.enterEagleGhostMode);
   const portEagleLibrary = useVaultStore((s) => s.portEagleLibrary);
   const auditEagleCleanup = useVaultStore((s) => s.auditEagleCleanup);
   const executeEagleCleanup = useVaultStore((s) => s.executeEagleCleanup);
@@ -360,10 +359,12 @@ export const EaglePortModal: React.FC = () => {
     (cleanupAudit?.blocked_count ?? 0) === 0;
 
   return (
-    <PraxisAdaptiveDialog
+    <StudioDialog
       isOpen={open}
       onOpenChange={(next) => setOpen(next)}
-      title="Eagle .library Non-Destructive Port Wizard"
+      title="Eagle .library Non-Destructive Port"
+      width="min(740px, 92vw)"
+      maxHeight="86dvh"
     >
       <div {...stylex.props(styles.bodyCol)}>
         <PraxisSurface variant="inset" padding="sm" noise={false}>
@@ -384,8 +385,18 @@ export const EaglePortModal: React.FC = () => {
                 />
               )}
               <PraxisButton
-                label="Inspect Library (Read-Only)"
+                label="Launch Live Ghost Mode"
                 variant="primary"
+                icon={<Eye size={13} />}
+                isDisabled={busy || !libraryPath.trim()}
+                onClick={() => {
+                  const trimmed = libraryPath.trim();
+                  if (trimmed) void enterEagleGhostMode(trimmed);
+                }}
+              />
+              <PraxisButton
+                label="Inspect"
+                variant="secondary"
                 icon={<Search size={13} />}
                 isDisabled={busy || !libraryPath.trim()}
                 onClick={() => void handleInspect()}
@@ -571,7 +582,7 @@ export const EaglePortModal: React.FC = () => {
               <PraxisButton
                 label="Start Non-Destructive Port"
                 variant="primary"
-                icon={<Sparkles size={13} />}
+                icon={<FolderInput size={13} />}
                 isDisabled={busy || (portMode === 'hardlink_shadow' && !sameVolume)}
                 onClick={() => void handlePort()}
               />
@@ -785,6 +796,6 @@ export const EaglePortModal: React.FC = () => {
           </>
         )}
       </div>
-    </PraxisAdaptiveDialog>
+    </StudioDialog>
   );
 };

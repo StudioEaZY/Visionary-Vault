@@ -62,3 +62,13 @@
 - **Upstream Recommendation:**
   - Add `variant?: 'danger'` (or `tone?: 'destructive'`) to `PraxisButtonProps` for irreversible confirmation actions (e.g., Purge Trash / Delete Originals), and add optional `isDisabled?: boolean` to `PraxisSwitchProps` for consistent accessibility (`disabled` / `aria-disabled`).
 - **TURN_AUDIT:** `turn_necessary: true` — zero Astryx component fallbacks used; clean StyleX compilation throughout.
+
+### [T-009] `WIN` / `FRICTION` — Enforced Mandatory Iconography Rule, Fixed `PraxisAdaptiveDialog` 460px Clipping, and Caught `Popover` / `SpacingStep` Constraints
+- **Context:** Enforcing `AGENTS.md`'s mandatory no-Sparkles/Star/Wand rule across all icons and building `StudioDialog`, `FiltersModal`, `ManageTagsModal`, `ViewOptionsPopover`, `FilterBar`, and power views (`TagManagerView`, `SalvageYardView`, `TrashView` + `Incinerator`).
+- **Detail:**
+  - `PraxisAdaptiveDialog` hardcodes `maxWidth: 460px` without a `width` prop, clipping rich multi-column modals; switching to `@praxis/core`'s re-exported `Dialog` + `DialogHeader` + `Layout` primitives in `StudioDialog.tsx` cleanly unlocked responsive `min(780px, 92vw)` / `min(820px, 92vw)` dialogs without Astryx package bloat.
+  - **Two `@praxis/core` `Popover` / layout findings caught in live Chromium E2E:**
+    1. `Popover` expects numeric `SpacingStep` (`padding={3}`) rather than string tokens (`"md"`).
+    2. Because `Popover` renders anchored DOM in-flow rather than portaling to `document.body`, putting `<Popover>` inside an `overflow-x: auto` container (`FilterBar`) clipped `Color Filter`; switching `FilterBar` to `flexWrap: 'wrap'` resolved it, while upstream portal support on `@praxis/core` `Popover` would protect scrollable toolbars automatically.
+- **Upstream Recommendation:** Add optional `width` / `size` prop to `PraxisAdaptiveDialog`, and portal `@praxis/core` `Popover` content (or expose `portal={true}`) so popovers never clip inside `overflow: auto`/`hidden` containers.
+- **TURN_AUDIT:** `turn_necessary: true` — 0 Sparkles/Star/Wand icons remain; Chromium visual verification confirmed unclipped `StudioDialog`, `Color Filter` popover, and flat Studio panels.

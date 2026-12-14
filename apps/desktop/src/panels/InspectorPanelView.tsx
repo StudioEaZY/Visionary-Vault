@@ -1,19 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
+  Cpu,
   ExternalLink,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   Link2,
   Maximize2,
   Palette,
   Plus,
-  Sparkles,
+  Tag,
   Trash2,
 } from 'lucide-react';
 import {
   ColorPalette,
-  InspectorPanel,
   PraxisBadge,
   PraxisButton,
   PraxisHeading,
@@ -22,7 +23,6 @@ import {
   PraxisStatusDot,
   PraxisSwitch,
   PraxisText,
-  PraxisTextArea,
   PraxisTextInput,
   PraxisToken,
 } from '@praxis/core';
@@ -43,62 +43,122 @@ const styles = stylex.create({
     height: '100%',
     minHeight: 0,
     overflowY: 'auto',
-    padding: '10px',
-    gap: '10px',
+    padding: '12px 14px 20px',
+    gap: '14px',
     backgroundColor: 'transparent',
     color: praxisVars.textPrimary,
     fontFamily: praxisVars.fontUi,
   },
   previewBox: {
     width: '100%',
-    height: '170px',
+    height: '196px',
     flexShrink: 0,
-    borderRadius: praxisVars.radiusControl,
-    backgroundColor: praxisVars.surfaceInset,
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: praxisVars.borderSubtle,
-    overflow: 'hidden',
+    borderRadius: '10px',
+    backgroundColor: '#111318',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+    position: 'relative',
+    cursor: 'pointer',
   },
   previewImg: {
-    maxWidth: '100%',
-    maxHeight: '100%',
+    width: '100%',
+    height: '100%',
     objectFit: 'contain',
+    display: 'block',
+  },
+  previewExpandHint: {
+    position: 'absolute',
+    right: '8px',
+    bottom: '8px',
+    width: '26px',
+    height: '26px',
+    borderRadius: '7px',
+    backgroundColor: 'rgba(12, 14, 18, 0.72)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    color: '#e5e7eb',
+  },
+  hairlineDivider: {
+    height: '1px',
+    width: '100%',
+    backgroundColor: praxisVars.borderSubtle,
+    flexShrink: 0,
+  },
+  section: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '7px',
+  },
+  sectionHead: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+  },
+  sectionTitle: {
+    fontSize: '10.5px',
+    fontWeight: 700,
+    letterSpacing: '0.07em',
+    textTransform: 'uppercase',
+    color: praxisVars.textMuted,
+  },
+  miniBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    height: '22px',
+    paddingInline: '7px',
+    borderRadius: '6px',
+    border: 'none',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    color: praxisVars.textSecondary,
+    fontSize: '11px',
+    cursor: 'pointer',
+    ':hover': {
+      backgroundColor: 'rgba(255, 255, 255, 0.12)',
+      color: praxisVars.textPrimary,
+    },
+  },
+  recessedInset: {
+    borderRadius: '9px',
+    backgroundColor: '#26292F',
+    padding: '9px 10px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '7px',
+  },
+  paletteStrip: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    flexWrap: 'wrap',
   },
   swatchBtn: {
     width: '24px',
     height: '24px',
-    borderRadius: '6px',
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: praxisVars.borderStrong,
+    borderRadius: '7px',
+    border: 'none',
     cursor: 'pointer',
+    boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.16)',
     padding: 0,
+    ':hover': {
+      transform: 'scale(1.08)',
+    },
   },
-  stackCol: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '8px',
-  },
-  linkRow: {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: '6px',
-    padding: '5px 8px',
-    borderRadius: praxisVars.radiusInner,
-    backgroundColor: praxisVars.surfaceInset,
-  },
-  anchor: {
-    fontSize: '12px',
-    color: praxisVars.accentPrimary,
-    textDecoration: 'none',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
+  noteArea: {
+    width: '100%',
+    minHeight: '72px',
+    resize: 'vertical',
+    border: 'none',
+    outline: 'none',
+    backgroundColor: 'transparent',
+    color: praxisVars.textPrimary,
+    fontSize: '12.5px',
+    lineHeight: '1.45',
+    fontFamily: praxisVars.fontUi,
   },
   propRow: {
     display: 'flex',
@@ -107,9 +167,67 @@ const styles = stylex.create({
     gap: '8px',
     fontSize: '12px',
   },
+  linkRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '6px',
+  },
+  anchor: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    color: praxisVars.accentPrimary,
+    fontSize: '12px',
+    textDecoration: 'none',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    ':hover': {
+      textDecoration: 'underline',
+    },
+  },
+  multiStackWrap: {
+    position: 'relative',
+    height: '176px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBlock: '6px',
+  },
+  stackCard: {
+    position: 'absolute',
+    width: '116px',
+    height: '132px',
+    borderRadius: '10px',
+    backgroundColor: '#26292F',
+    overflow: 'hidden',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    boxShadow: '0 10px 26px rgba(0, 0, 0, 0.48)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  multiBadge: {
+    position: 'absolute',
+    bottom: '6px',
+    right: '14px',
+    padding: '3px 9px',
+    borderRadius: '999px',
+    backgroundColor: praxisVars.accentPrimary,
+    color: '#0b0c10',
+    fontSize: '11px',
+    fontWeight: 700,
+    boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+  },
 });
 
-function flattenFolders(nodes: FolderTreeNodeDto[], prefix = ''): Array<{ id: string; label: string }> {
+function flattenFolders(
+  nodes: FolderTreeNodeDto[],
+  prefix = '',
+): Array<{ id: string; label: string }> {
   const out: Array<{ id: string; label: string }> = [];
   for (const n of nodes) {
     const label = prefix ? `${prefix} / ${n.name}` : n.name;
@@ -124,6 +242,7 @@ export const InspectorPanelView: React.FC = () => {
   const selectedIds = useVaultStore((s) => s.selectedIds);
   const selectedDetail = useVaultStore((s) => s.selectedDetail);
   const detailLoading = useVaultStore((s) => s.detailLoading);
+  const cardsByIndex = useVaultStore((s) => s.cardsByIndex);
   const folders = useVaultStore((s) => s.folders);
   const fieldDefs = useVaultStore((s) => s.fieldDefs);
 
@@ -141,6 +260,8 @@ export const InspectorPanelView: React.FC = () => {
   const removeRelation = useVaultStore((s) => s.removeRelation);
   const softDeleteEntries = useVaultStore((s) => s.softDeleteEntries);
   const openLightbox = useVaultStore((s) => s.openLightbox);
+  const setManageTagsModalOpen = useVaultStore((s) => s.setManageTagsModalOpen);
+  const setEmmetModalOpen = useVaultStore((s) => s.setEmmetModalOpen);
   const aiDescribeEntry = useVaultStore((s) => s.aiDescribeEntry);
   const aiSuggestTags = useVaultStore((s) => s.aiSuggestTags);
   const aiSuggestFolders = useVaultStore((s) => s.aiSuggestFolders);
@@ -177,17 +298,25 @@ export const InspectorPanelView: React.FC = () => {
 
   const flatFolders = flattenFolders(folders);
 
+  const stackCards = useMemo(() => {
+    if (selectedIds.length <= 1) return [];
+    const lookup = new Map<number, (typeof cardsByIndex)[number]>();
+    Object.values(cardsByIndex).forEach((c) => lookup.set(c.id, c));
+    return selectedIds
+      .slice(0, 3)
+      .map((id) => lookup.get(id))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c));
+  }, [selectedIds, cardsByIndex]);
+
   if (selectedIds.length === 0) {
     return (
       <div {...stylex.props(styles.root)}>
-        <InspectorPanel title="Vault Telemetry" subtitle="vvault-core">
-          <div {...stylex.props(styles.stackCol)}>
-            <div {...stylex.props(styles.propRow)}>
-              <PraxisText size="xs" color="secondary">
-                Runtime
-              </PraxisText>
-              <PraxisBadge label={vaultTransport.runtimeKind.toUpperCase()} variant="info" />
-            </div>
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHead)}>
+            <span {...stylex.props(styles.sectionTitle)}>Vault Telemetry</span>
+            <PraxisBadge label={vaultTransport.runtimeKind.toUpperCase()} variant="info" />
+          </div>
+          <div {...stylex.props(styles.recessedInset)}>
             <div {...stylex.props(styles.propRow)}>
               <PraxisText size="xs" color="secondary">
                 Active Entries
@@ -206,25 +335,69 @@ export const InspectorPanelView: React.FC = () => {
             </div>
             <div {...stylex.props(styles.propRow)}>
               <PraxisText size="xs" color="secondary">
-                Sidecars Created
+                Sidecar Files
               </PraxisText>
               <PraxisBadge label="0" variant="success" />
             </div>
           </div>
-        </InspectorPanel>
+        </div>
         <PraxisText type="supporting" size="xs">
-          Select any asset card to inspect and edit tags, custom fields, relations, notes, or rename files on disk.
+          Select an asset card to inspect metadata, manage tags &amp; folders, extract palettes, or rename files on disk.
         </PraxisText>
       </div>
     );
   }
 
   if (selectedIds.length > 1) {
+    const rotations = [-7, 5, 0];
+    const offsets = [-20, 18, 0];
     return (
       <div {...stylex.props(styles.root)}>
-        <InspectorPanel title={`${selectedIds.length} Items Selected`} subtitle="Batch Actions">
-          <div {...stylex.props(styles.stackCol)}>
-            <div {...stylex.props(sharedStyles.rowCompact)}>
+        <div {...stylex.props(styles.multiStackWrap)}>
+          {(stackCards.length > 0 ? stackCards : selectedIds.slice(0, 3).map((id) => ({ id, thumb_key: '', title: `#${id}` }))).map(
+            (item, idx, arr) => {
+              const revIdx = arr.length - 1 - idx;
+              const rot = rotations[revIdx % rotations.length];
+              const tx = offsets[revIdx % offsets.length];
+              return (
+                <div
+                  key={item.id}
+                  {...stylex.props(styles.stackCard)}
+                  style={{
+                    transform: `translate(${tx}px, ${revIdx * -4}px) rotate(${rot}deg)`,
+                    zIndex: idx + 1,
+                  }}
+                >
+                  <img
+                    src={vaultTransport.resolveThumbUrl(item.id, item.thumb_key)}
+                    alt={item.title}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                </div>
+              );
+            },
+          )}
+          <span {...stylex.props(styles.multiBadge)} style={{ zIndex: 10 }}>
+            {selectedIds.length} Selected
+          </span>
+        </div>
+
+        <div {...stylex.props(styles.hairlineDivider)} />
+
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHead)}>
+            <span {...stylex.props(styles.sectionTitle)}>Batch Tags</span>
+            <button
+              type="button"
+              onClick={() => setManageTagsModalOpen(true)}
+              {...stylex.props(styles.miniBtn)}
+            >
+              <Tag size={11} />
+              <span>Manage Tags</span>
+            </button>
+          </div>
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <PraxisTextInput
                 value={newTagInput}
                 onChange={setNewTagInput}
@@ -234,39 +407,55 @@ export const InspectorPanelView: React.FC = () => {
                     setNewTagInput('');
                   }
                 }}
-                placeholder="Assign tag to selected..."
+                placeholder="Assign tag to all..."
                 ariaLabel="Batch assign tag"
               />
-              <PraxisButton
-                label="Tag"
-                variant="primary"
-                onClick={() => {
-                  if (newTagInput.trim()) {
-                    void createAndAssignTag(selectedIds, newTagInput);
-                    setNewTagInput('');
-                  }
-                }}
-              />
             </div>
-
-            {flatFolders.length > 0 && (
-              <PraxisSelect
-                ariaLabel="Assign selected to folder"
-                value={flatFolders[0].id}
-                options={flatFolders.map((f) => ({ value: f.id, label: `Add to: ${f.label}` }))}
-                onChange={(fid) => void assignEntriesToFolder(fid, selectedIds)}
-                fullWidth
-              />
-            )}
-
-            <PraxisButton
-              label={`Move ${selectedIds.length} Items to Trash`}
-              variant="secondary"
-              icon={<Trash2 size={13} />}
-              onClick={() => void softDeleteEntries(selectedIds)}
+            <PraxisIconButton
+              icon={<Plus size={14} />}
+              ariaLabel="Assign batch tag"
+              variant="primary"
+              onClick={() => {
+                if (newTagInput.trim()) {
+                  void createAndAssignTag(selectedIds, newTagInput);
+                  setNewTagInput('');
+                }
+              }}
             />
           </div>
-        </InspectorPanel>
+        </div>
+
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHead)}>
+            <span {...stylex.props(styles.sectionTitle)}>Batch Folder Assignment</span>
+            <button
+              type="button"
+              onClick={() => setEmmetModalOpen(true)}
+              {...stylex.props(styles.miniBtn)}
+            >
+              <FolderPlus size={11} />
+              <span>Multi-Create</span>
+            </button>
+          </div>
+          {flatFolders.length > 0 && (
+            <PraxisSelect
+              ariaLabel="Assign selected to folder"
+              value={flatFolders[0].id}
+              options={flatFolders.map((f) => ({ value: f.id, label: `Add to: ${f.label}` }))}
+              onChange={(fid) => void assignEntriesToFolder(fid, selectedIds)}
+              fullWidth
+            />
+          )}
+        </div>
+
+        <div {...stylex.props(styles.hairlineDivider)} />
+
+        <PraxisButton
+          label={`Move ${selectedIds.length} Items to Trash`}
+          variant="secondary"
+          icon={<Trash2 size={13} />}
+          onClick={() => void softDeleteEntries(selectedIds)}
+        />
       </div>
     );
   }
@@ -285,7 +474,19 @@ export const InspectorPanelView: React.FC = () => {
 
   return (
     <div {...stylex.props(styles.root)}>
-      <div {...stylex.props(styles.previewBox)}>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => openLightbox(d.id)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openLightbox(d.id);
+          }
+        }}
+        title="Open in Full Lightbox"
+        {...stylex.props(styles.previewBox)}
+      >
         {d.ext === 'colour' && d.palette.length > 0 ? (
           <div style={{ display: 'flex', width: '100%', height: '100%' }}>
             {d.palette.map((hex) => (
@@ -302,108 +503,16 @@ export const InspectorPanelView: React.FC = () => {
         ) : (
           <PraxisHeading level={5}>.{d.ext.toUpperCase()}</PraxisHeading>
         )}
+        <span {...stylex.props(styles.previewExpandHint)}>
+          <Maximize2 size={12} />
+        </span>
       </div>
 
-      <PraxisButton
-        label="Open Full Lightbox"
-        variant="secondary"
-        icon={<Maximize2 size={13} />}
-        onClick={() => openLightbox(d.id)}
-      />
+      <div {...stylex.props(styles.hairlineDivider)} />
 
-      <InspectorPanel title="AI Assist" subtitle="Local & Gemini">
-        <div {...stylex.props(styles.stackCol)}>
-          <div {...stylex.props(sharedStyles.rowWrap)}>
-            <PraxisButton
-              label="Describe"
-              variant="secondary"
-              icon={<Sparkles size={12} />}
-              isDisabled={aiBusy}
-              onClick={() => {
-                setAiBusy(true);
-                void aiDescribeEntry(d.id)
-                  .then((description) => {
-                    if (description) {
-                      setAiResult((prev) => ({ ...prev, description }));
-                    }
-                  })
-                  .finally(() => setAiBusy(false));
-              }}
-            />
-            <PraxisButton
-              label="Suggest Tags"
-              variant="secondary"
-              isDisabled={aiBusy}
-              onClick={() => {
-                setAiBusy(true);
-                void aiSuggestTags(d.id)
-                  .then((tags) => setAiResult((prev) => ({ ...prev, tags })))
-                  .finally(() => setAiBusy(false));
-              }}
-            />
-            <PraxisButton
-              label="Suggest Folders"
-              variant="secondary"
-              isDisabled={aiBusy}
-              onClick={() => {
-                setAiBusy(true);
-                void aiSuggestFolders(d.id)
-                  .then((folders) => setAiResult((prev) => ({ ...prev, folders })))
-                  .finally(() => setAiBusy(false));
-              }}
-            />
-          </div>
-
-          {aiResult?.description && (
-            <div {...stylex.props(styles.stackCol)}>
-              <PraxisText size="xs" color="secondary">
-                {aiResult.description}
-              </PraxisText>
-              <PraxisButton
-                label="Append to Entry Note"
-                variant="ghost"
-                onClick={() => {
-                  const next = d.note
-                    ? `${d.note}\n\n${aiResult.description}`
-                    : aiResult.description!;
-                  setNoteDraft(next);
-                  void updateEntryMeta(d.id, undefined, next);
-                }}
-              />
-            </div>
-          )}
-
-          {aiResult?.tags && aiResult.tags.length > 0 && (
-            <div {...stylex.props(sharedStyles.rowWrap)}>
-              {aiResult.tags.map((tag) => (
-                <PraxisButton
-                  key={tag}
-                  label={`+ #${tag}`}
-                  variant="ghost"
-                  onClick={() => void createAndAssignTag([d.id], tag)}
-                />
-              ))}
-            </div>
-          )}
-
-          {aiResult?.folders && aiResult.folders.length > 0 && (
-            <div {...stylex.props(sharedStyles.rowWrap)}>
-              {aiResult.folders.map((f) => (
-                <PraxisButton
-                  key={f.folder_id}
-                  label={`+ 📁 ${f.name}`}
-                  variant="ghost"
-                  onClick={() => void assignEntriesToFolder(f.folder_id, [d.id])}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      </InspectorPanel>
-
-      <InspectorPanel title="Identity & Disk" subtitle={`#${d.id}`}>
-        <div {...stylex.props(styles.stackCol)}>
-          <div {...stylex.props(styles.stackCol)}>
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(sharedStyles.rowCompact)}>
+          <div style={{ flex: 1, minWidth: 0 }}>
             <PraxisTextInput
               value={titleDraft}
               onChange={setTitleDraft}
@@ -411,20 +520,16 @@ export const InspectorPanelView: React.FC = () => {
               clearable={false}
               ariaLabel="Entry title"
             />
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <PraxisText size="xs" color="secondary">
-                Display Title
-              </PraxisText>
-              <PraxisButton
-                label="Save Title"
-                variant="secondary"
-                onClick={() => void updateEntryMeta(d.id, titleDraft, undefined)}
-              />
-            </div>
           </div>
-
-          {d.root_id !== null && (
-            <div {...stylex.props(styles.stackCol)}>
+          <PraxisButton
+            label="Save"
+            variant="ghost"
+            onClick={() => void updateEntryMeta(d.id, titleDraft, undefined)}
+          />
+        </div>
+        {d.root_id !== null && (
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               <PraxisTextInput
                 value={filenameDraft}
                 onChange={setFilenameDraft}
@@ -436,109 +541,64 @@ export const InspectorPanelView: React.FC = () => {
                 clearable={false}
                 ariaLabel="Physical filename on disk"
               />
-              <div {...stylex.props(sharedStyles.rowBetween)}>
-                <PraxisText size="xs" color="secondary">
-                  File on Disk
-                </PraxisText>
-                <PraxisButton
-                  label="Rename Disk"
-                  variant="secondary"
+            </div>
+            <PraxisButton
+              label="Rename"
+              variant="ghost"
+              onClick={() => {
+                if (filenameDraft.trim() && filenameDraft !== d.filename) {
+                  void renameEntryOnDisk(d.id, filenameDraft.trim());
+                }
+              }}
+            />
+          </div>
+        )}
+      </div>
+
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>Palette</span>
+          <button
+            type="button"
+            onClick={() => setPickerOpen((v) => !v)}
+            {...stylex.props(styles.miniBtn)}
+            aria-label="Add palette swatch"
+          >
+            <Palette size={11} />
+            <span>Add</span>
+          </button>
+        </div>
+        <div {...stylex.props(styles.recessedInset)}>
+          {d.palette.length === 0 ? (
+            <PraxisText size="xs" color="secondary">
+              No extracted colors yet
+            </PraxisText>
+          ) : (
+            <div {...stylex.props(styles.paletteStrip)}>
+              {d.palette.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  title={`Copy ${hex} (Right-click to remove)`}
+                  style={{ backgroundColor: hex }}
+                  {...stylex.props(styles.swatchBtn)}
                   onClick={() => {
-                    if (filenameDraft.trim() && filenameDraft !== d.filename) {
-                      void renameEntryOnDisk(d.id, filenameDraft.trim());
-                    }
+                    void navigator.clipboard?.writeText(hex);
+                    addToast(`Copied ${hex}`, 'info');
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    void setEntryPalette(
+                      d.id,
+                      d.palette.filter((c) => c !== hex),
+                    );
                   }}
                 />
-              </div>
+              ))}
             </div>
           )}
-        </div>
-      </InspectorPanel>
-
-      <InspectorPanel title="Tags & Inheritance" defaultCollapsed={false}>
-        <div {...stylex.props(styles.stackCol)}>
-          <div {...stylex.props(sharedStyles.rowWrap)}>
-            {d.tags.map((t) => (
-              <PraxisToken
-                key={t.id}
-                label={t.name}
-                color={tagBadgeColor(t.color)}
-                onRemove={() => void unassignTags([d.id], [t.id])}
-              />
-            ))}
-            {d.inherited_tags.map((t) => (
-              <PraxisToken
-                key={`inh-${t.id}`}
-                label={`↑ ${t.name}`}
-                color="purple"
-              />
-            ))}
-          </div>
-          <div {...stylex.props(sharedStyles.rowCompact)}>
-            <PraxisTextInput
-              value={newTagInput}
-              onChange={setNewTagInput}
-              onEnter={(val) => {
-                if (val.trim()) {
-                  void createAndAssignTag([d.id], val);
-                  setNewTagInput('');
-                }
-              }}
-              placeholder="Add or create tag..."
-              ariaLabel="Add tag"
-            />
-            <PraxisIconButton
-              icon={<Plus size={14} />}
-              ariaLabel="Add tag"
-              variant="primary"
-              onClick={() => {
-                if (newTagInput.trim()) {
-                  void createAndAssignTag([d.id], newTagInput);
-                  setNewTagInput('');
-                }
-              }}
-            />
-          </div>
-        </div>
-      </InspectorPanel>
-
-      <InspectorPanel
-        title="Color Palette"
-        headerExtra={
-          <PraxisIconButton
-            size="sm"
-            variant="ghost"
-            icon={<Palette size={13} />}
-            ariaLabel="Add palette swatch"
-            onClick={() => setPickerOpen((v) => !v)}
-          />
-        }
-      >
-        <div {...stylex.props(styles.stackCol)}>
-          <div {...stylex.props(sharedStyles.rowWrap)}>
-            {d.palette.map((hex) => (
-              <button
-                key={hex}
-                type="button"
-                title={`Copy ${hex} (Right-click to remove)`}
-                style={{ backgroundColor: hex }}
-                {...stylex.props(styles.swatchBtn)}
-                onClick={() => {
-                  void navigator.clipboard?.writeText(hex);
-                  addToast(`Copied ${hex}`, 'info');
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  void setEntryPalette(
-                    d.id,
-                    d.palette.filter((c) => c !== hex),
-                  );
-                }}
-              />
-            ))}
-          </div>
           {pickerOpen && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
               <ColorPalette value={pickedHex} onChange={setPickedHex} />
               <PraxisButton
                 label={`Add Swatch ${pickedHex}`}
@@ -553,10 +613,78 @@ export const InspectorPanelView: React.FC = () => {
             </div>
           )}
         </div>
-      </InspectorPanel>
+      </div>
 
-      <InspectorPanel title="Folders & Notes">
-        <div {...stylex.props(styles.stackCol)}>
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>Tags ({d.tags.length})</span>
+          <button
+            type="button"
+            onClick={() => setManageTagsModalOpen(true)}
+            {...stylex.props(styles.miniBtn)}
+            aria-label="Open Manage Tags"
+          >
+            <Plus size={11} />
+            <span>Manage</span>
+          </button>
+        </div>
+        <div {...stylex.props(sharedStyles.rowWrap)}>
+          {d.tags.map((t) => (
+            <PraxisToken
+              key={t.id}
+              label={t.name}
+              color={tagBadgeColor(t.color)}
+              onRemove={() => void unassignTags([d.id], [t.id])}
+            />
+          ))}
+          {d.inherited_tags.map((t) => (
+            <PraxisToken key={`inh-${t.id}`} label={`↑ ${t.name}`} color="purple" />
+          ))}
+        </div>
+        <div {...stylex.props(sharedStyles.rowCompact)}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <PraxisTextInput
+              value={newTagInput}
+              onChange={setNewTagInput}
+              onEnter={(val) => {
+                if (val.trim()) {
+                  void createAndAssignTag([d.id], val);
+                  setNewTagInput('');
+                }
+              }}
+              placeholder="Quick add tag..."
+              ariaLabel="Quick add tag"
+            />
+          </div>
+          <PraxisIconButton
+            size="sm"
+            icon={<Plus size={13} />}
+            ariaLabel="Add tag"
+            variant="secondary"
+            onClick={() => {
+              if (newTagInput.trim()) {
+                void createAndAssignTag([d.id], newTagInput);
+                setNewTagInput('');
+              }
+            }}
+          />
+        </div>
+      </div>
+
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>Folders ({d.folders.length})</span>
+          <button
+            type="button"
+            onClick={() => setEmmetModalOpen(true)}
+            {...stylex.props(styles.miniBtn)}
+            aria-label="Open Emmet Multi-Create Folders"
+          >
+            <Plus size={11} />
+            <span>New</span>
+          </button>
+        </div>
+        {d.folders.length > 0 && (
           <div {...stylex.props(sharedStyles.rowWrap)}>
             {d.folders.map((f) => (
               <PraxisToken
@@ -566,234 +694,159 @@ export const InspectorPanelView: React.FC = () => {
               />
             ))}
           </div>
-          {flatFolders.length > 0 && (
-            <PraxisSelect
-              size="sm"
-              ariaLabel="Assign folder"
-              value={flatFolders[0].id}
-              options={flatFolders.map((f) => ({ value: f.id, label: `Assign -> ${f.label}` }))}
-              onChange={(fid) => void assignEntriesToFolder(fid, [d.id])}
-              fullWidth
-            />
+        )}
+        {flatFolders.length > 0 && (
+          <PraxisSelect
+            size="sm"
+            ariaLabel="Assign folder"
+            value={flatFolders[0].id}
+            options={flatFolders.map((f) => ({ value: f.id, label: `Add to -> ${f.label}` }))}
+            onChange={(fid) => void assignEntriesToFolder(fid, [d.id])}
+            fullWidth
+          />
+        )}
+      </div>
+
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>Notes</span>
+          {noteDraft !== d.note && (
+            <button
+              type="button"
+              onClick={() => void updateEntryMeta(d.id, undefined, noteDraft)}
+              {...stylex.props(styles.miniBtn)}
+            >
+              <span>Save Note</span>
+            </button>
           )}
-          <PraxisTextArea
+        </div>
+        <div {...stylex.props(styles.recessedInset)}>
+          <textarea
             value={noteDraft}
-            onChange={setNoteDraft}
-            onSubmit={(val) => void updateEntryMeta(d.id, undefined, val)}
-            placeholder="Markdown notes..."
-            rows={3}
-            maxLength={10000}
-            ariaLabel="Markdown notes"
+            onChange={(e) => setNoteDraft(e.target.value)}
+            onBlur={() => {
+              if (noteDraft !== d.note) {
+                void updateEntryMeta(d.id, undefined, noteDraft);
+              }
+            }}
+            placeholder="Add notes, prompts, or references..."
+            aria-label="Markdown notes"
+            {...stylex.props(styles.noteArea)}
+          />
+        </div>
+      </div>
+
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>AI Studio</span>
+        </div>
+        <div {...stylex.props(sharedStyles.rowWrap)}>
+          <PraxisButton
+            label="Describe"
+            variant="ghost"
+            icon={<Cpu size={12} />}
+            isDisabled={aiBusy}
+            onClick={() => {
+              setAiBusy(true);
+              void aiDescribeEntry(d.id)
+                .then((description) => {
+                  if (description) setAiResult((prev) => ({ ...prev, description }));
+                })
+                .finally(() => setAiBusy(false));
+            }}
           />
           <PraxisButton
-            label="Save Note"
-            variant="secondary"
-            onClick={() => void updateEntryMeta(d.id, undefined, noteDraft)}
-          />
-        </div>
-      </InspectorPanel>
-
-      <InspectorPanel
-        title="Custom Fields"
-        headerExtra={
-          <PraxisIconButton
-            size="sm"
+            label="Suggest Tags"
             variant="ghost"
-            icon={<Plus size={13} />}
-            ariaLabel="Define custom field"
-            onClick={() => setShowNewFieldForm((v) => !v)}
+            isDisabled={aiBusy}
+            onClick={() => {
+              setAiBusy(true);
+              void aiSuggestTags(d.id)
+                .then((tags) => setAiResult((prev) => ({ ...prev, tags })))
+                .finally(() => setAiBusy(false));
+            }}
           />
-        }
-      >
-        <div {...stylex.props(styles.stackCol)}>
-          {showNewFieldForm && (
-            <div {...stylex.props(styles.stackCol)}>
-              <PraxisTextInput
-                value={newFieldKey}
-                onChange={setNewFieldKey}
-                placeholder="key (e.g. license)"
-                ariaLabel="Field key"
-              />
-              <PraxisTextInput
-                value={newFieldLabel}
-                onChange={setNewFieldLabel}
-                placeholder="Label (e.g. License)"
-                ariaLabel="Field label"
-              />
-              <PraxisSelect<CustomFieldType>
-                size="sm"
-                ariaLabel="Field type"
-                value={newFieldType}
-                options={[
-                  { value: 'text', label: 'Text' },
-                  { value: 'multiline', label: 'Multiline' },
-                  { value: 'number', label: 'Number' },
-                  { value: 'date', label: 'Date' },
-                  { value: 'url', label: 'URL' },
-                  { value: 'boolean', label: 'Boolean' },
-                ]}
-                onChange={setNewFieldType}
-                fullWidth
-              />
-              <PraxisButton
-                label="Create Field"
-                variant="primary"
-                onClick={() => {
-                  if (newFieldKey.trim() && newFieldLabel.trim()) {
-                    void defineField({
-                      key: newFieldKey.trim(),
-                      label: newFieldLabel.trim(),
-                      field_type: newFieldType,
-                    });
-                    setNewFieldKey('');
-                    setNewFieldLabel('');
-                    setShowNewFieldForm(false);
-                  }
-                }}
-              />
-            </div>
-          )}
-
-          {fieldDefs.map((def) => {
-            const existing = d.custom_fields.find((cf) => cf.field_id === def.id);
-            const curVal = existing?.value;
-            if (def.field_type === 'boolean') {
-              return (
-                <PraxisSwitch
-                  key={def.id}
-                  label={def.label}
-                  checked={Boolean(curVal)}
-                  onChange={(next) => void setFieldValue(d.id, def.id, next)}
-                />
-              );
-            }
-            if (def.field_type === 'dropdown' && def.options.length > 0) {
-              return (
-                <div key={def.id} {...stylex.props(styles.stackCol)}>
-                  <PraxisText size="xs" color="secondary">
-                    {def.label}
-                  </PraxisText>
-                  <PraxisSelect
-                    size="sm"
-                    value={typeof curVal === 'string' ? curVal : def.options[0]}
-                    options={def.options.map((o) => ({ value: o, label: o }))}
-                    onChange={(next) => void setFieldValue(d.id, def.id, next)}
-                    fullWidth
-                  />
-                </div>
-              );
-            }
-            return (
-              <FieldValueRow
-                key={`${d.id}-${def.id}`}
-                label={def.label}
-                initial={curVal !== undefined && curVal !== null ? String(curVal) : ''}
-                isNumber={def.field_type === 'number'}
-                onCommit={(raw) => {
-                  const val = def.field_type === 'number' ? Number(raw) : raw;
-                  void setFieldValue(d.id, def.id, val);
-                }}
-              />
-            );
-          })}
+          <PraxisButton
+            label="Suggest Folders"
+            variant="ghost"
+            isDisabled={aiBusy}
+            onClick={() => {
+              setAiBusy(true);
+              void aiSuggestFolders(d.id)
+                .then((folders) => setAiResult((prev) => ({ ...prev, folders })))
+                .finally(() => setAiBusy(false));
+            }}
+          />
         </div>
-      </InspectorPanel>
-
-      <InspectorPanel title="Typed Relations (RDF)">
-        <div {...stylex.props(styles.stackCol)}>
-          {d.relations.map((rel) => (
-            <div key={rel.id} {...stylex.props(styles.linkRow)}>
-              <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
-                <GitBranch size={11} /> {rel.predicate} → {rel.object_kind}:{rel.object_id}
-              </PraxisText>
-              <PraxisIconButton
-                size="sm"
-                variant="ghost"
-                icon={<Trash2 size={11} />}
-                ariaLabel="Remove relation"
-                onClick={() => void removeRelation(rel.id)}
-              />
-            </div>
-          ))}
-          <div {...stylex.props(styles.stackCol)}>
-            <PraxisTextInput
-              value={relPred}
-              onChange={setRelPred}
-              clearable={false}
-              placeholder="predicate"
-              ariaLabel="Relation predicate"
+        {aiResult?.description && (
+          <div {...stylex.props(styles.recessedInset)}>
+            <PraxisText size="xs" color="secondary">
+              {aiResult.description}
+            </PraxisText>
+            <PraxisButton
+              label="Append to Note"
+              variant="ghost"
+              onClick={() => {
+                const next = d.note
+                  ? `${d.note}\n\n${aiResult.description}`
+                  : aiResult.description!;
+                setNoteDraft(next);
+                void updateEntryMeta(d.id, undefined, next);
+              }}
             />
-            <div {...stylex.props(sharedStyles.rowCompact)}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <PraxisTextInput
-                  value={relObjId}
-                  onChange={setRelObjId}
-                  onEnter={(val) => {
-                    if (relPred.trim() && val.trim()) {
-                      void addRelation({
-                        subject_kind: 'entry',
-                        subject_id: String(d.id),
-                        predicate: relPred.trim(),
-                        object_kind: 'entry',
-                        object_id: val.trim(),
-                      });
-                      setRelObjId('');
-                    }
-                  }}
-                  clearable={false}
-                  placeholder="target entry ID"
-                  ariaLabel="Relation target ID"
-                />
-              </div>
-              <PraxisIconButton
-                icon={<Plus size={13} />}
-                ariaLabel="Add relation"
-                variant="secondary"
-                onClick={() => {
-                  if (relPred.trim() && relObjId.trim()) {
-                    void addRelation({
-                      subject_kind: 'entry',
-                      subject_id: String(d.id),
-                      predicate: relPred.trim(),
-                      object_kind: 'entry',
-                      object_id: relObjId.trim(),
-                    });
-                    setRelObjId('');
-                  }
-                }}
-              />
-            </div>
           </div>
-        </div>
-      </InspectorPanel>
-
-      <InspectorPanel title="Links & File Properties">
-        <div {...stylex.props(styles.stackCol)}>
-          {d.links.map((url) => (
-            <div key={url} {...stylex.props(styles.linkRow)}>
-              <a
-                href={url}
-                target="_blank"
-                rel="noreferrer"
-                {...stylex.props(styles.anchor)}
-              >
-                <Link2 size={11} /> {url}
-              </a>
-              <PraxisIconButton
-                size="sm"
+        )}
+        {aiResult?.tags && aiResult.tags.length > 0 && (
+          <div {...stylex.props(sharedStyles.rowWrap)}>
+            {aiResult.tags.map((tag) => (
+              <PraxisButton
+                key={tag}
+                label={`+ #${tag}`}
                 variant="ghost"
-                icon={<Trash2 size={11} />}
-                ariaLabel="Remove link"
-                onClick={() =>
-                  void setEntryLinks(
-                    d.id,
-                    d.links.filter((l) => l !== url),
-                  )
-                }
+                onClick={() => void createAndAssignTag([d.id], tag)}
               />
-            </div>
-          ))}
-          <div {...stylex.props(sharedStyles.rowCompact)}>
+            ))}
+          </div>
+        )}
+        {aiResult?.folders && aiResult.folders.length > 0 && (
+          <div {...stylex.props(sharedStyles.rowWrap)}>
+            {aiResult.folders.map((f) => (
+              <PraxisButton
+                key={f.folder_id}
+                label={`+ ${f.name}`}
+                variant="ghost"
+                onClick={() => void assignEntriesToFolder(f.folder_id, [d.id])}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>Links</span>
+        </div>
+        {d.links.map((url) => (
+          <div key={url} {...stylex.props(styles.linkRow)}>
+            <a href={url} target="_blank" rel="noreferrer" {...stylex.props(styles.anchor)}>
+              <Link2 size={11} /> {url}
+            </a>
+            <PraxisIconButton
+              size="sm"
+              variant="ghost"
+              icon={<Trash2 size={11} />}
+              ariaLabel="Remove link"
+              onClick={() =>
+                void setEntryLinks(
+                  d.id,
+                  d.links.filter((l) => l !== url),
+                )
+              }
+            />
+          </div>
+        ))}
+        <div {...stylex.props(sharedStyles.rowCompact)}>
+          <div style={{ flex: 1, minWidth: 0 }}>
             <PraxisTextInput
               value={newLinkInput}
               onChange={setNewLinkInput}
@@ -806,21 +859,201 @@ export const InspectorPanelView: React.FC = () => {
               placeholder="https://..."
               ariaLabel="Add external URL"
             />
-            <PraxisIconButton
-              icon={<Plus size={13} />}
-              ariaLabel="Add URL"
-              variant="secondary"
+          </div>
+          <PraxisIconButton
+            size="sm"
+            icon={<Plus size={13} />}
+            ariaLabel="Add URL"
+            variant="secondary"
+            onClick={() => {
+              if (newLinkInput.trim()) {
+                void setEntryLinks(d.id, [...d.links, newLinkInput.trim()]);
+                setNewLinkInput('');
+              }
+            }}
+          />
+        </div>
+      </div>
+
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>Custom Fields</span>
+          <button
+            type="button"
+            onClick={() => setShowNewFieldForm((v) => !v)}
+            {...stylex.props(styles.miniBtn)}
+            aria-label="Define custom field"
+          >
+            <Plus size={11} />
+            <span>Define</span>
+          </button>
+        </div>
+        {showNewFieldForm && (
+          <div {...stylex.props(styles.recessedInset)}>
+            <PraxisTextInput
+              value={newFieldKey}
+              onChange={setNewFieldKey}
+              placeholder="key (e.g. license)"
+              ariaLabel="Field key"
+            />
+            <PraxisTextInput
+              value={newFieldLabel}
+              onChange={setNewFieldLabel}
+              placeholder="Label (e.g. License)"
+              ariaLabel="Field label"
+            />
+            <PraxisSelect<CustomFieldType>
+              size="sm"
+              ariaLabel="Field type"
+              value={newFieldType}
+              options={[
+                { value: 'text', label: 'Text' },
+                { value: 'multiline', label: 'Multiline' },
+                { value: 'number', label: 'Number' },
+                { value: 'date', label: 'Date' },
+                { value: 'url', label: 'URL' },
+                { value: 'boolean', label: 'Boolean' },
+              ]}
+              onChange={setNewFieldType}
+              fullWidth
+            />
+            <PraxisButton
+              label="Create Field"
+              variant="primary"
               onClick={() => {
-                if (newLinkInput.trim()) {
-                  void setEntryLinks(d.id, [...d.links, newLinkInput.trim()]);
-                  setNewLinkInput('');
+                if (newFieldKey.trim() && newFieldLabel.trim()) {
+                  void defineField({
+                    key: newFieldKey.trim(),
+                    label: newFieldLabel.trim(),
+                    field_type: newFieldType,
+                  });
+                  setNewFieldKey('');
+                  setNewFieldLabel('');
+                  setShowNewFieldForm(false);
                 }
               }}
             />
           </div>
+        )}
+        {fieldDefs.map((def) => {
+          const existing = d.custom_fields.find((cf) => cf.field_id === def.id);
+          const curVal = existing?.value;
+          if (def.field_type === 'boolean') {
+            return (
+              <PraxisSwitch
+                key={def.id}
+                label={def.label}
+                checked={Boolean(curVal)}
+                onChange={(next) => void setFieldValue(d.id, def.id, next)}
+              />
+            );
+          }
+          if (def.field_type === 'dropdown' && def.options.length > 0) {
+            return (
+              <div key={def.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <PraxisText size="xs" color="secondary">
+                  {def.label}
+                </PraxisText>
+                <PraxisSelect
+                  size="sm"
+                  value={typeof curVal === 'string' ? curVal : def.options[0]}
+                  options={def.options.map((o) => ({ value: o, label: o }))}
+                  onChange={(next) => void setFieldValue(d.id, def.id, next)}
+                  fullWidth
+                />
+              </div>
+            );
+          }
+          return (
+            <FieldValueRow
+              key={`${d.id}-${def.id}`}
+              label={def.label}
+              initial={curVal !== undefined && curVal !== null ? String(curVal) : ''}
+              isNumber={def.field_type === 'number'}
+              onCommit={(raw) => {
+                const val = def.field_type === 'number' ? Number(raw) : raw;
+                void setFieldValue(d.id, def.id, val);
+              }}
+            />
+          );
+        })}
+      </div>
 
-          <div {...stylex.props(sharedStyles.divider)} />
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>Typed Relations</span>
+        </div>
+        {d.relations.map((rel) => (
+          <div key={rel.id} {...stylex.props(styles.linkRow)}>
+            <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
+              <GitBranch size={11} /> {rel.predicate} → {rel.object_kind}:{rel.object_id}
+            </PraxisText>
+            <PraxisIconButton
+              size="sm"
+              variant="ghost"
+              icon={<Trash2 size={11} />}
+              ariaLabel="Remove relation"
+              onClick={() => void removeRelation(rel.id)}
+            />
+          </div>
+        ))}
+        <div {...stylex.props(sharedStyles.rowCompact)}>
+          <div style={{ width: '42%' }}>
+            <PraxisTextInput
+              value={relPred}
+              onChange={setRelPred}
+              clearable={false}
+              placeholder="predicate"
+              ariaLabel="Relation predicate"
+            />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <PraxisTextInput
+              value={relObjId}
+              onChange={setRelObjId}
+              onEnter={(val) => {
+                if (relPred.trim() && val.trim()) {
+                  void addRelation({
+                    subject_kind: 'entry',
+                    subject_id: String(d.id),
+                    predicate: relPred.trim(),
+                    object_kind: 'entry',
+                    object_id: val.trim(),
+                  });
+                  setRelObjId('');
+                }
+              }}
+              clearable={false}
+              placeholder="target ID"
+              ariaLabel="Relation target ID"
+            />
+          </div>
+          <PraxisIconButton
+            size="sm"
+            icon={<Plus size={13} />}
+            ariaLabel="Add relation"
+            variant="secondary"
+            onClick={() => {
+              if (relPred.trim() && relObjId.trim()) {
+                void addRelation({
+                  subject_kind: 'entry',
+                  subject_id: String(d.id),
+                  predicate: relPred.trim(),
+                  object_kind: 'entry',
+                  object_id: relObjId.trim(),
+                });
+                setRelObjId('');
+              }
+            }}
+          />
+        </div>
+      </div>
 
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>Properties</span>
+        </div>
+        <div {...stylex.props(styles.recessedInset)}>
           <div {...stylex.props(styles.propRow)}>
             <PraxisText size="xs" color="secondary">
               Link Status
@@ -859,28 +1092,28 @@ export const InspectorPanelView: React.FC = () => {
               {d.rel_path}
             </PraxisText>
           )}
-          <div {...stylex.props(sharedStyles.rowCompact)}>
-            {vaultTransport.runtimeKind === 'tauri' && (
-              <PraxisButton
-                label="Reveal in OS"
-                variant="secondary"
-                icon={<FolderOpen size={13} />}
-                onClick={() =>
-                  void vaultTransport
-                    .revealInOs(d.id)
-                    .catch((e) => addToast(String(e), 'error'))
-                }
-              />
-            )}
-            <PraxisButton
-              label="Open Source"
-              variant="ghost"
-              icon={<ExternalLink size={13} />}
-              onClick={() => window.open(vaultTransport.resolveAssetUrl(d.id), '_blank')}
-            />
-          </div>
         </div>
-      </InspectorPanel>
+        <div {...stylex.props(sharedStyles.rowCompact)}>
+          {vaultTransport.runtimeKind === 'tauri' && (
+            <PraxisButton
+              label="Reveal in OS"
+              variant="secondary"
+              icon={<FolderOpen size={13} />}
+              onClick={() =>
+                void vaultTransport
+                  .revealInOs(d.id)
+                  .catch((e) => addToast(String(e), 'error'))
+              }
+            />
+          )}
+          <PraxisButton
+            label="Open Source"
+            variant="ghost"
+            icon={<ExternalLink size={13} />}
+            onClick={() => window.open(vaultTransport.resolveAssetUrl(d.id), '_blank')}
+          />
+        </div>
+      </div>
     </div>
   );
 };
@@ -901,7 +1134,7 @@ const FieldValueRow: React.FC<{
   };
 
   return (
-    <div {...stylex.props(styles.stackCol)}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <PraxisText size="xs" color="secondary">
         {label}
       </PraxisText>

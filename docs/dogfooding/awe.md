@@ -45,3 +45,10 @@
 - **Context:** Mounting `ShadowGuardModal` (`> 7` grouped batch & Focus Deck triage), `EaglePortModal` (Ghost Preview, Pinpoint Diagnostics, Cleanup Audit), and non-blocking scan banners over `<AweWorkspace>` while registering `vvault.eagle.port` and `vvault.shadow.reconcile`.
 - **Detail:** Both modals opened cleanly over AWE panels with live background state updates (`scanProgress`, `shadowQueue` updates restoring entries back to the gallery in real time, and `1,512` ported Eagle items updating Sidebar folders & Gallery tiles immediately) with `0` layout shifts, `0` console errors, and clean keyboard shortcut isolation inside the Shadow Guard Focus Deck.
 - **TURN_AUDIT:** `turn_necessary: true` — AWE v2 panel persistence and command registry scaled smoothly through heavy multi-modal DAM porting flows.
+
+### [T-009] `WIN` — Deep `@awe/core` + `@awe/react` Integration: `deepCollapse`, Tear-Off `submenu-palette`, Layouts & Interleaved Undo
+- **Context:** Wiring Phase 6 workspace ergonomics in `App.tsx`, `controllerBridge.ts`, `ViewOptionsPopover.tsx`, `GalleryHeader.tsx`, `SettingsSnapshotsModal.tsx`, and `AwePanelContextMenu.tsx`.
+- **Detail:**
+  - `onControllerReady`, `toggleCollapse(panelId, { deep: true })`, `onPanelContextMenu`, `addPanel({ type: 'submenu-palette', zone: 'floating', ... })`, `engine.serializeDocument` / `engine.restoreFromDocument`, `resetLayout()`, `history={{ documentAdapter }}`, and `renderBoundaryPrompt` all worked smoothly against compiled `@awe/core` + `@awe/react` with strict TS.
+  - Verified live in Chromium: toggling `Left Sidebar` collapsed `Vault Tree` via `deepCollapse` (expanding Gallery from `545px` to `690px`), right-clicking `Gallery` opened fuzzy-searchable `AwePanelContextMenu`, and `Tear Off Floating Palette` spawned a live floating `Display & Filters` panel with `Column`/`Row` toggle.
+- **TURN_AUDIT:** `turn_necessary: true` — AWE v2's `WorkspaceController` and `onPanelContextMenu` APIs supported full Studio IDE docking workflows without workarounds.

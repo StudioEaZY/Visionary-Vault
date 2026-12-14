@@ -1,4 +1,8 @@
 import { globalCommandRegistry } from '@awe/core';
+import {
+  resetWorkspaceLayout,
+  togglePanelDeepCollapse,
+} from '../awe/controllerBridge';
 import { useVaultStore } from '../store/vaultStore';
 
 let registered = false;
@@ -87,5 +91,25 @@ export function registerVaultCommands(): void {
     void store.reconcileShadows(true).then(() => {
       useVaultStore.getState().setShadowGuardOpen(true);
     });
+  });
+
+  reg('vvault.manage_tags', 'Manage Tags (Batch / Create / Groups)', 'Tags', () => {
+    useVaultStore.getState().setManageTagsModalOpen(true);
+  });
+
+  reg('vvault.filters.open', 'Open Filters Dialog', 'Gallery', () => {
+    useVaultStore.getState().setFiltersModalOpen(true);
+  });
+
+  reg('vvault.sidebar.toggle_left', 'Toggle Left Vault Sidebar', 'Workspace', () => {
+    togglePanelDeepCollapse('vvault-sidebar');
+  });
+
+  reg('vvault.sidebar.toggle_right', 'Toggle Right Inspector Sidebar', 'Workspace', () => {
+    togglePanelDeepCollapse('vvault-inspector');
+  });
+
+  reg('vvault.layout.reset', 'Reset Default Workspace Layout', 'Workspace', () => {
+    resetWorkspaceLayout();
   });
 }

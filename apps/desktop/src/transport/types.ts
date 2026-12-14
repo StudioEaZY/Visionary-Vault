@@ -206,6 +206,7 @@ export interface EntryDetailDto {
 export interface SearchWindowParams {
   text?: string | null;
   folder_id?: string | null;
+  folder_ids?: string[];
   include_subfolders?: boolean;
   tags?: string[];
   file_types?: string[];
@@ -244,6 +245,13 @@ export interface SearchFacetsDto {
   untagged_count: number;
   file_types: Array<{ ext: string; count: number }>;
   tags: Array<{ id: number; name: string; count: number }>;
+  common_colors?: string[];
+}
+
+export interface VaultDiscoverDto {
+  presets: Array<{ id: string; label: string; path: string; base_dir: string }>;
+  detected: Array<{ vault_dir: string; name: string; entry_count: number }>;
+  ghost_vault_dir: string;
 }
 
 export interface VaultTransport {

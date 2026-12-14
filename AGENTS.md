@@ -22,3 +22,6 @@ Always activate the `afwe` skill (`.afwe/skills/afwe/SKILL.md`) or use the conne
 If skills or MCP are unavailable in your harness, execute the CLI commands above directly via terminal.
 Consult `.afwe/docs/TUTORIAL.md` for complete protocol instructions and `.afwe/docs/WALKTHROUGH.md` for real-world case studies.
 <!-- afwe:end -->
+
+## Iconography Rule (Mandatory)
+NEVER use Sparkles, Star, or AI-cliché star/magic icons (`✨`, `★`, `✦`, `Sparkles`, `Star`, `Wand`) anywhere in Praxis components, UI views, docs, templates, or demos. Always use concrete, domain-relevant icons (`Play`, `Plus`, `Layers`, `SlidersHorizontal`, `Terminal`, `Cpu`, `Command`, `Palette`, `Boxes`, `SunMedium`, `Contrast`, `FolderInput`, `FolderTree`, `GitBranch`, etc.).

@@ -93,7 +93,7 @@ pub enum FolderAction {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum TagAction {
     Create { name: String, group_id: Option<String>, color: Option<String> },
-    Update { tag_id: i64, name: Option<String>, color: Option<String>, description: Option<String>, #[serde(default)] aliases: Option<Vec<String>> },
+    Update { tag_id: i64, name: Option<String>, color: Option<String>, #[serde(default)] group_id: Option<String>, description: Option<String>, #[serde(default)] aliases: Option<Vec<String>> },
     Delete { tag_id: i64 },
     Merge { source_tag_id: i64, target_tag_id: i64 },
     Assign { entry_ids: Vec<i64>, tag_ids: Vec<i64> },
@@ -256,6 +256,7 @@ pub enum VaultQueryOp {
     OpsCatalog,
     Settings,
     Themes,
+    Discover,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -264,6 +265,8 @@ pub struct SearchWindowParams {
     pub text: Option<String>,
     #[serde(default)]
     pub folder_id: Option<String>,
+    #[serde(default)]
+    pub folder_ids: Vec<String>,
     #[serde(default)]
     pub include_subfolders: bool,
     #[serde(default)]
@@ -489,6 +492,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.ops_catalog", OpKind::Query, "Return all projected ops with schemas", serde_json::json!({"type":"object"})),
         spec("vault.settings", OpKind::Query, "Return vault settings", serde_json::json!({"type":"object"})),
         spec("vault.themes", OpKind::Query, "Return installed and custom themes", serde_json::json!({"type":"object"})),
+        spec("vault.discover", OpKind::Query, "Discover OS preset locations, existing vaults, and hidden ghost vault path", serde_json::json!({"type":"object"})),
         // Roots
         spec("root.add", OpKind::Message, "Attach an additional filesystem root folder without copying files", serde_json::json!({"type":"object","required":["label","abs_path"]})),
         spec("root.update", OpKind::Message, "Update root label or watcher state", serde_json::json!({"type":"object","required":["root_id"]})),
@@ -598,7 +602,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
 
     // Query domains/ops check first
     let query_envelope = match (domain, action) {
-        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes")
+        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover")
         | ("search", "window" | "facets")
         | ("entry", "get_detail" | "get_batch_cards" | "get_comments")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview")
@@ -619,7 +623,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
 
     let is_unit_query = matches!(
         (domain, action),
-        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes")
+        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover")
             | ("search", "facets")
             | ("folder", "tree_with_counts")
             | ("tag", "list_all" | "list_groups")

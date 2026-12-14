@@ -1,15 +1,26 @@
-import { useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { PraxisBadge, PraxisProvider, PraxisSurface, PraxisText } from '@praxis/core';
+import { PraxisBadge, PraxisButton, PraxisProvider, PraxisSurface, PraxisText } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
-import type { Panel } from '@awe/core';
+import type { HistoryStreamAdapter, Panel } from '@awe/core';
 import { AweWorkspace, type ReactPanelComponent } from '@awe/react';
+import {
+  setActiveAweController,
+  togglePanelDeepCollapse,
+} from './awe/controllerBridge';
 import { registerVaultCommands } from './commands/registerCommands';
+import {
+  AwePanelContextMenu,
+  SubmenuPalettePanelView,
+} from './components/AwePanelContextMenu';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { EagleGhostHelper } from './components/EagleGhostHelper';
 import { EaglePortModal } from './components/EaglePortModal';
 import { EmmetFolderModal } from './components/EmmetFolderModal';
+import { FiltersModal } from './components/FiltersModal';
 import { FolderDeleteModal } from './components/FolderDeleteModal';
 import { LightboxModal } from './components/LightboxModal';
+import { ManageTagsModal } from './components/ManageTagsModal';
 import { SettingsSnapshotsModal } from './components/SettingsSnapshotsModal';
 import { ShadowGuardModal } from './components/ShadowGuardModal';
 import { VaultManagerModal } from './components/VaultManagerModal';
@@ -17,6 +28,29 @@ import { GalleryPanel } from './panels/GalleryPanel';
 import { InspectorPanelView } from './panels/InspectorPanelView';
 import { SidebarPanel } from './panels/SidebarPanel';
 import { useVaultStore } from './store/vaultStore';
+
+const AWE_PRAXIS_THEME_VARS: React.CSSProperties = {
+  '--awe-bg-canvas': praxisVars.surfaceCanvas,
+  '--awe-bg-panel': praxisVars.surfacePanel,
+  '--awe-bg-chrome': praxisVars.surfaceStage,
+  '--awe-bg-elevated': praxisVars.surfaceElevated,
+  '--awe-bg-inset': praxisVars.surfaceInset,
+  '--awe-border': praxisVars.borderSubtle,
+  '--awe-border-strong': praxisVars.borderStrong,
+  '--awe-text-primary': praxisVars.textPrimary,
+  '--awe-text-secondary': praxisVars.textSecondary,
+  '--awe-text-muted': praxisVars.textMuted,
+  '--awe-accent': praxisVars.accentPrimary,
+  '--awe-accent-soft': praxisVars.accentSoft,
+  '--awe-accent-contrast': praxisVars.accentContrast,
+  '--awe-radius-inner': praxisVars.radiusInner,
+  '--awe-radius-control': praxisVars.radiusControl,
+  '--awe-radius-panel': praxisVars.radiusPanel,
+  '--awe-shadow-floating': praxisVars.panelShadow,
+  '--awe-backdrop-filter': praxisVars.backdropFilter,
+  '--awe-font-ui': praxisVars.fontUi,
+  '--awe-font-mono': praxisVars.fontMono,
+} as React.CSSProperties;
 
 const styles = stylex.create({
   rootFill: {
@@ -45,6 +79,25 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: '8px',
+  },
+  boundaryBar: {
+    position: 'fixed',
+    left: '50%',
+    bottom: '18px',
+    transform: 'translateX(-50%)',
+    zIndex: 910,
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    padding: '8px 12px',
+    borderRadius: '10px',
+    backgroundColor: 'rgba(22, 24, 30, 0.94)',
+    backdropFilter: 'blur(20px)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderStrong,
+    boxShadow: '0 14px 36px rgba(0, 0, 0, 0.5)',
+    fontFamily: praxisVars.fontUi,
   },
 });
 
@@ -102,6 +155,7 @@ const PANEL_COMPONENTS: Record<string, ReactPanelComponent> = {
   'vvault.sidebar': SidebarPanel,
   'vvault.gallery': GalleryPanel,
   'vvault.inspector': InspectorPanelView,
+  'submenu-palette': SubmenuPalettePanelView,
 };
 
 registerVaultCommands();
@@ -113,6 +167,26 @@ export default function App() {
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
   const colorMode = useVaultStore((s) => s.colorMode);
   const aweVisualizer = useVaultStore((s) => s.aweVisualizer);
+
+  const [aweCtxTarget, setAweCtxTarget] = useState<{
+    panel: Panel;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const documentAdapter = useMemo<HistoryStreamAdapter>(
+    () => ({
+      canUndo: () => useVaultStore.getState().docUndoDepth > 0,
+      canRedo: () => useVaultStore.getState().docRedoDepth > 0,
+      undo: () => {
+        void useVaultStore.getState().undo();
+      },
+      redo: () => {
+        void useVaultStore.getState().redo();
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     document.documentElement.setAttribute('data-praxis-platform', praxisPlatform);
@@ -138,21 +212,70 @@ export default function App() {
         useVaultStore.getState().setCommandPaletteOpen(true);
         return;
       }
-      if (!isInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
-        if (e.shiftKey) {
-          void useVaultStore.getState().redo();
-        } else {
-          void useVaultStore.getState().undo();
+        useVaultStore.getState().setFiltersModalOpen(true);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {
+        e.preventDefault();
+        const st = useVaultStore.getState();
+        st.setShowFilterBar(!st.showFilterBar);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key === '[') {
+        e.preventDefault();
+        togglePanelDeepCollapse('vvault-sidebar');
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key === ']') {
+        e.preventDefault();
+        togglePanelDeepCollapse('vvault-inspector');
+        return;
+      }
+
+      if (isInput) return;
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const modeMap: Record<string, 'grid' | 'list' | 'waterfall' | 'landscape' | 'justified'> = {
+          '1': 'grid',
+          '2': 'list',
+          '3': 'waterfall',
+          '4': 'landscape',
+          '5': 'justified',
+        };
+        if (modeMap[e.key]) {
+          e.preventDefault();
+          useVaultStore.getState().setDisplayMode(modeMap[e.key]);
+          return;
+        }
+      }
+
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        useVaultStore.getState().setManageTagsModalOpen(true);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        const st = useVaultStore.getState();
+        if (
+          st.activeView !== 'tags' &&
+          st.activeView !== 'relations' &&
+          st.activeView !== 'trash' &&
+          st.activeView !== 'salvage'
+        ) {
+          e.preventDefault();
+          st.selectAllInGallery();
         }
         return;
       }
-      if (!isInput && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        void useVaultStore.getState().redo();
-        return;
-      }
-      if (!isInput && e.key === 'Delete') {
+
+      if (e.key === 'Delete') {
         const ids = useVaultStore.getState().selectedIds;
         if (ids.length > 0) {
           e.preventDefault();
@@ -160,7 +283,8 @@ export default function App() {
         }
         return;
       }
-      if (!isInput && e.code === 'Space') {
+
+      if (e.code === 'Space') {
         const st = useVaultStore.getState();
         if (st.selectedIds.length === 1 && !st.lightboxEntryId) {
           e.preventDefault();
@@ -168,6 +292,7 @@ export default function App() {
         }
       }
     };
+
     const onPaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isInput =
@@ -183,6 +308,7 @@ export default function App() {
         void useVaultStore.getState().ingestClipboard(text || null, html || null);
       }
     };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('paste', onPaste);
     return () => {
@@ -193,7 +319,7 @@ export default function App() {
 
   return (
     <PraxisProvider platform={praxisPlatform} colorMode={colorMode} withAstryxTheme>
-      <div {...stylex.props(styles.rootFill)}>
+      <div {...stylex.props(styles.rootFill)} style={AWE_PRAXIS_THEME_VARS}>
         <AweWorkspace
           initialPanels={INITIAL_PANELS}
           initialLayoutId="vvault-default-3pane"
@@ -204,16 +330,39 @@ export default function App() {
           visualizerId={aweVisualizer}
           autoHandlePopout={true}
           appFrameHasSubheader={false}
-          history={false}
+          history={{ documentAdapter }}
+          onControllerReady={(ctrl) => setActiveAweController(ctrl)}
+          onPanelContextMenu={(panel, ev) => {
+            ev.preventDefault();
+            setAweCtxTarget({ panel, x: ev.clientX, y: ev.clientY });
+          }}
+          renderBoundaryPrompt={(prompt, actions) => (
+            <div {...stylex.props(styles.boundaryBar)}>
+              <PraxisBadge label="History" variant="info" />
+              <PraxisText size="xs">{prompt.message}</PraxisText>
+              {prompt.kind === 'document-to-layout-gate' && (
+                <PraxisButton
+                  label="Undo Layout"
+                  variant="primary"
+                  onClick={actions.enterLayoutUndo}
+                />
+              )}
+              <PraxisButton label="Dismiss" variant="ghost" onClick={actions.dismiss} />
+            </div>
+          )}
         />
+        <EagleGhostHelper />
         <VaultManagerModal />
         <ShadowGuardModal />
         <EaglePortModal />
+        <FiltersModal />
+        <ManageTagsModal />
         <CommandPaletteModal />
         <EmmetFolderModal />
         <FolderDeleteModal />
         <SettingsSnapshotsModal />
         <LightboxModal />
+        <AwePanelContextMenu target={aweCtxTarget} onClose={() => setAweCtxTarget(null)} />
         {toasts.length > 0 && (
           <div {...stylex.props(styles.toastStack)}>
             {toasts.map((t) => (

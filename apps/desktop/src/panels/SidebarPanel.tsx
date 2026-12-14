@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
+  Copy,
   Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
+  FolderTree,
   GitFork,
-  HardDrive,
   Layers,
   Palette,
   Pencil,
@@ -16,18 +18,16 @@ import {
   RefreshCw,
   Settings,
   ShieldAlert,
-  Sparkles,
+  SlidersHorizontal,
   Tag,
   Trash2,
 } from 'lucide-react';
 import {
-  PraxisAdaptiveDialog,
   PraxisBadge,
   PraxisButton,
   PraxisHeading,
   PraxisIconButton,
   PraxisSurface,
-  PraxisSwitch,
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
@@ -35,6 +35,46 @@ import { praxisVars } from '@praxis/themes/tokens.stylex';
 import type { FolderTreeNodeDto } from '../transport';
 import { type ActiveViewKind, useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
+import { StudioDialog } from '../components/StudioDialog';
+import {
+  VaultContextMenu,
+  type VaultMenuItem,
+  type VaultQuickAction,
+} from '../components/VaultContextMenu';
+
+const ICON_COLORS = [
+  '#94a3b8',
+  '#ef4444',
+  '#f97316',
+  '#f59e0b',
+  '#eab308',
+  '#84cc16',
+  '#22c55e',
+  '#10b981',
+  '#14b8a6',
+  '#06b6d4',
+  '#0ea5e9',
+  '#3b82f6',
+  '#6366f1',
+  '#8b5cf6',
+  '#a855f7',
+  '#d946ef',
+  '#ec4899',
+  '#f43f5e',
+];
+
+const LINE_COLORS = [
+  '#475569',
+  '#ef4444',
+  '#f59e0b',
+  '#22c55e',
+  '#06b6d4',
+  '#3b82f6',
+  '#a855f7',
+  '#ec4899',
+];
+
+const DOT_PALETTE = ['#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#06b6d4'];
 
 const styles = stylex.create({
   root: {
@@ -51,7 +91,7 @@ const styles = stylex.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '8px',
-    padding: '10px 12px',
+    padding: '9px 10px',
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
     borderBottomColor: praxisVars.borderSubtle,
@@ -60,18 +100,19 @@ const styles = stylex.create({
     flex: 1,
     minHeight: 0,
     overflowY: 'auto',
-    padding: '10px 8px',
+    padding: '8px 6px',
     display: 'flex',
     flexDirection: 'column',
-    gap: '12px',
+    gap: '10px',
   },
   navBtn: {
+    position: 'relative',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '6px',
     width: '100%',
-    height: '30px',
+    height: '29px',
     flexShrink: 0,
     paddingInline: '8px',
     borderRadius: praxisVars.radiusInner,
@@ -85,18 +126,28 @@ const styles = stylex.create({
     cursor: 'pointer',
     textAlign: 'left',
     ':hover': {
-      backgroundColor: praxisVars.surfaceInset,
+      backgroundColor: 'rgba(255, 255, 255, 0.05)',
       color: praxisVars.textPrimary,
     },
   },
   navBtnActive: {
     backgroundColor: praxisVars.accentSoft,
     color: praxisVars.textPrimary,
-    borderColor: praxisVars.borderSubtle,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   navBtnDropTarget: {
     borderColor: praxisVars.accentPrimary,
     backgroundColor: praxisVars.accentSoft,
+  },
+  activeAccentBar: {
+    position: 'absolute',
+    right: '0px',
+    top: '4px',
+    bottom: '4px',
+    width: '3px',
+    borderRadius: '3px 0 0 3px',
+    backgroundColor: praxisVars.accentPrimary,
+    pointerEvents: 'none',
   },
   navLabelLeft: {
     display: 'flex',
@@ -114,28 +165,51 @@ const styles = stylex.create({
   treeGroup: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '2px',
+    gap: '1px',
     flexShrink: 0,
   },
   folderRow: {
+    position: 'relative',
     display: 'flex',
-    alignItems: 'center',
-    gap: '4px',
+    alignItems: 'stretch',
     height: '28px',
     flexShrink: 0,
-    paddingRight: '6px',
+    paddingRight: '8px',
+    paddingLeft: '4px',
     borderRadius: praxisVars.radiusInner,
     borderWidth: '1px',
     borderStyle: 'solid',
     borderColor: 'transparent',
     cursor: 'pointer',
+    userSelect: 'none',
     ':hover': {
-      backgroundColor: praxisVars.surfaceInset,
+      backgroundColor: 'rgba(255, 255, 255, 0.05)',
     },
   },
+  folderDropAbove: {
+    borderTopColor: praxisVars.accentPrimary,
+    borderTopWidth: '2px',
+  },
+  folderDropBelow: {
+    borderBottomColor: praxisVars.accentPrimary,
+    borderBottomWidth: '2px',
+  },
+  folderContent: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    flex: 1,
+    minWidth: 0,
+  },
+  guideCol: {
+    position: 'relative',
+    width: '14px',
+    flexShrink: 0,
+    alignSelf: 'stretch',
+  },
   chevronBtn: {
-    width: '18px',
-    height: '18px',
+    width: '16px',
+    height: '16px',
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -146,111 +220,323 @@ const styles = stylex.create({
     padding: 0,
     flexShrink: 0,
   },
-  rootsSlot: {
-    padding: '8px',
+  trashVortexIdle: {
+    width: '18px',
+    height: '18px',
+    borderRadius: '999px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
     flexShrink: 0,
+    background:
+      'radial-gradient(circle, rgba(59,130,246,0.92) 0%, rgba(139,92,246,0.45) 55%, transparent 80%)',
+    boxShadow: '0 0 8px rgba(59,130,246,0.55)',
+    color: '#e0f2fe',
   },
-  rootChip: {
+  trashVortexHot: {
+    background:
+      'radial-gradient(circle, rgba(249,115,22,0.95) 0%, rgba(239,68,68,0.65) 55%, transparent 82%)',
+    boxShadow: '0 0 12px rgba(239,68,68,0.85)',
+    color: '#fff7ed',
+  },
+  collapseLink: {
+    alignSelf: 'flex-start',
+    padding: '2px 8px',
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: praxisVars.textMuted,
+    fontSize: '11px',
+    cursor: 'pointer',
+    ':hover': {
+      color: praxisVars.textPrimary,
+    },
+  },
+  bottomDock: {
+    padding: '8px',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: praxisVars.borderSubtle,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: '8px',
+    flexShrink: 0,
+  },
+  filterTriggerBtn: {
+    position: 'relative',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    height: '28px',
+    paddingInline: '9px',
+    borderRadius: praxisVars.radiusControl,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    backgroundColor: praxisVars.surfaceInset,
+    color: praxisVars.textSecondary,
+    fontSize: '12px',
+    cursor: 'pointer',
+    flexShrink: 0,
+    ':hover': {
+      color: praxisVars.textPrimary,
+      borderColor: praxisVars.borderStrong,
+    },
+  },
+  activeDotSmall: {
+    width: '6px',
+    height: '6px',
+    borderRadius: '999px',
+    backgroundColor: praxisVars.accentPrimary,
+  },
+  dbPill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    padding: '4px 7px',
+    borderRadius: '999px',
+    backgroundColor: praxisVars.surfaceInset,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.04)',
+  },
+  dbDotBtn: {
+    width: '12px',
+    height: '12px',
+    borderRadius: '999px',
+    borderWidth: '1.5px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(255,255,255,0.28)',
+    padding: 0,
+    cursor: 'pointer',
+    transitionProperty: 'transform, box-shadow',
+    transitionDuration: '120ms',
+    ':hover': {
+      transform: 'scale(1.25)',
+    },
+  },
+  dbDotActive: {
+    transform: 'scale(1.25)',
+    borderColor: '#ffffff',
+    boxShadow: `0 0 0 2px ${praxisVars.accentPrimary}`,
+  },
+  dbAddBtn: {
+    width: '16px',
+    height: '16px',
+    borderRadius: '999px',
+    borderWidth: 0,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    color: praxisVars.textSecondary,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 0,
+    cursor: 'pointer',
+    ':hover': {
+      backgroundColor: praxisVars.accentPrimary,
+      color: praxisVars.accentContrast,
+    },
+  },
+  swatchGrid: {
+    display: 'flex',
+    flexWrap: 'wrap',
     gap: '6px',
   },
+  colorChip: {
+    width: '22px',
+    height: '22px',
+    borderRadius: '999px',
+    borderWidth: '2px',
+    borderStyle: 'solid',
+    borderColor: 'transparent',
+    cursor: 'pointer',
+    padding: 0,
+  },
+  colorChipActive: {
+    borderColor: '#ffffff',
+    transform: 'scale(1.12)',
+  },
 });
+
+function flattenVisibleFolders(
+  nodes: FolderTreeNodeDto[],
+  collapsedIds: Record<string, boolean>,
+): FolderTreeNodeDto[] {
+  const out: FolderTreeNodeDto[] = [];
+  for (const n of nodes) {
+    out.push(n);
+    if (!collapsedIds[n.id] && n.children.length > 0) {
+      out.push(...flattenVisibleFolders(n.children, collapsedIds));
+    }
+  }
+  return out;
+}
 
 export const SidebarPanel: React.FC = () => {
   const stats = useVaultStore((s) => s.stats);
   const vaultInfo = useVaultStore((s) => s.vaultInfo);
-  const roots = useVaultStore((s) => s.roots);
+  const knownVaults = useVaultStore((s) => s.knownVaults);
   const facets = useVaultStore((s) => s.facets);
+  const filters = useVaultStore((s) => s.filters);
   const folders = useVaultStore((s) => s.folders);
   const relinkQueue = useVaultStore((s) => s.relinkQueue);
   const shadowQueue = useVaultStore((s) => s.shadowQueue);
   const activeView = useVaultStore((s) => s.activeView);
   const activeFolderId = useVaultStore((s) => s.activeFolderId);
-  const includeSubfolders = useVaultStore((s) => s.includeSubfolders);
+  const selectedFolderIds = useVaultStore((s) => s.selectedFolderIds);
+  const lastClickedFolderId = useVaultStore((s) => s.lastClickedFolderId);
+  const treeLineStyle = useVaultStore((s) => s.treeLineStyle);
+  const libraryViewOrder = useVaultStore((s) => s.libraryViewOrder);
+  const libraryViewsExpanded = useVaultStore((s) => s.libraryViewsExpanded);
+  const customizerFolder = useVaultStore((s) => s.customizerFolder);
   const busy = useVaultStore((s) => s.busy);
 
   const setView = useVaultStore((s) => s.setView);
-  const setIncludeSubfolders = useVaultStore((s) => s.setIncludeSubfolders);
+  const selectFolders = useVaultStore((s) => s.selectFolders);
   const setVaultModalOpen = useVaultStore((s) => s.setVaultModalOpen);
+  const switchVault = useVaultStore((s) => s.switchVault);
   const setShadowGuardOpen = useVaultStore((s) => s.setShadowGuardOpen);
   const setEagleModalOpen = useVaultStore((s) => s.setEagleModalOpen);
   const setEmmetModalOpen = useVaultStore((s) => s.setEmmetModalOpen);
   const setSettingsModalOpen = useVaultStore((s) => s.setSettingsModalOpen);
+  const setFiltersModalOpen = useVaultStore((s) => s.setFiltersModalOpen);
   const setFolderDeleteModal = useVaultStore((s) => s.setFolderDeleteModal);
+  const setCustomizerFolder = useVaultStore((s) => s.setCustomizerFolder);
+  const setLibraryViewOrder = useVaultStore((s) => s.setLibraryViewOrder);
+  const setLibraryViewsExpanded = useVaultStore((s) => s.setLibraryViewsExpanded);
   const tagsCount = useVaultStore((s) => s.tags.length);
   const salvageCount = useVaultStore((s) => s.salvageData.total_count);
   const scanRoots = useVaultStore((s) => s.scanRoots);
   const assignEntriesToFolder = useVaultStore((s) => s.assignEntriesToFolder);
+  const restoreEntries = useVaultStore((s) => s.restoreEntries);
   const softDeleteEntries = useVaultStore((s) => s.softDeleteEntries);
   const createFolder = useVaultStore((s) => s.createFolder);
   const renameFolder = useVaultStore((s) => s.renameFolder);
+  const moveFolder = useVaultStore((s) => s.moveFolder);
+  const customizeFolder = useVaultStore((s) => s.customizeFolder);
 
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
+  const [folderDropZone, setFolderDropZone] = useState<{
+    id: string;
+    pos: 'above' | 'on' | 'below';
+  } | null>(null);
   const [folderDialog, setFolderDialog] = useState<{
     open: boolean;
     mode: 'create' | 'rename';
     targetId: string | null;
     value: string;
   }>({ open: false, mode: 'create', targetId: null, value: '' });
+  const [folderCtxMenu, setFolderCtxMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+    folder: FolderTreeNodeDto | null;
+  }>({ open: false, x: 0, y: 0, folder: null });
 
-  const smartItems: Array<{
-    id: ActiveViewKind;
-    label: string;
-    count: number | string;
-    icon: React.ReactNode;
-  }> = [
-    {
-      id: 'all',
-      label: 'All Assets',
-      count: facets?.total_active ?? stats?.total_entries ?? 0,
-      icon: <Layers size={14} />,
-    },
-    {
-      id: 'uncategorized',
-      label: 'Uncategorized',
-      count: facets?.uncategorized_count ?? 0,
-      icon: <Folder size={14} />,
-    },
-    {
-      id: 'untagged',
-      label: 'Untagged',
-      count: facets?.untagged_count ?? 0,
-      icon: <Tag size={14} />,
-    },
-    {
-      id: 'tags',
-      label: 'Tag Manager',
-      count: tagsCount,
-      icon: <Tag size={14} />,
-    },
-    {
-      id: 'relations',
-      label: 'Relations Graph',
-      count: 'Graph',
-      icon: <GitFork size={14} />,
-    },
-    {
-      id: 'relink',
-      label: 'Missing / Relink',
-      count: relinkQueue.length,
-      icon: <AlertTriangle size={14} color={relinkQueue.length > 0 ? '#f59e0b' : undefined} />,
-    },
-    {
-      id: 'trash',
-      label: 'Trash',
-      count: facets?.total_trashed ?? 0,
-      icon: <Trash2 size={14} />,
-    },
-    {
-      id: 'salvage',
-      label: 'Salvage Yard',
-      count: salvageCount,
-      icon: <Palette size={14} />,
-    },
-  ];
+  const [draftIconColor, setDraftIconColor] = useState<string | undefined>(undefined);
+  const [draftLineColor, setDraftLineColor] = useState<string | undefined>(undefined);
+  const draggedViewRef = useRef<ActiveViewKind | null>(null);
+
+  const openCustomizer = (folder: FolderTreeNodeDto) => {
+    setDraftIconColor(folder.color ?? undefined);
+    setDraftLineColor(folder.line_color ?? undefined);
+    setCustomizerFolder(folder);
+  };
+
+  const hasActiveFilters = useMemo(() => {
+    return (
+      filters.tags.length > 0 ||
+      filters.fileTypes.length > 0 ||
+      Boolean(filters.colorHex) ||
+      filters.shape !== 'any' ||
+      filters.minWidth !== null ||
+      filters.maxWidth !== null ||
+      filters.minHeight !== null ||
+      filters.maxHeight !== null ||
+      filters.minSizeBytes !== null ||
+      filters.maxSizeBytes !== null ||
+      filters.hasNote !== 'any' ||
+      filters.hasLinks !== 'any' ||
+      filters.hasComments !== 'any'
+    );
+  }, [filters]);
+
+  const smartMetaById = useMemo<
+    Record<
+      ActiveViewKind,
+      { label: string; count: number | string; icon: (hot?: boolean) => React.ReactNode } | undefined
+    >
+  >(
+    () => ({
+      all: {
+        label: 'All Assets',
+        count: facets?.total_active ?? stats?.total_entries ?? 0,
+        icon: () => <Layers size={14} />,
+      },
+      uncategorized: {
+        label: 'Uncategorized',
+        count: facets?.uncategorized_count ?? 0,
+        icon: () => <Folder size={14} />,
+      },
+      untagged: {
+        label: 'Untagged',
+        count: facets?.untagged_count ?? 0,
+        icon: () => <Tag size={14} />,
+      },
+      tags: {
+        label: 'Tag Manager',
+        count: tagsCount,
+        icon: () => <Tag size={14} />,
+      },
+      relations: {
+        label: 'Relations Graph',
+        count: 'Graph',
+        icon: () => <GitFork size={14} />,
+      },
+      relink: {
+        label: 'Missing / Relink',
+        count: relinkQueue.length,
+        icon: () => <AlertTriangle size={14} color={relinkQueue.length > 0 ? '#f59e0b' : undefined} />,
+      },
+      trash: {
+        label: 'Trash',
+        count: facets?.total_trashed ?? 0,
+        icon: (hot?: boolean) => (
+          <span {...stylex.props(styles.trashVortexIdle, hot && styles.trashVortexHot)}>
+            <Trash2 size={11} />
+          </span>
+        ),
+      },
+      salvage: {
+        label: 'Salvage Yard',
+        count: salvageCount,
+        icon: () => <Palette size={14} />,
+      },
+      folder: undefined,
+    }),
+    [facets, stats?.total_entries, tagsCount, relinkQueue.length, salvageCount],
+  );
+
+  const orderedSmartItems = useMemo(() => {
+    const items = libraryViewOrder
+      .map((id) => {
+        const meta = smartMetaById[id];
+        return meta ? { id, ...meta } : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+    if (libraryViewsExpanded) return items;
+    const top4 = items.slice(0, 4);
+    const activeHidden = items.find((i, idx) => idx >= 4 && i.id === activeView);
+    if (activeHidden) return [...top4.slice(0, 3), activeHidden];
+    return top4;
+  }, [libraryViewOrder, smartMetaById, libraryViewsExpanded, activeView]);
+
+  const flatFolders = useMemo(
+    () => flattenVisibleFolders(folders, collapsedIds),
+    [folders, collapsedIds],
+  );
 
   const extractDraggedIds = (e: React.DragEvent): number[] => {
     const raw = e.dataTransfer.getData('application/x-vvault-entries');
@@ -274,95 +560,311 @@ export const SidebarPanel: React.FC = () => {
     setFolderDialog((s) => ({ ...s, open: false }));
   };
 
-  const renderFolderNode = (node: FolderTreeNodeDto, depth: number) => {
+  const handleFolderClick = (e: React.MouseEvent, node: FolderTreeNodeDto) => {
+    if (e.shiftKey && lastClickedFolderId) {
+      const idxA = flatFolders.findIndex((f) => f.id === lastClickedFolderId);
+      const idxB = flatFolders.findIndex((f) => f.id === node.id);
+      if (idxA !== -1 && idxB !== -1) {
+        const [lo, hi] = idxA <= idxB ? [idxA, idxB] : [idxB, idxA];
+        const rangeIds = flatFolders.slice(lo, hi + 1).map((f) => f.id);
+        void selectFolders(rangeIds, node.id);
+        return;
+      }
+    }
+    if (e.ctrlKey || e.metaKey) {
+      const exists = selectedFolderIds.includes(node.id);
+      const next = exists
+        ? selectedFolderIds.filter((id) => id !== node.id)
+        : [...selectedFolderIds, node.id];
+      void selectFolders(next, next[0] ?? null);
+      return;
+    }
+    void selectFolders([node.id], node.id);
+  };
+
+  const renderTreeGuides = (
+    ancestorHasNext: boolean[],
+    isLastChild: boolean,
+    lineColor: string,
+  ) => {
+    if (treeLineStyle === 'none' && ancestorHasNext.length === 0) return null;
+    const cols = [...ancestorHasNext, !isLastChild];
+    return cols.map((_, idx) => {
+      const isCurrentCol = idx === cols.length - 1;
+      if (treeLineStyle === 'none') {
+        return <span key={idx} {...stylex.props(styles.guideCol)} />;
+      }
+      return (
+        <span key={idx} {...stylex.props(styles.guideCol)}>
+          {isCurrentCol ? (
+            <>
+              <span
+                style={{
+                  position: 'absolute',
+                  left: '6px',
+                  top: 0,
+                  height: isLastChild ? '50%' : '100%',
+                  width: '1px',
+                  backgroundColor: lineColor,
+                  opacity: 0.55,
+                }}
+              />
+              {treeLineStyle === 'classic' && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    left: '6px',
+                    top: '50%',
+                    width: '8px',
+                    height: '1px',
+                    backgroundColor: lineColor,
+                    opacity: 0.55,
+                  }}
+                />
+              )}
+            </>
+          ) : (
+            ancestorHasNext[idx] && (
+              <span
+                style={{
+                  position: 'absolute',
+                  left: '6px',
+                  top: 0,
+                  bottom: 0,
+                  width: '1px',
+                  backgroundColor: lineColor,
+                  opacity: 0.55,
+                }}
+              />
+            )
+          )}
+        </span>
+      );
+    });
+  };
+
+  const renderFolderNode = (
+    node: FolderTreeNodeDto,
+    depth: number,
+    ancestorHasNext: boolean[],
+    isLastChild: boolean,
+    parentLineColor: string | null,
+  ) => {
     const isCollapsed = !!collapsedIds[node.id];
-    const isActive = activeView === 'folder' && activeFolderId === node.id;
-    const isDropOver = dragOverTarget === `folder:${node.id}`;
+    const isActive =
+      activeView === 'folder' &&
+      (selectedFolderIds.includes(node.id) || activeFolderId === node.id);
+    const resolvedLineColor =
+      node.line_color === 'inherit'
+        ? parentLineColor ?? node.color ?? 'rgba(255,255,255,0.18)'
+        : node.line_color ?? node.color ?? parentLineColor ?? 'rgba(255,255,255,0.18)';
+    const isDropOn = folderDropZone?.id === node.id && folderDropZone.pos === 'on';
+    const isDropAbove = folderDropZone?.id === node.id && folderDropZone.pos === 'above';
+    const isDropBelow = folderDropZone?.id === node.id && folderDropZone.pos === 'below';
 
     return (
       <div key={node.id} {...stylex.props(styles.treeGroup)}>
         <div
-          style={{ paddingLeft: `${6 + depth * 14}px` }}
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.setData('application/x-vvault-folder', node.id);
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const isFolderDrag = e.dataTransfer.types.includes('application/x-vvault-folder');
+            if (!isFolderDrag) {
+              setFolderDropZone({ id: node.id, pos: 'on' });
+              return;
+            }
+            const rect = e.currentTarget.getBoundingClientRect();
+            const ratio = (e.clientY - rect.top) / Math.max(1, rect.height);
+            const pos = ratio < 0.28 ? 'above' : ratio > 0.72 ? 'below' : 'on';
+            setFolderDropZone({ id: node.id, pos });
+          }}
+          onDragLeave={() => setFolderDropZone(null)}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const currentZone = folderDropZone;
+            setFolderDropZone(null);
+            const draggedFolderId = e.dataTransfer.getData('application/x-vvault-folder');
+            if (draggedFolderId && draggedFolderId !== node.id) {
+              if (currentZone?.pos === 'on' || !currentZone) {
+                void moveFolder(draggedFolderId, node.id);
+              } else {
+                void moveFolder(draggedFolderId, node.parent_id ?? null);
+              }
+              return;
+            }
+            const ids = extractDraggedIds(e);
+            if (ids.length > 0) {
+              void assignEntriesToFolder(node.id, ids);
+            }
+          }}
+          onClick={(e) => handleFolderClick(e, node)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!selectedFolderIds.includes(node.id)) {
+              void selectFolders([node.id], node.id);
+            }
+            setFolderCtxMenu({ open: true, x: e.clientX, y: e.clientY, folder: node });
+          }}
           {...stylex.props(
             styles.folderRow,
             isActive && styles.navBtnActive,
-            isDropOver && styles.navBtnDropTarget,
+            isDropOn && styles.navBtnDropTarget,
+            isDropAbove && styles.folderDropAbove,
+            isDropBelow && styles.folderDropBelow,
           )}
-          onClick={() => void setView('folder', node.id)}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragOverTarget(`folder:${node.id}`);
-          }}
-          onDragLeave={() => setDragOverTarget(null)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragOverTarget(null);
-            const ids = extractDraggedIds(e);
-            if (ids.length > 0) void assignEntriesToFolder(node.id, ids);
-          }}
         >
-          <button
-            type="button"
-            aria-label={isCollapsed ? 'Expand folder' : 'Collapse folder'}
-            onClick={(e) => {
-              e.stopPropagation();
-              setCollapsedIds((prev) => ({ ...prev, [node.id]: !prev[node.id] }));
-            }}
-            {...stylex.props(styles.chevronBtn)}
-          >
-            {node.children.length > 0 ? (
-              isCollapsed ? (
-                <ChevronRight size={12} />
-              ) : (
-                <ChevronDown size={12} />
-              )
-            ) : null}
-          </button>
+          {depth > 0 && renderTreeGuides(ancestorHasNext, isLastChild, resolvedLineColor)}
+          <div {...stylex.props(styles.folderContent)}>
+            <button
+              type="button"
+              aria-label={isCollapsed ? 'Expand folder' : 'Collapse folder'}
+              onClick={(e) => {
+                e.stopPropagation();
+                setCollapsedIds((prev) => ({ ...prev, [node.id]: !prev[node.id] }));
+              }}
+              {...stylex.props(styles.chevronBtn)}
+            >
+              {node.children.length > 0 ? (
+                isCollapsed ? (
+                  <ChevronRight size={12} />
+                ) : (
+                  <ChevronDown size={12} />
+                )
+              ) : null}
+            </button>
 
-          <FolderOpen size={13} color={node.color ?? undefined} style={{ flexShrink: 0 }} />
-          <span {...stylex.props(sharedStyles.truncate)} style={{ flex: 1, fontSize: '12.5px' }}>
-            {node.name}
-          </span>
-          <PraxisIconButton
-            size="sm"
-            variant="ghost"
-            icon={<Plus size={11} />}
-            ariaLabel={`New subfolder inside ${node.name}`}
-            onClick={() =>
-              setFolderDialog({ open: true, mode: 'create', targetId: node.id, value: '' })
-            }
-          />
-          <PraxisIconButton
-            size="sm"
-            variant="ghost"
-            icon={<Pencil size={11} />}
-            ariaLabel={`Rename ${node.name}`}
-            onClick={() =>
-              setFolderDialog({
-                open: true,
-                mode: 'rename',
-                targetId: node.id,
-                value: node.name,
-              })
-            }
-          />
-          <PraxisIconButton
-            size="sm"
-            variant="ghost"
-            icon={<Trash2 size={11} />}
-            ariaLabel={`Trash ${node.name}`}
-            onClick={() =>
-              setFolderDeleteModal({ open: true, folderId: node.id, folderName: node.name })
-            }
-          />
-          <span {...stylex.props(styles.countText)}>{node.count}</span>
+            <FolderOpen
+              size={13}
+              color={isActive ? praxisVars.accentPrimary : node.color ?? undefined}
+              style={{ flexShrink: 0 }}
+            />
+            <span
+              {...stylex.props(sharedStyles.truncate)}
+              style={{
+                flex: 1,
+                fontSize: '12.5px',
+                fontWeight: isActive ? 600 : 400,
+                color: node.color ?? undefined,
+              }}
+            >
+              {node.name}
+            </span>
+            <span {...stylex.props(styles.countText)}>{node.count}</span>
+          </div>
+          {isActive && <span {...stylex.props(styles.activeAccentBar)} />}
         </div>
 
         {!isCollapsed &&
-          node.children.map((child) => renderFolderNode(child, depth + 1))}
+          node.children.map((child, idx) =>
+            renderFolderNode(
+              child,
+              depth + 1,
+              depth > 0 ? [...ancestorHasNext, !isLastChild] : [],
+              idx === node.children.length - 1,
+              resolvedLineColor,
+            ),
+          )}
       </div>
     );
   };
+
+  const folderContextQuick: VaultQuickAction[] = folderCtxMenu.folder
+    ? [
+        {
+          id: 'copy-id',
+          label: 'Copy Name',
+          icon: <Copy size={13} />,
+          onClick: () => {
+            if (folderCtxMenu.folder) {
+              void navigator.clipboard?.writeText(folderCtxMenu.folder.name);
+            }
+          },
+        },
+        {
+          id: 'rename',
+          label: 'Rename',
+          icon: <Pencil size={13} />,
+          onClick: () => {
+            if (folderCtxMenu.folder) {
+              setFolderDialog({
+                open: true,
+                mode: 'rename',
+                targetId: folderCtxMenu.folder.id,
+                value: folderCtxMenu.folder.name,
+              });
+            }
+          },
+        },
+        {
+          id: 'delete',
+          label: 'Trash',
+          icon: <Trash2 size={13} />,
+          danger: true,
+          onClick: () => {
+            if (folderCtxMenu.folder) {
+              setFolderDeleteModal({
+                open: true,
+                folderId: folderCtxMenu.folder.id,
+                folderName: folderCtxMenu.folder.name,
+              });
+            }
+          },
+        },
+      ]
+    : [];
+
+  const folderContextItems: VaultMenuItem[] = folderCtxMenu.folder
+    ? [
+        {
+          id: 'new-sibling',
+          label: 'New Folder',
+          icon: <FolderPlus size={13} />,
+          onClick: () =>
+            setFolderDialog({
+              open: true,
+              mode: 'create',
+              targetId: folderCtxMenu.folder?.parent_id ?? null,
+              value: '',
+            }),
+        },
+        {
+          id: 'new-child',
+          label: 'New Subfolder',
+          icon: <Plus size={13} />,
+          onClick: () =>
+            setFolderDialog({
+              open: true,
+              mode: 'create',
+              targetId: folderCtxMenu.folder?.id ?? null,
+              value: '',
+            }),
+        },
+        {
+          id: 'emmet-batch',
+          label: 'Batch Create (Emmet)...',
+          icon: <FolderTree size={13} />,
+          onClick: () => setEmmetModalOpen(true),
+        },
+        { kind: 'separator', id: 'sep-1' },
+        {
+          id: 'customize',
+          label: 'Customize Color & Line...',
+          icon: <Palette size={13} />,
+          onClick: () => {
+            if (folderCtxMenu.folder) openCustomizer(folderCtxMenu.folder);
+          },
+        },
+      ]
+    : [];
+
+  const activeNorm = (vaultInfo?.vault_dir ?? '').replace(/\\/g, '/').toLowerCase();
+  const visibleSwitcherVaults = knownVaults.slice(0, 5);
 
   return (
     <div {...stylex.props(styles.root)}>
@@ -376,9 +878,8 @@ export const SidebarPanel: React.FC = () => {
           <PraxisIconButton
             size="sm"
             variant="secondary"
-            icon={<Sparkles size={13} />}
-            ariaLabel="Port Eagle .library (Ghost Preview)"
-            isDisabled={!stats?.vault_open}
+            icon={<FolderInput size={13} />}
+            ariaLabel="Port Eagle .library (Ghost Mode)"
             onClick={() => setEagleModalOpen(true)}
           />
           <PraxisIconButton
@@ -426,42 +927,73 @@ export const SidebarPanel: React.FC = () => {
 
       <div {...stylex.props(styles.scrollArea)}>
         <div {...stylex.props(styles.treeGroup)}>
-          <span {...stylex.props(sharedStyles.sectionHeader)}>Library Views</span>
-          {smartItems.map((item) => {
+          <div {...stylex.props(sharedStyles.sectionHeader)}>
+            <span>Library Views</span>
+            <button
+              type="button"
+              onClick={() => setLibraryViewsExpanded(!libraryViewsExpanded)}
+              {...stylex.props(styles.collapseLink)}
+            >
+              {libraryViewsExpanded
+                ? 'Less'
+                : `+${Math.max(0, libraryViewOrder.length - orderedSmartItems.length)} more`}
+            </button>
+          </div>
+          {orderedSmartItems.map((item) => {
             const active = activeView === item.id;
-            const isTrashDrop = item.id === 'trash' && dragOverTarget === 'smart:trash';
+            const isTrashHot =
+              item.id === 'trash' && dragOverTarget === 'smart:trash';
+            const isAllDrop =
+              item.id === 'all' && dragOverTarget === 'smart:all';
             return (
               <button
                 key={item.id}
                 type="button"
+                draggable
+                onDragStart={(e) => {
+                  draggedViewRef.current = item.id;
+                  e.dataTransfer.setData('application/x-vvault-libview', item.id);
+                }}
+                onDragOver={(e) => {
+                  if (
+                    draggedViewRef.current ||
+                    item.id === 'trash' ||
+                    item.id === 'all'
+                  ) {
+                    e.preventDefault();
+                    if (item.id === 'trash' || item.id === 'all') {
+                      setDragOverTarget(`smart:${item.id}`);
+                    }
+                  }
+                }}
+                onDragLeave={() => setDragOverTarget(null)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragOverTarget(null);
+                  const srcView = draggedViewRef.current;
+                  draggedViewRef.current = null;
+                  if (srcView && srcView !== item.id) {
+                    const next = libraryViewOrder.filter((v) => v !== srcView);
+                    const targetIdx = next.indexOf(item.id);
+                    next.splice(targetIdx >= 0 ? targetIdx : next.length, 0, srcView);
+                    setLibraryViewOrder(next);
+                    return;
+                  }
+                  const ids = extractDraggedIds(e);
+                  if (ids.length > 0) {
+                    if (item.id === 'trash') void softDeleteEntries(ids);
+                    else if (item.id === 'all') void restoreEntries(ids);
+                  }
+                }}
                 onClick={() => void setView(item.id)}
-                onDragOver={
-                  item.id === 'trash'
-                    ? (e) => {
-                        e.preventDefault();
-                        setDragOverTarget('smart:trash');
-                      }
-                    : undefined
-                }
-                onDragLeave={item.id === 'trash' ? () => setDragOverTarget(null) : undefined}
-                onDrop={
-                  item.id === 'trash'
-                    ? (e) => {
-                        e.preventDefault();
-                        setDragOverTarget(null);
-                        const ids = extractDraggedIds(e);
-                        if (ids.length > 0) void softDeleteEntries(ids);
-                      }
-                    : undefined
-                }
                 {...stylex.props(
                   styles.navBtn,
                   active && styles.navBtnActive,
-                  isTrashDrop && styles.navBtnDropTarget,
+                  (isTrashHot || isAllDrop) && styles.navBtnDropTarget,
                 )}
               >
                 <span {...stylex.props(styles.navLabelLeft)}>
-                  {item.icon}
+                  {item.icon(isTrashHot)}
                   <span {...stylex.props(sharedStyles.truncate)}>{item.label}</span>
                 </span>
                 {item.id === 'relink' && Number(item.count) > 0 ? (
@@ -469,6 +1001,7 @@ export const SidebarPanel: React.FC = () => {
                 ) : (
                   <span {...stylex.props(styles.countText)}>{item.count}</span>
                 )}
+                {active && <span {...stylex.props(styles.activeAccentBar)} />}
               </button>
             );
           })}
@@ -476,14 +1009,30 @@ export const SidebarPanel: React.FC = () => {
 
         <div {...stylex.props(sharedStyles.divider)} />
 
-        <div {...stylex.props(styles.treeGroup)}>
+        <div
+          {...stylex.props(styles.treeGroup)}
+          style={{ flex: 1, minHeight: 80 }}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('application/x-vvault-folder')) {
+              e.preventDefault();
+            }
+          }}
+          onDrop={(e) => {
+            const draggedFolderId = e.dataTransfer.getData('application/x-vvault-folder');
+            if (draggedFolderId) {
+              e.preventDefault();
+              setFolderDropZone(null);
+              void moveFolder(draggedFolderId, null);
+            }
+          }}
+        >
           <div {...stylex.props(sharedStyles.sectionHeader)}>
             <span>Virtual Folders ({stats?.total_folders ?? folders.length})</span>
             <div {...stylex.props(sharedStyles.rowCompact)}>
               <PraxisIconButton
                 size="sm"
                 variant="ghost"
-                icon={<Sparkles size={12} />}
+                icon={<FolderTree size={12} />}
                 ariaLabel="Emmet batch create folders"
                 isDisabled={!stats?.vault_open}
                 onClick={() => setEmmetModalOpen(true)}
@@ -501,59 +1050,68 @@ export const SidebarPanel: React.FC = () => {
             </div>
           </div>
 
-          {folders.length > 0 && (
-            <div style={{ paddingInline: 4, paddingBottom: 4 }}>
-              <PraxisSwitch
-                label="Include Subfolders"
-                checked={includeSubfolders}
-                onChange={(val) => void setIncludeSubfolders(val)}
-              />
-            </div>
+          {folders.map((node, idx) =>
+            renderFolderNode(node, 0, [], idx === folders.length - 1, null),
           )}
-
-          {folders.map((node) => renderFolderNode(node, 0))}
         </div>
       </div>
 
-      <div {...stylex.props(styles.rootsSlot)}>
-        <PraxisSurface variant="inset" padding="sm" noise={false}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div {...stylex.props(sharedStyles.sectionHeader)}>
-              <span>Attached Roots ({roots.length})</span>
-              <PraxisButton
-                label="Manage"
-                variant="ghost"
-                onClick={() => setVaultModalOpen(true)}
+      <div {...stylex.props(styles.bottomDock)}>
+        <button
+          type="button"
+          onClick={() => setFiltersModalOpen(true)}
+          {...stylex.props(styles.filterTriggerBtn)}
+          title="Open Filters Modal (Ctrl+Shift+F)"
+        >
+          <SlidersHorizontal size={12} />
+          <span>Filters</span>
+          {hasActiveFilters && <span {...stylex.props(styles.activeDotSmall)} />}
+        </button>
+
+        <div {...stylex.props(styles.dbPill)} title="Quick Vault Switcher (hidden ghost vaults excluded)">
+          {visibleSwitcherVaults.map((v, idx) => {
+            const isCurr =
+              stats?.vault_open && v.vault_dir.replace(/\\/g, '/').toLowerCase() === activeNorm;
+            const dotColor = DOT_PALETTE[idx % DOT_PALETTE.length];
+            return (
+              <button
+                key={v.vault_dir}
+                type="button"
+                aria-label={`Switch to vault ${v.name}`}
+                title={`${v.name}${typeof v.entry_count === 'number' ? ` (${v.entry_count} assets)` : ''}\n${v.vault_dir}`}
+                onClick={() => void switchVault(v.vault_dir)}
+                style={{ backgroundColor: dotColor }}
+                {...stylex.props(styles.dbDotBtn, isCurr && styles.dbDotActive)}
               />
-            </div>
-            {roots.slice(0, 3).map((r) => (
-              <div key={r.id} {...stylex.props(styles.rootChip)}>
-                <span {...stylex.props(sharedStyles.rowCompact, sharedStyles.truncate)}>
-                  <HardDrive size={11} />
-                  <PraxisText size="xs" color="secondary" maxLines={1}>
-                    {r.label}
-                  </PraxisText>
-                </span>
-                <span {...stylex.props(styles.countText)}>{r.entry_count}</span>
-              </div>
-            ))}
-          </div>
-        </PraxisSurface>
+            );
+          })}
+          <button
+            type="button"
+            aria-label="Open Vault Manager"
+            title="New or Open Vault..."
+            onClick={() => setVaultModalOpen(true)}
+            {...stylex.props(styles.dbAddBtn)}
+          >
+            <Plus size={11} />
+          </button>
+        </div>
       </div>
 
-      <PraxisAdaptiveDialog
+      <VaultContextMenu
+        open={folderCtxMenu.open}
+        x={folderCtxMenu.x}
+        y={folderCtxMenu.y}
+        onClose={() => setFolderCtxMenu((s) => ({ ...s, open: false }))}
+        quickActions={folderContextQuick}
+        items={folderContextItems}
+      />
+
+      <StudioDialog
         isOpen={folderDialog.open}
         onOpenChange={(open) => setFolderDialog((s) => ({ ...s, open }))}
         title={folderDialog.mode === 'create' ? 'New Virtual Folder' : 'Rename Folder'}
-      >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <PraxisTextInput
-            value={folderDialog.value}
-            onChange={(value) => setFolderDialog((s) => ({ ...s, value }))}
-            onEnter={commitFolderDialog}
-            placeholder="Folder name..."
-            ariaLabel="Folder name"
-          />
+        width="min(420px, 92vw)"
+        footer={
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <PraxisButton
               label="Cancel"
@@ -566,8 +1124,97 @@ export const SidebarPanel: React.FC = () => {
               onClick={commitFolderDialog}
             />
           </div>
+        }
+      >
+        <PraxisTextInput
+          value={folderDialog.value}
+          onChange={(value) => setFolderDialog((s) => ({ ...s, value }))}
+          onEnter={commitFolderDialog}
+          placeholder="Folder name..."
+          ariaLabel="Folder name"
+        />
+      </StudioDialog>
+
+      <StudioDialog
+        isOpen={Boolean(customizerFolder)}
+        onOpenChange={(open) => {
+          if (!open) setCustomizerFolder(null);
+        }}
+        title={`Customize "${customizerFolder?.name ?? ''}"`}
+        width="min(440px, 92vw)"
+        footer={
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <PraxisButton
+              label="Cancel"
+              variant="ghost"
+              onClick={() => setCustomizerFolder(null)}
+            />
+            <PraxisButton
+              label="Apply Style"
+              variant="primary"
+              onClick={() => {
+                if (customizerFolder) {
+                  void customizeFolder(customizerFolder.id, {
+                    color: draftIconColor ?? '',
+                    line_color: draftLineColor ?? '',
+                  });
+                }
+                setCustomizerFolder(null);
+              }}
+            />
+          </div>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <PraxisText size="xs" weight="semibold" color="secondary">
+              FOLDER ICON COLOR
+            </PraxisText>
+            <div {...stylex.props(styles.swatchGrid)}>
+              {ICON_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setDraftIconColor(c)}
+                  style={{ backgroundColor: c }}
+                  {...stylex.props(styles.colorChip, draftIconColor === c && styles.colorChipActive)}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <PraxisText size="xs" weight="semibold" color="secondary">
+                TREE CONNECTOR LINE COLOR
+              </PraxisText>
+              <div {...stylex.props(sharedStyles.rowCompact)}>
+                <PraxisButton
+                  label="Sync"
+                  variant="ghost"
+                  onClick={() => setDraftLineColor(draftIconColor)}
+                />
+                <PraxisButton
+                  label="Inherit"
+                  variant="ghost"
+                  onClick={() => setDraftLineColor('inherit')}
+                />
+              </div>
+            </div>
+            <div {...stylex.props(styles.swatchGrid)}>
+              {LINE_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setDraftLineColor(c)}
+                  style={{ backgroundColor: c }}
+                  {...stylex.props(styles.colorChip, draftLineColor === c && styles.colorChipActive)}
+                />
+              ))}
+            </div>
+          </div>
         </div>
-      </PraxisAdaptiveDialog>
+      </StudioDialog>
     </div>
   );
 };

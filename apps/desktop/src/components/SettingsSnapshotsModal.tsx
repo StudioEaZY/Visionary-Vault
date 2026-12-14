@@ -1,10 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { Download, GitCompare, KeyRound, Palette, Upload } from 'lucide-react';
 import {
-  PraxisAdaptiveDialog,
+  Download,
+  GitCompare,
+  KeyRound,
+  LayoutGrid,
+  Palette,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import {
   PraxisBadge,
   PraxisButton,
+  PraxisIconButton,
   PraxisSegmented,
   PraxisSelect,
   PraxisSurface,
@@ -12,20 +22,28 @@ import {
   PraxisTextInput,
 } from '@praxis/core';
 import type { DomVisualizerId } from '@awe/core';
-import { useVaultStore } from '../store/vaultStore';
+import { praxisVars } from '@praxis/themes/tokens.stylex';
+import {
+  deleteSavedLayout,
+  listSavedLayouts,
+  loadSavedLayout,
+  resetWorkspaceLayout,
+  saveCurrentLayout,
+  type SavedWorkspaceLayout,
+} from '../awe/controllerBridge';
+import { type TreeLineStyle, useVaultStore } from '../store/vaultStore';
+import { sharedStyles } from '../styles/shared';
+import { vaultTransport, type SnapshotDiffDto } from '../transport';
+import { StudioDialog } from './StudioDialog';
 
 type PraxisPlatform = 'desktop' | 'web' | 'mobile';
 type ColorMode = 'dark' | 'light';
-import { sharedStyles } from '../styles/shared';
-import { vaultTransport, type SnapshotDiffDto } from '../transport';
 
 const styles = stylex.create({
   bodyCol: {
     display: 'flex',
     flexDirection: 'column',
     gap: '12px',
-    maxHeight: '76vh',
-    overflowY: 'auto',
   },
   sectionCol: {
     display: 'flex',
@@ -36,6 +54,18 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: '6px',
+  },
+  savedRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    padding: '6px 9px',
+    borderRadius: '7px',
+    backgroundColor: 'rgba(255, 255, 255, 0.035)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
   },
 });
 
@@ -48,6 +78,8 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const setColorMode = useVaultStore((s) => s.setColorMode);
   const aweVisualizer = useVaultStore((s) => s.aweVisualizer);
   const setAweVisualizer = useVaultStore((s) => s.setAweVisualizer);
+  const treeLineStyle = useVaultStore((s) => s.treeLineStyle);
+  const setTreeLineStyle = useVaultStore((s) => s.setTreeLineStyle);
   const stats = useVaultStore((s) => s.stats);
   const exportSnapshot = useVaultStore((s) => s.exportSnapshot);
   const importSnapshot = useVaultStore((s) => s.importSnapshot);
@@ -65,8 +97,13 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const [importFormat, setImportFormat] = useState<'jsonl' | 'turtle'>('jsonl');
   const [diff, setDiff] = useState<SnapshotDiffDto | null>(null);
 
+  const [layoutName, setLayoutName] = useState('');
+  const [savedLayouts, setSavedLayouts] = useState<SavedWorkspaceLayout[]>([]);
+
   useEffect(() => {
-    if (!open || !stats?.vault_open) return;
+    if (!open) return;
+    setSavedLayouts(listSavedLayouts());
+    if (!stats?.vault_open) return;
     void vaultTransport
       .query<Record<string, unknown>>('vault.settings')
       .then((settings) => {
@@ -110,17 +147,31 @@ export const SettingsSnapshotsModal: React.FC = () => {
     if (res) setDiff(res);
   };
 
+  const handleSaveLayout = () => {
+    const entry = saveCurrentLayout(layoutName, colorMode);
+    if (!entry) {
+      addToast('AWE workspace controller not ready yet', 'error');
+      return;
+    }
+    setLayoutName('');
+    setSavedLayouts(listSavedLayouts());
+    addToast(`Saved layout "${entry.name}"`, 'success');
+  };
+
   return (
-    <PraxisAdaptiveDialog
+    <StudioDialog
       isOpen={open}
       onOpenChange={setOpen}
-      title="Settings, Praxis Theme & Git Snapshots"
+      title="Settings, Layouts & Snapshots"
+      subtitle="Configure Praxis adaptive appearance, AWE docking layouts, tree guides, and Git snapshots."
+      width="min(680px, 92vw)"
+      footer={<PraxisButton label="Close" variant="ghost" onClick={() => setOpen(false)} />}
     >
       <div {...stylex.props(styles.bodyCol)}>
         <PraxisSurface variant="inset" padding="sm" noise={false}>
           <div {...stylex.props(styles.sectionCol)}>
             <PraxisText size="xs" weight="semibold">
-              Praxis Adaptive Appearance
+              Praxis Adaptive Appearance &amp; Tree Guides
             </PraxisText>
             <div {...stylex.props(sharedStyles.rowBetween)}>
               <PraxisText size="xs" color="secondary">
@@ -148,6 +199,22 @@ export const SettingsSnapshotsModal: React.FC = () => {
                 options={[
                   { value: 'dark', label: 'Dark' },
                   { value: 'light', label: 'Light' },
+                ]}
+              />
+            </div>
+
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <PraxisText size="xs" color="secondary">
+                Sidebar Tree Connector Lines
+              </PraxisText>
+              <PraxisSegmented<TreeLineStyle>
+                ariaLabel="Sidebar Tree Connector Style"
+                value={treeLineStyle}
+                onChange={setTreeLineStyle}
+                options={[
+                  { value: 'classic', label: 'Classic' },
+                  { value: 'clean', label: 'Clean' },
+                  { value: 'none', label: 'None' },
                 ]}
               />
             </div>
@@ -203,6 +270,81 @@ export const SettingsSnapshotsModal: React.FC = () => {
                       border: '1px solid rgba(255,255,255,0.2)',
                     }}
                   />
+                ))}
+              </div>
+            )}
+          </div>
+        </PraxisSurface>
+
+        <PraxisSurface variant="inset" padding="sm" noise={false}>
+          <div {...stylex.props(styles.sectionCol)}>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <div {...stylex.props(sharedStyles.rowCompact)}>
+                <LayoutGrid size={13} />
+                <PraxisText size="xs" weight="semibold">
+                  Workspace Layouts (AWE Serialization)
+                </PraxisText>
+              </div>
+              <PraxisButton
+                label="Reset Default Layout"
+                variant="ghost"
+                icon={<RotateCcw size={12} />}
+                onClick={() => {
+                  resetWorkspaceLayout();
+                  addToast('Reset workspace to default 3-pane layout', 'info');
+                }}
+              />
+            </div>
+
+            <div {...stylex.props(styles.inputRow)}>
+              <div style={{ flex: 1 }}>
+                <PraxisTextInput
+                  value={layoutName}
+                  onChange={setLayoutName}
+                  onEnter={handleSaveLayout}
+                  placeholder="Layout preset name (e.g. Curation Focus, Triage Mode)..."
+                  ariaLabel="Workspace layout name"
+                />
+              </div>
+              <PraxisButton
+                label="Save Layout"
+                variant="primary"
+                icon={<Save size={13} />}
+                onClick={handleSaveLayout}
+              />
+            </div>
+
+            {savedLayouts.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {savedLayouts.map((item) => (
+                  <div key={item.id} {...stylex.props(styles.savedRow)}>
+                    <div style={{ minWidth: 0 }}>
+                      <PraxisText size="xs" weight="semibold" maxLines={1}>
+                        {item.name}
+                      </PraxisText>
+                      <PraxisText size="xs" color="secondary">
+                        Saved {new Date(item.savedAt).toLocaleString()}
+                      </PraxisText>
+                    </div>
+                    <div {...stylex.props(sharedStyles.rowCompact)}>
+                      <PraxisButton
+                        label="Load"
+                        variant="secondary"
+                        onClick={() => {
+                          if (loadSavedLayout(item.doc)) {
+                            addToast(`Loaded layout "${item.name}"`, 'success');
+                          }
+                        }}
+                      />
+                      <PraxisIconButton
+                        size="sm"
+                        variant="ghost"
+                        icon={<Trash2 size={12} />}
+                        ariaLabel={`Delete layout ${item.name}`}
+                        onClick={() => setSavedLayouts(deleteSavedLayout(item.id))}
+                      />
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
@@ -313,11 +455,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
             </div>
           </div>
         </PraxisSurface>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <PraxisButton label="Close" variant="ghost" onClick={() => setOpen(false)} />
-        </div>
       </div>
-    </PraxisAdaptiveDialog>
+    </StudioDialog>
   );
 };

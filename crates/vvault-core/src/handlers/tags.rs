@@ -42,15 +42,16 @@ pub fn handle_tag_action(db: &mut Option<VaultDb>, action: TagAction) -> Handler
             tag_id,
             name,
             color,
+            group_id,
             description,
             aliases,
         } => {
-            let (cur_name, cur_color, cur_desc): (String, Option<String>, String) = vault
+            let (cur_name, cur_color, cur_group_id, cur_desc): (String, Option<String>, Option<String>, String) = vault
                 .reader
                 .query_row(
-                    "SELECT name, color, description FROM tags WHERE id = ?1",
+                    "SELECT name, color, group_id, description FROM tags WHERE id = ?1",
                     params![tag_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .map_err(|_| CoreError::NotFound(format!("tag {tag_id} not found")))?;
 
@@ -60,12 +61,17 @@ pub fn handle_tag_action(db: &mut Option<VaultDb>, action: TagAction) -> Handler
             }
             let next_slug = slugify_tag(&next_name);
             let next_color = color.or(cur_color);
+            let next_group_id = match group_id {
+                Some(raw) if raw.trim().is_empty() => None,
+                Some(raw) => Some(raw),
+                None => cur_group_id,
+            };
             let next_desc = description.unwrap_or(cur_desc);
 
             let tx = vault.writer.transaction()?;
             tx.execute(
-                "UPDATE tags SET name = ?1, slug = ?2, color = ?3, description = ?4 WHERE id = ?5",
-                params![next_name, next_slug, next_color, next_desc, tag_id],
+                "UPDATE tags SET name = ?1, slug = ?2, color = ?3, group_id = ?4, description = ?5 WHERE id = ?6",
+                params![next_name, next_slug, next_color, next_group_id, next_desc, tag_id],
             )?;
             if let Some(ref alias_list) = aliases {
                 tx.execute("DELETE FROM tag_aliases WHERE tag_id = ?1", params![tag_id])?;

@@ -1,0 +1,382 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import * as stylex from '@stylexjs/stylex';
+import { ChevronRight } from 'lucide-react';
+import { praxisVars } from '@praxis/themes/tokens.stylex';
+
+export interface VaultQuickAction {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  disabled?: boolean;
+  danger?: boolean;
+  onClick: () => void;
+}
+
+export type VaultMenuItem =
+  | { kind: 'separator'; id?: string }
+  | {
+      kind?: 'item';
+      id: string;
+      label: string;
+      icon?: React.ReactNode;
+      shortcut?: string;
+      disabled?: boolean;
+      danger?: boolean;
+      checked?: boolean;
+      onClick?: () => void;
+      subitems?: VaultMenuItem[];
+    };
+
+export interface VaultContextMenuProps {
+  open: boolean;
+  x: number;
+  y: number;
+  onClose: () => void;
+  quickActions?: VaultQuickAction[];
+  items: VaultMenuItem[];
+}
+
+const styles = stylex.create({
+  menuRoot: {
+    position: 'fixed',
+    zIndex: 860,
+    minWidth: '204px',
+    maxWidth: '286px',
+    borderRadius: '11px',
+    backgroundColor: 'rgba(26, 28, 34, 0.94)',
+    backdropFilter: 'blur(26px) saturate(165%)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderStrong,
+    boxShadow: '0 18px 46px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08)',
+    padding: '5px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+    fontFamily: praxisVars.fontUi,
+    color: praxisVars.textPrimary,
+    userSelect: 'none',
+  },
+  quickStrip: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '3px',
+    paddingBottom: '5px',
+    borderBottomWidth: '1px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: praxisVars.borderSubtle,
+  },
+  quickTile: {
+    flex: 1,
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '3px',
+    padding: '6px 4px',
+    borderRadius: '7px',
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: praxisVars.textPrimary,
+    fontSize: '10px',
+    cursor: 'pointer',
+    ':hover': {
+      backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    },
+  },
+  quickTileDanger: {
+    color: '#f87171',
+    ':hover': {
+      backgroundColor: 'rgba(239, 68, 68, 0.16)',
+    },
+  },
+  quickTileDisabled: {
+    opacity: 0.36,
+    pointerEvents: 'none',
+  },
+  listWrap: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '1px',
+  },
+  rowBtn: {
+    width: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    padding: '6px 9px',
+    borderRadius: '6px',
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: praxisVars.textPrimary,
+    fontSize: '12.5px',
+    textAlign: 'left',
+    cursor: 'pointer',
+    position: 'relative',
+    ':hover': {
+      backgroundColor: praxisVars.accentPrimary,
+      color: praxisVars.accentContrast,
+    },
+  },
+  rowLeft: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    minWidth: 0,
+    flex: 1,
+  },
+  rowDanger: {
+    color: '#f87171',
+    ':hover': {
+      backgroundColor: 'rgba(239, 68, 68, 0.85)',
+      color: '#ffffff',
+    },
+  },
+  rowDisabled: {
+    opacity: 0.38,
+    pointerEvents: 'none',
+  },
+  shortcutPill: {
+    fontSize: '10px',
+    fontFamily: praxisVars.fontMono,
+    opacity: 0.72,
+    flexShrink: 0,
+  },
+  sep: {
+    height: '1px',
+    marginBlock: '3px',
+    marginInline: '4px',
+    backgroundColor: praxisVars.borderSubtle,
+  },
+  submenuPanel: {
+    position: 'fixed',
+    zIndex: 870,
+    minWidth: '188px',
+    maxWidth: '250px',
+    borderRadius: '10px',
+    backgroundColor: 'rgba(26, 28, 34, 0.96)',
+    backdropFilter: 'blur(26px) saturate(165%)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderStrong,
+    boxShadow: '0 14px 36px rgba(0, 0, 0, 0.55)',
+    padding: '4px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '1px',
+  },
+});
+
+export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
+  open,
+  x,
+  y,
+  onClose,
+  quickActions = [],
+  items,
+}) => {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ left: x, top: y });
+  const [openSub, setOpenSub] = useState<{
+    id: string;
+    left: number;
+    top: number;
+    subitems: VaultMenuItem[];
+  } | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    setOpenSub(null);
+    const el = menuRef.current;
+    if (!el) {
+      setPos({ left: x, top: y });
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const maxL = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxT = Math.max(8, window.innerHeight - rect.height - 8);
+    setPos({
+      left: Math.min(Math.max(8, x), maxL),
+      top: Math.min(Math.max(8, y), maxT),
+    });
+  }, [open, x, y, items.length, quickActions.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (target && menuRef.current?.contains(target)) return;
+      if (target && (target as HTMLElement).closest?.('[data-vvault-submenu="1"]')) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('mousedown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('mousedown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const scheduleCloseSub = () => {
+    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(() => setOpenSub(null), 220);
+  };
+
+  const cancelCloseSub = () => {
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const handleEnterItem = (item: Extract<VaultMenuItem, { kind?: 'item' }>, el: HTMLButtonElement) => {
+    cancelCloseSub();
+    if (!item.subitems || item.subitems.length === 0) {
+      setOpenSub(null);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    const estWidth = 205;
+    const estHeight = Math.min(340, item.subitems.length * 32 + 16);
+    const flipLeft = r.right + estWidth > window.innerWidth - 8;
+    const flipUp = r.top + estHeight > window.innerHeight - 8;
+    setOpenSub({
+      id: item.id,
+      left: flipLeft ? Math.max(8, r.left - estWidth + 6) : r.right - 6,
+      top: flipUp ? Math.max(8, window.innerHeight - estHeight - 8) : r.top,
+      subitems: item.subitems,
+    });
+  };
+
+  const renderMenuRows = (list: VaultMenuItem[]) =>
+    list.map((it, idx) => {
+      if (it.kind === 'separator') {
+        return <div key={it.id ?? `sep-${idx}`} {...stylex.props(styles.sep)} />;
+      }
+      const hasSub = Boolean(it.subitems && it.subitems.length > 0);
+      return (
+        <button
+          key={it.id}
+          type="button"
+          disabled={it.disabled}
+          onMouseEnter={(e) => handleEnterItem(it, e.currentTarget)}
+          onClick={() => {
+            if (it.disabled || hasSub) return;
+            it.onClick?.();
+            onClose();
+          }}
+          {...stylex.props(
+            styles.rowBtn,
+            it.danger && styles.rowDanger,
+            it.disabled && styles.rowDisabled,
+          )}
+        >
+          <span {...stylex.props(styles.rowLeft)}>
+            {it.icon && <span style={{ display: 'inline-flex', flexShrink: 0 }}>{it.icon}</span>}
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {it.checked ? `✓ ${it.label}` : it.label}
+            </span>
+          </span>
+          {it.shortcut && !hasSub && <span {...stylex.props(styles.shortcutPill)}>{it.shortcut}</span>}
+          {hasSub && <ChevronRight size={12} />}
+        </button>
+      );
+    });
+
+  return createPortal(
+    <>
+      <div
+        ref={menuRef}
+        style={{ left: pos.left, top: pos.top }}
+        onContextMenu={(e) => e.preventDefault()}
+        {...stylex.props(styles.menuRoot)}
+      >
+        {quickActions.length > 0 && (
+          <div {...stylex.props(styles.quickStrip)}>
+            {quickActions.map((qa) => (
+              <button
+                key={qa.id}
+                type="button"
+                title={qa.label}
+                disabled={qa.disabled}
+                onClick={() => {
+                  if (qa.disabled) return;
+                  qa.onClick();
+                  onClose();
+                }}
+                {...stylex.props(
+                  styles.quickTile,
+                  qa.danger && styles.quickTileDanger,
+                  qa.disabled && styles.quickTileDisabled,
+                )}
+              >
+                {qa.icon}
+                <span>{qa.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <div {...stylex.props(styles.listWrap)} onMouseLeave={scheduleCloseSub}>
+          {renderMenuRows(items)}
+        </div>
+      </div>
+
+      {openSub && (
+        <div
+          data-vvault-submenu="1"
+          style={{ left: openSub.left, top: openSub.top }}
+          onMouseEnter={cancelCloseSub}
+          onMouseLeave={scheduleCloseSub}
+          onContextMenu={(e) => e.preventDefault()}
+          {...stylex.props(styles.submenuPanel)}
+        >
+          {openSub.subitems.map((sub, sIdx) => {
+            if (sub.kind === 'separator') {
+              return <div key={sub.id ?? `sub-sep-${sIdx}`} {...stylex.props(styles.sep)} />;
+            }
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                disabled={sub.disabled}
+                onClick={() => {
+                  if (sub.disabled) return;
+                  sub.onClick?.();
+                  onClose();
+                }}
+                {...stylex.props(
+                  styles.rowBtn,
+                  sub.danger && styles.rowDanger,
+                  sub.disabled && styles.rowDisabled,
+                )}
+              >
+                <span {...stylex.props(styles.rowLeft)}>
+                  {sub.icon && (
+                    <span style={{ display: 'inline-flex', flexShrink: 0 }}>{sub.icon}</span>
+                  )}
+                  <span
+                    style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                  >
+                    {sub.checked ? `✓ ${sub.label}` : sub.label}
+                  </span>
+                </span>
+                {sub.shortcut && <span {...stylex.props(styles.shortcutPill)}>{sub.shortcut}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </>,
+    document.body,
+  );
+};
