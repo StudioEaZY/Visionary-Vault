@@ -254,6 +254,23 @@ export interface VaultDiscoverDto {
   ghost_vault_dir: string;
 }
 
+export interface VaultCheckPathResultDto {
+  vault_dir: string;
+  exists: boolean;
+  name: string | null;
+  entry_count: number | null;
+}
+
+export interface CrashReportDto {
+  timestamp: string;
+  source: string;
+  thread: string;
+  location: string;
+  message: string;
+  backtrace: string;
+  log_path: string;
+}
+
 export interface VaultTransport {
   readonly runtimeKind: 'tauri' | 'web';
   dispatch<T = unknown>(op: string, params?: Record<string, unknown>): Promise<DispatchOutcome<T>>;
@@ -269,6 +286,10 @@ export interface VaultTransport {
     onProgress?: (status: ScanJobStatusDto) => void,
   ): Promise<ScanJobStatusDto>;
   getScanStatus(): Promise<ScanJobStatusDto>;
+  logCrash(source: string, message: string, stack?: string): Promise<void>;
+  getLastCrash(): Promise<CrashReportDto | null>;
+  clearLastCrash(): Promise<void>;
+  openCrashLog(): Promise<string | null>;
 }
 
 export type TrashPolicy = 'today' | '14d' | 'forever';

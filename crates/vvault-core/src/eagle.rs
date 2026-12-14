@@ -29,8 +29,10 @@ const KNOWN_ITEM_KEYS: &[&str] = &[
     "annotation",
     "btime",
     "deletedTime",
+    "duration",
     "ext",
     "folders",
+    "fontMetas",
     "height",
     "id",
     "isDeleted",
@@ -38,11 +40,16 @@ const KNOWN_ITEM_KEYS: &[&str] = &[
     "modificationTime",
     "mtime",
     "name",
+    "noPreview",
     "noThumbnail",
     "palettes",
     "removeThumbnail",
+    "resolutionHeight",
+    "resolutionWidth",
     "size",
+    "star",
     "tags",
+    "text",
     "url",
     "width",
 ];
@@ -55,6 +62,7 @@ fn is_natively_supported_ext(ext: &str) -> bool {
             | "png"
             | "apng"
             | "webp"
+            | "avif"
             | "gif"
             | "svg"
             | "bmp"
@@ -72,6 +80,7 @@ fn is_natively_supported_ext(ext: &str) -> bool {
             | "docx"
             | "md"
             | "txt"
+            | "log"
             | "json"
             | "colour"
             | "zip"
@@ -174,6 +183,10 @@ struct ParsedEagleItem {
     size_bytes: u64,
     width: u32,
     height: u32,
+    duration_ms: Option<i64>,
+    star: Option<i64>,
+    text_content: Option<String>,
+    font_metas_json: Option<String>,
     btime_ms: i64,
     mtime_ms: i64,
     mod_time_ms: i64,
@@ -572,8 +585,38 @@ fn parse_eagle_items(lib_path: &Path) -> Result<(Vec<ParsedEagleItem>, Vec<Eagle
                 .trim_start_matches('.')
                 .to_ascii_lowercase();
             let size_bytes = obj.get("size").and_then(Value::as_u64).unwrap_or(0);
-            let width = obj.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
-            let height = obj.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let raw_width = obj.get("width").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let raw_height = obj.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
+            let res_width = obj
+                .get("resolutionWidth")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32;
+            let res_height = obj
+                .get("resolutionHeight")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32;
+            let width = if raw_width > 0 { raw_width } else { res_width };
+            let height = if raw_height > 0 { raw_height } else { res_height };
+            let duration_ms = obj
+                .get("duration")
+                .and_then(Value::as_f64)
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .map(|s| (s * 1000.0).round() as i64);
+            let star = obj
+                .get("star")
+                .and_then(Value::as_i64)
+                .filter(|v| *v > 0)
+                .map(|v| v.clamp(1, 5));
+            let text_content = obj
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let font_metas_json = obj
+                .get("fontMetas")
+                .filter(|v| v.as_object().is_some_and(|m| !m.is_empty()))
+                .and_then(|v| serde_json::to_string(v).ok());
             let btime_ms = obj.get("btime").and_then(Value::as_i64).unwrap_or(0);
             let mtime_ms = obj.get("mtime").and_then(Value::as_i64).unwrap_or(btime_ms);
             let mod_time_ms = obj
@@ -697,6 +740,10 @@ fn parse_eagle_items(lib_path: &Path) -> Result<(Vec<ParsedEagleItem>, Vec<Eagle
                 size_bytes,
                 width,
                 height,
+                duration_ms,
+                star,
+                text_content,
+                font_metas_json,
                 btime_ms,
                 mtime_ms,
                 mod_time_ms,
@@ -1311,21 +1358,29 @@ pub fn port_eagle_library(
                 None
             };
 
+            let effective_note = if it.annotation.trim().is_empty() {
+                it.text_content.as_deref().unwrap_or("").to_string()
+            } else {
+                it.annotation.clone()
+            };
+
             let entry_id = if let Some(&existing_eid) = existing_by_ext_id.get(&ext_key) {
                 tx.execute(
                     "UPDATE entries
                      SET title = ?1, note = CASE WHEN note = '' THEN ?2 ELSE note END,
-                         size_bytes = ?3, width = ?4, height = ?5, is_animated = ?6,
-                         deletion_date = COALESCE(deletion_date, ?7),
-                         deletion_policy = COALESCE(deletion_policy, ?8),
-                         indexed_at = ?9
-                     WHERE id = ?10",
+                         size_bytes = ?3, width = ?4, height = ?5, duration_ms = COALESCE(duration_ms, ?6),
+                         is_animated = ?7,
+                         deletion_date = COALESCE(deletion_date, ?8),
+                         deletion_policy = COALESCE(deletion_policy, ?9),
+                         indexed_at = ?10
+                     WHERE id = ?11",
                     params![
                         it.name,
-                        it.annotation,
+                        effective_note,
                         it.size_bytes as i64,
                         width as i64,
                         height as i64,
+                        it.duration_ms,
                         i64::from(is_anim),
                         deletion_date,
                         deletion_policy,
@@ -1349,19 +1404,20 @@ pub fn port_eagle_library(
                 tx.execute(
                     "INSERT INTO entries (
                         root_id, rel_path, filename, ext, title, note, size_bytes, width, height,
-                        file_mtime_ms, quick_hash_blake3, is_animated, link_status,
+                        duration_ms, file_mtime_ms, quick_hash_blake3, is_animated, link_status,
                         source_external_id, created_at, modified_at, indexed_at, deletion_date, deletion_policy
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'ok', ?13, ?14, ?15, ?16, ?17, ?18)",
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 'ok', ?14, ?15, ?16, ?17, ?18, ?19)",
                     params![
                         db_root_id,
                         db_rel,
                         filename,
                         it.ext,
                         it.name,
-                        it.annotation,
+                        effective_note,
                         it.size_bytes as i64,
                         width as i64,
                         height as i64,
+                        it.duration_ms,
                         it.mtime_ms,
                         quick_hash,
                         i64::from(is_anim),
@@ -1378,6 +1434,45 @@ pub fn port_eagle_library(
                 ported_count += 1;
                 eid
             };
+
+            // Custom fields for Eagle star rating, extracted text (when annotation already present), and fontMetas
+            if let Some(rating) = it.star {
+                upsert_eagle_custom_field(
+                    &tx,
+                    entry_id,
+                    "rating",
+                    "Rating",
+                    "number",
+                    &json!(rating),
+                    &now,
+                )?;
+            }
+            if let Some(ref fmeta) = it.font_metas_json {
+                upsert_eagle_custom_field(
+                    &tx,
+                    entry_id,
+                    "font_meta",
+                    "Font Metadata",
+                    "text",
+                    &Value::String(fmeta.clone()),
+                    &now,
+                )?;
+            }
+            if !it.annotation.trim().is_empty() {
+                if let Some(ref extra_text) = it.text_content {
+                    if extra_text != it.annotation.trim() {
+                        upsert_eagle_custom_field(
+                            &tx,
+                            entry_id,
+                            "extracted_text",
+                            "Extracted Text",
+                            "text",
+                            &Value::String(extra_text.clone()),
+                            &now,
+                        )?;
+                    }
+                }
+            }
 
             // Shadow hardlink / physical copy if requested
             if let Some(src_media) = it.media_abs.as_ref().filter(|p| p.is_file()) {
@@ -1710,4 +1805,137 @@ pub fn execute_eagle_cleanup(
             ..Default::default()
         },
     ))
+}
+
+fn upsert_eagle_custom_field(
+    tx: &rusqlite::Transaction<'_>,
+    entry_id: i64,
+    key: &str,
+    label: &str,
+    field_type: &str,
+    value: &Value,
+    now: &str,
+) -> Result<(), CoreError> {
+    tx.execute(
+        "INSERT OR IGNORE INTO field_defs (key, label, field_type, options_json, searchable, sort_order)
+         VALUES (?1, ?2, ?3, '[]', 1, 0)",
+        params![key, label, field_type],
+    )?;
+    let field_def_id: i64 = tx.query_row(
+        "SELECT id FROM field_defs WHERE key = ?1",
+        params![key],
+        |r| r.get(0),
+    )?;
+    let val_json = serde_json::to_string(value)?;
+    tx.execute(
+        "INSERT INTO entry_fields (entry_id, field_def_id, value_json, updated_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(entry_id, field_def_id)
+         DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+        params![entry_id, field_def_id, val_json, now],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eagle_new_schema_keys_produce_no_unknown_diagnostics_and_map_fields() {
+        let base = std::env::temp_dir().join(format!("vvault_eagle_test_{}", Uuid::new_v4()));
+        let lib_dir = base.join("Test.library");
+        let images_dir = lib_dir.join("images");
+        let item_dir = images_dir.join("ITEM1.info");
+        let vault_dir = base.join("vault");
+        fs::create_dir_all(&item_dir).unwrap();
+
+        fs::write(
+            lib_dir.join("metadata.json"),
+            json!({
+                "applicationVersion": "4.0.0",
+                "folders": [],
+                "modificationTime": 1700000000000i64,
+                "quickAccess": [],
+                "smartFolders": [],
+                "tagsGroups": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        fs::write(item_dir.join("clip.mp4"), b"dummy mp4").unwrap();
+        fs::write(
+            item_dir.join("metadata.json"),
+            json!({
+                "id": "ITEM1",
+                "name": "clip",
+                "ext": "mp4",
+                "size": 9,
+                "btime": 1700000000000i64,
+                "mtime": 1700000000000i64,
+                "modificationTime": 1700000000000i64,
+                "isDeleted": false,
+                "tags": [],
+                "folders": [],
+                "palettes": [],
+                "duration": 3,
+                "resolutionWidth": 1120,
+                "resolutionHeight": 840,
+                "noPreview": true,
+                "star": 3,
+                "text": "Extracted clip text",
+                "fontMetas": { "designer": { "en": "Test" } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let report = inspect_eagle_library(None, &lib_dir).unwrap();
+        let diags = report["diagnostics"].as_array().unwrap();
+        assert!(
+            !diags.iter().any(|d| d["code"] == "UNKNOWN_ITEM_KEY"),
+            "unexpected UNKNOWN_ITEM_KEY diagnostics: {diags:?}"
+        );
+
+        let mut db = VaultDb::create(&vault_dir, "EagleTest").unwrap();
+        let (port_res, _) =
+            port_eagle_library(&mut db, &lib_dir, "in_place_readonly", &[], false).unwrap();
+        assert_eq!(port_res["ported_count"], 1);
+
+        let (w, h, dur, note): (i64, i64, Option<i64>, String) = db
+            .reader
+            .query_row(
+                "SELECT width, height, duration_ms, note FROM entries LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(w, 1120);
+        assert_eq!(h, 840);
+        assert_eq!(dur, Some(3000));
+        assert_eq!(note, "Extracted clip text");
+
+        let rating: String = db
+            .reader
+            .query_row(
+                "SELECT ef.value_json FROM entry_fields ef JOIN field_defs fd ON fd.id = ef.field_def_id WHERE fd.key = 'rating'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(rating, "3");
+
+        let font_meta: String = db
+            .reader
+            .query_row(
+                "SELECT ef.value_json FROM entry_fields ef JOIN field_defs fd ON fd.id = ef.field_def_id WHERE fd.key = 'font_meta'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(font_meta.contains("designer"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

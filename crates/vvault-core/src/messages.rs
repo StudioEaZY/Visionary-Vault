@@ -35,6 +35,7 @@ pub enum VaultAction {
     Ping { echo: Option<String> },
     Create { vault_dir: String, name: String },
     Open { vault_dir: String },
+    Rename { vault_dir: String, new_name: String },
     Backup { dest_dir: Option<String> },
     Delete { vault_dir: String },
 }
@@ -268,6 +269,10 @@ pub enum VaultQueryOp {
     Settings,
     Themes,
     Discover,
+    CheckPaths {
+        #[serde(default)]
+        paths: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -497,6 +502,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.ping", OpKind::Message, "Ping sequential dispatcher and verify message-passing loop", serde_json::json!({"type":"object","properties":{"echo":{"type":["string","null"]}}})),
         spec("vault.create", OpKind::Message, "Create a new multi-root SQLite vault in a user-chosen folder", serde_json::json!({"type":"object","required":["vault_dir","name"]})),
         spec("vault.open", OpKind::Message, "Open an existing vault directory", serde_json::json!({"type":"object","required":["vault_dir"]})),
+        spec("vault.rename", OpKind::Message, "Rename a vault display name in vault_meta", serde_json::json!({"type":"object","required":["vault_dir","new_name"]})),
         spec("vault.backup", OpKind::Message, "Create a point-in-time SQLite vault backup", serde_json::json!({"type":"object"})),
         spec("vault.delete", OpKind::Message, "Delete a vVault database folder cleanly without touching external attached roots", serde_json::json!({"type":"object","required":["vault_dir"]})),
         spec("vault.stats", OpKind::Query, "Return engine & vault statistics", serde_json::json!({"type":"object"})),
@@ -505,6 +511,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.settings", OpKind::Query, "Return vault settings", serde_json::json!({"type":"object"})),
         spec("vault.themes", OpKind::Query, "Return installed and custom themes", serde_json::json!({"type":"object"})),
         spec("vault.discover", OpKind::Query, "Discover OS preset locations, existing vaults, and hidden ghost vault path", serde_json::json!({"type":"object"})),
+        spec("vault.check_paths", OpKind::Query, "Verify which vault directories still exist on disk and read their live metadata", serde_json::json!({"type":"object","required":["paths"]})),
         // Roots
         spec("root.add", OpKind::Message, "Attach an additional filesystem root folder without copying files", serde_json::json!({"type":"object","required":["label","abs_path"]})),
         spec("root.update", OpKind::Message, "Update root label or watcher state", serde_json::json!({"type":"object","required":["root_id"]})),
@@ -614,7 +621,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
 
     // Query domains/ops check first
     let query_envelope = match (domain, action) {
-        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover")
+        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths")
         | ("search", "window" | "facets")
         | ("entry", "get_detail" | "get_batch_cards" | "get_comments")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview")
@@ -635,7 +642,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
 
     let is_unit_query = matches!(
         (domain, action),
-        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover")
+        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths")
             | ("search", "facets")
             | ("folder", "tree_with_counts")
             | ("tag", "list_all" | "list_groups")

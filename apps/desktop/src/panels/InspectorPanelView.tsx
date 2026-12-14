@@ -8,6 +8,7 @@ import {
   GitBranch,
   Link2,
   Maximize2,
+  Music,
   Palette,
   Plus,
   Tag,
@@ -33,6 +34,8 @@ import { formatBytes, formatDateShort, sharedStyles, tagBadgeColor } from '../st
 import { THUMBNAILABLE_EXTS } from '../components/GalleryCard';
 
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
 
 const styles = stylex.create({
   root: {
@@ -485,9 +488,52 @@ export const InspectorPanelView: React.FC = () => {
               <div key={hex} style={{ flex: 1, backgroundColor: hex }} title={hex} />
             ))}
           </div>
+        ) : VIDEO_EXTS.has(d.ext.toLowerCase()) ? (
+          <video
+            key={d.id}
+            src={`${vaultTransport.resolveAssetUrl(d.id)}#t=0.1`}
+            controls
+            playsInline
+            preload="metadata"
+            onClick={(e) => e.stopPropagation()}
+            {...stylex.props(styles.previewImg)}
+          />
+        ) : AUDIO_EXTS.has(d.ext.toLowerCase()) ? (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '12px',
+              padding: '14px',
+              cursor: 'default',
+            }}
+          >
+            <Music size={28} />
+            <PraxisText size="xs" color="secondary" maxLines={1}>
+              {d.filename}
+            </PraxisText>
+            <audio
+              key={d.id}
+              src={vaultTransport.resolveAssetUrl(d.id)}
+              controls
+              preload="metadata"
+              style={{ width: '92%', height: '34px' }}
+            />
+          </div>
+        ) : d.ext.toLowerCase() === 'avif' && imgErr ? (
+          <img
+            src={vaultTransport.resolveAssetUrl(d.id)}
+            alt={d.title}
+            {...stylex.props(styles.previewImg)}
+          />
         ) : THUMBNAILABLE_EXTS.has(d.ext.toLowerCase()) && !imgErr ? (
           <img
-            src={vaultTransport.resolveThumbUrl(d.id, d.filename)}
+            src={vaultTransport.resolveThumbUrl(d.id, `${d.id}-${d.modified_at}`)}
             alt={d.title}
             onError={() => setImgErr(true)}
             {...stylex.props(styles.previewImg)}

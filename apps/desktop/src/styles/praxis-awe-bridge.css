@@ -164,3 +164,44 @@
 .awe-panel-body {
   background: transparent;
 }
+
+/* Keep PraxisSelect & ColorPicker popovers above context menus & Top-Layer modals */
+[role="listbox"][data-praxis-platform],
+[role="dialog"][data-praxis-platform] {
+  z-index: 9999 !important;
+}
+
+[role="listbox"][popover],
+[role="dialog"][data-praxis-platform][popover] {
+  inset: auto;
+  margin: 0;
+  overflow-y: auto;
+}
+
+/* Thin theme-matched scrollbars across desktop & web views */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--praxis-border-strong, rgba(255, 255, 255, 0.22)) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--praxis-border-strong, rgba(255, 255, 255, 0.22));
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--praxis-text-muted, rgba(255, 255, 255, 0.4));
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}

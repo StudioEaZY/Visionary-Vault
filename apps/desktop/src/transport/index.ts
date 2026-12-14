@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import type { DispatchOutcome, OpSpec, ScanJobStatusDto, VaultTransport } from './types';
+import type { CrashReportDto, DispatchOutcome, OpSpec, ScanJobStatusDto, VaultTransport } from './types';
 
 function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -64,6 +64,22 @@ class TauriTransport implements VaultTransport {
 
   getScanStatus(): Promise<ScanJobStatusDto> {
     return invoke<ScanJobStatusDto>('vvault_scan_status');
+  }
+
+  logCrash(source: string, message: string, stack?: string): Promise<void> {
+    return invoke<void>('vvault_log_crash', { source, message, stack: stack ?? null });
+  }
+
+  getLastCrash(): Promise<CrashReportDto | null> {
+    return invoke<CrashReportDto | null>('vvault_get_last_crash');
+  }
+
+  clearLastCrash(): Promise<void> {
+    return invoke<void>('vvault_clear_last_crash');
+  }
+
+  async openCrashLog(): Promise<string | null> {
+    return invoke<string>('vvault_open_crash_log');
   }
 
   async startScan(
@@ -265,6 +281,22 @@ class HttpVaultTransport implements VaultTransport {
         return st;
       }
     }
+  }
+
+  async logCrash(): Promise<void> {
+    // no-op in web mode
+  }
+
+  async getLastCrash(): Promise<CrashReportDto | null> {
+    return null;
+  }
+
+  async clearLastCrash(): Promise<void> {
+    // no-op in web mode
+  }
+
+  async openCrashLog(): Promise<string | null> {
+    return null;
   }
 }
 

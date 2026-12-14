@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   Download,
+  FileWarning,
   GitCompare,
   KeyRound,
   LayoutGrid,
@@ -453,6 +454,29 @@ export const SettingsSnapshotsModal: React.FC = () => {
                 onClick={() => void importSnapshot(importFormat, importPath.trim())}
               />
             </div>
+          </div>
+        </PraxisSurface>
+
+        <PraxisSurface variant="inset" padding="sm" noise={false}>
+          <div {...stylex.props(styles.sectionCol)}>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <div {...stylex.props(sharedStyles.rowCompact)}>
+                <FileWarning size={13} />
+                <PraxisText size="xs" weight="semibold">
+                  Diagnostics &amp; Crash Logs
+                </PraxisText>
+              </div>
+              <PraxisButton
+                label="Open Crash Logs Folder"
+                variant="secondary"
+                isDisabled={vaultTransport.runtimeKind !== 'tauri'}
+                onClick={() => void vaultTransport.openCrashLog()}
+              />
+            </div>
+            <PraxisText size="xs" color="secondary">
+              Rust panics, thumbnail worker errors, and frontend exceptions are written to{' '}
+              <code>%LOCALAPPDATA%\vVault\logs\crash.log</code>.
+            </PraxisText>
           </div>
         </PraxisSurface>
       </div>

@@ -1,3 +1,5 @@
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +18,72 @@ const MAX_OPEN_RANGE_CHUNK: u64 = 2 * 1024 * 1024;
 
 static THUMB_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
 static ASSET_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+
+fn crash_logs_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|h| PathBuf::from(h).join(".vvault"))
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+    if base
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|n| n == ".vvault")
+    {
+        base.join("logs")
+    } else {
+        base.join("vVault").join("logs")
+    }
+}
+
+fn write_crash_report(
+    source: &str,
+    message: &str,
+    location: Option<&str>,
+    thread: Option<&str>,
+    backtrace: &str,
+) {
+    let dir = crash_logs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let timestamp = chrono::Utc::now().to_rfc3339();
+    let loc_str = location.unwrap_or("unknown");
+    let thread_str = thread.unwrap_or("unknown");
+
+    let log_path = dir.join("crash.log");
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&log_path) {
+        let _ = writeln!(
+            f,
+            "=== [{timestamp}] {source} (thread={thread_str}, location={loc_str}) ===\n{message}\n{backtrace}\n"
+        );
+    }
+
+    let last_path = dir.join("last_crash.json");
+    let payload = json!({
+        "timestamp": timestamp,
+        "source": source,
+        "thread": thread_str,
+        "location": loc_str,
+        "message": message,
+        "backtrace": backtrace,
+        "log_path": log_path.to_string_lossy(),
+    });
+    if let Ok(s) = serde_json::to_string_pretty(&payload) {
+        let _ = std::fs::write(last_path, s);
+    }
+}
+
+fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "non-string panic payload".to_string()
+    }
+}
 
 fn thumb_pool() -> &'static rayon::ThreadPool {
     THUMB_POOL.get_or_init(|| {
@@ -253,6 +321,70 @@ fn vvault_scan_status(state: State<'_, AppEngineState>) -> ScanJobStatus {
 }
 
 #[tauri::command]
+fn vvault_log_crash(source: String, message: String, stack: Option<String>) -> Result<(), String> {
+    let thread = std::thread::current().name().map(str::to_string);
+    write_crash_report(
+        &source,
+        &message,
+        None,
+        thread.as_deref(),
+        stack.as_deref().unwrap_or(""),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn vvault_get_last_crash() -> Option<Value> {
+    let path = crash_logs_dir().join("last_crash.json");
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<Value>(&raw).ok()
+}
+
+#[tauri::command]
+fn vvault_clear_last_crash() -> Result<(), String> {
+    let path = crash_logs_dir().join("last_crash.json");
+    if path.exists() {
+        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn vvault_open_crash_log() -> Result<String, String> {
+    let dir = crash_logs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let log_path = dir.join("crash.log");
+    let target = if log_path.is_file() {
+        log_path.clone()
+    } else {
+        dir.clone()
+    };
+    #[cfg(target_os = "windows")]
+    {
+        if log_path.is_file() {
+            Command::new("explorer")
+                .arg(format!("/select,{}", log_path.display()))
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else {
+            Command::new("explorer")
+                .arg(&dir)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(&target).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open").arg(&target).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn vvault_scan_async(
     app: tauri::AppHandle,
     state: State<'_, AppEngineState>,
@@ -416,6 +548,18 @@ fn build_empty_response(status: u16) -> Response<Vec<u8>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let prev_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = format_panic_payload(info.payload());
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()));
+        let thread = std::thread::current().name().map(str::to_string);
+        let bt = std::backtrace::Backtrace::force_capture().to_string();
+        write_crash_report("rust_panic", &msg, loc.as_deref(), thread.as_deref(), &bt);
+        prev_hook(info);
+    }));
+
     let shared_dispatcher = Arc::new(Mutex::new(Dispatcher::new()));
     let active_vault_dir = Arc::new(RwLock::new(None));
     let protocol_vault_dir = Arc::clone(&active_vault_dir);
@@ -455,9 +599,24 @@ pub fn run() {
 
                 match kind {
                     "thumb" => {
-                        let thumb_path = resolve_thumb_file_for_dir(&vdir, entry_id)
-                            .ok()
-                            .flatten();
+                        let thumb_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            resolve_thumb_file_for_dir(&vdir, entry_id)
+                        }));
+                        let thumb_path = match thumb_res {
+                            Ok(Ok(p)) => p,
+                            Ok(Err(_)) => None,
+                            Err(payload) => {
+                                let msg = format_panic_payload(payload.as_ref());
+                                write_crash_report(
+                                    "thumb_protocol_panic",
+                                    &format!("entry_id={entry_id}: {msg}"),
+                                    None,
+                                    std::thread::current().name(),
+                                    "",
+                                );
+                                None
+                            }
+                        };
                         let Some(path) = thumb_path else {
                             let resp = cors_response_builder(204)
                                 .header("Cache-Control", "no-store")
@@ -558,7 +717,11 @@ pub fn run() {
             vvault_reveal_in_os,
             vvault_open_in_os,
             vvault_scan_async,
-            vvault_scan_status
+            vvault_scan_status,
+            vvault_log_crash,
+            vvault_get_last_crash,
+            vvault_clear_last_crash,
+            vvault_open_crash_log
         ])
         .run(tauri::generate_context!())
         .expect("error while running Visionary Vault Tauri application");

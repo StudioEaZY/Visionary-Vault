@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   AlertTriangle,
@@ -122,6 +122,19 @@ const styles = stylex.create({
     borderRadius: '2px',
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
   },
+  audioWaveRow: {
+    display: 'flex',
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    gap: '3px',
+    height: '24px',
+  },
+  audioBar: {
+    width: '3px',
+    borderRadius: '2px',
+    backgroundColor: praxisVars.accentPrimary,
+    opacity: 0.72,
+  },
   swatchStrip: {
     display: 'flex',
     width: '100%',
@@ -236,6 +249,7 @@ export const THUMBNAILABLE_EXTS = new Set([
   'jpg',
   'jpeg',
   'webp',
+  'avif',
   'gif',
   'bmp',
   'ico',
@@ -259,6 +273,7 @@ export const THUMBNAILABLE_EXTS = new Set([
 ]);
 
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
 const DOC_CODE_EXTS = new Set([
   'txt',
@@ -330,10 +345,16 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const [videoHover, setVideoHover] = useState(false);
     const hoverVideoRef = useRef<HTMLVideoElement>(null);
 
+    useEffect(() => {
+      setImgFailed(false);
+    }, [card.id, card.thumb_key]);
+
     const isVideo = VIDEO_EXTS.has(ext);
+    const isAudio = AUDIO_EXTS.has(ext);
     const isFont = FONT_EXTS.has(ext);
     const isDocCode = DOC_CODE_EXTS.has(ext);
     const isColour = ext === 'colour';
+    const isAvif = ext === 'avif';
     const hasRaster = THUMBNAILABLE_EXTS.has(ext) && !imgFailed;
     const thumbUrl = vaultTransport.resolveThumbUrl(card.id, card.thumb_key);
 
@@ -381,6 +402,22 @@ export const GalleryCard = React.memo<GalleryCardProps>(
                 loading="lazy"
                 decoding="async"
                 onError={() => setImgFailed(true)}
+                {...stylex.props(styles.img)}
+              />
+            ) : isVideo ? (
+              <video
+                src={`${vaultTransport.resolveAssetUrl(card.id)}#t=0.5`}
+                muted
+                playsInline
+                preload="metadata"
+                {...stylex.props(styles.img)}
+              />
+            ) : isAvif ? (
+              <img
+                src={vaultTransport.resolveAssetUrl(card.id)}
+                alt={card.title}
+                loading="lazy"
+                decoding="async"
                 {...stylex.props(styles.img)}
               />
             ) : (
@@ -471,6 +508,32 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               onError={() => setImgFailed(true)}
               {...stylex.props(styles.img)}
             />
+          ) : isVideo ? (
+            <video
+              src={`${vaultTransport.resolveAssetUrl(card.id)}#t=0.5`}
+              muted
+              playsInline
+              preload="metadata"
+              {...stylex.props(styles.img)}
+            />
+          ) : isAvif ? (
+            <img
+              src={vaultTransport.resolveAssetUrl(card.id)}
+              alt={card.title}
+              loading="lazy"
+              decoding="async"
+              {...stylex.props(styles.img)}
+            />
+          ) : isAudio ? (
+            <div {...stylex.props(styles.placeholder)}>
+              <Music size={22} />
+              <div {...stylex.props(styles.audioWaveRow)}>
+                {[8, 16, 12, 22, 14, 19, 10, 15, 9].map((h, i) => (
+                  <span key={i} {...stylex.props(styles.audioBar)} style={{ height: h }} />
+                ))}
+              </div>
+              <span {...stylex.props(styles.metaRow)}>.{card.ext}</span>
+            </div>
           ) : isFont ? (
             <div {...stylex.props(styles.placeholder)}>
               <span {...stylex.props(styles.fontSpecimen)}>Aa</span>

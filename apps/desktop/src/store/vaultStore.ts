@@ -27,6 +27,7 @@ import {
   type TrashListByPolicyDto,
   type TrashPolicy,
   type VaultDiscoverDto,
+  type VaultCheckPathResultDto,
   type VaultInfoDto,
   type VaultStatsDto,
 } from '../transport';
@@ -46,6 +47,7 @@ export interface KnownVaultEntry {
   vault_dir: string;
   name: string;
   entry_count?: number;
+  exists?: boolean;
 }
 
 export interface GhostModeState {
@@ -72,6 +74,59 @@ export const DEFAULT_LIBRARY_VIEW_ORDER: ActiveViewKind[] = [
 const KNOWN_VAULTS_KEY = 'vvault.knownVaults';
 const VIEW_ORDER_KEY = 'vvault.libraryViewOrder';
 const TREE_LINE_KEY = 'vvault.treeLineStyle';
+const SESSION_STATE_KEY = 'vvault.sessionState.v1';
+
+interface PersistedSessionState {
+  lastVaultDir?: string | null;
+  praxisPlatform?: 'desktop' | 'web' | 'mobile';
+  colorMode?: 'dark' | 'light';
+  aweVisualizer?: DomVisualizerId;
+  treeLineStyle?: TreeLineStyle;
+  libraryViewOrder?: ActiveViewKind[];
+  libraryViewsExpanded?: boolean;
+  activeView?: ActiveViewKind;
+  activeFolderId?: string | null;
+  selectedFolderIds?: string[];
+  includeSubfolders?: boolean;
+  searchText?: string;
+  filters?: ActiveFiltersState;
+  displayMode?: DisplayMode;
+  thumbSize?: number;
+  showFilterBar?: boolean;
+  showName?: boolean;
+  extensionDisplay?: ExtensionDisplayMode;
+  groupBy?: GroupByMode;
+  sortField?: SortField;
+  sortOrder?: SortOrder;
+}
+
+function loadSessionState(): PersistedSessionState {
+  try {
+    const raw = localStorage.getItem(SESSION_STATE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as PersistedSessionState) : {};
+  } catch {
+    return {};
+  }
+}
+
+function folderTreeContainsId(nodes: FolderTreeNodeDto[], targetId: string): boolean {
+  for (const n of nodes) {
+    if (n.id === targetId) return true;
+    if (n.children.length > 0 && folderTreeContainsId(n.children, targetId)) return true;
+  }
+  return false;
+}
+
+const VALID_VISUALIZERS: DomVisualizerId[] = [
+  'awe.viz.edge-line',
+  'awe.viz.seam-bands',
+  'awe.viz.compass-dock',
+  'awe.viz.flex-split',
+];
+
+const INITIAL_SESSION = loadSessionState();
 
 function normalizePathKey(p: string): string {
   return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -116,6 +171,7 @@ function mergeKnownVaults(
       vault_dir: item.vault_dir,
       name: item.name || prev?.name || 'Vault',
       entry_count: item.entry_count ?? prev?.entry_count,
+      exists: item.exists ?? prev?.exists,
     });
   }
   return Array.from(byKey.values());
@@ -301,6 +357,9 @@ export interface VaultStoreState {
   switchVault: (vaultDir: string) => Promise<void>;
   deleteVault: (vaultDir: string) => Promise<void>;
   removeKnownVault: (vaultDir: string) => void;
+  refreshKnownVaults: () => Promise<void>;
+  renameVault: (vaultDir: string, newName: string) => Promise<void>;
+  relocateKnownVault: (oldVaultDir: string, newVaultDir: string) => Promise<void>;
   enterEagleGhostMode: (libraryPath: string) => Promise<void>;
   setGhostPortMode: (mode: 'in_place_readonly' | 'hardlink_shadow' | 'copy_to_vault') => void;
   setGhostIncludeTrashed: (val: boolean) => void;
@@ -487,6 +546,46 @@ function buildSearchParams(
   };
 }
 
+function persistSessionStateFromStore(s: VaultStoreState, overrideLastVaultDir?: string | null): void {
+  try {
+    const prev = loadSessionState();
+    const curDir = s.vaultInfo?.vault_dir;
+    const nextLastVaultDir =
+      overrideLastVaultDir !== undefined
+        ? overrideLastVaultDir
+        : curDir && !s.ghostMode.active && !isGhostPath(curDir, s.ghostVaultDir)
+          ? curDir
+          : prev.lastVaultDir ?? null;
+
+    const payload: PersistedSessionState = {
+      lastVaultDir: nextLastVaultDir,
+      praxisPlatform: s.praxisPlatform,
+      colorMode: s.colorMode,
+      aweVisualizer: s.aweVisualizer,
+      treeLineStyle: s.treeLineStyle,
+      libraryViewOrder: s.libraryViewOrder,
+      libraryViewsExpanded: s.libraryViewsExpanded,
+      activeView: s.activeView,
+      activeFolderId: s.activeFolderId,
+      selectedFolderIds: s.selectedFolderIds,
+      includeSubfolders: s.includeSubfolders,
+      searchText: s.searchText,
+      filters: s.filters,
+      displayMode: s.displayMode,
+      thumbSize: s.thumbSize,
+      showFilterBar: s.showFilterBar,
+      showName: s.showName,
+      extensionDisplay: s.extensionDisplay,
+      groupBy: s.groupBy,
+      sortField: s.sortField,
+      sortOrder: s.sortOrder,
+    };
+    localStorage.setItem(SESSION_STATE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const useVaultStore = create<VaultStoreState>((set, get) => ({
   connected: false,
   connectionError: null,
@@ -502,22 +601,36 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   facets: null,
   ops: [],
 
-  activeView: 'all',
-  activeFolderId: null,
-  selectedFolderIds: [],
-  lastClickedFolderId: null,
-  includeSubfolders: true,
-  searchText: '',
-  filters: { ...DEFAULT_FILTERS },
-  sortField: 'modified_at',
-  sortOrder: 'desc',
-  displayMode: 'grid',
-  thumbSize: 164,
-  showFilterBar: false,
-  showName: true,
-  extensionDisplay: 'onImage',
-  groupBy: 'none',
+  activeView: INITIAL_SESSION.activeView ?? 'all',
+  activeFolderId: INITIAL_SESSION.activeFolderId ?? null,
+  selectedFolderIds: Array.isArray(INITIAL_SESSION.selectedFolderIds)
+    ? INITIAL_SESSION.selectedFolderIds
+    : [],
+  lastClickedFolderId: INITIAL_SESSION.activeFolderId ?? null,
+  includeSubfolders: INITIAL_SESSION.includeSubfolders ?? true,
+  searchText: INITIAL_SESSION.searchText ?? '',
+  filters: INITIAL_SESSION.filters
+    ? { ...DEFAULT_FILTERS, ...INITIAL_SESSION.filters }
+    : { ...DEFAULT_FILTERS },
+  sortField: INITIAL_SESSION.sortField ?? 'modified_at',
+  sortOrder: INITIAL_SESSION.sortOrder ?? 'desc',
+  displayMode: INITIAL_SESSION.displayMode ?? 'grid',
+  thumbSize:
+    typeof INITIAL_SESSION.thumbSize === 'number'
+      ? Math.max(120, Math.min(340, INITIAL_SESSION.thumbSize))
+      : 164,
+  showFilterBar: INITIAL_SESSION.showFilterBar ?? false,
+  showName: INITIAL_SESSION.showName ?? true,
+  extensionDisplay: INITIAL_SESSION.extensionDisplay ?? 'onImage',
+  groupBy: INITIAL_SESSION.groupBy ?? 'none',
   treeLineStyle: (() => {
+    if (
+      INITIAL_SESSION.treeLineStyle === 'classic' ||
+      INITIAL_SESSION.treeLineStyle === 'clean' ||
+      INITIAL_SESSION.treeLineStyle === 'none'
+    ) {
+      return INITIAL_SESSION.treeLineStyle;
+    }
     try {
       const saved = localStorage.getItem(TREE_LINE_KEY) as TreeLineStyle | null;
       if (saved === 'classic' || saved === 'clean' || saved === 'none') return saved;
@@ -526,8 +639,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
     return 'classic';
   })(),
-  libraryViewOrder: loadSavedViewOrder(),
-  libraryViewsExpanded: false,
+  libraryViewOrder: Array.isArray(INITIAL_SESSION.libraryViewOrder)
+    ? INITIAL_SESSION.libraryViewOrder
+    : loadSavedViewOrder(),
+  libraryViewsExpanded: INITIAL_SESSION.libraryViewsExpanded ?? false,
 
   knownVaults: loadKnownVaultsFromStorage(),
   vaultPresets: [],
@@ -565,18 +680,17 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   customizerFolder: null,
   folderDeleteModal: { open: false, folderId: null, folderName: '' },
   lightboxEntryId: null,
-  praxisPlatform: vaultTransport.runtimeKind === 'tauri' ? 'desktop' : 'web',
-  colorMode: 'dark',
+  praxisPlatform:
+    INITIAL_SESSION.praxisPlatform ??
+    (vaultTransport.runtimeKind === 'tauri' ? 'desktop' : 'web'),
+  colorMode: INITIAL_SESSION.colorMode ?? 'dark',
   aweVisualizer: (() => {
-    const valid: DomVisualizerId[] = [
-      'awe.viz.edge-line',
-      'awe.viz.seam-bands',
-      'awe.viz.compass-dock',
-      'awe.viz.flex-split',
-    ];
+    if (INITIAL_SESSION.aweVisualizer && VALID_VISUALIZERS.includes(INITIAL_SESSION.aweVisualizer)) {
+      return INITIAL_SESSION.aweVisualizer;
+    }
     try {
       const saved = localStorage.getItem('vvault.aweVisualizer') as DomVisualizerId | null;
-      if (saved && valid.includes(saved)) return saved;
+      if (saved && VALID_VISUALIZERS.includes(saved)) return saved;
     } catch {
       // ignore storage errors
     }
@@ -612,9 +726,18 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   setManageTagsModalOpen: (open) => set({ manageTagsModalOpen: open }),
   setCustomizerFolder: (customizerFolder) => set({ customizerFolder }),
   setFolderDeleteModal: (folderDeleteModal) => set({ folderDeleteModal }),
-  setShowName: (showName) => set({ showName }),
-  setExtensionDisplay: (extensionDisplay) => set({ extensionDisplay }),
-  setGroupBy: (groupBy) => set({ groupBy }),
+  setShowName: (showName) => {
+    set({ showName });
+    persistSessionStateFromStore(get());
+  },
+  setExtensionDisplay: (extensionDisplay) => {
+    set({ extensionDisplay });
+    persistSessionStateFromStore(get());
+  },
+  setGroupBy: (groupBy) => {
+    set({ groupBy });
+    persistSessionStateFromStore(get());
+  },
   setTreeLineStyle: (treeLineStyle) => {
     try {
       localStorage.setItem(TREE_LINE_KEY, treeLineStyle);
@@ -622,6 +745,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       // ignore
     }
     set({ treeLineStyle });
+    persistSessionStateFromStore(get());
   },
   setLibraryViewOrder: (libraryViewOrder) => {
     try {
@@ -630,8 +754,12 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       // ignore
     }
     set({ libraryViewOrder });
+    persistSessionStateFromStore(get());
   },
-  setLibraryViewsExpanded: (libraryViewsExpanded) => set({ libraryViewsExpanded }),
+  setLibraryViewsExpanded: (libraryViewsExpanded) => {
+    set({ libraryViewsExpanded });
+    persistSessionStateFromStore(get());
+  },
   selectFolders: async (folderIds, activePrimary) => {
     const primary = activePrimary ?? folderIds[0] ?? null;
     set({
@@ -643,6 +771,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       selectedDetail: null,
       lastClickedIndex: null,
     });
+    persistSessionStateFromStore(get());
     await get().fetchWindow(0, true);
   },
   setSelectionIds: (entryIds) => {
@@ -667,8 +796,14 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     void get().loadEntryDetail(entryId);
   },
   closeLightbox: () => set({ lightboxEntryId: null }),
-  setPraxisPlatform: (praxisPlatform) => set({ praxisPlatform }),
-  setColorMode: (colorMode) => set({ colorMode }),
+  setPraxisPlatform: (praxisPlatform) => {
+    set({ praxisPlatform });
+    persistSessionStateFromStore(get());
+  },
+  setColorMode: (colorMode) => {
+    set({ colorMode });
+    persistSessionStateFromStore(get());
+  },
   setAweVisualizer: (aweVisualizer) => {
     try {
       localStorage.setItem('vvault.aweVisualizer', aweVisualizer);
@@ -676,6 +811,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       // ignore storage errors
     }
     set({ aweVisualizer });
+    persistSessionStateFromStore(get());
   },
   setCreateFolderModal: (createFolderModal) => set({ createFolderModal }),
   setShadowGuardOpen: (shadowGuardOpen) => set({ shadowGuardOpen }),
@@ -687,10 +823,41 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   bootstrap: async () => {
     try {
-      const [stats, vaultInfo] = await Promise.all([
+      let [stats, vaultInfo] = await Promise.all([
         vaultTransport.query<VaultStatsDto>('vault.stats'),
         vaultTransport.query<VaultInfoDto>('vault.info'),
       ]);
+
+      // Auto-reopen last used vault on cold start if no vault is currently open
+      if (!stats.vault_open) {
+        const lastVaultDir = loadSessionState().lastVaultDir;
+        if (lastVaultDir && !isGhostPath(lastVaultDir, get().ghostVaultDir)) {
+          const checked = await vaultTransport
+            .query<VaultCheckPathResultDto[]>('vault.check_paths', { paths: [lastVaultDir] })
+            .catch(() => []);
+          const hit = checked[0];
+          if (hit?.exists) {
+            await vaultTransport.dispatch('vault.open', { vault_dir: lastVaultDir });
+            [stats, vaultInfo] = await Promise.all([
+              vaultTransport.query<VaultStatsDto>('vault.stats'),
+              vaultTransport.query<VaultInfoDto>('vault.info'),
+            ]);
+          } else {
+            persistSessionStateFromStore(get(), null);
+            const missingKey = normalizePathKey(lastVaultDir);
+            const updatedKnown = get().knownVaults.map((v) =>
+              normalizePathKey(v.vault_dir) === missingKey ? { ...v, exists: false } : v,
+            );
+            persistKnownVaults(updatedKnown);
+            set({ knownVaults: updatedKnown, vaultModalOpen: true });
+            get().addToast(
+              `Last vault not found at ${lastVaultDir} — relocate or select a vault.`,
+              'error',
+            );
+          }
+        }
+      }
+
       set({
         connected: true,
         connectionError: null,
@@ -700,6 +867,27 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
       if (stats.vault_open) {
         await Promise.all([get().fetchWindow(0, true), get().refreshSidebarData(true)]);
+        // Validate restored folder selection against the opened vault's folders
+        const after = get();
+        if (after.activeView === 'folder') {
+          const targets =
+            after.selectedFolderIds.length > 0
+              ? after.selectedFolderIds
+              : after.activeFolderId
+                ? [after.activeFolderId]
+                : [];
+          const validTargets = targets.filter((fid) => folderTreeContainsId(after.folders, fid));
+          if (validTargets.length === 0) {
+            set({
+              activeView: 'all',
+              activeFolderId: null,
+              selectedFolderIds: [],
+              lastClickedFolderId: null,
+            });
+            await get().fetchWindow(0, true);
+          }
+        }
+        persistSessionStateFromStore(get());
       } else {
         set({
           roots: [],
@@ -716,12 +904,21 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
       // Defer non-critical catalog, filesystem discovery, and Shadow Guard reconciliation off startup
       void (async () => {
-        const [opsRes, discovered] = await Promise.all([
+        const existingPaths = get().knownVaults.map((v) => v.vault_dir);
+        const [opsRes, discovered, pathChecks] = await Promise.all([
           vaultTransport.ops().catch(() => null),
           vaultTransport.query<VaultDiscoverDto>('vault.discover').catch(() => null),
+          existingPaths.length > 0
+            ? vaultTransport
+                .query<VaultCheckPathResultDto[]>('vault.check_paths', { paths: existingPaths })
+                .catch(() => [])
+            : Promise.resolve([] as VaultCheckPathResultDto[]),
         ]);
         const ghostDir = discovered?.ghost_vault_dir ?? get().ghostVaultDir;
-        const incoming = [...(discovered?.detected ?? [])];
+        const incoming: KnownVaultEntry[] = (discovered?.detected ?? []).map((d) => ({
+          ...d,
+          exists: true,
+        }));
         const curStats = get().stats;
         const curInfo = get().vaultInfo;
         if (
@@ -733,9 +930,23 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
             vault_dir: curInfo.vault_dir,
             name: curInfo.vault_name ?? 'Vault',
             entry_count: curStats.total_entries,
+            exists: true,
           });
         }
-        const merged = mergeKnownVaults(get().knownVaults, incoming, ghostDir);
+        const checkMap = new Map(
+          pathChecks.map((c) => [normalizePathKey(c.vault_dir), c] as const),
+        );
+        const checkedKnown = get().knownVaults.map((kv) => {
+          const chk = checkMap.get(normalizePathKey(kv.vault_dir));
+          if (!chk) return kv;
+          return {
+            ...kv,
+            exists: chk.exists,
+            name: chk.name ?? kv.name,
+            entry_count: chk.entry_count ?? kv.entry_count,
+          };
+        });
+        const merged = mergeKnownVaults(checkedKnown, incoming, ghostDir);
         persistKnownVaults(merged);
         set((st) => ({
           ops: opsRes ?? st.ops,
@@ -917,6 +1128,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       selectedDetail: null,
       lastClickedIndex: null,
     });
+    persistSessionStateFromStore(get());
     if (view === 'relink') {
       const rq = await vaultTransport.query<RelinkItemDto[]>('root.relink_queue');
       set({ relinkQueue: rq });
@@ -933,21 +1145,25 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   setIncludeSubfolders: async (val) => {
     set({ includeSubfolders: val });
+    persistSessionStateFromStore(get());
     await get().fetchWindow(0, true);
   },
 
   setSearchText: async (text) => {
     set({ searchText: text });
+    persistSessionStateFromStore(get());
     await get().fetchWindow(0, true);
   },
 
   updateFilters: async (patch) => {
     set((s) => ({ filters: { ...s.filters, ...patch } }));
+    persistSessionStateFromStore(get());
     await get().fetchWindow(0, true);
   },
 
   clearFilters: async () => {
     set({ filters: { ...DEFAULT_FILTERS }, searchText: '' });
+    persistSessionStateFromStore(get());
     await get().fetchWindow(0, true);
   },
 
@@ -956,12 +1172,22 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       sortField: field,
       sortOrder: order ?? (s.sortField === field ? (s.sortOrder === 'desc' ? 'asc' : 'desc') : 'desc'),
     }));
+    persistSessionStateFromStore(get());
     await get().fetchWindow(0, true);
   },
 
-  setDisplayMode: (displayMode) => set({ displayMode }),
-  setThumbSize: (thumbSize) => set({ thumbSize: Math.max(120, Math.min(340, thumbSize)) }),
-  setShowFilterBar: (showFilterBar) => set({ showFilterBar }),
+  setDisplayMode: (displayMode) => {
+    set({ displayMode });
+    persistSessionStateFromStore(get());
+  },
+  setThumbSize: (thumbSize) => {
+    set({ thumbSize: Math.max(120, Math.min(340, thumbSize)) });
+    persistSessionStateFromStore(get());
+  },
+  setShowFilterBar: (showFilterBar) => {
+    set({ showFilterBar });
+    persistSessionStateFromStore(get());
+  },
 
   selectEntry: async (entryId, index, mods = {}) => {
     const s = get();
@@ -1019,6 +1245,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     set({ busy: true });
     try {
       await vaultTransport.dispatch('vault.create', { vault_dir: vaultDir, name });
+      persistSessionStateFromStore(get(), vaultDir);
       set({ docUndoDepth: 0, docRedoDepth: 0 });
       await get().bootstrap();
       set({ vaultModalOpen: false, busy: false });
@@ -1033,6 +1260,9 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     set({ busy: true });
     try {
       await vaultTransport.dispatch('vault.open', { vault_dir: vaultDir });
+      if (!isGhostPath(vaultDir, get().ghostVaultDir)) {
+        persistSessionStateFromStore(get(), vaultDir);
+      }
       set({ docUndoDepth: 0, docRedoDepth: 0 });
       await get().bootstrap();
       set({ vaultModalOpen: false, busy: false });
@@ -1087,7 +1317,125 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     const key = normalizePathKey(vaultDir);
     const next = get().knownVaults.filter((v) => normalizePathKey(v.vault_dir) !== key);
     persistKnownVaults(next);
+    const prevSession = loadSessionState();
+    if (prevSession.lastVaultDir && normalizePathKey(prevSession.lastVaultDir) === key) {
+      persistSessionStateFromStore(get(), null);
+    }
     set({ knownVaults: next });
+  },
+
+  refreshKnownVaults: async () => {
+    try {
+      const existingPaths = get().knownVaults.map((v) => v.vault_dir);
+      const [discovered, checks] = await Promise.all([
+        vaultTransport.query<VaultDiscoverDto>('vault.discover').catch(() => null),
+        existingPaths.length > 0
+          ? vaultTransport
+              .query<VaultCheckPathResultDto[]>('vault.check_paths', { paths: existingPaths })
+              .catch(() => [])
+          : Promise.resolve([] as VaultCheckPathResultDto[]),
+      ]);
+      const ghostDir = discovered?.ghost_vault_dir ?? get().ghostVaultDir;
+      const checkMap = new Map(checks.map((c) => [normalizePathKey(c.vault_dir), c] as const));
+      const updatedExisting = get().knownVaults.map((kv) => {
+        const chk = checkMap.get(normalizePathKey(kv.vault_dir));
+        if (!chk) return kv;
+        return {
+          ...kv,
+          exists: chk.exists,
+          name: chk.name ?? kv.name,
+          entry_count: chk.entry_count ?? kv.entry_count,
+        };
+      });
+      const incoming: KnownVaultEntry[] = (discovered?.detected ?? []).map((d) => ({
+        ...d,
+        exists: true,
+      }));
+      const curStats = get().stats;
+      const curInfo = get().vaultInfo;
+      if (
+        curStats?.vault_open &&
+        curInfo?.vault_dir &&
+        !isGhostPath(curInfo.vault_dir, ghostDir)
+      ) {
+        incoming.unshift({
+          vault_dir: curInfo.vault_dir,
+          name: curInfo.vault_name ?? 'Vault',
+          entry_count: curStats.total_entries,
+          exists: true,
+        });
+      }
+      const merged = mergeKnownVaults(updatedExisting, incoming, ghostDir);
+      persistKnownVaults(merged);
+      set((st) => ({
+        vaultPresets: discovered?.presets ?? st.vaultPresets,
+        ghostVaultDir: ghostDir,
+        knownVaults: merged,
+      }));
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  renameVault: async (vaultDir, newName) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    set({ busy: true });
+    try {
+      await vaultTransport.dispatch('vault.rename', { vault_dir: vaultDir, new_name: trimmed });
+      const key = normalizePathKey(vaultDir);
+      const nextKnown = get().knownVaults.map((v) =>
+        normalizePathKey(v.vault_dir) === key ? { ...v, name: trimmed } : v,
+      );
+      persistKnownVaults(nextKnown);
+      set((st) => ({
+        busy: false,
+        knownVaults: nextKnown,
+        vaultInfo:
+          st.vaultInfo?.vault_dir && normalizePathKey(st.vaultInfo.vault_dir) === key
+            ? { ...st.vaultInfo, vault_name: trimmed }
+            : st.vaultInfo,
+      }));
+      get().addToast(`Renamed vault to "${trimmed}"`, 'success');
+    } catch (err) {
+      set({ busy: false });
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  relocateKnownVault: async (oldVaultDir, newVaultDir) => {
+    set({ busy: true });
+    try {
+      const checks = await vaultTransport.query<VaultCheckPathResultDto[]>('vault.check_paths', {
+        paths: [newVaultDir],
+      });
+      const hit = checks[0];
+      if (!hit?.exists) {
+        set({ busy: false });
+        get().addToast('Selected folder does not contain vault.sqlite', 'error');
+        return;
+      }
+      const oldKey = normalizePathKey(oldVaultDir);
+      const filtered = get().knownVaults.filter((v) => normalizePathKey(v.vault_dir) !== oldKey);
+      const merged = mergeKnownVaults(
+        filtered,
+        [
+          {
+            vault_dir: newVaultDir,
+            name: hit.name ?? 'Vault',
+            entry_count: hit.entry_count ?? undefined,
+            exists: true,
+          },
+        ],
+        get().ghostVaultDir,
+      );
+      persistKnownVaults(merged);
+      set({ knownVaults: merged, busy: false });
+      await get().openVault(newVaultDir);
+    } catch (err) {
+      set({ busy: false });
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
   },
 
   enterEagleGhostMode: async (libraryPath) => {

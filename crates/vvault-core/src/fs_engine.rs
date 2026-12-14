@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use ignore::WalkBuilder;
@@ -684,16 +684,43 @@ fn needs_thumb_queue(ext: &str, thumbs_dir: &Path, quick_hash: &str) -> bool {
     supported && !thumbs_dir.join(format!("{quick_hash}.webp")).is_file()
 }
 
+static BG_THUMB_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+static HEAVY_THUMB_LOCK: Mutex<()> = Mutex::new(());
+
+fn bg_thumb_pool() -> &'static rayon::ThreadPool {
+    BG_THUMB_POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .thread_name(|i| format!("vvault-bg-thumb-{i}"))
+            .build()
+            .expect("bg thumb pool")
+    })
+}
+
+fn is_heavy_thumb_ext(ext: &str) -> bool {
+    matches!(
+        ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str(),
+        "psd" | "psb" | "afphoto" | "afdesign" | "afpub" | "af" | "mp4" | "mov" | "webm" | "mkv" | "avi" | "pdf" | "ai"
+    )
+}
+
 /// Decoupled background thumbnail generator: renders missing WebP thumbnails onto `<vault_dir>/thumbs/`
 /// cleanly without holding `Mutex<Dispatcher>` or blocking SQLite queries.
 pub fn spawn_background_thumb_worker(thumbs_dir: PathBuf, jobs: Vec<(PathBuf, String, String)>) {
     std::thread::spawn(move || {
-        jobs.into_par_iter().for_each(|(path, ext, thumb_key)| {
-            let target = thumbs_dir.join(format!("{thumb_key}.webp"));
-            if target.is_file() || !path.is_file() {
-                return;
-            }
-            let _ = generate_thumbnail_and_palette(&path, &ext, &thumbs_dir, &thumb_key, 320);
+        bg_thumb_pool().install(|| {
+            jobs.into_par_iter().for_each(|(path, ext, thumb_key)| {
+                let target = thumbs_dir.join(format!("{thumb_key}.webp"));
+                if target.is_file() || !path.is_file() {
+                    return;
+                }
+                let _heavy_guard = if is_heavy_thumb_ext(&ext) {
+                    Some(HEAVY_THUMB_LOCK.lock().unwrap_or_else(|e| e.into_inner()))
+                } else {
+                    None
+                };
+                let _ = generate_thumbnail_and_palette(&path, &ext, &thumbs_dir, &thumb_key, 320);
+            });
         });
     });
 }
@@ -706,21 +733,28 @@ pub fn spawn_background_thumb_worker_with_palettes(
     jobs: Vec<(i64, PathBuf, String, String)>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        let extracted: Vec<(i64, Vec<String>)> = jobs
-            .into_par_iter()
-            .filter_map(|(entry_id, path, ext, thumb_key)| {
-                if !path.is_file() {
-                    return None;
-                }
-                let res =
-                    generate_thumbnail_and_palette(&path, &ext, &thumbs_dir, &thumb_key, 320).ok()?;
-                if res.palette.is_empty() {
-                    None
-                } else {
-                    Some((entry_id, res.palette))
-                }
-            })
-            .collect();
+        let extracted: Vec<(i64, Vec<String>)> = bg_thumb_pool().install(|| {
+            jobs.into_par_iter()
+                .filter_map(|(entry_id, path, ext, thumb_key)| {
+                    if !path.is_file() {
+                        return None;
+                    }
+                    let _heavy_guard = if is_heavy_thumb_ext(&ext) {
+                        Some(HEAVY_THUMB_LOCK.lock().unwrap_or_else(|e| e.into_inner()))
+                    } else {
+                        None
+                    };
+                    let res =
+                        generate_thumbnail_and_palette(&path, &ext, &thumbs_dir, &thumb_key, 320)
+                            .ok()?;
+                    if res.palette.is_empty() {
+                        None
+                    } else {
+                        Some((entry_id, res.palette))
+                    }
+                })
+                .collect()
+        });
 
         if extracted.is_empty() {
             return;

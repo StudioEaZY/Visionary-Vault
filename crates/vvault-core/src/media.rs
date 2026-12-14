@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Mutex;
 
 use image::{imageops::FilterType, DynamicImage, ImageFormat, RgbaImage};
 use psd::Psd;
@@ -9,6 +10,9 @@ use regex::Regex;
 
 use crate::db::normalize_hex;
 use crate::CoreError;
+
+#[cfg(windows)]
+static SHELL_THUMB_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Default)]
 pub struct MediaThumbResult {
@@ -351,6 +355,7 @@ fn extract_windows_shell_thumbnail(path: &Path, max_dim: u32) -> Option<DynamicI
         }
     }
 
+    let _shell_guard = SHELL_THUMB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let size_px = max_dim.clamp(64, 512) as i32;
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let wide = HSTRING::from(abs.as_os_str());
@@ -443,6 +448,82 @@ fn extract_windows_shell_thumbnail(_path: &Path, _max_dim: u32) -> Option<Dynami
     None
 }
 
+fn extract_psd_embedded_thumbnail(path: &Path) -> Option<DynamicImage> {
+    let mut f = File::open(path).ok()?;
+    let mut hdr = [0u8; 26];
+    f.read_exact(&mut hdr).ok()?;
+    if &hdr[0..4] != b"8BPS" {
+        return None;
+    }
+    let version = u16::from_be_bytes([hdr[4], hdr[5]]);
+    if version != 1 && version != 2 {
+        return None;
+    }
+
+    let mut len_buf = [0u8; 4];
+    f.read_exact(&mut len_buf).ok()?;
+    let color_mode_len = u32::from_be_bytes(len_buf) as i64;
+    if color_mode_len > 64 * 1024 * 1024 {
+        return None;
+    }
+    if color_mode_len > 0 {
+        f.seek(SeekFrom::Current(color_mode_len)).ok()?;
+    }
+
+    f.read_exact(&mut len_buf).ok()?;
+    let res_len = u32::from_be_bytes(len_buf) as usize;
+    if res_len < 12 || res_len > 16 * 1024 * 1024 {
+        return None;
+    }
+
+    let mut res_buf = vec![0u8; res_len];
+    f.read_exact(&mut res_buf).ok()?;
+
+    let mut pos = 0usize;
+    while pos + 12 <= res_buf.len() {
+        if &res_buf[pos..pos + 4] != b"8BIM" {
+            break;
+        }
+        pos += 4;
+        let res_id = u16::from_be_bytes([res_buf[pos], res_buf[pos + 1]]);
+        pos += 2;
+
+        if pos >= res_buf.len() {
+            break;
+        }
+        let name_len = res_buf[pos] as usize;
+        let padded_name_len = ((1 + name_len) + 1) & !1;
+        if pos + padded_name_len + 4 > res_buf.len() {
+            break;
+        }
+        pos += padded_name_len;
+
+        let data_len = u32::from_be_bytes([
+            res_buf[pos],
+            res_buf[pos + 1],
+            res_buf[pos + 2],
+            res_buf[pos + 3],
+        ]) as usize;
+        pos += 4;
+        if pos + data_len > res_buf.len() {
+            break;
+        }
+
+        if (res_id == 1036 || res_id == 1033) && data_len > 28 {
+            let thumb_bytes = &res_buf[pos + 28..pos + data_len];
+            if let Ok(img) = image::load_from_memory_with_format(thumb_bytes, ImageFormat::Jpeg) {
+                if img.width() >= 16 && img.height() >= 16 {
+                    return Some(img);
+                }
+            }
+        }
+
+        let padded_data_len = (data_len + 1) & !1;
+        pos = pos.saturating_add(padded_data_len);
+    }
+    None
+}
+
 fn extract_embedded_png_thumbnail(path: &Path) -> Option<DynamicImage> {
     const PNG_SIG: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     const PNG_IEND: [u8; 8] = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
@@ -471,6 +552,28 @@ fn extract_embedded_png_thumbnail(path: &Path) -> Option<DynamicImage> {
 /// Decodes raster images, PSDs, Affinity/video/vector Windows shell previews, writes a WebP thumbnail,
 /// and extracts up to 7 palette colors.
 pub fn generate_thumbnail_and_palette(
+    path: &Path,
+    ext: &str,
+    thumbs_dir: &Path,
+    thumb_key: &str,
+    max_dim: u32,
+) -> Result<MediaThumbResult, CoreError> {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        generate_thumbnail_and_palette_inner(path, ext, thumbs_dir, thumb_key, max_dim)
+    }));
+    match outcome {
+        Ok(res) => res,
+        Err(_) => {
+            eprintln!(
+                "vvault-core: recovered from panic while generating thumbnail for {}",
+                path.display()
+            );
+            Ok(MediaThumbResult::default())
+        }
+    }
+}
+
+fn generate_thumbnail_and_palette_inner(
     path: &Path,
     ext: &str,
     thumbs_dir: &Path,
@@ -534,22 +637,24 @@ pub fn generate_thumbnail_and_palette(
 
     let dyn_img: Option<DynamicImage> = match ext_lc.as_str() {
         "psd" | "psb" => {
-            let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-            if file_size > 40 * 1024 * 1024 {
-                extract_windows_shell_thumbnail(path, max_dim).or_else(|| {
+            extract_psd_embedded_thumbnail(path)
+                .or_else(|| extract_windows_shell_thumbnail(path, max_dim))
+                .or_else(|| {
+                    let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+                    let dims_ok = probe_dimensions(path, &ext_lc)
+                        .is_some_and(|(w, h)| w <= 6000 && h <= 6000 && (w as u64 * h as u64) <= 36_000_000);
+                    if file_size > 25 * 1024 * 1024 || !dims_ok {
+                        return None;
+                    }
                     let bytes = std::fs::read(path).ok()?;
-                    let psd = Psd::from_bytes(&bytes).ok()?;
-                    RgbaImage::from_raw(psd.width(), psd.height(), psd.rgba())
-                        .map(DynamicImage::ImageRgba8)
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let psd = Psd::from_bytes(&bytes).ok()?;
+                        RgbaImage::from_raw(psd.width(), psd.height(), psd.rgba())
+                            .map(DynamicImage::ImageRgba8)
+                    }))
+                    .ok()
+                    .flatten()
                 })
-            } else {
-                let bytes = std::fs::read(path)?;
-                match Psd::from_bytes(&bytes) {
-                    Ok(psd) => RgbaImage::from_raw(psd.width(), psd.height(), psd.rgba())
-                        .map(DynamicImage::ImageRgba8),
-                    Err(_) => extract_windows_shell_thumbnail(path, max_dim),
-                }
-            }
         }
         "afphoto" | "afdesign" | "afpub" | "af" => extract_windows_shell_thumbnail(path, max_dim)
             .or_else(|| extract_embedded_png_thumbnail(path)),
@@ -557,7 +662,14 @@ pub fn generate_thumbnail_and_palette(
             extract_windows_shell_thumbnail(path, max_dim)
         }
         "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" => {
-            image::open(path).ok()
+            let safe_dims = probe_dimensions(path, &ext_lc).map_or(true, |(w, h)| {
+                w <= 16_384 && h <= 16_384 && (w as u64 * h as u64) <= 120_000_000
+            });
+            if safe_dims {
+                image::open(path).ok()
+            } else {
+                None
+            }
         }
         _ => None,
     };
@@ -603,6 +715,7 @@ pub fn mime_type_for_ext(ext: &str) -> &'static str {
         "png" | "apng" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
+        "avif" => "image/avif",
         "gif" => "image/gif",
         "svg" => "image/svg+xml",
         "bmp" => "image/bmp",
@@ -624,7 +737,7 @@ pub fn mime_type_for_ext(ext: &str) -> &'static str {
         "obj" | "stl" | "fbx" => "application/octet-stream",
         "pdf" | "ai" => "application/pdf",
         "md" => "text/markdown; charset=utf-8",
-        "txt" | "colour" | "url" => "text/plain; charset=utf-8",
+        "txt" | "log" | "colour" | "url" => "text/plain; charset=utf-8",
         "json" => "application/json; charset=utf-8",
         "html" | "htm" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
@@ -748,5 +861,48 @@ mod tests {
         assert_eq!(parse_http_range("bytes=100-110", 100, 4096), None);
         assert_eq!(parse_http_range("bytes=0-1", 0, 4096), None);
         assert_eq!(parse_http_range("bytes=20-10", 100, 4096), None);
+    }
+
+    #[test]
+    fn psd_embedded_8bim_thumbnail_extracts_cleanly() {
+        let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(32, 32, image::Rgba([200, 80, 40, 255])));
+        let mut jpeg_bytes = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut jpeg_bytes), ImageFormat::Jpeg)
+            .unwrap();
+
+        let mut res_block = Vec::new();
+        res_block.extend_from_slice(b"8BIM");
+        res_block.extend_from_slice(&1036u16.to_be_bytes());
+        res_block.extend_from_slice(&[0u8, 0u8]); // empty Pascal name padded to 2 bytes
+        let data_len = (28 + jpeg_bytes.len()) as u32;
+        res_block.extend_from_slice(&data_len.to_be_bytes());
+        res_block.extend_from_slice(&1u32.to_be_bytes()); // kJpegRGB
+        res_block.extend_from_slice(&[0u8; 24]); // remaining 28-byte header
+        res_block.extend_from_slice(&jpeg_bytes);
+        if res_block.len() % 2 == 1 {
+            res_block.push(0);
+        }
+
+        let mut psd_bytes = Vec::new();
+        psd_bytes.extend_from_slice(b"8BPS");
+        psd_bytes.extend_from_slice(&1u16.to_be_bytes()); // version 1
+        psd_bytes.extend_from_slice(&[0u8; 6]); // reserved
+        psd_bytes.extend_from_slice(&3u16.to_be_bytes()); // channels
+        psd_bytes.extend_from_slice(&4000u32.to_be_bytes()); // height
+        psd_bytes.extend_from_slice(&6000u32.to_be_bytes()); // width
+        psd_bytes.extend_from_slice(&8u16.to_be_bytes()); // depth
+        psd_bytes.extend_from_slice(&3u16.to_be_bytes()); // RGB color mode
+        psd_bytes.extend_from_slice(&0u32.to_be_bytes()); // color mode data len
+        psd_bytes.extend_from_slice(&(res_block.len() as u32).to_be_bytes());
+        psd_bytes.extend_from_slice(&res_block);
+
+        let tmp = std::env::temp_dir().join(format!("vvault_test_psd_{}.psd", std::process::id()));
+        std::fs::write(&tmp, &psd_bytes).unwrap();
+        let extracted = extract_psd_embedded_thumbnail(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+
+        let decoded = extracted.expect("should extract embedded 8BIM 1036 JPEG thumbnail");
+        assert_eq!(decoded.width(), 32);
+        assert_eq!(decoded.height(), 32);
     }
 }

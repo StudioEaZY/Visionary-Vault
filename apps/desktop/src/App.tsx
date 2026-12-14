@@ -17,6 +17,7 @@ import { GalleryPanel } from './panels/GalleryPanel';
 import { InspectorPanelView } from './panels/InspectorPanelView';
 import { SidebarPanel } from './panels/SidebarPanel';
 import { useVaultStore } from './store/vaultStore';
+import { vaultTransport, type CrashReportDto } from './transport';
 
 const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal').then((m) => ({ default: m.CommandPaletteModal })),
@@ -124,6 +125,26 @@ const styles = stylex.create({
     boxShadow: '0 14px 36px rgba(0, 0, 0, 0.5)',
     fontFamily: praxisVars.fontUi,
   },
+  crashBar: {
+    position: 'fixed',
+    left: '50%',
+    top: '44px',
+    transform: 'translateX(-50%)',
+    zIndex: 915,
+    maxWidth: 'min(760px, 92vw)',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    padding: '8px 12px',
+    borderRadius: '10px',
+    backgroundColor: 'rgba(38, 20, 24, 0.95)',
+    backdropFilter: 'blur(20px)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(245, 57, 79, 0.45)',
+    boxShadow: '0 14px 36px rgba(0, 0, 0, 0.55)',
+    fontFamily: praxisVars.fontUi,
+  },
 });
 
 const INITIAL_PANELS: readonly Panel[] = [
@@ -136,9 +157,9 @@ const INITIAL_PANELS: readonly Panel[] = [
     headerVariant: 'app-shell',
     seamGrid: {
       colTracks: [
-        { id: 'col-left', weight: 2.2, fixedPx: null, minPx: 220 },
-        { id: 'col-center', weight: 5.3, fixedPx: null, minPx: 320 },
-        { id: 'col-right', weight: 2.5, fixedPx: null, minPx: 260 },
+        { id: 'col-left', weight: 1.7, fixedPx: null, minPx: 220 },
+        { id: 'col-center', weight: 6.3, fixedPx: null, minPx: 320 },
+        { id: 'col-right', weight: 2.0, fixedPx: null, minPx: 260 },
       ],
       rowTracks: [{ id: 'row-main', weight: 1, fixedPx: null, minPx: 80 }],
       cells: [
@@ -209,6 +230,7 @@ export default function App() {
     x: number;
     y: number;
   } | null>(null);
+  const [lastCrash, setLastCrash] = useState<CrashReportDto | null>(null);
 
   const documentAdapter = useMemo<HistoryStreamAdapter>(
     () => ({
@@ -232,6 +254,12 @@ export default function App() {
 
   useEffect(() => {
     void bootstrap();
+    void vaultTransport
+      .getLastCrash()
+      .then((c) => {
+        if (c) setLastCrash(c);
+      })
+      .catch(() => {});
   }, [bootstrap]);
 
   useEffect(() => {
@@ -417,6 +445,40 @@ export default function App() {
           {lightboxOpen && <LightboxModal />}
         </Suspense>
         <AwePanelContextMenu target={aweCtxTarget} onClose={() => setAweCtxTarget(null)} />
+        {lastCrash && (
+          <div {...stylex.props(styles.crashBar)}>
+            <PraxisBadge label="Previous Crash" variant="error" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <PraxisText size="xs" maxLines={2}>
+                [{lastCrash.source}] {lastCrash.message}
+              </PraxisText>
+            </div>
+            <PraxisButton
+              label="Copy Report"
+              variant="secondary"
+              onClick={() => {
+                const txt = JSON.stringify(lastCrash, null, 2);
+                void navigator.clipboard?.writeText(txt);
+                useVaultStore.getState().addToast('Copied crash report to clipboard', 'info');
+              }}
+            />
+            {vaultTransport.runtimeKind === 'tauri' && (
+              <PraxisButton
+                label="Open Logs"
+                variant="ghost"
+                onClick={() => void vaultTransport.openCrashLog()}
+              />
+            )}
+            <PraxisButton
+              label="Dismiss"
+              variant="ghost"
+              onClick={() => {
+                setLastCrash(null);
+                void vaultTransport.clearLastCrash();
+              }}
+            />
+          </div>
+        )}
         {toasts.length > 0 && (
           <div {...stylex.props(styles.toastStack)}>
             {toasts.map((t) => (

@@ -54,6 +54,54 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
                 None,
             ))
         }
+        VaultAction::Rename { vault_dir, new_name } => {
+            let trimmed = new_name.trim();
+            if trimmed.is_empty() {
+                return Err(CoreError::Validation("vault name cannot be empty".into()));
+            }
+            let target = Path::new(&vault_dir);
+            if !target.join("vault.sqlite").is_file() {
+                return Err(CoreError::NotFound(format!(
+                    "vault.sqlite not found in {vault_dir}"
+                )));
+            }
+            let target_canon = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+            let matches_active = db
+                .as_ref()
+                .map(|cur| {
+                    let cur_canon = fs::canonicalize(&cur.vault_dir)
+                        .unwrap_or_else(|_| cur.vault_dir.clone());
+                    cur_canon == target_canon
+                })
+                .unwrap_or(false);
+
+            if matches_active {
+                if let Some(cur) = db.as_mut() {
+                    cur.writer.execute(
+                        "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('vault_name', ?1)",
+                        rusqlite::params![trimmed],
+                    )?;
+                }
+            } else {
+                let opened = VaultDb::open(target)?;
+                opened.writer.execute(
+                    "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('vault_name', ?1)",
+                    rusqlite::params![trimmed],
+                )?;
+            }
+
+            Ok((
+                json!({
+                    "renamed": true,
+                    "vault_dir": vault_dir,
+                    "name": trimmed,
+                    "active_updated": matches_active,
+                }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
         VaultAction::Backup { dest_dir } => {
             let vault = db.as_ref().ok_or(CoreError::VaultNotOpen)?;
             let dest = vault.backup(dest_dir.as_deref().map(Path::new))?;
@@ -350,6 +398,47 @@ pub fn query_vault(
             Ok(Value::Array(items))
         }
         VaultQueryOp::Discover => Ok(discover_vaults_and_presets()),
+        VaultQueryOp::CheckPaths { paths } => {
+            let results: Vec<Value> = paths
+                .into_iter()
+                .map(|p| {
+                    let path = Path::new(&p);
+                    if !path.join("vault.sqlite").is_file() {
+                        return json!({
+                            "vault_dir": p,
+                            "exists": false,
+                            "name": Value::Null,
+                            "entry_count": Value::Null,
+                        });
+                    }
+                    if let Ok(vdb) = VaultDb::open_readonly(path) {
+                        let name = vdb.vault_name().unwrap_or_else(|_| "Vault".into());
+                        let entry_count: i64 = vdb
+                            .reader
+                            .query_row(
+                                "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL",
+                                [],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(0);
+                        json!({
+                            "vault_dir": p,
+                            "exists": true,
+                            "name": name,
+                            "entry_count": entry_count,
+                        })
+                    } else {
+                        json!({
+                            "vault_dir": p,
+                            "exists": false,
+                            "name": Value::Null,
+                            "entry_count": Value::Null,
+                        })
+                    }
+                })
+                .collect();
+            Ok(Value::Array(results))
+        }
     }
 }
 

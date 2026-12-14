@@ -1,11 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   Database,
+  EyeOff,
   FolderInput,
   FolderOpen,
   FolderPlus,
   HardDrive,
+  Pencil,
   RefreshCw,
   ShieldCheck,
   Trash2,
@@ -86,6 +88,10 @@ export const VaultManagerModal: React.FC = () => {
   const openVault = useVaultStore((s) => s.openVault);
   const switchVault = useVaultStore((s) => s.switchVault);
   const deleteVault = useVaultStore((s) => s.deleteVault);
+  const removeKnownVault = useVaultStore((s) => s.removeKnownVault);
+  const refreshKnownVaults = useVaultStore((s) => s.refreshKnownVaults);
+  const renameVault = useVaultStore((s) => s.renameVault);
+  const relocateKnownVault = useVaultStore((s) => s.relocateKnownVault);
   const backupVault = useVaultStore((s) => s.backupVault);
   const addRoot = useVaultStore((s) => s.addRoot);
   const removeRoot = useVaultStore((s) => s.removeRoot);
@@ -103,6 +109,13 @@ export const VaultManagerModal: React.FC = () => {
     name: string;
     vault_dir: string;
   } | null>(null);
+  const [renamingDir, setRenamingDir] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshKnownVaults();
+  }, [open, refreshKnownVaults]);
 
   const resolvedCreatePath = useMemo(() => {
     if (preset === 'custom') return customVaultDir.trim();
@@ -169,9 +182,19 @@ export const VaultManagerModal: React.FC = () => {
 
         <PraxisSurface variant="inset" padding="sm" noise={false}>
           <div {...stylex.props(styles.cardInner)}>
-            <span {...stylex.props(sharedStyles.sectionHeader)}>
-              Detected & Recent Vaults ({knownVaults.length})
-            </span>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <span {...stylex.props(sharedStyles.sectionHeader)}>
+                Detected & Recent Vaults ({knownVaults.length})
+              </span>
+              <PraxisIconButton
+                size="sm"
+                variant="ghost"
+                icon={<RefreshCw size={12} />}
+                ariaLabel="Rescan vaults on disk"
+                isDisabled={busy}
+                onClick={() => void refreshKnownVaults()}
+              />
+            </div>
             {knownVaults.length === 0 ? (
               <PraxisText size="xs" color="secondary">
                 No existing vaults found in Documents, AppData, or Home yet. Create one below.
@@ -180,38 +203,110 @@ export const VaultManagerModal: React.FC = () => {
               knownVaults.map((v) => {
                 const isActive =
                   stats?.vault_open && v.vault_dir.replace(/\\/g, '/').toLowerCase() === activeVaultNorm;
+                const isMissing = v.exists === false;
+                const isRenaming = renamingDir === v.vault_dir;
                 return (
                   <div key={v.vault_dir} {...stylex.props(styles.rootRow)}>
                     <div {...stylex.props(styles.rootMeta)}>
-                      <div {...stylex.props(sharedStyles.rowCompact)}>
-                        <Database size={12} />
-                        <PraxisText size="sm" weight="semibold">
-                          {v.name}
-                        </PraxisText>
-                        {typeof v.entry_count === 'number' && (
-                          <PraxisBadge label={`${v.entry_count} assets`} variant="neutral" />
-                        )}
-                        {isActive && <PraxisBadge label="Active" variant="success" />}
-                      </div>
+                      {isRenaming ? (
+                        <div {...stylex.props(styles.inputRow)}>
+                          <PraxisTextInput
+                            value={renameDraft}
+                            onChange={setRenameDraft}
+                            onEnter={(val) => {
+                              if (val.trim()) {
+                                void renameVault(v.vault_dir, val.trim());
+                                setRenamingDir(null);
+                              }
+                            }}
+                            placeholder="Vault display name"
+                            ariaLabel={`Rename vault ${v.name}`}
+                          />
+                          <PraxisButton
+                            label="Save"
+                            variant="primary"
+                            isDisabled={busy || !renameDraft.trim()}
+                            onClick={() => {
+                              void renameVault(v.vault_dir, renameDraft.trim());
+                              setRenamingDir(null);
+                            }}
+                          />
+                          <PraxisButton
+                            label="Cancel"
+                            variant="ghost"
+                            onClick={() => setRenamingDir(null)}
+                          />
+                        </div>
+                      ) : (
+                        <div {...stylex.props(sharedStyles.rowCompact)}>
+                          <Database size={12} />
+                          <PraxisText size="sm" weight="semibold">
+                            {v.name}
+                          </PraxisText>
+                          {typeof v.entry_count === 'number' && !isMissing && (
+                            <PraxisBadge label={`${v.entry_count} assets`} variant="neutral" />
+                          )}
+                          {isMissing && <PraxisBadge label="Missing on disk" variant="warning" />}
+                          {isActive && !isMissing && <PraxisBadge label="Active" variant="success" />}
+                        </div>
+                      )}
                       <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
                         {v.vault_dir}
                       </PraxisText>
                     </div>
                     <div {...stylex.props(sharedStyles.rowCompact)}>
-                      <PraxisButton
-                        label={isActive ? 'Reopen' : 'Open'}
-                        variant={isActive ? 'ghost' : 'secondary'}
-                        isDisabled={busy}
-                        onClick={() => void switchVault(v.vault_dir)}
-                      />
+                      {isMissing ? (
+                        <PraxisButton
+                          label="Relocate..."
+                          variant="secondary"
+                          isDisabled={busy || vaultTransport.runtimeKind !== 'tauri'}
+                          onClick={() => {
+                            void vaultTransport
+                              .pickDirectory(`Relocate Vault "${v.name}"`)
+                              .then((picked) => {
+                                if (picked) void relocateKnownVault(v.vault_dir, picked);
+                              });
+                          }}
+                        />
+                      ) : (
+                        <>
+                          <PraxisButton
+                            label={isActive ? 'Reopen' : 'Open'}
+                            variant={isActive ? 'ghost' : 'secondary'}
+                            isDisabled={busy}
+                            onClick={() => void switchVault(v.vault_dir)}
+                          />
+                          <PraxisIconButton
+                            size="sm"
+                            variant="ghost"
+                            icon={<Pencil size={12} />}
+                            ariaLabel={`Rename vault ${v.name}`}
+                            isDisabled={busy}
+                            onClick={() => {
+                              setRenamingDir(v.vault_dir);
+                              setRenameDraft(v.name);
+                            }}
+                          />
+                        </>
+                      )}
                       <PraxisIconButton
                         size="sm"
                         variant="ghost"
-                        icon={<Trash2 size={12} />}
-                        ariaLabel={`Delete vault ${v.name}`}
+                        icon={<EyeOff size={12} />}
+                        ariaLabel={`Forget vault ${v.name} from list`}
                         isDisabled={busy}
-                        onClick={() => setConfirmDeleteVault({ name: v.name, vault_dir: v.vault_dir })}
+                        onClick={() => removeKnownVault(v.vault_dir)}
                       />
+                      {!isMissing && (
+                        <PraxisIconButton
+                          size="sm"
+                          variant="ghost"
+                          icon={<Trash2 size={12} />}
+                          ariaLabel={`Delete vault ${v.name}`}
+                          isDisabled={busy}
+                          onClick={() => setConfirmDeleteVault({ name: v.name, vault_dir: v.vault_dir })}
+                        />
+                      )}
                     </div>
                   </div>
                 );
