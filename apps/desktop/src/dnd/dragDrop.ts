@@ -1,0 +1,200 @@
+import { create } from 'zustand';
+import type { ActiveViewKind } from '../store/vaultStore';
+import { applyDrop } from './dropActions';
+
+export type DropPayload =
+  | { kind: 'entries'; ids: number[]; thumbUrl?: string; title?: string }
+  | { kind: 'folder'; id: string; title: string }
+  | { kind: 'library'; id: ActiveViewKind; title: string }
+  | { kind: 'trash'; entryIds: number[]; folderIds: string[]; title: string };
+
+type DropTargetKind =
+  | 'folder'
+  | 'folder-root'
+  | 'library'
+  | 'gallery'
+  | 'trash-incinerator';
+
+export interface DropTarget {
+  kind: DropTargetKind;
+  id: string;
+  /** Present for folder targets so dragging above/below can preserve the target's parent. */
+  parentId?: string | null;
+  position?: 'above' | 'on' | 'below';
+}
+
+interface ExternalDragState {
+  active: boolean;
+  paths: string[];
+  x: number;
+  y: number;
+  target: DropTarget | null;
+}
+
+interface DndState {
+  drag: { payload: DropPayload; x: number; y: number; target: DropTarget | null } | null;
+  external: ExternalDragState | null;
+  beginDrag: (payload: DropPayload, x: number, y: number, target: DropTarget | null) => void;
+  moveDrag: (x: number, y: number, target: DropTarget | null) => void;
+  endDrag: () => void;
+  beginExternal: (paths: string[], x: number, y: number, target: DropTarget | null) => void;
+  moveExternal: (x: number, y: number, target: DropTarget | null) => void;
+  endExternal: () => void;
+}
+
+export const useDndStore = create<DndState>((set) => ({
+  drag: null,
+  external: null,
+  beginDrag: (payload, x, y, target) => set({ drag: { payload, x, y, target } }),
+  moveDrag: (x, y, target) =>
+    set((state) => (state.drag ? { drag: { ...state.drag, x, y, target } } : state)),
+  endDrag: () => set({ drag: null }),
+  beginExternal: (paths, x, y, target) =>
+    set({ external: { active: true, paths, x, y, target } }),
+  moveExternal: (x, y, target) =>
+    set((state) => (state.external ? { external: { ...state.external, x, y, target } } : state)),
+  endExternal: () => set({ external: null }),
+}));
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+function isCompatible(payload: DropPayload, target: DropTarget): boolean {
+  if (payload.kind === 'trash') return target.kind === 'trash-incinerator';
+  if (target.kind === 'trash-incinerator') return false;
+  if (payload.kind === 'entries') {
+    if (target.kind === 'folder') return true;
+    if (target.kind === 'library') {
+      return ['all', 'uncategorized', 'untagged', 'tags', 'trash'].includes(target.id);
+    }
+    return false;
+  }
+  if (payload.kind === 'folder') {
+    if (target.kind === 'gallery' || target.kind === 'library') return false;
+    return target.kind === 'folder' || target.kind === 'folder-root';
+  }
+  // Library views can be reordered by dragging one onto another.
+  return target.kind === 'library' && target.id !== payload.id;
+}
+
+export function resolveDropTargetAt(
+  x: number,
+  y: number,
+  payload: DropPayload | 'external',
+): DropTarget | null {
+  if (typeof document === 'undefined') return null;
+  const element = document.elementFromPoint(x, y);
+  const zone = element?.closest<HTMLElement>('[data-vvault-drop]');
+  if (!zone) return null;
+
+  const rawKind = zone.dataset.vvaultDrop as DropTargetKind | undefined;
+  const id = zone.dataset.vvaultDropId ?? '';
+  if (!rawKind || !id && rawKind !== 'gallery' && rawKind !== 'folder-root') return null;
+
+  const target: DropTarget = {
+    kind: rawKind,
+    id,
+    parentId: zone.dataset.vvaultDropParentId || null,
+  };
+
+  if (rawKind === 'folder') {
+    const rect = zone.getBoundingClientRect();
+    const ratio = (y - rect.top) / Math.max(1, rect.height);
+    target.position = ratio < 0.28 ? 'above' : ratio > 0.72 ? 'below' : 'on';
+  }
+
+  if (payload === 'external') return target;
+  return isCompatible(payload, target) ? target : null;
+}
+
+let lastDragEndedAt = 0;
+
+export function consumeDragClickSuppression(): boolean {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return now - lastDragEndedAt < 180;
+}
+
+export function startPointerDrag(
+  event: {
+    button: number;
+    clientX: number;
+    clientY: number;
+    pointerId?: number;
+    target?: EventTarget | null;
+  },
+  payload: DropPayload,
+): void {
+  if (!isTauriRuntime() || event.button !== 0) return;
+
+  const startX = event.clientX;
+  const startY = event.clientY;
+  let active = false;
+  let cleaned = false;
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    window.removeEventListener('pointermove', onMove, true);
+    window.removeEventListener('pointerup', onUp, true);
+    window.removeEventListener('pointercancel', onCancel, true);
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('blur', onBlur);
+    document.body.classList.remove('vvault-internal-dragging');
+  };
+
+  const onMove = (ev: PointerEvent) => {
+    if (!active) {
+      const moved = Math.hypot(ev.clientX - startX, ev.clientY - startY);
+      if (moved < 6) return;
+      active = true;
+      document.body.classList.add('vvault-internal-dragging');
+      useDndStore.getState().beginDrag(
+        payload,
+        ev.clientX,
+        ev.clientY,
+        resolveDropTargetAt(ev.clientX, ev.clientY, payload),
+      );
+      return;
+    }
+    useDndStore.getState().moveDrag(
+      ev.clientX,
+      ev.clientY,
+      resolveDropTargetAt(ev.clientX, ev.clientY, payload),
+    );
+  };
+
+  const finish = (ev: PointerEvent, cancelled: boolean) => {
+    cleanup();
+    if (!active) return;
+    const target = cancelled
+      ? null
+      : resolveDropTargetAt(ev.clientX, ev.clientY, payload);
+    useDndStore.getState().endDrag();
+    lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (target) {
+      applyDrop(payload, target);
+    }
+  };
+
+  const onUp = (ev: PointerEvent) => finish(ev, false);
+  const onCancel = (ev: PointerEvent) => finish(ev, true);
+  const onKeyDown = (ev: KeyboardEvent) => {
+    if (ev.key === 'Escape' && active) {
+      cleanup();
+      useDndStore.getState().endDrag();
+      lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+  };
+  const onBlur = () => {
+    cleanup();
+    useDndStore.getState().endDrag();
+    lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  };
+
+  window.addEventListener('pointermove', onMove, true);
+  window.addEventListener('pointerup', onUp, true);
+  window.addEventListener('pointercancel', onCancel, true);
+  window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('blur', onBlur);
+}

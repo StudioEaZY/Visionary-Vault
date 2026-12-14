@@ -1,0 +1,24 @@
+id: drag-drop
+title: Add external and internal drag and drop
+statement: Accept native OS file and folder drops, and add internal asset, folder, and library-view drag and drop into virtual folders and applicable Library Views.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/tags.rs
+from_turns:
+- t0002
+history:
+- turn: t0002
+  ts: 2026-12-14T20:44:16Z
+  statement: Accept native OS file and folder drops, and add internal asset, folder, and library-view drag and drop into virtual folders and applicable Library Views.
+created: 2026-12-14T20:44:16Z
+updated: 2026-12-14T20:44:16Z
+task: task-t0002

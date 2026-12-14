@@ -1,0 +1,19 @@
+id: t0002-panel-radius-zero
+title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+trust: deterministic
+authored_by: checkgen
+attaches:
+  nodes:
+  - visionary-vault
+  files:
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+claim:
+  type: require_pattern
+  pattern: data-panel-id=['"]vvault-sidebar
+  files:
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+status: active
+origin: afwe:checkgen
+created: 2026-12-14T21:05:46Z
+created_from: t0002
+provenance: confirmed

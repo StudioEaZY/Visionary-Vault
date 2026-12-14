@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { Clock, Flame, RotateCcw, ShieldOff, Trash2 } from 'lucide-react';
+import { Clock, FileText, Film, Flame, Image as ImageIcon, RotateCcw, ShieldOff, Trash2 } from 'lucide-react';
 import {
   PraxisBadge,
   PraxisButton,
@@ -13,9 +13,15 @@ import {
   type VaultMenuItem,
   type VaultQuickAction,
 } from '../components/VaultContextMenu';
+import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
 import { useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
-import type { TrashEntryDto, TrashFolderDto, TrashPolicy } from '../transport';
+import {
+  vaultTransport,
+  type TrashEntryDto,
+  type TrashFolderDto,
+  type TrashPolicy,
+} from '../transport';
 
 const styles = stylex.create({
   root: {
@@ -83,6 +89,26 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: '8px',
     paddingBottom: '56px',
+  },
+  preview: {
+    width: '100%',
+    height: '88px',
+    borderRadius: '6px',
+    overflow: 'hidden',
+    backgroundColor: 'rgba(0, 0, 0, 0.26)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(255, 255, 255, 0.07)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  previewImg: {
+    width: '100%',
+    height: '100%',
+    objectFit: 'contain',
+    display: 'block',
   },
   itemCard: {
     padding: '9px 10px',
@@ -176,6 +202,42 @@ interface TrashSelectionKey {
   id: string;
 }
 
+const VIDEO_PREVIEW_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
+const IMAGE_PREVIEW_EXTS = new Set([
+  'png',
+  'apng',
+  'jpg',
+  'jpeg',
+  'webp',
+  'avif',
+  'gif',
+  'bmp',
+  'tiff',
+  'tif',
+  'svg',
+]);
+
+const TrashEntryPreview: React.FC<{ entry: TrashEntryDto }> = ({ entry }) => {
+  const [failed, setFailed] = useState(false);
+  const ext = entry.ext.toLowerCase();
+  if (failed) {
+    if (VIDEO_PREVIEW_EXTS.has(ext)) return <Film size={24} color="#94a3b8" />;
+    if (IMAGE_PREVIEW_EXTS.has(ext)) return <ImageIcon size={24} color="#94a3b8" />;
+    return <FileText size={24} color="#94a3b8" />;
+  }
+  return (
+    <img
+      src={vaultTransport.resolveThumbUrl(entry.id, entry.thumb_key)}
+      alt={entry.title}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={() => setFailed(true)}
+      {...stylex.props(styles.previewImg)}
+    />
+  );
+};
+
 export const TrashView: React.FC = () => {
   const trashData = useVaultStore((s) => s.trashData);
   const loadTrash = useVaultStore((s) => s.loadTrash);
@@ -186,7 +248,13 @@ export const TrashView: React.FC = () => {
 
   const [selectedEntries, setSelectedEntries] = useState<number[]>([]);
   const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
+  const [selectionAnchor, setSelectionAnchor] = useState<TrashSelectionKey | null>(null);
   const [incineratorHot, setIncineratorHot] = useState(false);
+  const incineratorPointerHot = useDndStore(
+    (s) => s.drag?.target?.kind === 'trash-incinerator',
+  );
+  const incineratorActive = incineratorHot || incineratorPointerHot;
+  const htmlDragEnabled = !isTauriRuntime();
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
     y: number;
@@ -215,11 +283,11 @@ export const TrashView: React.FC = () => {
     }));
     const tick = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const boost = incineratorHot ? 2.1 : 1;
+      const boost = incineratorActive ? 2.1 : 1;
       for (const p of particles) {
         p.y -= p.vy * boost;
         if (p.y < -4) p.y = canvas.height + 4;
-        ctx.fillStyle = incineratorHot
+        ctx.fillStyle = incineratorActive
           ? 'rgba(251, 146, 60, 0.78)'
           : 'rgba(239, 68, 68, 0.5)';
         ctx.beginPath();
@@ -230,7 +298,7 @@ export const TrashView: React.FC = () => {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [incineratorHot]);
+  }, [incineratorActive]);
 
   const normalizePolicy = (raw?: string | null): TrashPolicy => {
     if (raw === 'today' || raw === 'forever') return raw;
@@ -241,7 +309,58 @@ export const TrashView: React.FC = () => {
   const folderSet = useMemo(() => new Set(selectedFolders), [selectedFolders]);
   const totalSelected = selectedEntries.length + selectedFolders.length;
 
+  // Flatten the visually rendered columns so Shift+Click can select a contiguous
+  // range across both entries and folders, including across retention columns.
+  const flatTrashItems = useMemo<TrashSelectionKey[]>(() => {
+    const out: TrashSelectionKey[] = [];
+    for (const col of POLICY_COLUMNS) {
+      const folders = trashData.folders.filter(
+        (f) => normalizePolicy(f.deletion_policy) === col.policy,
+      );
+      const entries = trashData.entries.filter(
+        (e) => normalizePolicy(e.deletion_policy) === col.policy,
+      );
+      for (const folder of folders) out.push({ kind: 'folder', id: folder.id });
+      for (const entry of entries) out.push({ kind: 'entry', id: String(entry.id) });
+    }
+    return out;
+  }, [trashData]);
+
+  const selectRange = (
+    anchor: TrashSelectionKey,
+    key: TrashSelectionKey,
+    additive: boolean,
+  ): boolean => {
+    const anchorIndex = flatTrashItems.findIndex(
+      (item) => item.kind === anchor.kind && item.id === anchor.id,
+    );
+    const keyIndex = flatTrashItems.findIndex(
+      (item) => item.kind === key.kind && item.id === key.id,
+    );
+    if (anchorIndex === -1 || keyIndex === -1) return false;
+    const [lo, hi] = anchorIndex <= keyIndex ? [anchorIndex, keyIndex] : [keyIndex, anchorIndex];
+    const range = flatTrashItems.slice(lo, hi + 1);
+    const rangeEntries = range
+      .filter((item) => item.kind === 'entry')
+      .map((item) => Number(item.id));
+    const rangeFolders = range
+      .filter((item) => item.kind === 'folder')
+      .map((item) => item.id);
+    if (additive) {
+      setSelectedEntries((prev) => Array.from(new Set([...prev, ...rangeEntries])));
+      setSelectedFolders((prev) => Array.from(new Set([...prev, ...rangeFolders])));
+    } else {
+      setSelectedEntries(rangeEntries);
+      setSelectedFolders(rangeFolders);
+    }
+    return true;
+  };
+
   const toggleEntry = (id: number, e: React.MouseEvent) => {
+    const key: TrashSelectionKey = { kind: 'entry', id: String(id) };
+    if (e.shiftKey && selectionAnchor) {
+      if (selectRange(selectionAnchor, key, e.ctrlKey || e.metaKey)) return;
+    }
     if (e.ctrlKey || e.metaKey) {
       setSelectedEntries((prev) =>
         prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -250,9 +369,14 @@ export const TrashView: React.FC = () => {
       setSelectedEntries([id]);
       setSelectedFolders([]);
     }
+    setSelectionAnchor(key);
   };
 
   const toggleFolder = (id: string, e: React.MouseEvent) => {
+    const key: TrashSelectionKey = { kind: 'folder', id };
+    if (e.shiftKey && selectionAnchor) {
+      if (selectRange(selectionAnchor, key, e.ctrlKey || e.metaKey)) return;
+    }
     if (e.ctrlKey || e.metaKey) {
       setSelectedFolders((prev) =>
         prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -261,6 +385,28 @@ export const TrashView: React.FC = () => {
       setSelectedFolders([id]);
       setSelectedEntries([]);
     }
+    setSelectionAnchor(key);
+  };
+
+  const buildPointerTrashPayload = (fallback: TrashSelectionKey) => {
+    const entryIds =
+      fallback.kind === 'entry' && entrySet.has(Number(fallback.id))
+        ? selectedEntries
+        : fallback.kind === 'entry'
+          ? [Number(fallback.id)]
+          : selectedEntries;
+    const folderIds =
+      fallback.kind === 'folder' && folderSet.has(fallback.id)
+        ? selectedFolders
+        : fallback.kind === 'folder'
+          ? [fallback.id]
+          : selectedFolders;
+    return {
+      kind: 'trash' as const,
+      entryIds,
+      folderIds,
+      title: `${entryIds.length + folderIds.length} trash ${entryIds.length + folderIds.length === 1 ? 'item' : 'items'}`,
+    };
   };
 
   const buildDragPayload = (fallback: TrashSelectionKey) => {
@@ -451,7 +597,10 @@ export const TrashView: React.FC = () => {
                   return (
                     <div
                       key={`f-${folder.id}`}
-                      draggable
+                      draggable={htmlDragEnabled}
+                      onPointerDown={(e) =>
+                        startPointerDrag(e, buildPointerTrashPayload({ kind: 'folder', id: folder.id }))
+                      }
                       onDragStart={(e) =>
                         e.dataTransfer.setData(
                           'application/x-vvault-trash',
@@ -500,7 +649,10 @@ export const TrashView: React.FC = () => {
                   return (
                     <div
                       key={`e-${entry.id}`}
-                      draggable
+                      draggable={htmlDragEnabled}
+                      onPointerDown={(e) =>
+                        startPointerDrag(e, buildPointerTrashPayload({ kind: 'entry', id: String(entry.id) }))
+                      }
                       onDragStart={(e) =>
                         e.dataTransfer.setData(
                           'application/x-vvault-trash',
@@ -519,6 +671,9 @@ export const TrashView: React.FC = () => {
                           {entry.title}
                         </PraxisText>
                         <PraxisBadge label={entry.ext.toUpperCase()} variant="neutral" />
+                      </div>
+                      <div {...stylex.props(styles.preview)}>
+                        <TrashEntryPreview entry={entry} />
                       </div>
                       <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
                         #{entry.id} · Policy: {entry.deletion_policy ?? col.policy}
@@ -559,6 +714,8 @@ export const TrashView: React.FC = () => {
       </div>
 
       <div
+        data-vvault-drop="trash-incinerator"
+        data-vvault-drop-id="incinerator"
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('application/x-vvault-trash')) {
             e.preventDefault();
@@ -583,13 +740,13 @@ export const TrashView: React.FC = () => {
             // Ignore malformed drop
           }
         }}
-        {...stylex.props(styles.incineratorDock, incineratorHot && styles.incineratorHot)}
+        {...stylex.props(styles.incineratorDock, incineratorActive && styles.incineratorHot)}
       >
         <canvas ref={emberCanvasRef} width={156} height={88} {...stylex.props(styles.emberCanvas)} />
         <div {...stylex.props(styles.incineratorLabel)}>
-          <Flame size={18} color={incineratorHot ? '#fdba74' : '#f97316'} />
+          <Flame size={18} color={incineratorActive ? '#fdba74' : '#f97316'} />
           <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', color: '#fed7aa' }}>
-            {incineratorHot ? 'DROP TO PURGE' : 'INCINERATOR'}
+            {incineratorActive ? 'DROP TO PURGE' : 'INCINERATOR'}
           </span>
         </div>
       </div>

@@ -253,6 +253,28 @@ pub fn handle_tag_action(db: &mut Option<VaultDb>, action: TagAction) -> Handler
                 Some(undo),
             ))
         }
+        TagAction::ClearEntries { entry_ids } => {
+            let tx = vault.writer.transaction()?;
+            let mut cleared = 0usize;
+            for eid in &entry_ids {
+                cleared += tx.execute(
+                    "DELETE FROM entry_tags WHERE entry_id = ?1",
+                    params![eid],
+                )?;
+                refresh_entry_fts(&tx, *eid)?;
+            }
+            tx.commit()?;
+            Ok((
+                json!({ "cleared_entries": entry_ids.len(), "tag_links_removed": cleared }),
+                StateDelta {
+                    updated_entry_ids: entry_ids,
+                    facets_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
         TagAction::CreateGroup { name, color } => {
             if name.trim().is_empty() {
                 return Err(CoreError::Validation("tag group name cannot be empty".into()));

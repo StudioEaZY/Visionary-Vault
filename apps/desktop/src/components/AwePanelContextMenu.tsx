@@ -272,6 +272,9 @@ export function executeAweContextAction(actionKey: string, panelId?: string): vo
     case 'mode.justified':
       st.setDisplayMode('justified');
       return;
+    case 'mode.river':
+      st.setDisplayMode('river');
+      return;
     case 'filter.bar':
       st.setShowFilterBar(!st.showFilterBar);
       return;
@@ -385,6 +388,7 @@ export const AwePanelContextMenu: React.FC<AwePanelContextMenuProps> = ({
           { id: 'd-water', label: 'Waterfall View', hint: 'Alt+3', actionKey: 'mode.waterfall' },
           { id: 'd-land', label: 'Landscape View', hint: 'Alt+4', actionKey: 'mode.landscape' },
           { id: 'd-just', label: 'Justified View', hint: 'Alt+5', actionKey: 'mode.justified' },
+          { id: 'd-river', label: 'River View', hint: 'Alt+6', actionKey: 'mode.river' },
           { id: 'd-fbar', label: 'Toggle Filter Bar', hint: 'Ctrl+H', actionKey: 'filter.bar' },
           { id: 'd-fmod', label: 'Open Filters Modal', hint: 'Ctrl+Shift+F', actionKey: 'filter.modal' },
           { id: 'd-tags', label: 'Manage Tags', hint: 'Shift+T', actionKey: 'tags.manage' },

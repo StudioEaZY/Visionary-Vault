@@ -35,6 +35,7 @@ import { praxisVars } from '@praxis/themes/tokens.stylex';
 import type { FolderTreeNodeDto } from '../transport';
 import { type ActiveViewKind, useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
+import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
 import { StudioDialog } from '../components/StudioDialog';
 import {
   VaultContextMenu,
@@ -438,6 +439,16 @@ export const SidebarPanel: React.FC = () => {
   const [draftIconColor, setDraftIconColor] = useState<string | undefined>(undefined);
   const [draftLineColor, setDraftLineColor] = useState<string | undefined>(undefined);
   const draggedViewRef = useRef<ActiveViewKind | null>(null);
+  const dropTargetKind = useDndStore(
+    (s) => s.drag?.target?.kind ?? s.external?.target?.kind ?? null,
+  );
+  const dropTargetId = useDndStore(
+    (s) => s.drag?.target?.id ?? s.external?.target?.id ?? null,
+  );
+  const dropTargetPos = useDndStore(
+    (s) => s.drag?.target?.position ?? s.external?.target?.position ?? null,
+  );
+  const htmlDragEnabled = !isTauriRuntime();
 
   const openCustomizer = (folder: FolderTreeNodeDto) => {
     setDraftIconColor(folder.color ?? undefined);
@@ -658,14 +669,28 @@ export const SidebarPanel: React.FC = () => {
       node.line_color === 'inherit'
         ? parentLineColor ?? node.color ?? 'rgba(255,255,255,0.18)'
         : node.line_color ?? node.color ?? parentLineColor ?? 'rgba(255,255,255,0.18)';
-    const isDropOn = folderDropZone?.id === node.id && folderDropZone.pos === 'on';
-    const isDropAbove = folderDropZone?.id === node.id && folderDropZone.pos === 'above';
-    const isDropBelow = folderDropZone?.id === node.id && folderDropZone.pos === 'below';
+    const pointerOnFolder = dropTargetKind === 'folder' && dropTargetId === node.id;
+    const isDropOn =
+      (folderDropZone?.id === node.id && folderDropZone.pos === 'on') ||
+      (pointerOnFolder && dropTargetPos === 'on');
+    const isDropAbove =
+      (folderDropZone?.id === node.id && folderDropZone.pos === 'above') ||
+      (pointerOnFolder && dropTargetPos === 'above');
+    const isDropBelow =
+      (folderDropZone?.id === node.id && folderDropZone.pos === 'below') ||
+      (pointerOnFolder && dropTargetPos === 'below');
 
     return (
       <div key={node.id} {...stylex.props(styles.treeGroup)}>
         <div
-          draggable
+          data-vvault-drop="folder"
+          data-vvault-drop-id={node.id}
+          data-vvault-drop-parent-id={node.parent_id ?? ''}
+          draggable={htmlDragEnabled}
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest('button')) return;
+            startPointerDrag(e, { kind: 'folder', id: node.id, title: node.name });
+          }}
           onDragStart={(e) => {
             e.dataTransfer.setData('application/x-vvault-folder', node.id);
           }}
@@ -952,11 +977,18 @@ export const SidebarPanel: React.FC = () => {
               item.id === 'trash' && dragOverTarget === 'smart:trash';
             const isAllDrop =
               item.id === 'all' && dragOverTarget === 'smart:all';
+            const isPointerDrop =
+              dropTargetKind === 'library' && dropTargetId === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                draggable
+                data-vvault-drop="library"
+                data-vvault-drop-id={item.id}
+                draggable={htmlDragEnabled}
+                onPointerDown={(e) => {
+                  startPointerDrag(e, { kind: 'library', id: item.id, title: item.label });
+                }}
                 onDragStart={(e) => {
                   draggedViewRef.current = item.id;
                   e.dataTransfer.setData('application/x-vvault-libview', item.id);
@@ -996,7 +1028,7 @@ export const SidebarPanel: React.FC = () => {
                 {...stylex.props(
                   styles.navBtn,
                   active && styles.navBtnActive,
-                  (isTrashHot || isAllDrop) && styles.navBtnDropTarget,
+                  (isTrashHot || isAllDrop || isPointerDrop) && styles.navBtnDropTarget,
                 )}
               >
                 <span {...stylex.props(styles.navLabelLeft)}>
@@ -1019,6 +1051,8 @@ export const SidebarPanel: React.FC = () => {
         <div
           {...stylex.props(styles.treeGroup)}
           style={{ flex: 1, minHeight: 80 }}
+          data-vvault-drop="folder-root"
+          data-vvault-drop-id="virtual-root"
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('application/x-vvault-folder')) {
               e.preventDefault();

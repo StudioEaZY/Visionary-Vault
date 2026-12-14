@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,7 +7,9 @@ use serde_json::{json, Value};
 use crate::db::{now_iso, VaultDb};
 use crate::fs_engine::{relink_apply, scan_roots};
 use crate::handlers::HandlerResult;
-use crate::messages::{op_catalog, RootAction, RootQuery, StateDelta, VaultAction, VaultQueryOp, VaultStatsDto};
+use crate::messages::{
+    op_catalog, RootAction, RootQuery, StateDelta, VaultAction, VaultQueryOp, VaultStatsDto,
+};
 use crate::shadow;
 use crate::CoreError;
 
@@ -54,7 +56,10 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
                 None,
             ))
         }
-        VaultAction::Rename { vault_dir, new_name } => {
+        VaultAction::Rename {
+            vault_dir,
+            new_name,
+        } => {
             let trimmed = new_name.trim();
             if trimmed.is_empty() {
                 return Err(CoreError::Validation("vault name cannot be empty".into()));
@@ -69,8 +74,8 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
             let matches_active = db
                 .as_ref()
                 .map(|cur| {
-                    let cur_canon = fs::canonicalize(&cur.vault_dir)
-                        .unwrap_or_else(|_| cur.vault_dir.clone());
+                    let cur_canon =
+                        fs::canonicalize(&cur.vault_dir).unwrap_or_else(|_| cur.vault_dir.clone());
                     cur_canon == target_canon
                 })
                 .unwrap_or(false);
@@ -126,8 +131,8 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
             let closed_active = db
                 .as_ref()
                 .map(|cur| {
-                    let cur_canon = fs::canonicalize(&cur.vault_dir)
-                        .unwrap_or_else(|_| cur.vault_dir.clone());
+                    let cur_canon =
+                        fs::canonicalize(&cur.vault_dir).unwrap_or_else(|_| cur.vault_dir.clone());
                     cur_canon == target_canon
                 })
                 .unwrap_or(false);
@@ -150,8 +155,281 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
                 None,
             ))
         }
+        VaultAction::ImportPaths { paths, folder_id } => {
+            let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+            let (payload, delta) = import_external_paths(vault, &paths, folder_id.as_deref())?;
+            Ok((payload, delta, vec![], None))
+        }
         VaultAction::Ping { .. } => unreachable!("handled in dispatcher"),
     }
+}
+
+fn ensure_directory_root(
+    vault: &mut VaultDb,
+    source: &Path,
+    now: &str,
+) -> Result<(i64, bool), CoreError> {
+    let dir = fs::canonicalize(source)?;
+    if !dir.is_dir() {
+        return Err(CoreError::Validation(format!(
+            "source path is not a directory: {}",
+            source.display()
+        )));
+    }
+    let dir_str = dir.to_string_lossy().to_string();
+    let existing: Vec<(i64, String)> = {
+        let mut stmt = vault
+            .reader
+            .prepare("SELECT id, abs_path FROM roots ORDER BY id")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows
+    };
+    if let Some((id, _)) = existing.iter().find(|(_, abs)| Path::new(abs) == dir) {
+        return Ok((*id, false));
+    }
+    for (id, abs) in &existing {
+        if dir.starts_with(Path::new(abs)) {
+            return Ok((*id, false));
+        }
+    }
+    for (_, abs) in &existing {
+        if Path::new(abs).starts_with(&dir) {
+            return Err(CoreError::Validation(format!(
+                "dropped folder {} already contains an attached root",
+                source.display()
+            )));
+        }
+    }
+    let label = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("Dropped Folder");
+    vault.writer.execute(
+        "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at)
+         VALUES (?1, ?2, 1, 0, ?3)",
+        rusqlite::params![label, dir_str, now],
+    )?;
+    Ok((vault.writer.last_insert_rowid(), true))
+}
+
+fn ensure_managed_library_root(
+    vault: &mut VaultDb,
+    now: &str,
+) -> Result<(i64, PathBuf, bool), CoreError> {
+    let library_dir = vault.vault_dir.join("library");
+    fs::create_dir_all(&library_dir)?;
+    let canonical = fs::canonicalize(&library_dir).unwrap_or(library_dir);
+    let abs_path = canonical.to_string_lossy().to_string();
+    let existing: Option<i64> = vault
+        .reader
+        .query_row(
+            "SELECT id FROM roots WHERE abs_path = ?1",
+            rusqlite::params![abs_path],
+            |r| r.get(0),
+        )
+        .ok();
+    if let Some(id) = existing {
+        return Ok((id, canonical, false));
+    }
+    vault.writer.execute(
+        "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at)
+         VALUES ('Library', ?1, 0, 0, ?2)",
+        rusqlite::params![abs_path, now],
+    )?;
+    Ok((vault.writer.last_insert_rowid(), canonical, true))
+}
+
+fn unique_destination(dir: &Path, filename: &str) -> PathBuf {
+    let initial = dir.join(filename);
+    if !initial.exists() {
+        return initial;
+    }
+    let leaf = Path::new(filename);
+    let stem = leaf.to_string_lossy();
+    let ext = leaf.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let base = path_stem_without_extension(&stem, ext);
+    let mut counter = 2u32;
+    loop {
+        let candidate_name = if ext.is_empty() {
+            format!("{base} ({counter})")
+        } else {
+            format!("{base} ({counter}).{ext}")
+        };
+        let candidate = dir.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+        counter += 1;
+    }
+}
+
+fn path_stem_without_extension(filename: &str, ext: &str) -> String {
+    if ext.is_empty() {
+        return filename.to_string();
+    }
+    let suffix = format!(".{ext}");
+    filename
+        .strip_suffix(&suffix)
+        .unwrap_or(filename)
+        .to_string()
+}
+
+fn copy_file_into_unique(dir: &Path, source: &Path) -> Result<PathBuf, CoreError> {
+    let filename = source
+        .file_name()
+        .ok_or_else(|| {
+            CoreError::Validation(format!("dropped file has no name: {}", source.display()))
+        })?
+        .to_string_lossy()
+        .to_string();
+    let destination = unique_destination(dir, &filename);
+    fs::copy(source, &destination)?;
+    Ok(destination)
+}
+
+fn root_entry_ids(vault: &VaultDb, root_id: i64) -> Result<HashSet<i64>, CoreError> {
+    let mut stmt = vault
+        .reader
+        .prepare("SELECT id FROM entries WHERE root_id = ?1")?;
+    let ids = stmt
+        .query_map(rusqlite::params![root_id], |r| r.get::<_, i64>(0))?
+        .collect::<Result<HashSet<_>, _>>()?;
+    Ok(ids)
+}
+
+fn import_external_paths(
+    vault: &mut VaultDb,
+    paths: &[String],
+    folder_id: Option<&str>,
+) -> Result<(Value, StateDelta), CoreError> {
+    if paths.is_empty() {
+        return Err(CoreError::Validation("no dropped paths supplied".into()));
+    }
+    let target_folder = folder_id.map(str::trim).filter(|id| !id.is_empty());
+    if let Some(fid) = target_folder {
+        let exists: bool = vault.reader.query_row(
+            "SELECT EXISTS(SELECT 1 FROM folders WHERE id = ?1 AND deletion_date IS NULL)",
+            rusqlite::params![fid],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Err(CoreError::Validation(format!(
+                "target virtual folder does not exist: {fid}"
+            )));
+        }
+    }
+
+    let now = now_iso();
+    let mut roots_to_scan: Vec<i64> = Vec::new();
+    let mut new_roots: Vec<i64> = Vec::new();
+    let mut skipped: Vec<Value> = Vec::new();
+    let mut imported_files = 0usize;
+    let mut library_root: Option<(i64, PathBuf)> = None;
+
+    for raw in paths {
+        let source = PathBuf::from(raw);
+        if source.is_dir() {
+            match ensure_directory_root(vault, &source, &now) {
+                Ok((root_id, created)) => {
+                    if created {
+                        new_roots.push(root_id);
+                    }
+                    if !roots_to_scan.contains(&root_id) {
+                        roots_to_scan.push(root_id);
+                    }
+                }
+                Err(err) => skipped.push(json!({ "path": raw, "reason": err.to_string() })),
+            }
+        } else if source.is_file() {
+            let library = match library_root.as_ref() {
+                Some((root_id, dir)) => (*root_id, dir.clone()),
+                None => {
+                    let (root_id, dir, created) = ensure_managed_library_root(vault, &now)?;
+                    if created {
+                        new_roots.push(root_id);
+                    }
+                    library_root = Some((root_id, dir.clone()));
+                    (root_id, dir)
+                }
+            };
+            let root_id = library.0;
+            if !roots_to_scan.contains(&root_id) {
+                roots_to_scan.push(root_id);
+            }
+            if let Some((_, dir)) = library_root.as_ref() {
+                match copy_file_into_unique(dir, &source) {
+                    Ok(_) => imported_files += 1,
+                    Err(err) => skipped.push(json!({ "path": raw, "reason": err.to_string() })),
+                }
+            }
+        } else {
+            skipped.push(json!({
+                "path": raw,
+                "reason": "path does not exist as a file or directory"
+            }));
+        }
+    }
+
+    let mut before_ids: HashMap<i64, HashSet<i64>> = HashMap::new();
+    for root_id in &roots_to_scan {
+        before_ids.insert(*root_id, root_entry_ids(vault, *root_id)?);
+    }
+
+    let mut new_entry_ids: Vec<i64> = Vec::new();
+    let mut scanned_roots: Vec<Value> = Vec::new();
+    let mut merged = StateDelta {
+        facets_dirty: true,
+        ..Default::default()
+    };
+
+    for root_id in &roots_to_scan {
+        let (scan_payload, delta) = scan_roots(vault, Some(*root_id))?;
+        let after = root_entry_ids(vault, *root_id)?;
+        if let Some(before) = before_ids.get(root_id) {
+            new_entry_ids.extend(after.into_iter().filter(|id| !before.contains(id)));
+        }
+        merged.updated_entry_ids.extend(delta.updated_entry_ids);
+        merged.removed_entry_ids.extend(delta.removed_entry_ids);
+        merged.facets_dirty |= delta.facets_dirty;
+        merged.folders_dirty |= delta.folders_dirty;
+        scanned_roots.push(json!({
+            "root_id": root_id,
+            "scan": scan_payload,
+        }));
+    }
+
+    new_entry_ids.sort_unstable();
+    new_entry_ids.dedup();
+
+    if let Some(fid) = target_folder {
+        if !new_entry_ids.is_empty() {
+            let tx = vault.writer.transaction()?;
+            for entry_id in &new_entry_ids {
+                tx.execute(
+                    "INSERT OR IGNORE INTO entry_folders (entry_id, folder_id) VALUES (?1, ?2)",
+                    rusqlite::params![entry_id, fid],
+                )?;
+            }
+            tx.commit()?;
+            merged.folders_dirty = true;
+        }
+    }
+
+    Ok((
+        json!({
+            "imported_files": imported_files,
+            "added_entries": new_entry_ids.len(),
+            "entry_ids": new_entry_ids,
+            "attached_roots": new_roots,
+            "scanned_roots": scanned_roots,
+            "skipped": skipped,
+            "folder_id": target_folder,
+        }),
+        merged,
+    ))
 }
 
 pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> HandlerResult {
@@ -175,7 +453,8 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
             let canonical = std::fs::canonicalize(root_path)?
                 .to_string_lossy()
                 .to_string();
-            let vol = shadow::check_same_volume(Path::new(&canonical), &vault.vault_dir.join("shadow"));
+            let vol =
+                shadow::check_same_volume(Path::new(&canonical), &vault.vault_dir.join("shadow"));
             if shadow_enabled && !vol.hardlink_supported {
                 return Err(CoreError::Validation(vol.reason));
             }
@@ -216,13 +495,16 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .ok();
-            let (cur_label, cur_watch, cur_shadow, abs_path) = existing
-                .ok_or_else(|| CoreError::NotFound(format!("root {root_id} not found")))?;
+            let (cur_label, cur_watch, cur_shadow, abs_path) =
+                existing.ok_or_else(|| CoreError::NotFound(format!("root {root_id} not found")))?;
             let new_label = label.unwrap_or(cur_label);
             let new_watch = watch_enabled.map(i64::from).unwrap_or(cur_watch);
             let new_shadow = shadow_enabled.map(i64::from).unwrap_or(cur_shadow);
             if new_shadow != 0 {
-                let vol = shadow::check_same_volume(Path::new(&abs_path), &vault.vault_dir.join("shadow"));
+                let vol = shadow::check_same_volume(
+                    Path::new(&abs_path),
+                    &vault.vault_dir.join("shadow"),
+                );
                 if !vol.hardlink_supported {
                     return Err(CoreError::Validation(vol.reason));
                 }
@@ -251,9 +533,15 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                 .collect::<Result<Vec<_>, _>>()?;
             drop(stmt);
             for eid in &entry_ids {
-                tx.execute("DELETE FROM entries_fts WHERE entry_id = ?1", rusqlite::params![eid])?;
+                tx.execute(
+                    "DELETE FROM entries_fts WHERE entry_id = ?1",
+                    rusqlite::params![eid],
+                )?;
             }
-            let affected = tx.execute("DELETE FROM roots WHERE id = ?1", rusqlite::params![root_id])?;
+            let affected = tx.execute(
+                "DELETE FROM roots WHERE id = ?1",
+                rusqlite::params![root_id],
+            )?;
             if affected == 0 {
                 return Err(CoreError::NotFound(format!("root {root_id} not found")));
             }
@@ -477,7 +765,8 @@ fn discover_vaults_and_presets() -> Value {
     ];
 
     let ghost_vault_dir = local_appdata.join("vVault").join("ghost_eagle_preview");
-    let ghost_canon = fs::canonicalize(&ghost_vault_dir).unwrap_or_else(|_| ghost_vault_dir.clone());
+    let ghost_canon =
+        fs::canonicalize(&ghost_vault_dir).unwrap_or_else(|_| ghost_vault_dir.clone());
 
     let mut candidates: Vec<PathBuf> = Vec::new();
     let scan_parents = [documents.clone(), appdata.clone(), home.clone()];
@@ -497,7 +786,11 @@ fn discover_vaults_and_presets() -> Value {
             }
         }
     }
-    for extra_parent in [documents.join("vVault"), appdata.join("vVault"), home.join("vVault")] {
+    for extra_parent in [
+        documents.join("vVault"),
+        appdata.join("vVault"),
+        home.join("vVault"),
+    ] {
         if extra_parent.is_dir() {
             if let Ok(rd) = fs::read_dir(&extra_parent) {
                 for ent in rd.flatten() {
@@ -547,6 +840,119 @@ fn discover_vaults_and_presets() -> Value {
         "presets": presets,
         "detected": detected,
         "ghost_vault_dir": ghost_vault_dir.to_string_lossy(),
+        "gallery_vault": gallery_vault_info(),
+    })
+}
+
+fn user_home_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn push_gallery_root(candidates: &mut Vec<(String, PathBuf)>, label: &str, path: PathBuf) {
+    if !path.is_dir() {
+        return;
+    }
+    let canonical = fs::canonicalize(&path).unwrap_or(path);
+    if candidates
+        .iter()
+        .any(|(_, existing)| existing == &canonical)
+    {
+        return;
+    }
+    if candidates
+        .iter()
+        .any(|(_, existing)| canonical.starts_with(existing))
+    {
+        return;
+    }
+    candidates.push((label.to_string(), canonical));
+}
+
+fn gallery_root_candidates() -> Vec<(String, PathBuf)> {
+    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
+    let home = user_home_dir();
+    let documents = home.join("Documents");
+
+    push_gallery_root(&mut candidates, "Pictures", home.join("Pictures"));
+    push_gallery_root(
+        &mut candidates,
+        "Screenshots",
+        home.join("Pictures").join("Screenshots"),
+    );
+    push_gallery_root(
+        &mut candidates,
+        "Camera Roll",
+        home.join("Pictures").join("Camera Roll"),
+    );
+    push_gallery_root(&mut candidates, "Videos", home.join("Videos"));
+    push_gallery_root(&mut candidates, "ShareX", documents.join("ShareX"));
+    push_gallery_root(
+        &mut candidates,
+        "ShareX Screenshots",
+        documents.join("ShareX").join("Screenshots"),
+    );
+
+    let mut one_drive_dirs: Vec<PathBuf> = Vec::new();
+    for var in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
+        if let Some(path) = std::env::var_os(var).map(PathBuf::from) {
+            one_drive_dirs.push(path);
+        }
+    }
+    if let Ok(entries) = fs::read_dir(&home) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_one_drive = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.to_ascii_lowercase().starts_with("onedrive"));
+            if is_one_drive && path.is_dir() {
+                one_drive_dirs.push(path);
+            }
+        }
+    }
+    let mut seen_one_drive: HashSet<PathBuf> = HashSet::new();
+    for one_drive in one_drive_dirs {
+        let canonical = fs::canonicalize(&one_drive).unwrap_or(one_drive.clone());
+        if !seen_one_drive.insert(canonical) {
+            continue;
+        }
+        let pictures = one_drive.join("Pictures");
+        push_gallery_root(&mut candidates, "OneDrive Pictures", pictures.clone());
+        push_gallery_root(
+            &mut candidates,
+            "OneDrive Screenshots",
+            pictures.join("Screenshots"),
+        );
+        push_gallery_root(
+            &mut candidates,
+            "OneDrive Camera Roll",
+            pictures.join("Camera Roll"),
+        );
+    }
+
+    candidates
+}
+
+fn gallery_vault_info() -> Value {
+    let home = user_home_dir();
+    let vault_dir = home.join("Documents").join("vVault").join("Gallery Vault");
+    let roots: Vec<Value> = gallery_root_candidates()
+        .into_iter()
+        .map(|(label, path)| {
+            json!({
+                "label": label,
+                "path": path.to_string_lossy(),
+            })
+        })
+        .collect();
+    json!({
+        "label": "Gallery Vault",
+        "vault_dir": vault_dir.to_string_lossy(),
+        "exists": vault_dir.join("vault.sqlite").is_file(),
+        "roots": roots,
     })
 }
 
@@ -608,7 +1014,10 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
                  WHERE link_status = 'ok' AND quick_hash_blake3 = ?1 AND size_bytes = ?2 AND deletion_date IS NULL",
             )?;
             for item in &mut rows {
-                let qh = item.get("quick_hash_blake3").and_then(Value::as_str).map(str::to_string);
+                let qh = item
+                    .get("quick_hash_blake3")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
                 let sz = item.get("size_bytes").and_then(Value::as_i64).unwrap_or(-1);
                 let candidates: Vec<Value> = if let Some(h) = qh {
                     cand_stmt

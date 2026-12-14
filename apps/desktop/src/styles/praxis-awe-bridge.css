@@ -130,6 +130,14 @@
   box-shadow: var(--vvault-panel-shadow);
 }
 
+/* Platform Ergonomics: only the three main workspace panel containers are squared.
+   Cards, controls, popovers, and dialogs keep their own Praxis radii. */
+[data-panel-id='vvault-sidebar'],
+[data-panel-id='vvault-gallery'],
+[data-panel-id='vvault-inspector'] {
+  border-radius: 0;
+}
+
 .awe-panel::after {
   content: '';
   position: absolute;
@@ -204,4 +212,11 @@
 
 ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* Pointer-driven drags upgrade the cursor while a payload is in flight. */
+body.vvault-internal-dragging,
+body.vvault-internal-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
 }

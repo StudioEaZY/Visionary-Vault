@@ -1,0 +1,19 @@
+id: gallery-vault-default
+title: Add the default Gallery Vault and its root discovery
+statement: Discover standard gallery folders, create or open a dedicated Gallery Vault, attach those roots, and scan them on first run.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - crates/vvault-core/src/handlers/vault.rs
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+from_turns:
+- t0002
+history:
+- turn: t0002
+  ts: 2026-12-14T20:44:16Z
+  statement: Discover standard gallery folders, create or open a dedicated Gallery Vault, attach those roots, and scan them on first run.
+created: 2026-12-14T20:44:16Z
+updated: 2026-12-14T20:44:16Z
+task: task-t0002

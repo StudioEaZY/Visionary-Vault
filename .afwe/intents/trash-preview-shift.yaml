@@ -1,0 +1,18 @@
+id: trash-preview-shift
+title: Add Trash previews and Shift range selection
+statement: 'we are working on the tauri version and in a nut shell We basically Are taking what''s already in vVaultNew/ and porting them over to rust But better integrated: 1. No drag and drop support both into the app from outside the app and from outside to inside, plus internal drag and drop to special folders (Library Views) and normal folders (Virtual Folders). 2. By default a Gallery Vault pointed at al…'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/transport/types.ts
+from_turns:
+- t0002
+history:
+- turn: t0002
+  ts: 2026-12-14T20:44:16Z
+  statement: 'we are working on the tauri version and in a nut shell We basically Are taking what''s already in vVaultNew/ and porting them over to rust But better integrated: 1. No drag and drop support both into the app from outside the app and from outside to inside, plus internal drag and drop to special folders (Library Views) and normal folders (Virtual Folders). 2. By default a Gallery Vault pointed at al…'
+created: 2026-12-14T20:44:16Z
+updated: 2026-12-14T20:44:16Z
+task: task-t0002

@@ -11,6 +11,8 @@ import {
   type EntryCardDto,
   type EntryDetailDto,
   type FolderTreeNodeDto,
+  type GalleryVaultInfoDto,
+  type ImportPathsResultDto,
   type OpSpec,
   type RelinkItemDto,
   type RootDto,
@@ -75,6 +77,23 @@ const KNOWN_VAULTS_KEY = 'vvault.knownVaults';
 const VIEW_ORDER_KEY = 'vvault.libraryViewOrder';
 const TREE_LINE_KEY = 'vvault.treeLineStyle';
 const SESSION_STATE_KEY = 'vvault.sessionState.v1';
+const GALLERY_SEED_KEY = 'vvault.galleryVault.seeded';
+
+function hasSeededGalleryVault(): boolean {
+  try {
+    return localStorage.getItem(GALLERY_SEED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markGalleryVaultSeeded(): void {
+  try {
+    localStorage.setItem(GALLERY_SEED_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface PersistedSessionState {
   lastVaultDir?: string | null;
@@ -205,7 +224,7 @@ export type ActiveViewKind =
   | 'trash'
   | 'folder';
 
-export type DisplayMode = 'grid' | 'landscape' | 'waterfall' | 'list' | 'justified';
+export type DisplayMode = 'grid' | 'landscape' | 'waterfall' | 'list' | 'justified' | 'river';
 export type SortField = 'modified_at' | 'created_at' | 'title' | 'size_bytes' | 'ext' | 'width';
 export type SortOrder = 'desc' | 'asc';
 export type ShapeFilter = 'any' | 'horizontal' | 'vertical' | 'square';
@@ -418,6 +437,12 @@ export interface VaultStoreState {
   addRoot: (label: string, absPath: string) => Promise<void>;
   removeRoot: (rootId: number) => Promise<void>;
   scanRoots: (rootId?: number) => Promise<void>;
+  importExternalPaths: (
+    paths: string[],
+    targetFolderId?: string | null,
+  ) => Promise<ImportPathsResultDto | null>;
+  unassignAllFolders: (entryIds: number[]) => Promise<void>;
+  clearTagsFromEntries: (entryIds: number[]) => Promise<void>;
   createVirtualEntry: (title: string, fileType: string, note?: string) => Promise<void>;
   createFolder: (name: string, parentId?: string | null) => Promise<void>;
   renameFolder: (folderId: string, name: string) => Promise<void>;
@@ -614,7 +639,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     : { ...DEFAULT_FILTERS },
   sortField: INITIAL_SESSION.sortField ?? 'modified_at',
   sortOrder: INITIAL_SESSION.sortOrder ?? 'desc',
-  displayMode: INITIAL_SESSION.displayMode ?? 'grid',
+  displayMode: INITIAL_SESSION.displayMode ?? 'river',
   thumbSize:
     typeof INITIAL_SESSION.thumbSize === 'number'
       ? Math.max(120, Math.min(340, INITIAL_SESSION.thumbSize))
@@ -827,10 +852,48 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         vaultTransport.query<VaultStatsDto>('vault.stats'),
         vaultTransport.query<VaultInfoDto>('vault.info'),
       ]);
+      const discovered = await vaultTransport
+        .query<VaultDiscoverDto>('vault.discover')
+        .catch(() => null);
+      const gallery: GalleryVaultInfoDto | undefined = discovered?.gallery_vault;
+      let autoGalleryScan = false;
+      let autoGalleryCreated = false;
+      let missingLastVault: string | null = null;
 
-      // Auto-reopen last used vault on cold start if no vault is currently open
+      // Provision the default Gallery Vault once, even for profiles that already
+      // have a last-used vault. `vault.create` switches the active DB, so this
+      // happens before reopening the previous vault below.
+      let galleryProvisioned = false;
+      if (!hasSeededGalleryVault() && gallery && !gallery.exists && gallery.roots.length > 0) {
+        try {
+          await vaultTransport.dispatch('vault.create', {
+            vault_dir: gallery.vault_dir,
+            name: gallery.label,
+          });
+          for (const root of gallery.roots) {
+            await vaultTransport
+              .dispatch('root.add', {
+                label: root.label,
+                abs_path: root.path,
+                watch_enabled: true,
+                shadow_enabled: false,
+              })
+              .catch(() => null);
+          }
+          markGalleryVaultSeeded();
+          galleryProvisioned = true;
+        } catch (err) {
+          get().addToast(
+            `Could not prepare the Gallery Vault: ${err instanceof Error ? err.message : String(err)}`,
+            'error',
+          );
+        }
+      }
+
+      // Auto-reopen the last vault, then fall back to the default Gallery Vault.
       if (!stats.vault_open) {
         const lastVaultDir = loadSessionState().lastVaultDir;
+        let openedLast = false;
         if (lastVaultDir && !isGhostPath(lastVaultDir, get().ghostVaultDir)) {
           const checked = await vaultTransport
             .query<VaultCheckPathResultDto[]>('vault.check_paths', { paths: [lastVaultDir] })
@@ -838,23 +901,76 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           const hit = checked[0];
           if (hit?.exists) {
             await vaultTransport.dispatch('vault.open', { vault_dir: lastVaultDir });
-            [stats, vaultInfo] = await Promise.all([
-              vaultTransport.query<VaultStatsDto>('vault.stats'),
-              vaultTransport.query<VaultInfoDto>('vault.info'),
-            ]);
+            openedLast = true;
           } else {
+            missingLastVault = lastVaultDir;
             persistSessionStateFromStore(get(), null);
             const missingKey = normalizePathKey(lastVaultDir);
             const updatedKnown = get().knownVaults.map((v) =>
               normalizePathKey(v.vault_dir) === missingKey ? { ...v, exists: false } : v,
             );
             persistKnownVaults(updatedKnown);
-            set({ knownVaults: updatedKnown, vaultModalOpen: true });
+            set({ knownVaults: updatedKnown });
+          }
+        }
+
+        if (!openedLast && gallery && (gallery.exists || galleryProvisioned)) {
+          try {
+            await vaultTransport.dispatch('vault.open', { vault_dir: gallery.vault_dir });
+            autoGalleryCreated = galleryProvisioned;
+            persistSessionStateFromStore(get(), gallery.vault_dir);
+          } catch (err) {
             get().addToast(
-              `Last vault not found at ${lastVaultDir} — relocate or select a vault.`,
+              `Could not open the Gallery Vault: ${err instanceof Error ? err.message : String(err)}`,
               'error',
             );
           }
+        } else if (!openedLast && gallery && gallery.roots.length > 0) {
+          try {
+            await vaultTransport.dispatch('vault.create', {
+              vault_dir: gallery.vault_dir,
+              name: gallery.label,
+            });
+            autoGalleryCreated = true;
+            for (const root of gallery.roots) {
+              await vaultTransport
+                .dispatch('root.add', {
+                  label: root.label,
+                  abs_path: root.path,
+                  watch_enabled: true,
+                  shadow_enabled: false,
+                })
+                .catch(() => null);
+            }
+            markGalleryVaultSeeded();
+            persistSessionStateFromStore(get(), gallery.vault_dir);
+          } catch (err) {
+            get().addToast(
+              `Could not prepare the Gallery Vault: ${err instanceof Error ? err.message : String(err)}`,
+              'error',
+            );
+          }
+        }
+
+        [stats, vaultInfo] = await Promise.all([
+          vaultTransport.query<VaultStatsDto>('vault.stats'),
+          vaultTransport.query<VaultInfoDto>('vault.info'),
+        ]);
+      }
+
+      if (
+        stats.vault_open &&
+        gallery &&
+        vaultInfo.vault_dir &&
+        normalizePathKey(vaultInfo.vault_dir) === normalizePathKey(gallery.vault_dir) &&
+        stats.total_entries === 0 &&
+        stats.total_roots > 0
+      ) {
+        autoGalleryScan = true;
+      }
+      if (autoGalleryScan && stats.vault_open && gallery && vaultInfo.vault_dir) {
+        if (normalizePathKey(vaultInfo.vault_dir) !== normalizePathKey(gallery.vault_dir)) {
+          autoGalleryScan = false;
         }
       }
 
@@ -863,6 +979,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         connectionError: null,
         stats,
         vaultInfo,
+        ...(stats.vault_open ? { vaultModalOpen: false } : {}),
       });
 
       if (stats.vault_open) {
@@ -888,6 +1005,17 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           }
         }
         persistSessionStateFromStore(get());
+        if (autoGalleryCreated && gallery) {
+          get().addToast(
+            `Gallery Vault ready with ${gallery.roots.length} gallery folder(s)`,
+            'success',
+          );
+        }
+        if (autoGalleryScan) {
+          setTimeout(() => {
+            void get().scanRoots();
+          }, 350);
+        }
       } else {
         set({
           roots: [],
@@ -900,14 +1028,20 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           cardsByIndex: {},
           loadedPages: {},
         });
+        if (missingLastVault) {
+          set({ vaultModalOpen: true });
+          get().addToast(
+            `Last vault not found at ${missingLastVault} — relocate or select a vault.`,
+            'error',
+          );
+        }
       }
 
       // Defer non-critical catalog, filesystem discovery, and Shadow Guard reconciliation off startup
       void (async () => {
         const existingPaths = get().knownVaults.map((v) => v.vault_dir);
-        const [opsRes, discovered, pathChecks] = await Promise.all([
+        const [opsRes, pathChecks] = await Promise.all([
           vaultTransport.ops().catch(() => null),
-          vaultTransport.query<VaultDiscoverDto>('vault.discover').catch(() => null),
           existingPaths.length > 0
             ? vaultTransport
                 .query<VaultCheckPathResultDto[]>('vault.check_paths', { paths: existingPaths })
@@ -1828,6 +1962,74 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       await get().applyDelta(outcome.delta);
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  unassignAllFolders: async (entryIds) => {
+    if (entryIds.length === 0) return;
+    try {
+      const outcome = await vaultTransport.dispatch('folder.unassign_all_entries', {
+        entry_ids: entryIds,
+      });
+      get().notifyDocumentEdit();
+      await get().applyDelta(outcome.delta);
+      get().addToast(`Removed ${entryIds.length} item(s) from all folders`, 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  clearTagsFromEntries: async (entryIds) => {
+    if (entryIds.length === 0) return;
+    try {
+      const outcome = await vaultTransport.dispatch('tag.clear_entries', {
+        entry_ids: entryIds,
+      });
+      get().notifyDocumentEdit();
+      await get().applyDelta(outcome.delta);
+      get().addToast(`Cleared tags from ${entryIds.length} item(s)`, 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  importExternalPaths: async (paths, targetFolderId = null) => {
+    if (!get().stats?.vault_open) {
+      get().addToast('Open or create a vault before dropping files', 'error');
+      return null;
+    }
+    if (paths.length === 0) return null;
+    try {
+      set({ busy: true });
+      const outcome = await vaultTransport.dispatch<ImportPathsResultDto>('vault.import_paths', {
+        paths,
+        folder_id: targetFolderId ?? null,
+      });
+      await get().refreshSidebarData();
+      await get().fetchWindow(0, true);
+      const payload = outcome.payload;
+      const parts: string[] = [];
+      if (payload.imported_files > 0) parts.push(`${payload.imported_files} file(s) copied`);
+      if (payload.attached_roots.length > 0) {
+        parts.push(`${payload.attached_roots.length} folder(s) attached`);
+      }
+      if (payload.added_entries > 0) parts.push(`${payload.added_entries} asset(s) indexed`);
+      get().addToast(
+        parts.length > 0 ? `Drop import: ${parts.join(' · ')}` : 'Nothing new to import',
+        parts.length > 0 ? 'success' : 'info',
+      );
+      if (payload.skipped.length > 0) {
+        get().addToast(
+          `${payload.skipped.length} dropped path(s) skipped: ${payload.skipped[0].reason}`,
+          'error',
+        );
+      }
+      set({ busy: false });
+      return payload;
+    } catch (err) {
+      set({ busy: false });
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
     }
   },
 

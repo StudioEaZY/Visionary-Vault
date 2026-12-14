@@ -1,5 +1,6 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { PraxisBadge, PraxisButton, PraxisProvider, PraxisSurface, PraxisText } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import type { HistoryStreamAdapter, Panel } from '@awe/core';
@@ -9,6 +10,14 @@ import {
   togglePanelDeepCollapse,
 } from './awe/controllerBridge';
 import { registerVaultCommands } from './commands/registerCommands';
+import { DragOverlay } from './components/DragOverlay';
+import {
+  consumeDragClickSuppression,
+  isTauriRuntime,
+  resolveDropTargetAt,
+  useDndStore,
+  type DropTarget,
+} from './dnd/dragDrop';
 import {
   AwePanelContextMenu,
   SubmenuPalettePanelView,
@@ -231,6 +240,94 @@ export default function App() {
     y: number;
   } | null>(null);
   const [lastCrash, setLastCrash] = useState<CrashReportDto | null>(null);
+  const externalPathsRef = useRef<string[]>([]);
+
+  const handleExternalDrop = async (paths: string[], target: DropTarget | null) => {
+    if (paths.length === 0) return;
+    const store = useVaultStore.getState();
+    const folderId = target?.kind === 'folder' ? target.id : null;
+    const result = await store.importExternalPaths(paths, folderId);
+    if (!result) return;
+
+    if (target?.kind === 'library' && target.id === 'trash' && result.entry_ids.length > 0) {
+      await store.softDeleteEntries(result.entry_ids);
+    } else if (
+      target?.kind === 'library' &&
+      target.id === 'tags' &&
+      result.entry_ids.length > 0
+    ) {
+      store.setSelectionIds(result.entry_ids);
+      store.setManageTagsModalOpen(true);
+    }
+  };
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        const scale = window.devicePixelRatio || 1;
+        if (payload.type === 'enter') {
+          externalPathsRef.current = payload.paths;
+          const x = payload.position.x / scale;
+          const y = payload.position.y / scale;
+          useDndStore
+            .getState()
+            .beginExternal(payload.paths, x, y, resolveDropTargetAt(x, y, 'external'));
+          return;
+        }
+        if (payload.type === 'over') {
+          if (externalPathsRef.current.length === 0) return;
+          const x = payload.position.x / scale;
+          const y = payload.position.y / scale;
+          useDndStore
+            .getState()
+            .moveExternal(x, y, resolveDropTargetAt(x, y, 'external'));
+          return;
+        }
+        if (payload.type === 'drop') {
+          const x = payload.position.x / scale;
+          const y = payload.position.y / scale;
+          const target = resolveDropTargetAt(x, y, 'external');
+          externalPathsRef.current = [];
+          useDndStore.getState().endExternal();
+          void handleExternalDrop(payload.paths, target);
+          return;
+        }
+        externalPathsRef.current = [];
+        useDndStore.getState().endExternal();
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlisten = fn;
+      })
+      .catch(() => {
+        // Browser previews and non-Tauri hosts do not provide native drop events.
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+      useDndStore.getState().endExternal();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onClickCapture = (event: MouseEvent) => {
+      if (consumeDragClickSuppression()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener('click', onClickCapture, true);
+    return () => window.removeEventListener('click', onClickCapture, true);
+  }, []);
 
   const documentAdapter = useMemo<HistoryStreamAdapter>(
     () => ({
@@ -305,12 +402,13 @@ export default function App() {
       if (isInput) return;
 
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
-        const modeMap: Record<string, 'grid' | 'list' | 'waterfall' | 'landscape' | 'justified'> = {
+        const modeMap: Record<string, 'grid' | 'list' | 'waterfall' | 'landscape' | 'justified' | 'river'> = {
           '1': 'grid',
           '2': 'list',
           '3': 'waterfall',
           '4': 'landscape',
           '5': 'justified',
+          '6': 'river',
         };
         if (modeMap[e.key]) {
           e.preventDefault();
@@ -399,7 +497,12 @@ export default function App() {
 
   return (
     <PraxisProvider platform={praxisPlatform} colorMode={colorMode} withAstryxTheme>
-      <div {...stylex.props(styles.rootFill)} style={AWE_PRAXIS_THEME_VARS}>
+      <div
+        {...stylex.props(styles.rootFill)}
+        style={AWE_PRAXIS_THEME_VARS}
+        data-vvault-drop="gallery"
+        data-vvault-drop-id="gallery"
+      >
         <AweWorkspace
           initialPanels={INITIAL_PANELS}
           initialLayoutId="vvault-default-3pane"
@@ -444,6 +547,7 @@ export default function App() {
           {settingsModalOpen && <SettingsSnapshotsModal />}
           {lightboxOpen && <LightboxModal />}
         </Suspense>
+        <DragOverlay />
         <AwePanelContextMenu target={aweCtxTarget} onClose={() => setAweCtxTarget(null)} />
         {lastCrash && (
           <div {...stylex.props(styles.crashBar)}>

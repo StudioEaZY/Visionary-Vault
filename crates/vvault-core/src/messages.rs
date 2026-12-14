@@ -38,6 +38,11 @@ pub enum VaultAction {
     Rename { vault_dir: String, new_name: String },
     Backup { dest_dir: Option<String> },
     Delete { vault_dir: String },
+    ImportPaths {
+        paths: Vec<String>,
+        #[serde(default)]
+        folder_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -89,6 +94,7 @@ pub enum FolderAction {
     Customize { folder_id: String, icon: Option<String>, color: Option<String>, line_color: Option<String> },
     AssignEntries { folder_id: String, entry_ids: Vec<i64> },
     UnassignEntries { folder_id: String, entry_ids: Vec<i64> },
+    UnassignAllEntries { entry_ids: Vec<i64> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -100,6 +106,7 @@ pub enum TagAction {
     Merge { source_tag_id: i64, target_tag_id: i64 },
     Assign { entry_ids: Vec<i64>, tag_ids: Vec<i64> },
     Unassign { entry_ids: Vec<i64>, tag_ids: Vec<i64> },
+    ClearEntries { entry_ids: Vec<i64> },
     CreateGroup { name: String, color: String },
     UpdateGroup { group_id: String, name: Option<String>, color: Option<String> },
     LinkParent { child_tag_id: i64, parent_tag_id: i64 },
@@ -512,6 +519,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.themes", OpKind::Query, "Return installed and custom themes", serde_json::json!({"type":"object"})),
         spec("vault.discover", OpKind::Query, "Discover OS preset locations, existing vaults, and hidden ghost vault path", serde_json::json!({"type":"object"})),
         spec("vault.check_paths", OpKind::Query, "Verify which vault directories still exist on disk and read their live metadata", serde_json::json!({"type":"object","required":["paths"]})),
+        spec("vault.import_paths", OpKind::Message, "Import external dropped files into the vault-owned Library root and attach dropped directories as scanned roots", serde_json::json!({"type":"object","required":["paths"]})),
         // Roots
         spec("root.add", OpKind::Message, "Attach an additional filesystem root folder without copying files", serde_json::json!({"type":"object","required":["label","abs_path"]})),
         spec("root.update", OpKind::Message, "Update root label or watcher state", serde_json::json!({"type":"object","required":["root_id"]})),
@@ -541,6 +549,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("folder.customize", OpKind::Message, "Customize folder icon, color, or tree line color", serde_json::json!({"type":"object","required":["folder_id"]})),
         spec("folder.assign_entries", OpKind::Message, "Assign entries to a virtual folder", serde_json::json!({"type":"object","required":["folder_id","entry_ids"]})),
         spec("folder.unassign_entries", OpKind::Message, "Remove entries from a virtual folder", serde_json::json!({"type":"object","required":["folder_id","entry_ids"]})),
+        spec("folder.unassign_all_entries", OpKind::Message, "Remove entries from every virtual folder in one step", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("folder.tree_with_counts", OpKind::Query, "Return hierarchical folder tree with item counts", serde_json::json!({"type":"object"})),
         spec("folder.emmet_preview", OpKind::Query, "Preview virtual folder tree from an Emmet expression", serde_json::json!({"type":"object","required":["expr"]})),
         spec("folder.delete_impact_preview", OpKind::Query, "Preview items trashed vs preserved when deleting a folder", serde_json::json!({"type":"object","required":["folder_id"]})),
@@ -551,6 +560,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("tag.merge", OpKind::Message, "Merge source tag into target tag", serde_json::json!({"type":"object","required":["source_tag_id","target_tag_id"]})),
         spec("tag.assign", OpKind::Message, "Assign tags to entries", serde_json::json!({"type":"object","required":["entry_ids","tag_ids"]})),
         spec("tag.unassign", OpKind::Message, "Remove tags from entries", serde_json::json!({"type":"object","required":["entry_ids","tag_ids"]})),
+        spec("tag.clear_entries", OpKind::Message, "Remove every tag from the supplied entries", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("tag.create_group", OpKind::Message, "Create a tag group", serde_json::json!({"type":"object","required":["name","color"]})),
         spec("tag.update_group", OpKind::Message, "Update a tag group", serde_json::json!({"type":"object","required":["group_id"]})),
         spec("tag.link_parent", OpKind::Message, "Link a compositional parent tag", serde_json::json!({"type":"object","required":["child_tag_id","parent_tag_id"]})),

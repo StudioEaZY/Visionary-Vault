@@ -1,0 +1,384 @@
+id: t0002
+turn_hash: turn-310c3bac5425
+alias: t0002
+epoch_id: epoch-5feef2
+token_hash: 4dfddb078c5ab0ea4b952ea90e4131a262ef0c004ade279fd8a52cc20e4f7b3b
+base_head: 4d2e8c43d6544f86883c59937fe3cb22c9e712f1
+last_activity: 2026-12-14T21:05:44Z
+ts: 2026-12-14T20:38:55Z
+origin: llm:deepseek-flash
+prompt: 'we are working on the tauri version and in a nut shell We basically Are taking what''s already in vVaultNew/ and porting them over to rust But better integrated: 1. No drag and drop support both into the app from outside the app and from outside to inside, plus internal drag and drop to special folders (Library Views) and normal folders (Virtual Folders). 2. By default a Gallery Vault pointed at all gallery based folders (Pictures, Documents/ShareX, OneDrive/Pictures, etc), powered by a new display type called River (landscape waterfall that prioritizes both directions, no cheating by cropping). 3. Main panel containers all three to have zero rounded corners (Platform Ergonomics only). 4. Trash has no preview and only Ctrl multiselect, not Shift. Make this a new branch.'
+prompt_hash: 76d2b15bf732c4bd
+task: task-t0002
+targets:
+- apps/desktop/src
+- crates/vvault-core
+- apps/desktop/src-tauri
+scope: {}
+intents:
+- id: gallery-vault-default
+  action: create
+  targets:
+  - crates/vvault-core/src/handlers/vault.rs
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+  title: Add the default Gallery Vault and its root discovery
+  statement: Discover standard gallery folders, create or open a dedicated Gallery Vault, attach those roots, and scan them on first run.
+- id: river-layout
+  action: create
+  targets:
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/App.tsx
+  title: Add the River display mode
+  statement: Add a virtualized river-justified layout that preserves aspect ratios for landscape and portrait assets without cropping, and wire it through every display mode entry point.
+- id: drag-drop
+  action: create
+  targets:
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  title: Add external and internal drag and drop
+  statement: Accept native OS file and folder drops, and add internal asset, folder, and library-view drag and drop into virtual folders and applicable Library Views.
+- id: trash-preview-shift
+  action: update
+  targets:
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/transport/types.ts
+  title: Add Trash previews and Shift range selection
+- id: panel-corners
+  action: update
+  targets:
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  title: Square the three main panel containers
+  statement: Remove corner radii only from the sidebar, gallery, and inspector panel containers.
+assumptions:
+- id: river-no-crop
+  text: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  claim:
+    type: require_pattern
+    pattern: 'objectFit: ''contain'''
+    files:
+    - apps/desktop/src/components/GalleryCard.tsx
+  status: confirmed
+  computed_score: 0.6
+- id: panel-radius-zero
+  text: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  claim:
+    type: require_pattern
+    pattern: data-panel-id=['"]vvault-sidebar
+    files:
+    - apps/desktop/src/styles/praxis-awe-bridge.css
+  status: confirmed
+  computed_score: 0.6
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/drag-drop.yaml
+  - .afwe/intents/gallery-vault-default.yaml
+  - .afwe/intents/panel-corners.yaml
+  - .afwe/intents/river-layout.yaml
+  - .afwe/intents/trash-preview-shift.yaml
+  - .gitattributes
+  - .gitignore
+  - FEATURE_TRACKER.md
+  - README.md
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/TrashView.tsx
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src/App.tsx::App
+  - apps/desktop/src/components/AwePanelContextMenu.tsx::AwePanelContextMenu
+  - apps/desktop/src/components/AwePanelContextMenu.tsx::executeAweContextAction
+  - apps/desktop/src/components/CommandPaletteModal.tsx::CommandPaletteModal
+  - apps/desktop/src/components/DragOverlay.tsx::DragOverlay
+  - apps/desktop/src/components/DragOverlay.tsx::ghostStyle
+  - apps/desktop/src/components/DragOverlay.tsx::overlayStyle
+  - apps/desktop/src/components/DragOverlay.tsx::pillStyle
+  - apps/desktop/src/components/GalleryCard.tsx::GalleryCard
+  - apps/desktop/src/components/GalleryCard.tsx::GalleryCardProps
+  - apps/desktop/src/components/GalleryCard.tsx::styles
+  - apps/desktop/src/components/gallery/RiverLayout.tsx::GAP
+  - apps/desktop/src/components/gallery/RiverLayout.tsx::PlacedItem
+  - apps/desktop/src/components/gallery/RiverLayout.tsx::RiverLayout
+  - apps/desktop/src/components/gallery/RiverLayout.tsx::RiverLayoutProps
+  - apps/desktop/src/components/gallery/RiverLayout.tsx::RiverRow
+  - apps/desktop/src/components/gallery/RiverLayout.tsx::UNKNOWN_ASPECT
+  - apps/desktop/src/components/gallery/RiverLayout.tsx::aspectFor
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx::DISPLAY_MODES
+  - apps/desktop/src/dnd/dragDrop.ts::DndState
+  - apps/desktop/src/dnd/dragDrop.ts::DropPayload
+  - apps/desktop/src/dnd/dragDrop.ts::DropTarget
+  - apps/desktop/src/dnd/dragDrop.ts::DropTargetKind
+  - apps/desktop/src/dnd/dragDrop.ts::ExternalDragState
+  - apps/desktop/src/dnd/dragDrop.ts::consumeDragClickSuppression
+  - apps/desktop/src/dnd/dragDrop.ts::isCompatible
+  - apps/desktop/src/dnd/dragDrop.ts::isTauriRuntime
+  - apps/desktop/src/dnd/dragDrop.ts::lastDragEndedAt
+  - apps/desktop/src/dnd/dragDrop.ts::resolveDropTargetAt
+  - apps/desktop/src/dnd/dragDrop.ts::startPointerDrag
+  - apps/desktop/src/dnd/dragDrop.ts::useDndStore
+  - apps/desktop/src/dnd/dropActions.ts::applyDrop
+  - apps/desktop/src/panels/GalleryPanel.tsx::GalleryPanel
+  - apps/desktop/src/panels/SidebarPanel.tsx::SidebarPanel
+  - apps/desktop/src/store/vaultStore.ts::DisplayMode
+  - apps/desktop/src/store/vaultStore.ts::GALLERY_SEED_KEY
+  - apps/desktop/src/store/vaultStore.ts::VaultStoreState
+  - apps/desktop/src/store/vaultStore.ts::hasSeededGalleryVault
+  - apps/desktop/src/store/vaultStore.ts::markGalleryVaultSeeded
+  - apps/desktop/src/store/vaultStore.ts::useVaultStore
+  - apps/desktop/src/transport/types.ts::GalleryVaultInfoDto
+  - apps/desktop/src/transport/types.ts::GalleryVaultRootDto
+  - apps/desktop/src/transport/types.ts::ImportPathsResultDto
+  - apps/desktop/src/transport/types.ts::TrashEntryDto
+  - apps/desktop/src/transport/types.ts::VaultDiscoverDto
+  - apps/desktop/src/views/TrashView.tsx::IMAGE_PREVIEW_EXTS
+  - apps/desktop/src/views/TrashView.tsx::TrashEntryPreview
+  - apps/desktop/src/views/TrashView.tsx::TrashView
+  - apps/desktop/src/views/TrashView.tsx::VIDEO_PREVIEW_EXTS
+  - apps/desktop/src/views/TrashView.tsx::styles
+  - crates/vvault-core/src/handlers/folders.rs::handle_folder_action
+  - crates/vvault-core/src/handlers/tags.rs::handle_tag_action
+  - crates/vvault-core/src/handlers/vault.rs::copy_file_into_unique
+  - crates/vvault-core/src/handlers/vault.rs::discover_vaults_and_presets
+  - crates/vvault-core/src/handlers/vault.rs::ensure_directory_root
+  - crates/vvault-core/src/handlers/vault.rs::ensure_managed_library_root
+  - crates/vvault-core/src/handlers/vault.rs::gallery_root_candidates
+  - crates/vvault-core/src/handlers/vault.rs::gallery_vault_info
+  - crates/vvault-core/src/handlers/vault.rs::handle_root_action
+  - crates/vvault-core/src/handlers/vault.rs::handle_vault_action
+  - crates/vvault-core/src/handlers/vault.rs::import_external_paths
+  - crates/vvault-core/src/handlers/vault.rs::path_stem_without_extension
+  - crates/vvault-core/src/handlers/vault.rs::push_gallery_root
+  - crates/vvault-core/src/handlers/vault.rs::query_root
+  - crates/vvault-core/src/handlers/vault.rs::root_entry_ids
+  - crates/vvault-core/src/handlers/vault.rs::unique_destination
+  - crates/vvault-core/src/handlers/vault.rs::user_home_dir
+  - crates/vvault-core/src/messages.rs::FolderAction
+  - crates/vvault-core/src/messages.rs::TagAction
+  - crates/vvault-core/src/messages.rs::VaultAction
+  - crates/vvault-core/src/messages.rs::op_catalog
+  - crates/vvault-core/tests/engine_phase5.rs::import_paths_attaches_folders_copies_files_and_clears_classification
+  - crates/vvault-core/tests/engine_phase5.rs::vault_discover_multi_folder_search_and_common_colors
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .gitignore
+  - AGENTS.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: claim:river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: agent
+  passed: true
+  blocking: true
+- id: claim:panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: agent
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: Add default Gallery Vault, River layout, drag and drop, Trash previews/shift ranges, and squared main panel corners
+committed_at: 2026-12-14T21:05:46Z
+turn_token: afwe_tok_a5a68ef062335c3c04de579c4109ef16
+post_hashes:
+  .afwe/intents/drag-drop.yaml: 7a49b0f0749d58fa
+  .afwe/intents/gallery-vault-default.yaml: e5b18e9f14151c21
+  .afwe/intents/panel-corners.yaml: 92ea4917495f8e72
+  .afwe/intents/river-layout.yaml: 4fd9ef528000ba7a
+  .afwe/intents/trash-preview-shift.yaml: 7a364f8f08723fde
+  .gitattributes: 21316a75c1ce7711
+  .gitignore: 84fd00ec68b6eb3d
+  FEATURE_TRACKER.md: 69a14232a497d36e
+  README.md: f539cf8800990e2c
+  apps/desktop/src-tauri/tauri.conf.json: 07faa0cc8b6e2b9f
+  apps/desktop/src/App.tsx: 96ef55de1cbc02a8
+  apps/desktop/src/components/AwePanelContextMenu.tsx: dd917bdd3308b909
+  apps/desktop/src/components/CommandPaletteModal.tsx: 79741915936a6e32
+  apps/desktop/src/components/DragOverlay.tsx: 8583b511f2ff3a43
+  apps/desktop/src/components/GalleryCard.tsx: 74dbc52fcad235f0
+  apps/desktop/src/components/gallery/RiverLayout.tsx: f17f3ed2e0126040
+  apps/desktop/src/components/gallery/ViewOptionsPopover.tsx: 6a569bdceff527a0
+  apps/desktop/src/dnd/dragDrop.ts: 08c843095dc2959c
+  apps/desktop/src/dnd/dropActions.ts: 1a4f0474a522d3d1
+  apps/desktop/src/panels/GalleryPanel.tsx: 5aa749ba3c64494d
+  apps/desktop/src/panels/SidebarPanel.tsx: 60d0dac36d7febbe
+  apps/desktop/src/store/vaultStore.ts: f403ed0cd9cbc811
+  apps/desktop/src/styles/praxis-awe-bridge.css: 8d16aef716cc91ef
+  apps/desktop/src/transport/types.ts: 9c5b2079a8a47972
+  apps/desktop/src/views/TrashView.tsx: ac672d81d1c2f8f1
+  crates/vvault-core/src/handlers/folders.rs: eb5663540bb9c5c5
+  crates/vvault-core/src/handlers/tags.rs: 1f789af16c0d291e
+  crates/vvault-core/src/handlers/vault.rs: 5620cdfe915090f2
+  crates/vvault-core/src/messages.rs: 90c9a14f7059f116
+  crates/vvault-core/tests/engine_phase5.rs: 8b437b298a11b040
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2
+checkgen:
+- t0002-river-no-crop
+- t0002-panel-radius-zero

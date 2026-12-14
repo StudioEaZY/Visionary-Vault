@@ -32,6 +32,7 @@ import {
   type VaultQuickAction,
 } from '../components/VaultContextMenu';
 import { GalleryHeader } from '../components/gallery/GalleryHeader';
+import { RiverLayout } from '../components/gallery/RiverLayout';
 import { WaterfallLayout } from '../components/gallery/WaterfallLayout';
 import { RelationsGraphView } from '../views/RelationsGraphView';
 import { SalvageYardView } from '../views/SalvageYardView';
@@ -301,6 +302,7 @@ export const GalleryPanel: React.FC = () => {
     if (displayMode === 'landscape') return Math.round(colWidth * (9 / 16)) + 58;
     if (displayMode === 'justified') return Math.round(thumbSize * 0.88) + 60;
     if (displayMode === 'waterfall') return Math.round(colWidth * 1.05) + 58;
+    if (displayMode === 'river') return Math.round(thumbSize * 1.45) + 58;
     return Math.round(colWidth) + 58;
   }, [cols, displayMode, thumbSize, viewportWidth]);
 
@@ -314,7 +316,7 @@ export const GalleryPanel: React.FC = () => {
   const virtualRows = rowVirtualizer.getVirtualItems();
 
   useEffect(() => {
-    if (displayMode === 'waterfall' || groupBy !== 'none') return;
+    if (displayMode === 'waterfall' || displayMode === 'river' || groupBy !== 'none') return;
     if (virtualRows.length === 0) return;
     const firstRow = virtualRows[0].index;
     const lastRow = virtualRows[virtualRows.length - 1].index;
@@ -667,6 +669,8 @@ export const GalleryPanel: React.FC = () => {
 
       <div
         ref={viewportRef}
+        data-vvault-drop="gallery"
+        data-vvault-drop-id="gallery"
         {...stylex.props(styles.viewport, activeView === 'salvage' && styles.viewportBleed)}
         onMouseDown={(e) => {
           if (!isGallerySurface || e.button !== 0) return;
@@ -819,6 +823,22 @@ export const GalleryPanel: React.FC = () => {
               </section>
             ))}
           </div>
+        ) : displayMode === 'river' ? (
+          <RiverLayout
+            totalCount={totalCount}
+            cardsByIndex={cardsByIndex}
+            viewportWidth={viewportWidth}
+            targetHeight={Math.round(thumbSize * 1.45)}
+            scrollElement={viewportRef.current}
+            selectedSet={selectedSet}
+            selectedIds={selectedIds}
+            showName={showName}
+            extensionDisplay={extensionDisplay}
+            ensureRangeLoaded={ensureRangeLoaded}
+            onSelect={handleCardSelect}
+            onDoubleClick={openLightbox}
+            onContextMenu={handleCardContextMenu}
+          />
         ) : displayMode === 'waterfall' ? (
           <WaterfallLayout
             totalCount={totalCount}

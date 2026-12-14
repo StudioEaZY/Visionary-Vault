@@ -216,6 +216,28 @@ pub fn handle_folder_action(db: &mut Option<VaultDb>, action: FolderAction) -> H
                 Some(undo),
             ))
         }
+        FolderAction::UnassignAllEntries { entry_ids } => {
+            let tx = vault.writer.transaction()?;
+            let mut removed = 0usize;
+            for eid in &entry_ids {
+                removed += tx.execute(
+                    "DELETE FROM entry_folders WHERE entry_id = ?1",
+                    params![eid],
+                )?;
+            }
+            tx.commit()?;
+            Ok((
+                json!({ "unassigned": entry_ids.len(), "folder_links_removed": removed }),
+                StateDelta {
+                    updated_entry_ids: entry_ids,
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
         FolderAction::EmmetApply {
             expr,
             parent_id,

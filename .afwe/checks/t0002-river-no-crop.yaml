@@ -1,0 +1,19 @@
+id: t0002-river-no-crop
+title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+trust: deterministic
+authored_by: checkgen
+attaches:
+  nodes:
+  - visionary-vault
+  files:
+  - apps/desktop/src/components/GalleryCard.tsx
+claim:
+  type: require_pattern
+  pattern: 'objectFit: ''contain'''
+  files:
+  - apps/desktop/src/components/GalleryCard.tsx
+status: active
+origin: afwe:checkgen
+created: 2026-12-14T21:05:46Z
+created_from: t0002
+provenance: confirmed

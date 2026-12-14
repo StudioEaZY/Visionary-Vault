@@ -16,6 +16,7 @@ This tracker documents what is **implemented today** in the Rust/Tauri engine an
 - **Deterministic Git-Friendly Snapshots**: Export and diff sorted JSONL and RDF/Turtle (`.ttl`) metadata snapshots without binary SQLite merge conflicts.
 - **Tag & Relation Primitives**: Hierarchical compositional tags (`tag_parents`), aliases, tag groups, typed `(subject, predicate, object)` relations, and custom metadata fields (`text`, `multiline`, `dropdown`, `number`, `date`, `url`, `boolean`).
 - **Trash Policies & Salvage Yard**: Soft-delete policies (`today`, `14d`, `forever`) and automatic color palette preservation in the Salvage Yard.
+- **External Path Import**: `vault.import_paths` copies dropped files into a vault-owned Library root, attaches dropped directories as scanned roots, and optionally assigns newly indexed entries to a virtual folder.
 
 ### 2. Media, Thumbnails & Eagle Migration
 - **Safe Parallel Thumbnailing**: Bounded 2-thread background WebP thumbnailer with serialized heavy-format locking, PSD/PSB `8BIM` embedded preview extraction (falling back to Windows Shell COM or bounded decode), and panic recovery.
@@ -27,7 +28,11 @@ This tracker documents what is **implemented today** in the Rust/Tauri engine an
 - **1:1 Dot-Op Parity**: Every `VaultMessage` and `VaultQuery` is exposed via `vvault ops`, `vvault call`, `vvault serve` (HTTP + `206 Partial Content` range streaming), and `vvault mcp` (Model Context Protocol stdio server).
 
 ### 4. Desktop Shell (`apps/desktop`)
-- **Docked Multi-Pane Workspace**: Built on `@awe/core` + `@praxis/core` with Grid, Landscape, Waterfall, List, and Justified virtualized layouts.
+- **Default Gallery Vault**: Automatic provisioning creates a dedicated Gallery Vault pointed at discovered Pictures, Videos, ShareX, and OneDrive Pictures folders, attaches them as roots, and scans them without copying media.
+- **River Display Mode**: Row-justified flow that solves each row's height to fill the available width, preserving true landscape and portrait aspect ratios via `object-fit: contain` (no thumbnail cropping); virtualized with the other display modes.
+- **Drag & Drop**: Native OS file/folder drops import files into the vault-owned Library root or attach folders as roots. Internal pointer-driven drag and drop moves assets into virtual folders and applicable Library Views (Trash, Uncategorized, Untagged, Tag Manager), plus reorders Library Views and reparents folders.
+- **Docked Multi-Pane Workspace**: Built on `@awe/core` + `@praxis/core` with Grid, Landscape, Waterfall, River, List, and Justified virtualized layouts; the three main panel containers use square corners while controls keep their own radii.
+- **Trash Previews & Range Selection**: Trash entries show WebP-capable thumbnail previews with graceful fallbacks; Ctrl/Cmd toggles and Shift selects a contiguous range across entries and folders.
 - **Session Persistence & Crash Diagnostics**: Remembers last opened vault, view, filters, sort, and display options; logs Rust panics, thumbnail errors, and frontend exceptions to `%LOCALAPPDATA%\vVault\logs\crash.log` with a recovery banner.
 
 ---
@@ -35,7 +40,6 @@ This tracker documents what is **implemented today** in the Rust/Tauri engine an
 ## What's Next (Roadmap)
 
 - [ ] **Scale Multi-Root Tracking to Hundreds of Folders**: Support attaching, scanning, and watching hundreds of folders per vault cleanly without watcher or UI bottlenecks.
-- [ ] **Default Everyday Gallery Mode**: Make Visionary Vault work as a normal photos/gallery app out of the box via a default gallery vault that automatically discovers standard OS media folders (Pictures, Videos, Downloads, Screenshots) and synced cloud drives (**OneDrive**, **Google Drive**, **iCloud**, **Dropbox**) without requiring hardlinks or manual setup.
 - [ ] **Pure-Rust Creative Format Decoders**: Read-only layer/composite decoders for `.afphoto`, `.afdesign`, `.afpub` (and standalone MIT crates adapted from [`storytold/photocraft`](https://github.com/storytold/photocraft); see [future-photocraft-decoders.md](docs/roadmap/future-photocraft-decoders.md)).
 - [ ] **Startup & Bundle Optimization**: Single-call Rust bootstrapper and lazy-loading heavy Lightbox viewers (`model-viewer`, `pdfjs-dist`, `opentype.js`).
 - [ ] **Live Filesystem Sync**: Automatic incremental re-indexing wired directly to `VaultWatcher` (`notify`) events.

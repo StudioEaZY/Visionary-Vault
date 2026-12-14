@@ -1,0 +1,22 @@
+id: river-layout
+title: Add the River display mode
+statement: Add a virtualized river-justified layout that preserves aspect ratios for landscape and portrait assets without cropping, and wire it through every display mode entry point.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/App.tsx
+from_turns:
+- t0002
+history:
+- turn: t0002
+  ts: 2026-12-14T20:44:16Z
+  statement: Add a virtualized river-justified layout that preserves aspect ratios for landscape and portrait assets without cropping, and wire it through every display mode entry point.
+created: 2026-12-14T20:44:16Z
+updated: 2026-12-14T20:44:16Z
+task: task-t0002

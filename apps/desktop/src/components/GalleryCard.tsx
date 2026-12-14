@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { mergeSx, PraxisBadge } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
+import { isTauriRuntime, startPointerDrag } from '../dnd/dragDrop';
 import type { ExtensionDisplayMode } from '../store/vaultStore';
 import { formatBytes } from '../styles/shared';
 import { vaultTransport, type EntryCardDto } from '../transport';
@@ -58,6 +59,9 @@ const styles = stylex.create({
     height: '100%',
     objectFit: 'cover',
     display: 'block',
+  },
+  imgContain: {
+    objectFit: 'contain',
   },
   belowExtRow: {
     display: 'flex',
@@ -316,7 +320,7 @@ export interface GalleryCardProps {
   card: EntryCardDto;
   index: number;
   selected: boolean;
-  mode: 'grid' | 'landscape' | 'waterfall' | 'list' | 'justified';
+  mode: 'grid' | 'landscape' | 'waterfall' | 'list' | 'justified' | 'river';
   boxHeight?: number;
   showName: boolean;
   extensionDisplay: ExtensionDisplayMode;
@@ -358,10 +362,26 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const hasRaster = THUMBNAILABLE_EXTS.has(ext) && !imgFailed;
     const thumbUrl = vaultTransport.resolveThumbUrl(card.id, card.thumb_key);
 
+    const draggedIds = selected && selectedIds.length > 0 ? selectedIds : [card.id];
+    const htmlDragEnabled = !isTauriRuntime();
+    const imageSx =
+      mode === 'river'
+        ? stylex.props(styles.img, styles.imgContain)
+        : stylex.props(styles.img);
+
     const handleDragStart = (e: React.DragEvent) => {
-      const ids = selected && selectedIds.length > 0 ? selectedIds : [card.id];
-      e.dataTransfer.setData('application/x-vvault-entries', JSON.stringify(ids));
+      e.dataTransfer.setData('application/x-vvault-entries', JSON.stringify(draggedIds));
       e.dataTransfer.effectAllowed = 'copyMove';
+    };
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
+      if (e.button !== 0) return;
+      startPointerDrag(e, {
+        kind: 'entries',
+        ids: draggedIds,
+        thumbUrl,
+        title: card.title,
+      });
     };
 
     const handleVideoMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -378,8 +398,9 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       return (
         <div
           data-entry-id={card.id}
-          draggable
+          draggable={htmlDragEnabled}
           onDragStart={handleDragStart}
+          onPointerDown={handlePointerDown}
           onClick={(e) => onSelect(card.id, index, e)}
           onDoubleClick={() => onDoubleClick?.(card.id)}
           onContextMenu={(e) => onContextMenu(card.id, e)}
@@ -401,8 +422,9 @@ export const GalleryCard = React.memo<GalleryCardProps>(
                 alt={card.title}
                 loading="lazy"
                 decoding="async"
+                draggable={false}
                 onError={() => setImgFailed(true)}
-                {...stylex.props(styles.img)}
+                {...imageSx}
               />
             ) : isVideo ? (
               <video
@@ -410,7 +432,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
                 muted
                 playsInline
                 preload="metadata"
-                {...stylex.props(styles.img)}
+                {...imageSx}
               />
             ) : isAvif ? (
               <img
@@ -418,7 +440,8 @@ export const GalleryCard = React.memo<GalleryCardProps>(
                 alt={card.title}
                 loading="lazy"
                 decoding="async"
-                {...stylex.props(styles.img)}
+                draggable={false}
+                {...imageSx}
               />
             ) : (
               <FallbackIcon ext={ext} />
@@ -441,23 +464,26 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const mediaStyle: React.CSSProperties =
       mode === 'landscape'
         ? { aspectRatio: '16 / 9' }
-        : mode === 'waterfall' && boxHeight
+        : (mode === 'waterfall' || mode === 'river') && boxHeight
           ? { height: boxHeight }
-          : mode === 'waterfall' && card.w > 0 && card.h > 0
+          : (mode === 'waterfall' || mode === 'river') && card.w > 0 && card.h > 0
             ? { aspectRatio: `${card.w} / ${card.h}` }
             : mode === 'waterfall'
               ? { aspectRatio: '1 / 0.9' }
-              : mode === 'justified' && boxHeight
-                ? { height: boxHeight }
-                : { aspectRatio: '1 / 1' };
+              : mode === 'river'
+                ? { aspectRatio: '16 / 9' }
+                : mode === 'justified' && boxHeight
+                  ? { height: boxHeight }
+                  : { aspectRatio: '1 / 1' };
 
     const footerHeight = showName ? 48 : 26;
 
     return (
       <div
         data-entry-id={card.id}
-        draggable
+        draggable={htmlDragEnabled}
         onDragStart={handleDragStart}
+        onPointerDown={handlePointerDown}
         onClick={(e) => onSelect(card.id, index, e)}
         onDoubleClick={() => onDoubleClick?.(card.id)}
         onContextMenu={(e) => onContextMenu(card.id, e)}
@@ -497,7 +523,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               autoPlay
               playsInline
               preload="metadata"
-              {...stylex.props(styles.img)}
+              {...imageSx}
             />
           ) : hasRaster ? (
             <img
@@ -505,8 +531,9 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               alt={card.title}
               loading="lazy"
               decoding="async"
+              draggable={false}
               onError={() => setImgFailed(true)}
-              {...stylex.props(styles.img)}
+              {...imageSx}
             />
           ) : isVideo ? (
             <video
@@ -514,7 +541,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               muted
               playsInline
               preload="metadata"
-              {...stylex.props(styles.img)}
+              {...imageSx}
             />
           ) : isAvif ? (
             <img
@@ -522,7 +549,8 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               alt={card.title}
               loading="lazy"
               decoding="async"
-              {...stylex.props(styles.img)}
+              draggable={false}
+              {...imageSx}
             />
           ) : isAudio ? (
             <div {...stylex.props(styles.placeholder)}>

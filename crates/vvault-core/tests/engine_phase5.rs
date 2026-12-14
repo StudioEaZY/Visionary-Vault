@@ -663,6 +663,8 @@ fn vault_discover_multi_folder_search_and_common_colors() {
     let disc = call_op(&mut d, "vault.discover", json!({}));
     assert_eq!(disc["presets"].as_array().unwrap().len(), 3);
     assert!(disc["ghost_vault_dir"].as_str().unwrap().contains("ghost_eagle_preview"));
+    assert_eq!(disc["gallery_vault"]["label"], json!("Gallery Vault"));
+    assert!(disc["gallery_vault"]["roots"].is_array());
 
     call_op(
         &mut d,
@@ -779,6 +781,97 @@ fn vault_delete_and_clipboard_screenshot_ingest_work() {
     assert!(!vault_tmp.0.exists());
     // External non-vault folder remains completely untouched
     assert!(sample_png.is_file());
+}
+
+#[test]
+fn import_paths_attaches_folders_copies_files_and_clears_classification() {
+    let vault_tmp = TempDir::new("vvault_p7_import_vault");
+    let drop_tmp = TempDir::new("vvault_p7_import_drop");
+    let mut d = Dispatcher::new();
+
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "Import Vault" }),
+    );
+    let fid = call_op(&mut d, "folder.create", json!({ "name": "Inbox", "parent_id": null }))
+        ["folder_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let dropped_png = drop_tmp.0.join("dropped-shot.png");
+    write_tiny_png(&dropped_png, 30, 144, 255);
+    let imported = call_op(
+        &mut d,
+        "vault.import_paths",
+        json!({
+            "paths": [dropped_png.to_string_lossy()],
+            "folder_id": fid
+        }),
+    );
+    assert_eq!(imported["imported_files"], json!(1));
+    assert_eq!(imported["added_entries"], json!(1));
+    assert_eq!(imported["attached_roots"].as_array().unwrap().len(), 1);
+    let entry_id = imported["entry_ids"][0].as_i64().unwrap();
+    assert!(dropped_png.is_file(), "external source must remain untouched");
+    assert!(vault_tmp.0.join("library").join("dropped-shot.png").is_file());
+    let detail = call_op(&mut d, "entry.get_detail", json!({ "entry_id": entry_id }));
+    assert_eq!(detail["folders"][0]["id"], json!(fid));
+
+    let album = drop_tmp.0.join("album");
+    fs::create_dir_all(&album).unwrap();
+    write_tiny_png(&album.join("one.png"), 240, 100, 30);
+    write_tiny_png(&album.join("two.png"), 10, 200, 90);
+    let attached = call_op(
+        &mut d,
+        "vault.import_paths",
+        json!({ "paths": [album.to_string_lossy()], "folder_id": null }),
+    );
+    assert_eq!(attached["imported_files"], json!(0));
+    assert_eq!(attached["attached_roots"].as_array().unwrap().len(), 1);
+    assert_eq!(attached["added_entries"], json!(2));
+
+    // Dropping the same directory again is idempotent and must not add a root.
+    let again = call_op(
+        &mut d,
+        "vault.import_paths",
+        json!({ "paths": [album.to_string_lossy()], "folder_id": null }),
+    );
+    assert_eq!(again["attached_roots"].as_array().unwrap().len(), 0);
+    assert_eq!(again["added_entries"], json!(0));
+
+    // The Uncategorized and Untagged Library View drop semantics.
+    let unassigned = call_op(
+        &mut d,
+        "folder.unassign_all_entries",
+        json!({ "entry_ids": [entry_id] }),
+    );
+    assert!(unassigned["folder_links_removed"].as_u64().unwrap() >= 1);
+    let detail_after_unassign =
+        call_op(&mut d, "entry.get_detail", json!({ "entry_id": entry_id }));
+    assert!(detail_after_unassign["folders"].as_array().unwrap().is_empty());
+
+    let tag_id = call_op(
+        &mut d,
+        "tag.create",
+        json!({ "name": "Drop Tag", "group_id": null, "color": null }),
+    )["tag_id"]
+        .as_i64()
+        .unwrap();
+    call_op(
+        &mut d,
+        "tag.assign",
+        json!({ "entry_ids": [entry_id], "tag_ids": [tag_id] }),
+    );
+    let cleared = call_op(
+        &mut d,
+        "tag.clear_entries",
+        json!({ "entry_ids": [entry_id] }),
+    );
+    assert!(cleared["tag_links_removed"].as_u64().unwrap() >= 1);
+    let detail_after_clear = call_op(&mut d, "entry.get_detail", json!({ "entry_id": entry_id }));
+    assert!(detail_after_clear["tags"].as_array().unwrap().is_empty());
 }
 
 fn encode_base64_test(data: &[u8]) -> String {

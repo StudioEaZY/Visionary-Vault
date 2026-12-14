@@ -13,6 +13,7 @@ import {
   PanelRight,
   RectangleHorizontal,
   Rows3,
+  Waves,
 } from 'lucide-react';
 import {
   Popover,
@@ -103,6 +104,7 @@ const DISPLAY_MODES: Array<{
   { value: 'grid', label: 'Grid', shortcut: ['Alt', '1'], icon: <Grid2x2 size={13} /> },
   { value: 'landscape', label: 'Landscape', shortcut: ['Alt', '4'], icon: <RectangleHorizontal size={13} /> },
   { value: 'waterfall', label: 'Waterfall', shortcut: ['Alt', '3'], icon: <Columns2 size={13} /> },
+  { value: 'river', label: 'River', shortcut: ['Alt', '6'], icon: <Waves size={13} /> },
   { value: 'list', label: 'List', shortcut: ['Alt', '2'], icon: <LayoutList size={13} /> },
   { value: 'justified', label: 'Justified', shortcut: ['Alt', '5'], icon: <Rows3 size={13} /> },
 ];

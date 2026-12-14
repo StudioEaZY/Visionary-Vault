@@ -1,0 +1,17 @@
+id: panel-corners
+title: Square the three main panel containers
+statement: Remove corner radii only from the sidebar, gallery, and inspector panel containers.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+from_turns:
+- t0002
+history:
+- turn: t0002
+  ts: 2026-12-14T20:44:16Z
+  statement: Remove corner radii only from the sidebar, gallery, and inspector panel containers.
+created: 2026-12-14T20:44:16Z
+updated: 2026-12-14T20:44:16Z
+task: task-t0002

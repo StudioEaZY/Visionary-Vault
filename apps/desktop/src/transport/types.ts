@@ -248,10 +248,33 @@ export interface SearchFacetsDto {
   common_colors?: string[];
 }
 
+interface GalleryVaultRootDto {
+  label: string;
+  path: string;
+}
+
+export interface GalleryVaultInfoDto {
+  label: string;
+  vault_dir: string;
+  exists: boolean;
+  roots: GalleryVaultRootDto[];
+}
+
 export interface VaultDiscoverDto {
   presets: Array<{ id: string; label: string; path: string; base_dir: string }>;
   detected: Array<{ vault_dir: string; name: string; entry_count: number }>;
   ghost_vault_dir: string;
+  gallery_vault?: GalleryVaultInfoDto;
+}
+
+export interface ImportPathsResultDto {
+  imported_files: number;
+  added_entries: number;
+  entry_ids: number[];
+  attached_roots: number[];
+  scanned_roots: unknown[];
+  skipped: Array<{ path: string; reason: string }>;
+  folder_id: string | null;
 }
 
 export interface VaultCheckPathResultDto {
@@ -300,6 +323,8 @@ export interface TrashEntryDto {
   ext: string;
   deletion_date: string;
   deletion_policy: TrashPolicy;
+  /** Optional cache key; previews fall back to the entry id when absent. */
+  thumb_key?: string;
 }
 
 export interface TrashFolderDto {

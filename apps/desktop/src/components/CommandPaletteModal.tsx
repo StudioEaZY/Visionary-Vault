@@ -124,6 +124,12 @@ export const CommandPaletteModal: React.FC = () => {
         run: () => useVaultStore.getState().setDisplayMode('waterfall'),
       },
       {
+        id: 'vvault.view.river',
+        label: 'Layout: River Mode',
+        desc: 'Row-justified landscape and portrait flow with zero thumbnail cropping',
+        run: () => useVaultStore.getState().setDisplayMode('river'),
+      },
+      {
         id: 'vvault.view.justified',
         label: 'Layout: Justified Mode',
         desc: 'Clean equal-height justified photo strips',
