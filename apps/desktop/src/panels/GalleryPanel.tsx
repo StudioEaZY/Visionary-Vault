@@ -55,6 +55,7 @@ import {
 import { useClipboardStore } from '../clipboard/clipboardStore';
 import { exportEntries } from '../actions/exportEntries';
 import { type GroupByMode, useVaultStore } from '../store/vaultStore';
+import { useAppPreferences } from '../store/preferencesStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
 
 const styles = stylex.create({
@@ -481,7 +482,16 @@ export const GalleryPanel: React.FC = () => {
       icon: <Trash2 size={14} />,
       danger: true,
       onClick: () => {
-        void softDeleteEntries(targetEntryIds, '14d');
+        const prefs = useAppPreferences.getState().preferences;
+        if (
+          prefs.confirmDeletions &&
+          !window.confirm(
+            `Move ${targetEntryIds.length === 1 ? 'this item' : `${targetEntryIds.length} items`} to Trash?`,
+          )
+        ) {
+          return;
+        }
+        void softDeleteEntries(targetEntryIds, prefs.trashDefaultPolicy);
       },
     });
     return out;
@@ -507,7 +517,18 @@ export const GalleryPanel: React.FC = () => {
       id: `trash-${opt.policy}`,
       label: opt.label,
       danger: true,
-      onClick: () => void softDeleteEntries(targetEntryIds, opt.policy),
+      onClick: () => {
+        const prefs = useAppPreferences.getState().preferences;
+        if (
+          prefs.confirmDeletions &&
+          !window.confirm(
+            `Move ${targetEntryIds.length === 1 ? 'this item' : `${targetEntryIds.length} items`} to Trash?`,
+          )
+        ) {
+          return;
+        }
+        void softDeleteEntries(targetEntryIds, opt.policy);
+      },
     }));
 
     return [

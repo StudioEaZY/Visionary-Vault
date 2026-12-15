@@ -1,5 +1,6 @@
 import { vaultTransport, type EntryDetailDto } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
+import { useAppPreferences } from '../store/preferencesStore';
 import { type ClipboardPayload, useClipboardStore } from './clipboardStore';
 
 function targetFolderId(): string | null {
@@ -123,7 +124,17 @@ async function pasteEntries(
   }
 
   if (!target) {
-    await st.duplicateEntries(payload.entryIds);
+    const pasteBehavior = useAppPreferences.getState().preferences.pasteBehavior;
+    if (pasteBehavior === 'ask') {
+      const pasteAnyway = window.confirm(
+        'No folder is selected. Paste as Uncategorized?',
+      );
+      if (!pasteAnyway) return;
+    }
+    await st.duplicateEntries(
+      payload.entryIds,
+      pasteBehavior === 'default' ? null : [],
+    );
     return;
   }
 

@@ -30,6 +30,7 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type CustomFieldType, type FolderTreeNodeDto } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
+import { useAppPreferences } from '../store/preferencesStore';
 import { formatBytes, formatDateShort, sharedStyles, tagBadgeColor } from '../styles/shared';
 import { THUMBNAILABLE_EXTS } from '../components/GalleryCard';
 
@@ -466,7 +467,16 @@ export const InspectorPanelView: React.FC = () => {
           label={`Move ${selectedIds.length} Items to Trash`}
           variant="secondary"
           icon={<Trash2 size={13} />}
-          onClick={() => void softDeleteEntries(selectedIds)}
+          onClick={() => {
+            const prefs = useAppPreferences.getState().preferences;
+            if (
+              prefs.confirmDeletions &&
+              !window.confirm(`Move ${selectedIds.length} item(s) to Trash?`)
+            ) {
+              return;
+            }
+            void softDeleteEntries(selectedIds, prefs.trashDefaultPolicy);
+          }}
         />
       </div>
     );

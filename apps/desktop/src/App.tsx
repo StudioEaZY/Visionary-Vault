@@ -1,7 +1,15 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { PraxisBadge, PraxisButton, PraxisProvider, PraxisSurface, PraxisText } from '@praxis/core';
+import {
+  BUILT_IN_PLATFORMS,
+  definePraxisPlatform,
+  PraxisBadge,
+  PraxisButton,
+  PraxisProvider,
+  PraxisSurface,
+  PraxisText,
+} from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import type { HistoryStreamAdapter, Panel } from '@awe/core';
 import { AweWorkspace, type ReactPanelComponent } from '@awe/react';
@@ -26,6 +34,7 @@ import { GalleryPanel } from './panels/GalleryPanel';
 import { InspectorPanelView } from './panels/InspectorPanelView';
 import { SidebarPanel } from './panels/SidebarPanel';
 import { useVaultStore } from './store/vaultStore';
+import { useAppPreferences } from './store/preferencesStore';
 import { copySelection, duplicateSelection, pasteClipboard } from './clipboard/clipboardActions';
 import { useClipboardStore, type FocusZone } from './clipboard/clipboardStore';
 import { vaultTransport, type CrashReportDto } from './transport';
@@ -220,8 +229,23 @@ const PANEL_COMPONENTS: Record<string, ReactPanelComponent> = {
 
 registerVaultCommands();
 
+function tokenVarName(token: string): string | null {
+  const match = token.match(/var\((--[^)]+)\)/);
+  return match ? match[1] : null;
+}
+
+function colorWithAlpha(hex: string, alpha: number): string {
+  const value = hex.replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(value)) return `rgba(12, 140, 233, ${alpha})`;
+  const red = parseInt(value.slice(0, 2), 16);
+  const green = parseInt(value.slice(2, 4), 16);
+  const blue = parseInt(value.slice(4, 6), 16);
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
 export default function App() {
   const bootstrap = useVaultStore((s) => s.bootstrap);
+  const preferences = useAppPreferences((s) => s.preferences);
   const toasts = useVaultStore((s) => s.toasts);
   const dismissToast = useVaultStore((s) => s.dismissToast);
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
@@ -479,10 +503,20 @@ export default function App() {
       }
 
       if (e.key === 'Delete') {
-        const ids = useVaultStore.getState().selectedIds;
+        const st = useVaultStore.getState();
+        const ids = st.selectedIds;
         if (ids.length > 0) {
           e.preventDefault();
-          void useVaultStore.getState().softDeleteEntries(ids);
+          const prefs = useAppPreferences.getState().preferences;
+          if (
+            prefs.confirmDeletions &&
+            !window.confirm(
+              `Move ${ids.length === 1 ? 'this item' : `${ids.length} items`} to Trash?`,
+            )
+          ) {
+            return;
+          }
+          void st.softDeleteEntries(ids, prefs.trashDefaultPolicy);
         }
         return;
       }
@@ -538,11 +572,72 @@ export default function App() {
     };
   }, []);
 
+  const customPlatforms = useMemo(() => {
+    const make = (id: 'desktop' | 'web' | 'mobile') => {
+      const base = BUILT_IN_PLATFORMS[id];
+      return definePraxisPlatform({
+        id,
+        label: base.label,
+        tagline: base.tagline,
+        designLanguage: base.designLanguage,
+        extends: id,
+        behaviors: { ...base.behaviors, density: preferences.density },
+      });
+    };
+    return { desktop: make('desktop'), web: make('web'), mobile: make('mobile') };
+  }, [preferences.density]);
+
+  const praxisTokenStyle = useMemo(() => {
+    const style: Record<string, string> = {};
+    const setVar = (token: string, value: string) => {
+      const name = tokenVarName(token);
+      if (name) style[name] = value;
+    };
+    if (preferences.accentColor) {
+      setVar(praxisVars.accentPrimary, preferences.accentColor);
+      setVar(praxisVars.accentSoft, colorWithAlpha(preferences.accentColor, 0.16));
+      setVar(praxisVars.accentContrast, '#ffffff');
+      setVar(praxisVars.buttonPrimaryBg, preferences.accentColor);
+      setVar(praxisVars.buttonPrimaryText, '#ffffff');
+    }
+    if (preferences.density === 'compact') {
+      setVar(praxisVars.controlHeight, '28px');
+    }
+    return style as React.CSSProperties;
+  }, [preferences.accentColor, preferences.density]);
+
+  const appliedStyleVarsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--vvault-popup-alpha', String(preferences.popupAlpha));
+    root.style.setProperty('--vvault-popup-blur', `${preferences.popupBlur}px`);
+    const nextVars =
+      praxisTokenStyle && typeof praxisTokenStyle === 'object'
+        ? Object.entries(praxisTokenStyle as Record<string, string>)
+        : [];
+    const nextNames = new Set(nextVars.map(([name]) => name));
+    for (const name of appliedStyleVarsRef.current) {
+      if (!nextNames.has(name)) root.style.removeProperty(name);
+    }
+    for (const [name, value] of nextVars) {
+      root.style.setProperty(name, String(value));
+    }
+    appliedStyleVarsRef.current = nextNames;
+  }, [preferences.popupAlpha, preferences.popupBlur, praxisTokenStyle]);
+
+  const rootStyle = useMemo(() => AWE_PRAXIS_THEME_VARS, []);
+
   return (
-    <PraxisProvider platform={praxisPlatform} colorMode={colorMode} withAstryxTheme>
+    <PraxisProvider
+      platform={praxisPlatform}
+      colorMode={colorMode}
+      customPlatforms={customPlatforms}
+      style={praxisTokenStyle}
+      withAstryxTheme
+    >
       <div
         {...stylex.props(styles.rootFill)}
-        style={AWE_PRAXIS_THEME_VARS}
+        style={rootStyle}
         data-vvault-drop="gallery"
         data-vvault-drop-id="gallery"
       >

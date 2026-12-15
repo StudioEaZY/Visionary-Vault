@@ -1,0 +1,17 @@
+id: tabbed-settings
+title: Rebuild settings as tabs with General, Appearance, AI, Layouts, Snapshots, and About
+statement: 'Implement Phase 3 settings and preferences on the parity branch: a versioned app-preferences store, tabbed settings modal, paste/deletion/trash-policy/density/popup/salvage-layout preferences, actionable reset flow, and shortcut configuration. Keep existing AI/layout/snapshot settings and verify with typecheck and build.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+from_turns:
+- t0009
+history:
+- turn: t0009
+  ts: 2026-12-15T01:22:16Z
+  statement: 'Implement Phase 3 settings and preferences on the parity branch: a versioned app-preferences store, tabbed settings modal, paste/deletion/trash-policy/density/popup/salvage-layout preferences, actionable reset flow, and shortcut configuration. Keep existing AI/layout/snapshot settings and verify with typecheck and build.'
+created: 2026-12-15T01:22:16Z
+updated: 2026-12-15T01:26:41Z
+task: task-t0009

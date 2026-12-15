@@ -17,7 +17,9 @@ import {
   PraxisIconButton,
   PraxisSegmented,
   PraxisSelect,
+  PraxisSlider,
   PraxisSurface,
+  PraxisSwitch,
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
@@ -32,6 +34,12 @@ import {
   type SavedWorkspaceLayout,
 } from '../awe/controllerBridge';
 import { type TreeLineStyle, useVaultStore } from '../store/vaultStore';
+import {
+  type DensityPreference,
+  type PasteBehavior,
+  type TrashPreference,
+  useAppPreferences,
+} from '../store/preferencesStore';
 import { sharedStyles } from '../styles/shared';
 import { vaultTransport, type SnapshotDiffDto } from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
@@ -39,6 +47,7 @@ import { StudioDialog } from './StudioDialog';
 
 type PraxisPlatform = 'desktop' | 'web' | 'mobile';
 type ColorMode = 'dark' | 'light';
+type SettingsTab = 'general' | 'appearance' | 'ai' | 'workspace' | 'about';
 
 const styles = stylex.create({
   bodyCol: {
@@ -86,6 +95,10 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const importSnapshot = useVaultStore((s) => s.importSnapshot);
   const checkSnapshotDiff = useVaultStore((s) => s.checkSnapshotDiff);
   const addToast = useVaultStore((s) => s.addToast);
+  const preferences = useAppPreferences((s) => s.preferences);
+  const updatePreferences = useAppPreferences((s) => s.update);
+  const resetPreferences = useAppPreferences((s) => s.reset);
+  const [tab, setTab] = useState<SettingsTab>('general');
 
   const [themePrompt, setThemePrompt] = useState('Cyber Neon Studio');
   const [themePreview, setThemePreview] = useState<{
@@ -115,6 +128,10 @@ export const SettingsSnapshotsModal: React.FC = () => {
       }>('ai.generate_theme', { prompt: themePrompt.trim() });
       setThemePreview(res);
       setColorMode(res.color_mode);
+      const accent = res.tokens.accentPrimary;
+      if (typeof accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(accent)) {
+        updatePreferences({ accentColor: accent });
+      }
       addToast(`Applied theme preset "${res.name}" (${res.color_mode})`, 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -147,6 +164,135 @@ export const SettingsSnapshotsModal: React.FC = () => {
       footer={<PraxisButton label="Close" variant="ghost" onClick={() => setOpen(false)} />}
     >
       <div {...stylex.props(styles.bodyCol)}>
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <PraxisSegmented<SettingsTab>
+            ariaLabel="Settings section"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'general', label: 'General' },
+              { value: 'appearance', label: 'Appearance' },
+              { value: 'ai', label: 'AI' },
+              { value: 'workspace', label: 'Workspace' },
+              { value: 'about', label: 'About' },
+            ]}
+          />
+        </div>
+
+        {tab === 'general' && (
+          <>
+            <PraxisSurface variant="inset" padding="sm" noise={false}>
+              <div {...stylex.props(styles.sectionCol)}>
+                <PraxisText size="xs" weight="semibold">
+                  Workspace Behavior
+                </PraxisText>
+                <div {...stylex.props(sharedStyles.rowBetween)}>
+                  <PraxisText size="xs" color="secondary">
+                    Clipboard paste behavior when no folder is selected
+                  </PraxisText>
+                  <PraxisSegmented<PasteBehavior>
+                    ariaLabel="Paste behavior"
+                    value={preferences.pasteBehavior}
+                    onChange={(value) => updatePreferences({ pasteBehavior: value })}
+                    options={[
+                      { value: 'default', label: 'Clone folders' },
+                      { value: 'uncategorized', label: 'Uncategorized' },
+                      { value: 'ask', label: 'Ask' },
+                    ]}
+                  />
+                </div>
+                <div {...stylex.props(sharedStyles.rowBetween)}>
+                  <PraxisText size="xs" color="secondary">
+                    Confirm before moving items to Trash
+                  </PraxisText>
+                  <PraxisSwitch
+                    label="Confirm Trash"
+                    checked={preferences.confirmDeletions}
+                    onChange={(value) => updatePreferences({ confirmDeletions: value })}
+                  />
+                </div>
+                <div {...stylex.props(sharedStyles.rowBetween)}>
+                  <PraxisText size="xs" color="secondary">
+                    Default Trash retention for Delete and context-menu actions
+                  </PraxisText>
+                  <PraxisSegmented<TrashPreference>
+                    ariaLabel="Default Trash retention"
+                    value={preferences.trashDefaultPolicy}
+                    onChange={(value) => updatePreferences({ trashDefaultPolicy: value })}
+                    options={[
+                      { value: 'today', label: 'Today' },
+                      { value: '14d', label: '14 days' },
+                      { value: 'forever', label: 'Forever' },
+                    ]}
+                  />
+                </div>
+              </div>
+            </PraxisSurface>
+
+            <PraxisSurface variant="inset" padding="sm" noise={false}>
+              <div {...stylex.props(styles.sectionCol)}>
+                <PraxisText size="xs" weight="semibold">
+                  Salvage Yard Layout
+                </PraxisText>
+                <div style={{ width: 220 }}>
+                  <PraxisSlider
+                    label="Columns"
+                    min={1}
+                    max={4}
+                    step={1}
+                    value={preferences.salvageColumns}
+                    onChange={(value) => updatePreferences({ salvageColumns: Math.round(value) })}
+                  />
+                </div>
+                <div style={{ width: 220 }}>
+                  <PraxisSlider
+                    label="Max card width"
+                    min={220}
+                    max={520}
+                    step={10}
+                    unit="px"
+                    value={preferences.salvageMaxWidth}
+                    onChange={(value) =>
+                      updatePreferences({ salvageMaxWidth: Math.round(value) })
+                    }
+                  />
+                </div>
+                <div style={{ width: 220 }}>
+                  <PraxisSlider
+                    label="Card gap"
+                    min={6}
+                    max={40}
+                    step={2}
+                    unit="px"
+                    value={preferences.salvageGap}
+                    onChange={(value) => updatePreferences({ salvageGap: Math.round(value) })}
+                  />
+                </div>
+                <div {...stylex.props(sharedStyles.rowBetween)}>
+                  <PraxisText size="xs" color="secondary">
+                    Reset all UI preferences. Vaults, files, AI credentials, and media are untouched.
+                  </PraxisText>
+                  <PraxisButton
+                    label="Reset UI Preferences"
+                    variant="ghost"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Reset all UI preferences? Vaults, files, AI credentials, and media are untouched.',
+                        )
+                      ) {
+                        resetPreferences();
+                        addToast('Reset UI preferences', 'info');
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            </PraxisSurface>
+          </>
+        )}
+
+        {tab === 'appearance' && (
         <PraxisSurface variant="inset" padding="sm" noise={false}>
           <div {...stylex.props(styles.sectionCol)}>
             <PraxisText size="xs" weight="semibold">
@@ -179,6 +325,64 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   { value: 'dark', label: 'Dark' },
                   { value: 'light', label: 'Light' },
                 ]}
+              />
+            </div>
+
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <PraxisText size="xs" color="secondary">
+                Custom Accent
+              </PraxisText>
+              <div {...stylex.props(sharedStyles.rowCompact)}>
+                <input
+                  type="color"
+                  aria-label="Custom accent color"
+                  value={preferences.accentColor ?? '#0c8ce9'}
+                  onChange={(event) => updatePreferences({ accentColor: event.target.value })}
+                  style={{ width: 28, height: 24, padding: 0, border: 'none', background: 'none' }}
+                />
+                <PraxisButton
+                  label="Theme Default"
+                  variant="ghost"
+                  onClick={() => updatePreferences({ accentColor: null })}
+                />
+              </div>
+            </div>
+
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <PraxisText size="xs" color="secondary">
+                Interface Density
+              </PraxisText>
+              <PraxisSegmented<DensityPreference>
+                ariaLabel="Interface density"
+                value={preferences.density}
+                onChange={(value) => updatePreferences({ density: value })}
+                options={[
+                  { value: 'comfortable', label: 'Comfortable' },
+                  { value: 'compact', label: 'Compact' },
+                ]}
+              />
+            </div>
+
+            <div style={{ width: 220 }}>
+              <PraxisSlider
+                label="Popup opacity"
+                min={35}
+                max={100}
+                step={1}
+                unit="%"
+                value={Math.round(preferences.popupAlpha * 100)}
+                onChange={(value) => updatePreferences({ popupAlpha: value / 100 })}
+              />
+            </div>
+            <div style={{ width: 220 }}>
+              <PraxisSlider
+                label="Popup blur"
+                min={0}
+                max={40}
+                step={1}
+                unit="px"
+                value={preferences.popupBlur}
+                onChange={(value) => updatePreferences({ popupBlur: value })}
               />
             </div>
 
@@ -254,7 +458,9 @@ export const SettingsSnapshotsModal: React.FC = () => {
             )}
           </div>
         </PraxisSurface>
+        )}
 
+        {tab === 'workspace' && (
         <PraxisSurface variant="inset" padding="sm" noise={false}>
           <div {...stylex.props(styles.sectionCol)}>
             <div {...stylex.props(sharedStyles.rowBetween)}>
@@ -329,11 +535,15 @@ export const SettingsSnapshotsModal: React.FC = () => {
             )}
           </div>
         </PraxisSurface>
+        )}
 
+        {tab === 'ai' && (
         <PraxisSurface variant="inset" padding="sm" noise={false}>
           <AiSettingsPanel active={open} />
         </PraxisSurface>
+        )}
 
+        {tab === 'workspace' && (
         <PraxisSurface variant="inset" padding="sm" noise={false}>
           <div {...stylex.props(styles.sectionCol)}>
             <PraxisText size="xs" weight="semibold">
@@ -410,7 +620,9 @@ export const SettingsSnapshotsModal: React.FC = () => {
             </div>
           </div>
         </PraxisSurface>
+        )}
 
+        {tab === 'about' && (
         <PraxisSurface variant="inset" padding="sm" noise={false}>
           <div {...stylex.props(styles.sectionCol)}>
             <div {...stylex.props(sharedStyles.rowBetween)}>
@@ -431,8 +643,13 @@ export const SettingsSnapshotsModal: React.FC = () => {
               Rust panics, thumbnail worker errors, and frontend exceptions are written to{' '}
               <code>%LOCALAPPDATA%\vVault\logs\crash.log</code>.
             </PraxisText>
+            <PraxisText size="xs" color="secondary">
+              Visionary Vault {vaultTransport.runtimeKind} runtime · engine{' '}
+              {stats?.engine_version ?? '—'} · {preferences.density} density
+            </PraxisText>
           </div>
         </PraxisSurface>
+        )}
       </div>
     </StudioDialog>
   );

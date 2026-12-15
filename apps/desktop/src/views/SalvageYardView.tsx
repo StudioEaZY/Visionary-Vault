@@ -9,6 +9,7 @@ import {
   type VaultQuickAction,
 } from '../components/VaultContextMenu';
 import { useVaultStore } from '../store/vaultStore';
+import { useAppPreferences } from '../store/preferencesStore';
 import { formatDateShort } from '../styles/shared';
 import type { SalvagePaletteDto } from '../transport';
 
@@ -212,6 +213,7 @@ const styles = stylex.create({
 
 export const SalvageYardView: React.FC = () => {
   const salvageData = useVaultStore((s) => s.salvageData);
+  const salvagePreferences = useAppPreferences((s) => s.preferences);
   const loadSalvage = useVaultStore((s) => s.loadSalvage);
   const restoreSalvage = useVaultStore((s) => s.restoreSalvage);
   const deleteSalvage = useVaultStore((s) => s.deleteSalvage);
@@ -350,7 +352,13 @@ export const SalvageYardView: React.FC = () => {
             </PraxisText>
           </div>
 
-          <div {...stylex.props(styles.grid)}>
+          <div
+            {...stylex.props(styles.grid)}
+            style={{
+              gridTemplateColumns: `repeat(${salvagePreferences.salvageColumns}, minmax(0, ${salvagePreferences.salvageMaxWidth}px))`,
+              gap: salvagePreferences.salvageGap,
+            }}
+          >
             {salvageData.window.map((item, idx) => {
               const mode = vizById[item.id] ?? 'stripe';
               const tilt = idx % 2 === 0 ? '-0.8deg' : '0.8deg';
