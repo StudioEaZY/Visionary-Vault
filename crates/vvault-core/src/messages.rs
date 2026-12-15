@@ -274,6 +274,13 @@ pub enum AiQuery {
         #[serde(default)]
         model: Option<String>,
     },
+    EmmetFromPrompt {
+        prompt: String,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
 }
 
 /// Retained internal heuristic helpers; no longer exposed as a VaultMessage.
@@ -718,6 +725,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("ai.suggest_folders", OpKind::Query, "Suggest folders with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("ai.salvage_lore", OpKind::Query, "Generate Salvage Yard lore with the routed AI provider", serde_json::json!({"type":"object","required":["salvage_id"]})),
         spec("ai.generate_theme", OpKind::Query, "Generate validated theme tokens with the routed AI provider", serde_json::json!({"type":"object","required":["prompt"]})),
+        spec("ai.emmet_from_prompt", OpKind::Query, "Turn a plain-language folder description into a validated Emmet expression", serde_json::json!({"type":"object","required":["prompt"]})),
         spec("settings.set", OpKind::Message, "Update a vault/app setting", serde_json::json!({"type":"object","required":["key","value"]})),
         spec("settings.save_theme", OpKind::Message, "Save custom theme tokens", serde_json::json!({"type":"object","required":["id","name","tokens"]})),
         spec("settings.import_theme", OpKind::Message, "Import theme JSON", serde_json::json!({"type":"object","required":["json"]})),
@@ -760,7 +768,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("field", "list_defs")
         | ("trash", "list_by_policy")
         | ("salvage", "list_window")
-        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme")
+        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt")
         | ("root", "list" | "relink_queue")
         | ("snapshot", "diff")
         | ("shadow", "check_volume" | "reconcile_queue")

@@ -235,3 +235,78 @@ fn inline_provider_probe_lists_models_before_saving() {
     server.join().unwrap();
     std::env::remove_var(env_name);
 }
+
+#[test]
+fn ai_emmet_from_prompt_returns_validated_expression() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let (request_line, _, _, body) = read_http_request(&mut stream);
+        assert_eq!(request_line, "POST /v1/chat/completions HTTP/1.1");
+        assert!(body.contains("six scene folders"));
+        let content = json!({ "emmet": "Scenes>Scene$$*6>(Refs+Renders+Comps)" }).to_string();
+        let response = json!({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": content
+                }
+            }]
+        })
+        .to_string();
+        let message = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        stream.write_all(message.as_bytes()).unwrap();
+    });
+
+    let env_name = format!("VVAULT_TEST_AI_EMMET_KEY_{}", std::process::id());
+    std::env::set_var(&env_name, "emmet-test-key");
+    let vault_tmp = TempDir::new("vvault_ai_emmet");
+    let mut dispatcher = Dispatcher::new();
+    call_op(
+        &mut dispatcher,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "AI Emmet Vault" }),
+    );
+    call_op(
+        &mut dispatcher,
+        "settings.set",
+        json!({
+            "key": "ai.config",
+            "value": {
+                "providers": [{
+                    "id": "mock-emmet",
+                    "label": "Mock Emmet Provider",
+                    "protocol": "openai_compatible",
+                    "base_url": format!("http://{}", address),
+                    "api_key_ref": format!("env:{env_name}"),
+                    "headers": {},
+                    "models": [{ "id": "mock-model", "capabilities": ["chat"] }],
+                    "enabled": true,
+                    "chat_path": "v1/chat/completions",
+                    "models_path": "v1/models"
+                }],
+                "routing": {
+                    "chat": { "provider_id": "mock-emmet", "model": "mock-model" },
+                    "vision": { "provider_id": "mock-emmet", "model": "mock-model" }
+                },
+                "personalization": false
+            }
+        }),
+    );
+    let result = call_op(
+        &mut dispatcher,
+        "ai.emmet_from_prompt",
+        json!({ "prompt": "six scene folders with refs, renders, and comps" }),
+    );
+    assert_eq!(
+        result["emmet"],
+        json!("Scenes>Scene$$*6>(Refs+Renders+Comps)")
+    );
+    assert_eq!(result["analysis"]["total_count"], json!(25));
+    server.join().unwrap();
+    std::env::remove_var(env_name);
+}

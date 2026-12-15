@@ -299,6 +299,7 @@ export interface VaultStoreState {
   activeFolderId: string | null;
   selectedFolderIds: string[];
   lastClickedFolderId: string | null;
+  revealFolderRequest: { folderId: string; nonce: number } | null;
   includeSubfolders: boolean;
   searchText: string;
   filters: ActiveFiltersState;
@@ -436,6 +437,7 @@ export interface VaultStoreState {
   setDisplayMode: (mode: DisplayMode) => void;
   setThumbSize: (px: number) => void;
   setShowFilterBar: (show: boolean) => void;
+  requestRevealFolder: (folderId: string) => void;
 
   selectEntry: (entryId: number, index: number, mods?: { ctrl?: boolean; shift?: boolean }) => Promise<void>;
   clearSelection: () => void;
@@ -665,6 +667,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     ? INITIAL_SESSION.selectedFolderIds
     : [],
   lastClickedFolderId: INITIAL_SESSION.activeFolderId ?? null,
+  revealFolderRequest: null,
   includeSubfolders: INITIAL_SESSION.includeSubfolders ?? true,
   searchText: INITIAL_SESSION.searchText ?? '',
   filters: INITIAL_SESSION.filters
@@ -819,6 +822,14 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   setLibraryViewsExpanded: (libraryViewsExpanded) => {
     set({ libraryViewsExpanded });
     persistSessionStateFromStore(get());
+  },
+  requestRevealFolder: (folderId) => {
+    set((state) => ({
+      revealFolderRequest: {
+        folderId,
+        nonce: (state.revealFolderRequest?.nonce ?? 0) + 1,
+      },
+    }));
   },
   selectFolders: async (folderIds, activePrimary) => {
     const primary = activePrimary ?? folderIds[0] ?? null;

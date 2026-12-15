@@ -1,6 +1,7 @@
 import { vaultTransport, type EntryDetailDto } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
 import { useAppPreferences } from '../store/preferencesStore';
+import { setPanelCollapsed } from '../awe/controllerBridge';
 import { type ClipboardPayload, useClipboardStore } from './clipboardStore';
 
 function targetFolderId(): string | null {
@@ -236,15 +237,32 @@ export async function duplicateSelection(): Promise<void> {
   }
 }
 
-export function revealSelected(): void {
+export async function revealSelected(): Promise<void> {
   const st = useVaultStore.getState();
-  if (st.activeView === 'folder' && st.activeFolderId) {
-    toast('Already viewing the folder', 'info');
+  const entryId = st.selectedIds[0] ?? null;
+  const card =
+    entryId === null
+      ? undefined
+      : Object.values(st.cardsByIndex).find((candidate) => candidate.id === entryId);
+  let folderId = card?.primary_folder_id ?? st.selectedDetail?.folders[0]?.id ?? null;
+
+  if (!folderId && entryId !== null) {
+    await st.loadEntryDetail(entryId);
+    const loaded = useVaultStore.getState().selectedDetail;
+    folderId = loaded?.folders[0]?.id ?? null;
+  }
+
+  if (!folderId) {
+    toast('No folder is assigned to this item', 'info');
     return;
   }
-  if (st.selectedDetail?.folders[0]) {
-    void st.setView('folder', st.selectedDetail.folders[0].id);
+
+  setPanelCollapsed('vvault-sidebar', false);
+  const alreadyThere = st.activeView === 'folder' && st.activeFolderId === folderId;
+  if (!alreadyThere) {
+    await st.setView('folder', folderId);
   }
+  useVaultStore.getState().requestRevealFolder(folderId);
 }
 
 export async function copyText(value: string, label = 'Value'): Promise<void> {

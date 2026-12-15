@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { FolderPlus, FolderTree } from 'lucide-react';
+import { Cpu, FolderPlus, FolderTree } from 'lucide-react';
 import {
   PraxisAdaptiveDialog,
   PraxisBadge,
@@ -70,6 +70,8 @@ export const EmmetFolderModal: React.FC = () => {
   const [preview, setPreview] = useState<EmmetPreviewDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -93,6 +95,27 @@ export const EmmetFolderModal: React.FC = () => {
     }, 120);
     return () => window.clearTimeout(timer);
   }, [open, expr]);
+
+  const handleAiEmmet = async () => {
+    const requested = aiPrompt.trim();
+    if (!requested) return;
+    setAiBusy(true);
+    try {
+      const result = await vaultTransport.query<{ emmet?: string }>('ai.emmet_from_prompt', {
+        prompt: requested,
+      });
+      if (!result.emmet) {
+        throw new Error('AI returned no Emmet expression');
+      }
+      setExpr(result.emmet);
+      setAiPrompt('');
+      addToast('AI proposed a validated Emmet expression', 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   const handleApply = async () => {
     const trimmed = expr.trim();
@@ -160,6 +183,32 @@ export const EmmetFolderModal: React.FC = () => {
             />
           ))}
         </div>
+
+        <PraxisSurface variant="inset" padding="sm" noise={false}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <PraxisText size="xs" weight="semibold">
+              Describe folders with AI
+            </PraxisText>
+            <PraxisTextArea
+              value={aiPrompt}
+              onChange={setAiPrompt}
+              placeholder="e.g. Six scene folders, each with refs, renders, comps, and selects"
+              rows={2}
+              ariaLabel="Describe folder structure for AI"
+            />
+            <PraxisButton
+              label={aiBusy ? 'Generating...' : 'Generate Emmet with AI'}
+              variant="secondary"
+              icon={<Cpu size={12} />}
+              isDisabled={aiBusy || !aiPrompt.trim()}
+              onClick={() => void handleAiEmmet()}
+            />
+            <PraxisText size="2xs" color="secondary">
+              The AI must return only an Emmet expression. The live preview validates it before
+              anything is created.
+            </PraxisText>
+          </div>
+        </PraxisSurface>
 
         <div>
           <PraxisText size="xs" color="secondary">

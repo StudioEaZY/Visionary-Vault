@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   AlertTriangle,
@@ -380,6 +380,19 @@ function flattenVisibleFolders(
   return out;
 }
 
+function folderAncestorIds(
+  nodes: FolderTreeNodeDto[],
+  targetId: string,
+  trail: string[] = [],
+): string[] | null {
+  for (const node of nodes) {
+    if (node.id === targetId) return trail;
+    const found = folderAncestorIds(node.children, targetId, [...trail, node.id]);
+    if (found) return found;
+  }
+  return null;
+}
+
 export const SidebarPanel: React.FC = () => {
   const stats = useVaultStore((s) => s.stats);
   const vaultInfo = useVaultStore((s) => s.vaultInfo);
@@ -425,6 +438,7 @@ export const SidebarPanel: React.FC = () => {
   const addToast = useVaultStore((s) => s.addToast);
   const customizeFolder = useVaultStore((s) => s.customizeFolder);
 
+  const revealFolderRequest = useVaultStore((s) => s.revealFolderRequest);
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
   const [folderDropZone, setFolderDropZone] = useState<{
@@ -446,6 +460,31 @@ export const SidebarPanel: React.FC = () => {
 
   const [draftIconColor, setDraftIconColor] = useState<string | undefined>(undefined);
   const [draftLineColor, setDraftLineColor] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (!revealFolderRequest) return;
+    const targetId = revealFolderRequest.folderId;
+    const ancestors = folderAncestorIds(folders, targetId);
+    if (ancestors) {
+      setCollapsedIds((previous) => {
+        const next = { ...previous };
+        for (const ancestorId of ancestors) delete next[ancestorId];
+        delete next[targetId];
+        return next;
+      });
+    }
+    let secondFrame = 0;
+    const firstFrame = window.requestAnimationFrame(() => {
+      secondFrame = window.requestAnimationFrame(() => {
+        const row = document.querySelector(`[data-folder-id="${CSS.escape(targetId)}"]`);
+        row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(firstFrame);
+      if (secondFrame) window.cancelAnimationFrame(secondFrame);
+    };
+  }, [revealFolderRequest, folders]);
+
   const [draftIcon, setDraftIcon] = useState('folder');
   const draggedViewRef = useRef<ActiveViewKind | null>(null);
   const dropTargetKind = useDndStore(
@@ -694,6 +733,7 @@ export const SidebarPanel: React.FC = () => {
       <div key={node.id} {...stylex.props(styles.treeGroup)}>
         <div
           data-vvault-drop="folder"
+          data-folder-id={node.id}
           data-vvault-drop-id={node.id}
           data-vvault-drop-parent-id={node.parent_id ?? ''}
           draggable={htmlDragEnabled}

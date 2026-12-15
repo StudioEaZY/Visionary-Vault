@@ -630,7 +630,7 @@ export const GalleryPanel: React.FC = () => {
         id: 'reveal-sidebar',
         label: 'Reveal in Sidebar',
         icon: <FolderOpen size={13} />,
-        onClick: () => revealSelected(),
+        onClick: () => void revealSelected(),
       },
       {
         id: 'copy-source-url',

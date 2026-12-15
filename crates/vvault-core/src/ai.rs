@@ -1331,5 +1331,67 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             let theme = normalize_theme_tokens(&payload)?;
             Ok(with_engine(theme, &target))
         }
+        AiQuery::EmmetFromPrompt {
+            prompt,
+            provider_id,
+            model,
+        } => {
+            let target = resolve_target(&config, false, provider_id.as_deref(), model.as_deref())?;
+            if target.local {
+                return Err(CoreError::Validation(
+                    "AI Emmet generation needs a configured remote chat provider".into(),
+                ));
+            }
+            let provider = target
+                .provider
+                .clone()
+                .ok_or_else(|| CoreError::Validation("resolved AI provider is missing".into()))?;
+            let system = "You are a folder-structure generator inside Visionary Vault, a desktop asset manager. Return only valid JSON matching the requested schema. Never invent unrelated folders.";
+            let user = format!(
+                "Create a concise folder hierarchy for this request: {prompt}\n\nReturn JSON: {{\"emmet\":\"...\"}}. Use only this Emmet grammar: > for child, + for sibling, *N for repeat, $ / $$ for index, and (...) for grouping. Use short ASCII folder names, no slashes or quotes, and at most 80 total folders. The expression must stand alone."
+            );
+            let messages = vec![
+                json!({ "role": "system", "content": system }),
+                json!({ "role": "user", "content": user }),
+            ];
+            let text = complete_text(&provider, &target.model, &messages)?;
+            let parsed = extract_json(&text)?;
+            let emmet = parsed
+                .get("emmet")
+                .and_then(Value::as_str)
+                .or_else(|| parsed.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if emmet.is_empty() {
+                return Err(CoreError::Validation(
+                    "AI provider returned an empty Emmet expression".into(),
+                ));
+            }
+            let nodes = crate::emmet::parse_folder_emmet(&emmet)?;
+            let analysis = crate::emmet::analyze_emmet_tree(&nodes, &[]);
+            if analysis.total_count == 0 {
+                return Err(CoreError::Validation(
+                    "AI Emmet expression creates no folders".into(),
+                ));
+            }
+            if analysis.total_count > 80 {
+                return Err(CoreError::Validation(format!(
+                    "AI Emmet expression creates {} folders; the limit is 80",
+                    analysis.total_count
+                )));
+            }
+            Ok(with_engine(
+                json!({
+                    "emmet": emmet,
+                    "analysis": {
+                        "new_count": analysis.new_count,
+                        "existing_count": analysis.existing_count,
+                        "total_count": analysis.total_count,
+                    }
+                }),
+                &target,
+            ))
+        }
     }
 }

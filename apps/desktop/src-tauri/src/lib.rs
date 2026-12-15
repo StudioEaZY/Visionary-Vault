@@ -214,8 +214,9 @@ async fn vvault_reveal_in_os(
 
     #[cfg(target_os = "windows")]
     {
-        Command::new("explorer")
-            .arg(format!("/select,{}", path.display()))
+        use std::os::windows::process::CommandExt;
+        Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{}\"", path.display()))
             .spawn()
             .map_err(|e| e.to_string())?;
     }

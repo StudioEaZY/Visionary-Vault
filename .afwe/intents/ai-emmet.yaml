@@ -1,0 +1,20 @@
+id: ai-emmet
+title: Add AI prompt-to-Emmet expression generation validated by the folder Emmet parser
+statement: Add a deterministic AI-to-Emmet folder builder path (backend validated Emmet response from a plain-language prompt plus Emmet modal UI), then fix Reveal in Sidebar to open/expand/scroll the virtual folder tree and make Reveal in Explorer reliably select the physical file.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+from_turns:
+- t0024
+history:
+- turn: t0024
+  ts: 2026-12-15T22:02:22Z
+  statement: Add a deterministic AI-to-Emmet folder builder path (backend validated Emmet response from a plain-language prompt plus Emmet modal UI), then fix Reveal in Sidebar to open/expand/scroll the virtual folder tree and make Reveal in Explorer reliably select the physical file.
+created: 2026-12-15T22:02:22Z
+updated: 2026-12-15T22:02:22Z
+task: task-t0024
