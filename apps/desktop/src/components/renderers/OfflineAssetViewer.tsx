@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { ChevronLeft, ChevronRight, ExternalLink, Layers, Pause, Play } from 'lucide-react';
 import {
+  ColorPicker,
   PraxisBadge,
   PraxisButton,
   PraxisCheckboxListItem,
@@ -205,38 +206,7 @@ export const OfflineAssetViewer: React.FC<{
   const isVirtual = detail.root_id === null;
 
   if (ext === 'colour') {
-    return (
-      <div {...stylex.props(styles.stage)}>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, width: '100%' }}>
-          {detail.palette.length > 0 && (
-            <PraxisButton
-              label={`Copy All (${detail.palette.length})`}
-              variant="secondary"
-              onClick={() => {
-                void navigator.clipboard?.writeText(detail.palette.join(', '));
-                onToast?.(`Copied ${detail.palette.length} color(s)`);
-              }}
-            />
-          )}
-          <div {...stylex.props(styles.colorGrid)}>
-            {detail.palette.map((hex) => (
-              <button
-                key={hex}
-                type="button"
-                style={{ backgroundColor: hex }}
-                {...stylex.props(styles.swatchCard)}
-                onClick={() => {
-                  void navigator.clipboard?.writeText(hex);
-                  onToast?.(`Copied ${hex}`);
-                }}
-              >
-                <PraxisBadge label={hex} variant="neutral" />
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    );
+    return <ColourViewer detail={detail} onToast={onToast} />;
   }
 
   if (ext === 'url') {
@@ -334,6 +304,135 @@ export const OfflineAssetViewer: React.FC<{
           </PraxisText>
         </div>
       </PraxisSurface>
+    </div>
+  );
+};
+
+const ColourViewer: React.FC<{
+  detail: EntryDetailDto;
+  onToast?: (msg: string) => void;
+}> = ({ detail, onToast }) => {
+  const [palette, setPalette] = useState<string[]>(detail.palette);
+  const [selectedIndex, setSelectedIndex] = useState(detail.palette.length > 0 ? 0 : -1);
+  const [current, setCurrent] = useState(detail.palette[0] ?? '#0C8CE9');
+
+  useEffect(() => {
+    setPalette(detail.palette);
+    setSelectedIndex(detail.palette.length > 0 ? 0 : -1);
+    setCurrent(detail.palette[0] ?? '#0C8CE9');
+  }, [detail.id]);
+
+  const chooseColor = (hex: string, index: number) => {
+    setSelectedIndex(index);
+    setCurrent(hex);
+    void navigator.clipboard?.writeText(hex);
+    onToast?.(`Copied ${hex}`);
+  };
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 14,
+          width: 'min(760px, 94%)',
+          maxHeight: '88%',
+          overflowY: 'auto',
+        }}
+      >
+        <div
+          style={{
+            padding: 12,
+            borderRadius: 12,
+            border: `1px solid ${praxisVars.borderSubtle}`,
+            backgroundColor: 'rgba(255, 255, 255, 0.03)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 10,
+            width: '100%',
+          }}
+        >
+          <PraxisText size="xs" weight="semibold">
+            Palette Color · HSV Picker &amp; Screen Eyedropper
+          </PraxisText>
+          <ColorPicker
+            value={current}
+            onChange={(hex) => {
+              const next = hex.toUpperCase();
+              setCurrent(next);
+              if (selectedIndex >= 0) {
+                setPalette((previous) =>
+                  previous.map((color, index) => (index === selectedIndex ? next : color)),
+                );
+              }
+            }}
+          />
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            <PraxisButton
+              label="Add Swatch"
+              variant="secondary"
+              onClick={() => {
+                if (palette.includes(current)) {
+                  onToast?.(`${current} is already in the palette`);
+                  return;
+                }
+                setPalette((previous) => [...previous, current]);
+                setSelectedIndex(palette.length);
+                onToast?.(`Added ${current}`);
+              }}
+            />
+            <PraxisButton
+              label="Remove Swatch"
+              variant="ghost"
+              isDisabled={selectedIndex < 0}
+              onClick={() => {
+                if (selectedIndex < 0) return;
+                const next = palette.filter((_, index) => index !== selectedIndex);
+                setPalette(next);
+                const nextIndex = next.length > 0 ? Math.min(selectedIndex, next.length - 1) : -1;
+                setSelectedIndex(nextIndex);
+                setCurrent(nextIndex >= 0 ? next[nextIndex] : current);
+              }}
+            />
+          </div>
+        </div>
+
+        <div {...stylex.props(styles.colorGrid)}>
+          {palette.map((hex, index) => (
+            <button
+              key={`${hex}-${index}`}
+              type="button"
+              style={{
+                backgroundColor: hex,
+                outline: index === selectedIndex ? `2px solid ${praxisVars.accentPrimary}` : 'none',
+                outlineOffset: 2,
+              }}
+              {...stylex.props(styles.swatchCard)}
+              onClick={() => chooseColor(hex, index)}
+            >
+              <PraxisBadge label={hex} variant="neutral" />
+            </button>
+          ))}
+        </div>
+        {palette.length === 0 && (
+          <PraxisText size="sm" color="secondary">
+            No palette yet. Use the picker and add a swatch.
+          </PraxisText>
+        )}
+        {palette.length > 0 && (
+          <PraxisButton
+            label={`Copy All (${palette.length})`}
+            variant="secondary"
+            onClick={() => {
+              void navigator.clipboard?.writeText(palette.join(', '));
+              onToast?.(`Copied ${palette.length} color(s)`);
+            }}
+          />
+        )}
+      </div>
     </div>
   );
 };

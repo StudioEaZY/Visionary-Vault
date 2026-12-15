@@ -1,0 +1,17 @@
+id: lightbox-image-selection
+title: Add marquee image selection, copy pixels, and cropped preview
+statement: 'Implement remaining Phase 2 image/color interactions: marquee selection in the Lightbox with copy-selected-pixels and cropped preview, and a full HSV color picker/eyedropper palette editor in the color viewer. Preserve annotation/zoom behavior and verify.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/LightboxModal.tsx
+from_turns:
+- t0012
+history:
+- turn: t0012
+  ts: 2026-12-15T01:45:38Z
+  statement: 'Implement remaining Phase 2 image/color interactions: marquee selection in the Lightbox with copy-selected-pixels and cropped preview, and a full HSV color picker/eyedropper palette editor in the color viewer. Preserve annotation/zoom behavior and verify.'
+created: 2026-12-15T01:45:38Z
+updated: 2026-12-15T01:45:38Z
+task: task-t0012

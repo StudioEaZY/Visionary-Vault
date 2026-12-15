@@ -3,6 +3,8 @@ import * as stylex from '@stylexjs/stylex';
 import {
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Crop,
   MessageSquarePlus,
   RotateCcw,
   Trash2,
@@ -23,6 +25,8 @@ import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
 import { OfflineAssetViewer } from './renderers/OfflineAssetViewer';
+
+const RASTER_SELECTION_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg']);
 
 const styles = stylex.create({
   backdrop: {
@@ -99,6 +103,32 @@ const styles = stylex.create({
     backgroundColor: praxisVars.accentSoft,
     pointerEvents: 'none',
   },
+  selectionBox: {
+    position: 'absolute',
+    borderWidth: '2px',
+    borderStyle: 'solid',
+    borderColor: '#38bdf8',
+    backgroundColor: 'rgba(56, 189, 248, 0.16)',
+    borderRadius: '2px',
+    pointerEvents: 'none',
+  },
+  selectionToolbar: {
+    position: 'absolute',
+    bottom: '18px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    zIndex: 30,
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    padding: '8px 12px',
+    borderRadius: '12px',
+    backgroundColor: 'rgba(16, 18, 24, 0.88)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderStrong,
+    backdropFilter: 'blur(16px)',
+  },
   commentsSide: {
     width: '290px',
     flexShrink: 0,
@@ -141,6 +171,24 @@ export const LightboxModal: React.FC = () => {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [annotateMode, setAnnotateMode] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectionDraft, setSelectionDraft] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const [selectionRect, setSelectionRect] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const [croppedPreview, setCroppedPreview] = useState<{
+    url: string;
+    width: number;
+    height: number;
+  } | null>(null);
   const [showComments, setShowComments] = useState(true);
   const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
     null,
@@ -191,7 +239,17 @@ export const LightboxModal: React.FC = () => {
     setPan({ x: 0, y: 0 });
     setPendingCommentRect(null);
     setDraftRect(null);
+    setAnnotateMode(false);
+    setSelectionMode(false);
+    setSelectionRect(null);
+    setSelectionDraft(null);
+    setCroppedPreview(null);
   }, [lightboxEntryId]);
+
+  useEffect(() => {
+    if (!croppedPreview) return;
+    return () => URL.revokeObjectURL(croppedPreview.url);
+  }, [croppedPreview]);
 
   useEffect(() => {
     if (lightboxEntryId === null) return;
@@ -223,6 +281,11 @@ export const LightboxModal: React.FC = () => {
 
   if (lightboxEntryId === null) return null;
   const detail = selectedDetail && selectedDetail.id === lightboxEntryId ? selectedDetail : null;
+  const isRasterImage = Boolean(
+    detail &&
+      RASTER_SELECTION_EXTS.has(detail.ext.toLowerCase()) &&
+      !detail.is_animated,
+  );
 
   const toNormalizedStage = (clientX: number, clientY: number) => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -244,6 +307,10 @@ export const LightboxModal: React.FC = () => {
       normX: norm.x,
       normY: norm.y,
     };
+    if (selectionMode) {
+      setSelectionDraft({ x: norm.x, y: norm.y, w: 0, h: 0 });
+      return;
+    }
     if (annotateMode) {
       setDraftRect({ x: norm.x, y: norm.y, w: 0, h: 0 });
     }
@@ -251,6 +318,18 @@ export const LightboxModal: React.FC = () => {
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStartRef.current) return;
+    if (selectionMode) {
+      const cur = toNormalizedStage(e.clientX, e.clientY);
+      const sx = dragStartRef.current.normX;
+      const sy = dragStartRef.current.normY;
+      setSelectionDraft({
+        x: Math.min(sx, cur.x),
+        y: Math.min(sy, cur.y),
+        w: Math.abs(cur.x - sx),
+        h: Math.abs(cur.y - sy),
+      });
+      return;
+    }
     if (annotateMode) {
       const cur = toNormalizedStage(e.clientX, e.clientY);
       const sx = dragStartRef.current.normX;
@@ -270,6 +349,14 @@ export const LightboxModal: React.FC = () => {
   };
 
   const handlePointerUp = () => {
+    if (selectionMode) {
+      if (selectionDraft && selectionDraft.w > 0.01 && selectionDraft.h > 0.01) {
+        setSelectionRect(selectionDraft);
+      }
+      dragStartRef.current = null;
+      setSelectionDraft(null);
+      return;
+    }
     if (annotateMode && draftRect && draftRect.w > 0.02 && draftRect.h > 0.02) {
       setPendingCommentRect(draftRect);
       setShowComments(true);
@@ -286,6 +373,91 @@ export const LightboxModal: React.FC = () => {
     setAnnotateMode(false);
   };
 
+  const selectionToCanvas = (): HTMLCanvasElement | null => {
+    const selection = selectionRect;
+    const stage = stageRef.current;
+    const image = stage?.querySelector('img') as HTMLImageElement | null;
+    if (!selection || !stage || !image || !image.naturalWidth || !image.naturalHeight) {
+      addToast('Select a region of a loaded raster image first', 'error');
+      return null;
+    }
+    const stageRect = stage.getBoundingClientRect();
+    const imageRect = image.getBoundingClientRect();
+    const left = Math.max(stageRect.left + selection.x * stageRect.width, imageRect.left);
+    const top = Math.max(stageRect.top + selection.y * stageRect.height, imageRect.top);
+    const right = Math.min(
+      stageRect.left + (selection.x + selection.w) * stageRect.width,
+      imageRect.right,
+    );
+    const bottom = Math.min(
+      stageRect.top + (selection.y + selection.h) * stageRect.height,
+      imageRect.bottom,
+    );
+    const width = right - left;
+    const height = bottom - top;
+    if (width < 4 || height < 4) {
+      addToast('Selection is too small to copy', 'error');
+      return null;
+    }
+    const scaleX = image.naturalWidth / imageRect.width;
+    const scaleY = image.naturalHeight / imageRect.height;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scaleX));
+    canvas.height = Math.max(1, Math.round(height * scaleY));
+    const context = canvas.getContext('2d');
+    if (!context) {
+      addToast('Could not allocate a selection canvas', 'error');
+      return null;
+    }
+    context.drawImage(
+      image,
+      (left - imageRect.left) * scaleX,
+      (top - imageRect.top) * scaleY,
+      width * scaleX,
+      height * scaleY,
+      0,
+      0,
+      canvas.width,
+      canvas.height,
+    );
+    return canvas;
+  };
+
+  const copySelection = async () => {
+    const canvas = selectionToCanvas();
+    if (!canvas) return;
+    try {
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/png'),
+      );
+      if (!blob) throw new Error('Could not encode the selection');
+      if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+        throw new Error('Image clipboard is not available in this runtime');
+      }
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      addToast(`Copied ${canvas.width}×${canvas.height} image selection`, 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const cropSelection = () => {
+    const canvas = selectionToCanvas();
+    if (!canvas) return;
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        addToast('Could not build a cropped preview', 'error');
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      setCroppedPreview({ url, width: canvas.width, height: canvas.height });
+      setSelectionRect(null);
+      setSelectionDraft(null);
+      setSelectionMode(false);
+      addToast(`Cropped view ${canvas.width}×${canvas.height}`, 'success');
+    }, 'image/png');
+  };
+
   return (
     <div {...stylex.props(styles.backdrop)} role="dialog" aria-modal="true" aria-label="Lightbox">
       <div {...stylex.props(styles.topBar)}>
@@ -298,6 +470,12 @@ export const LightboxModal: React.FC = () => {
             {detail && detail.width > 0 && (
               <PraxisBadge label={`${detail.width}×${detail.height}`} />
             )}
+            {croppedPreview && (
+              <PraxisBadge
+                label={`CROPPED ${croppedPreview.width}×${croppedPreview.height}`}
+                variant="warning"
+              />
+            )}
           </div>
 
           <div {...stylex.props(sharedStyles.rowCompact)}>
@@ -305,6 +483,7 @@ export const LightboxModal: React.FC = () => {
               size="sm"
               icon={<ZoomOut size={14} />}
               ariaLabel="Zoom out"
+              isDisabled={selectionMode}
               onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))))}
             />
             <PraxisText type="code" size="xs" tabularNums>
@@ -314,12 +493,14 @@ export const LightboxModal: React.FC = () => {
               size="sm"
               icon={<ZoomIn size={14} />}
               ariaLabel="Zoom in"
+              isDisabled={selectionMode}
               onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
             />
             <PraxisIconButton
               size="sm"
               icon={<RotateCcw size={13} />}
               ariaLabel="Reset zoom"
+              isDisabled={selectionMode}
               onClick={() => {
                 setZoom(1);
                 setPan({ x: 0, y: 0 });
@@ -329,8 +510,35 @@ export const LightboxModal: React.FC = () => {
               label="Annotate Region"
               icon={<MessageSquarePlus size={13} />}
               pressed={annotateMode}
-              onChange={setAnnotateMode}
+              onChange={(next) => {
+                setAnnotateMode(next);
+                if (next) {
+                  setSelectionMode(false);
+                  setSelectionRect(null);
+                  setSelectionDraft(null);
+                }
+              }}
             />
+            {isRasterImage && (
+              <PraxisToggleButton
+                label="Select Region"
+                icon={<Crop size={13} />}
+                pressed={selectionMode}
+                onChange={(next) => {
+                  setSelectionMode(next);
+                  if (next) {
+                    setAnnotateMode(false);
+                    setDraftRect(null);
+                    setPendingCommentRect(null);
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                    setCroppedPreview(null);
+                  } else {
+                    setSelectionDraft(null);
+                  }
+                }}
+              />
+            )}
             <PraxisToggleButton
               label={`Comments (${detail?.comments.length ?? 0})`}
               pressed={showComments}
@@ -349,8 +557,11 @@ export const LightboxModal: React.FC = () => {
       <div {...stylex.props(styles.mainRow)}>
         <div
           {...stylex.props(styles.viewport)}
-          style={{ cursor: annotateMode ? 'crosshair' : zoom > 1 ? 'grab' : 'default' }}
+          style={{
+            cursor: selectionMode || annotateMode ? 'crosshair' : zoom > 1 ? 'grab' : 'default',
+          }}
           onWheel={(e) => {
+            if (selectionMode) return;
             if (e.ctrlKey || zoom > 1) {
               e.preventDefault();
               setZoom((z) =>
@@ -378,27 +589,55 @@ export const LightboxModal: React.FC = () => {
             }}
           >
             {detail ? (
-              <OfflineAssetViewer detail={detail} onToast={(m) => addToast(m, 'info')} />
+              croppedPreview ? (
+                <img
+                  src={croppedPreview.url}
+                  alt={`${detail.title} cropped preview`}
+                  draggable={false}
+                  style={{
+                    maxWidth: '100%',
+                    maxHeight: '100%',
+                    objectFit: 'contain',
+                    display: 'block',
+                    userSelect: 'none',
+                  }}
+                />
+              ) : (
+                <OfflineAssetViewer detail={detail} onToast={(m) => addToast(m, 'info')} />
+              )
             ) : (
               <PraxisText size="sm" color="secondary">
                 Loading full asset...
               </PraxisText>
             )}
 
-            {detail?.comments.map((c, idx) => (
+            {!croppedPreview &&
+              detail?.comments.map((c, idx) => (
+                <div
+                  key={c.id}
+                  {...stylex.props(styles.commentBox)}
+                  style={{
+                    left: `${c.rect.x * 100}%`,
+                    top: `${c.rect.y * 100}%`,
+                    width: `${c.rect.width * 100}%`,
+                    height: `${c.rect.height * 100}%`,
+                  }}
+                >
+                  <span {...stylex.props(styles.commentPin)}>#{idx + 1}</span>
+                </div>
+              ))}
+
+            {!croppedPreview && (selectionDraft || selectionRect) && (
               <div
-                key={c.id}
-                {...stylex.props(styles.commentBox)}
+                {...stylex.props(styles.selectionBox)}
                 style={{
-                  left: `${c.rect.x * 100}%`,
-                  top: `${c.rect.y * 100}%`,
-                  width: `${c.rect.width * 100}%`,
-                  height: `${c.rect.height * 100}%`,
+                  left: `${((selectionDraft ?? selectionRect)!.x) * 100}%`,
+                  top: `${((selectionDraft ?? selectionRect)!.y) * 100}%`,
+                  width: `${((selectionDraft ?? selectionRect)!.w) * 100}%`,
+                  height: `${((selectionDraft ?? selectionRect)!.h) * 100}%`,
                 }}
-              >
-                <span {...stylex.props(styles.commentPin)}>#{idx + 1}</span>
-              </div>
-            ))}
+              />
+            )}
 
             {(draftRect || pendingCommentRect) && (
               <div
@@ -420,6 +659,47 @@ export const LightboxModal: React.FC = () => {
               onClick={() => stepAdjacent(1)}
             />
           </div>
+
+          {(selectionMode || selectionRect || croppedPreview) && (
+            <div {...stylex.props(styles.selectionToolbar)}>
+              {selectionMode && !selectionRect && (
+                <PraxisText size="xs" color="secondary">
+                  Drag over the image to select pixels
+                </PraxisText>
+              )}
+              {selectionRect && (
+                <>
+                  <PraxisButton
+                    label="Copy Pixels"
+                    variant="secondary"
+                    icon={<Copy size={12} />}
+                    onClick={() => void copySelection()}
+                  />
+                  <PraxisButton
+                    label="Crop View"
+                    variant="secondary"
+                    icon={<Crop size={12} />}
+                    onClick={cropSelection}
+                  />
+                  <PraxisButton
+                    label="Clear"
+                    variant="ghost"
+                    onClick={() => {
+                      setSelectionRect(null);
+                      setSelectionDraft(null);
+                    }}
+                  />
+                </>
+              )}
+              {croppedPreview && (
+                <PraxisButton
+                  label="Reset Crop"
+                  variant="secondary"
+                  onClick={() => setCroppedPreview(null)}
+                />
+              )}
+            </div>
+          )}
         </div>
 
         {showComments && detail && (
