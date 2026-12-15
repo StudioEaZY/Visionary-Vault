@@ -108,6 +108,7 @@ const RASTER_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg'])
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']);
 const MODEL3D_EXTS = new Set(['glb', 'gltf']);
+const OBJ_FBX_EXTS = new Set(['obj', 'fbx']);
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
 const CODE_EXTS = new Set([
   'ts',
@@ -249,6 +250,10 @@ export const OfflineAssetViewer: React.FC<{
 
   if (FONT_EXTS.has(ext)) {
     return <FontViewer assetUrl={assetUrl} entryId={detail.id} title={detail.title} />;
+  }
+
+  if (OBJ_FBX_EXTS.has(ext)) {
+    return <Mesh3DViewer assetUrl={assetUrl} ext={ext} title={detail.title} />;
   }
 
   if (MODEL3D_EXTS.has(ext)) {
@@ -1229,6 +1234,247 @@ const Model3DViewer: React.FC<{ assetUrl: string; title: string }> = ({ assetUrl
         shadow-intensity="0.8"
         style={{ width: '100%', height: '100%' }}
       />
+    </div>
+  );
+};
+
+const Mesh3DViewer: React.FC<{ assetUrl: string; ext: string; title: string }> = ({
+  assetUrl,
+  ext,
+  title,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    let alive = true;
+    let animationFrame = 0;
+    let resizeObserver: ResizeObserver | null = null;
+    let cleaned = false;
+    const cleanupFns: Array<() => void> = [];
+    const disposeAll = () => {
+      if (cleaned) return;
+      cleaned = true;
+      window.cancelAnimationFrame(animationFrame);
+      resizeObserver?.disconnect();
+      for (const cleanup of cleanupFns) {
+        try {
+          cleanup();
+        } catch {
+          // dispose best-effort; a failed dispose should not break the viewer
+        }
+      }
+    };
+
+    setLoading(true);
+    setError(null);
+
+    void (async () => {
+      try {
+        const [THREE, controlsModule] = await Promise.all([
+          import('three'),
+          import('three/examples/jsm/controls/OrbitControls.js'),
+        ]);
+        if (!alive) return;
+        const response = await fetch(assetUrl);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        let object: import('three').Object3D;
+        if (ext === 'obj') {
+          const { OBJLoader } = await import('three/examples/jsm/loaders/OBJLoader.js');
+          object = new OBJLoader().parse(await response.text());
+        } else {
+          const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js');
+          object = new FBXLoader().parse(await response.arrayBuffer(), '');
+        }
+        if (!alive) return;
+
+        object.traverse((node) => {
+          const mesh = node as import('three').Mesh;
+          if (!mesh.isMesh) return;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const material of materials) {
+            if (!material) continue;
+            material.side = THREE.DoubleSide;
+            material.needsUpdate = true;
+          }
+        });
+
+        const scene = new THREE.Scene();
+        scene.add(object);
+        const bounds = new THREE.Box3().setFromObject(object);
+        const size = bounds.getSize(new THREE.Vector3());
+        const center = bounds.getCenter(new THREE.Vector3());
+        const maxDim = Math.max(size.x, size.y, size.z);
+        if (!Number.isFinite(maxDim) || maxDim <= 0) {
+          throw new Error('No renderable mesh geometry was found');
+        }
+        object.position.sub(center);
+
+        const grid = new THREE.GridHelper(maxDim * 2, 20, 0x334155, 0x1e293b);
+        grid.position.y = -size.y / 2;
+        scene.add(grid);
+        cleanupFns.push(() => {
+          const geometries = new Set<import('three').BufferGeometry>();
+          const materials = new Set<import('three').Material>();
+          scene.traverse((node) => {
+            const mesh = node as import('three').Mesh;
+            if (!mesh.isMesh) return;
+            if (mesh.geometry) geometries.add(mesh.geometry);
+            const meshMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const material of meshMaterials) {
+              if (material) materials.add(material);
+            }
+          });
+          for (const geometry of geometries) geometry.dispose();
+          for (const material of materials) {
+            const ownTextures = material as unknown as Record<string, unknown>;
+            for (const value of Object.values(ownTextures)) {
+              if (
+                value &&
+                typeof value === 'object' &&
+                'isTexture' in value &&
+                typeof (value as { dispose?: unknown }).dispose === 'function'
+              ) {
+                (value as unknown as { dispose: () => void }).dispose();
+              }
+            }
+            material.dispose();
+          }
+        });
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.domElement.style.width = '100%';
+        renderer.domElement.style.height = '100%';
+        renderer.domElement.style.display = 'block';
+        container.appendChild(renderer.domElement);
+
+        const camera = new THREE.PerspectiveCamera(
+          50,
+          1,
+          Math.max(0.001, maxDim / 1000),
+          Math.max(1000, maxDim * 100),
+        );
+        camera.position.set(maxDim * 1.4, maxDim * 0.9, maxDim * 1.6);
+        const controls = new controlsModule.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.08;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 1.1;
+        controls.minDistance = maxDim * 0.25;
+        controls.maxDistance = maxDim * 8;
+
+        const ambient = new THREE.HemisphereLight(0xffffff, 0x1e293b, 2.2);
+        const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+        keyLight.position.set(maxDim, maxDim * 1.6, maxDim);
+        const rimLight = new THREE.DirectionalLight(0x7dd3fc, 1.3);
+        rimLight.position.set(-maxDim, maxDim * 0.5, -maxDim);
+        scene.add(ambient, keyLight, rimLight);
+
+        const resize = () => {
+          const width = container.clientWidth;
+          const height = container.clientHeight;
+          if (width <= 0 || height <= 0) return;
+          renderer.setSize(width, height, false);
+          camera.aspect = width / height;
+          camera.updateProjectionMatrix();
+        };
+        resizeObserver = new ResizeObserver(resize);
+        resizeObserver.observe(container);
+        resize();
+
+        cleanupFns.push(() => {
+          controls.dispose();
+          renderer.dispose();
+          renderer.domElement.remove();
+        });
+
+        const animate = () => {
+          if (!alive) return;
+          controls.update();
+          renderer.render(scene, camera);
+          animationFrame = window.requestAnimationFrame(animate);
+        };
+        animationFrame = window.requestAnimationFrame(animate);
+        setLoading(false);
+      } catch (loadError) {
+        disposeAll();
+        if (alive) {
+          setError(loadError instanceof Error ? loadError.message : String(loadError));
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      alive = false;
+      disposeAll();
+    };
+  }, [assetUrl, ext]);
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <div style={{ position: 'relative', width: '100%', height: '100%', minHeight: 0 }}>
+        <div ref={containerRef} style={{ width: '100%', height: '100%', minHeight: 0 }} />
+        {loading && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              pointerEvents: 'none',
+            }}
+          >
+            <PraxisText size="sm" color="secondary">
+              Loading {ext.toUpperCase()} mesh…
+            </PraxisText>
+          </div>
+        )}
+        {error && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 20,
+            }}
+          >
+            <PraxisSurface variant="panel" padding="lg">
+              <PraxisText size="sm">3D mesh could not load: {error}</PraxisText>
+            </PraxisSurface>
+          </div>
+        )}
+        {!loading && !error && (
+          <div
+            style={{
+              position: 'absolute',
+              left: 12,
+              bottom: 12,
+              padding: '6px 10px',
+              borderRadius: 8,
+              backgroundColor: 'rgba(10, 12, 18, 0.72)',
+              border: `1px solid ${praxisVars.borderSubtle}`,
+              fontFamily: praxisVars.fontUi,
+              fontSize: 10,
+              color: praxisVars.textSecondary,
+              pointerEvents: 'none',
+            }}
+          >
+            {title} · drag to orbit · wheel to zoom
+          </div>
+        )}
+      </div>
     </div>
   );
 };

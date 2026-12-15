@@ -1,0 +1,18 @@
+id: obj-fbx-viewer
+title: Add lazy Three.js OBJ/FBX mesh viewer to the Lightbox
+statement: Add OBJ and FBX support to the Lightbox using a lazy Three.js mesh viewer with centering, auto-fit camera, orbit controls, lighting, resize handling, disposal, and loading/error states. Install the required dependency and verify typecheck/build.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/package.json
+from_turns:
+- t0015
+history:
+- turn: t0015
+  ts: 2026-12-15T04:01:26Z
+  statement: Add OBJ and FBX support to the Lightbox using a lazy Three.js mesh viewer with centering, auto-fit camera, orbit controls, lighting, resize handling, disposal, and loading/error states. Install the required dependency and verify typecheck/build.
+created: 2026-12-15T04:01:26Z
+updated: 2026-12-15T04:01:26Z
+task: task-t0015

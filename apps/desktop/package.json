@@ -33,6 +33,7 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "rtf.js": "3.0.9",
+    "three": "^0.183.2",
     "upng-js": "^2.1.0",
     "zustand": "^5.0.14"
   },
@@ -42,6 +43,7 @@
     "@types/prismjs": "^1.26.6",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "@types/three": "^0.183.1",
     "@vitejs/plugin-react": "^4.5.2",
     "typescript": "^5.8.3",
     "unplugin": "^2.3.11",
