@@ -19,6 +19,7 @@ import { isTauriRuntime, startPointerDrag } from '../dnd/dragDrop';
 import type { ExtensionDisplayMode } from '../store/vaultStore';
 import { formatBytes } from '../styles/shared';
 import { vaultTransport, type EntryCardDto } from '../transport';
+import { GalleryHoverPreview } from './GalleryHoverPreview';
 
 const styles = stylex.create({
   card: {
@@ -335,10 +336,22 @@ export const THUMBNAILABLE_EXTS = new Set([
   'avi',
 ]);
 
-const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
 const THREE_D_EXTS = new Set(['glb', 'gltf']);
 const ANIMATED_IMAGE_EXTS = new Set(['gif', 'apng', 'webp', 'svg']);
+const HOVER_IMAGE_EXTS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'bmp',
+  'ico',
+  'svg',
+  'gif',
+  'apng',
+  'avif',
+]);
 const AUDIO_BARS = [8, 16, 12, 22, 14, 19, 10, 15, 9, 18, 11, 20, 13, 17, 8, 22, 10, 15];
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
 const DOC_CODE_EXTS = new Set([
@@ -415,10 +428,18 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const [modelReady, setModelReady] = useState(false);
     const [mediaProgress, setMediaProgress] = useState(0);
     const [colorCopied, setColorCopied] = useState(false);
+    const [previewAnchor, setPreviewAnchor] = useState<{
+      left: number;
+      top: number;
+      width: number;
+      height: number;
+    } | null>(null);
     const hoverVideoRef = useRef<HTMLVideoElement>(null);
     const hoverAudioRef = useRef<HTMLAudioElement>(null);
     const modelViewerRef = useRef<HTMLElement | null>(null);
     const copyTimerRef = useRef<number | null>(null);
+    const previewTimerRef = useRef<number | null>(null);
+    const previewHideTimerRef = useRef<number | null>(null);
 
     useEffect(() => {
       setImgFailed(false);
@@ -468,6 +489,12 @@ export const GalleryCard = React.memo<GalleryCardProps>(
         if (copyTimerRef.current !== null) {
           window.clearTimeout(copyTimerRef.current);
         }
+        if (previewTimerRef.current !== null) {
+          window.clearTimeout(previewTimerRef.current);
+        }
+        if (previewHideTimerRef.current !== null) {
+          window.clearTimeout(previewHideTimerRef.current);
+        }
       },
       [],
     );
@@ -480,6 +507,9 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const isDocCode = DOC_CODE_EXTS.has(ext);
     const isColour = ext === 'colour';
     const isAvif = ext === 'avif';
+    const isHoverImage = HOVER_IMAGE_EXTS.has(ext);
+    const isHoverUrl = ext === 'url';
+    const canHoverPreview = isHoverImage || isHoverUrl;
     const hasRaster = THUMBNAILABLE_EXTS.has(ext) && !imgFailed;
     const thumbUrl = vaultTransport.resolveThumbUrl(card.id, card.thumb_key);
     const assetUrl = vaultTransport.resolveAssetUrl(card.id);
@@ -548,6 +578,67 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       }
     };
 
+    const handlePreviewEnter = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!canHoverPreview) return;
+      if (previewHideTimerRef.current !== null) {
+        window.clearTimeout(previewHideTimerRef.current);
+        previewHideTimerRef.current = null;
+      }
+      if (previewAnchor) return;
+      if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
+      const rect = e.currentTarget.getBoundingClientRect();
+      previewTimerRef.current = window.setTimeout(() => {
+        previewTimerRef.current = null;
+        setPreviewAnchor({
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+        });
+      }, 420);
+    };
+
+    const handlePreviewLeave = () => {
+      if (previewTimerRef.current !== null) {
+        window.clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+      if (previewHideTimerRef.current !== null) {
+        window.clearTimeout(previewHideTimerRef.current);
+      }
+      previewHideTimerRef.current = window.setTimeout(() => {
+        previewHideTimerRef.current = null;
+        setPreviewAnchor(null);
+      }, 180);
+    };
+
+    const handleOverlayEnter = () => {
+      if (previewHideTimerRef.current !== null) {
+        window.clearTimeout(previewHideTimerRef.current);
+        previewHideTimerRef.current = null;
+      }
+    };
+
+    const handleOverlayLeave = () => {
+      if (previewHideTimerRef.current !== null) {
+        window.clearTimeout(previewHideTimerRef.current);
+      }
+      previewHideTimerRef.current = window.setTimeout(() => {
+        previewHideTimerRef.current = null;
+        setPreviewAnchor(null);
+      }, 160);
+    };
+
+    const previewPortal =
+      previewAnchor && canHoverPreview ? (
+        <GalleryHoverPreview
+          card={card}
+          anchor={previewAnchor}
+          onMouseEnter={handleOverlayEnter}
+          onMouseLeave={handleOverlayLeave}
+        />
+      ) : null;
+
     if (mode === 'list') {
       return (
         <div
@@ -555,6 +646,8 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           draggable={htmlDragEnabled}
           onDragStart={handleDragStart}
           onPointerDown={handlePointerDown}
+          onMouseEnter={handlePreviewEnter}
+          onMouseLeave={handlePreviewLeave}
           onClick={(e) => onSelect(card.id, index, e)}
           onDoubleClick={() => onDoubleClick?.(card.id)}
           onContextMenu={(e) => onContextMenu(card.id, e)}
@@ -611,6 +704,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           <span {...stylex.props(styles.metaRow)} style={{ width: 68, justifyContent: 'flex-end' }}>
             {formatBytes(card.size_bytes)}
           </span>
+          {previewPortal}
         </div>
       );
     }
@@ -640,6 +734,8 @@ export const GalleryCard = React.memo<GalleryCardProps>(
         draggable={htmlDragEnabled}
         onDragStart={handleDragStart}
         onPointerDown={handlePointerDown}
+        onMouseEnter={handlePreviewEnter}
+        onMouseLeave={handlePreviewLeave}
         onClick={(e) => onSelect(card.id, index, e)}
         onDoubleClick={() => onDoubleClick?.(card.id)}
         onContextMenu={(e) => onContextMenu(card.id, e)}
@@ -925,6 +1021,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             </div>
           </div>
         )}
+        {previewPortal}
       </div>
     );
   },

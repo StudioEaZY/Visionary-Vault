@@ -1,0 +1,17 @@
+id: animated-timeline
+title: Add animated WebP decoding and a shared frame timeline
+statement: 'Implement gallery hover previews for images and URL bookmarks: delayed larger preview portal next to the card, interactive image pan/zoom, sandboxed URL iframe, and safe dismiss/hover-handoff behavior. Verify.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+from_turns:
+- t0013
+history:
+- turn: t0013
+  ts: 2026-12-15T01:52:56Z
+  statement: 'Implement gallery hover previews for images and URL bookmarks: delayed larger preview portal next to the card, interactive image pan/zoom, sandboxed URL iframe, and safe dismiss/hover-handoff behavior. Verify.'
+created: 2026-12-15T01:52:56Z
+updated: 2026-12-15T01:52:56Z
+task: task-t0013

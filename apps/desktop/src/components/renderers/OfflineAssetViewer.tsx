@@ -105,7 +105,7 @@ const styles = stylex.create({
 });
 
 const RASTER_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg']);
-const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']);
 const MODEL3D_EXTS = new Set(['glb', 'gltf']);
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
@@ -275,7 +275,12 @@ export const OfflineAssetViewer: React.FC<{
     return <AudioWaveformViewer assetUrl={assetUrl} title={detail.title} />;
   }
 
-  if (ext === 'gif' || ext === 'apng' || (ext === 'png' && detail.is_animated)) {
+  if (
+    ext === 'gif' ||
+    ext === 'apng' ||
+    (ext === 'png' && detail.is_animated) ||
+    (ext === 'webp' && detail.is_animated)
+  ) {
     return <AnimatedFrameViewer assetUrl={assetUrl} ext={ext} title={detail.title} />;
   }
 
@@ -1316,12 +1321,17 @@ const AnimatedFrameViewer: React.FC<{ assetUrl: string; ext: string; title: stri
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [frames, setFrames] = useState<ImageData[]>([]);
+  const [frameDelays, setFrameDelays] = useState<number[]>([]);
   const [frameIdx, setFrameIdx] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [fallbackImg, setFallbackImg] = useState(false);
 
   useEffect(() => {
     let alive = true;
+    setFrames([]);
+    setFrameDelays([]);
+    setFrameIdx(0);
+    setFallbackImg(false);
     (async () => {
       try {
         const resp = await fetch(assetUrl);
@@ -1333,8 +1343,45 @@ const AnimatedFrameViewer: React.FC<{ assetUrl: string; ext: string; title: stri
           const out: ImageData[] = decoded.map(
             (f) => new ImageData(new Uint8ClampedArray(f.patch), f.dims.width, f.dims.height),
           );
-          if (alive && out.length > 0) setFrames(out);
-          else if (alive) setFallbackImg(true);
+          const delays = decoded.map((f) => Math.max(16, f.delay || 90));
+          if (alive && out.length > 0) {
+            setFrames(out);
+            setFrameDelays(delays);
+          } else if (alive) {
+            setFallbackImg(true);
+          }
+        } else if (ext === 'webp' && typeof ImageDecoder !== 'undefined') {
+          const decoder = new ImageDecoder({ data: buf, type: 'image/webp' });
+          await decoder.tracks.ready;
+          const track = decoder.tracks.selectedTrack;
+          const total = track?.frameCount ?? 1;
+          const out: ImageData[] = [];
+          const delays: number[] = [];
+          for (let index = 0; index < total; index++) {
+            const decoded = await decoder.decode({ frameIndex: index, completeFramesOnly: true });
+            const frame = decoded.image;
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, frame.displayWidth);
+            canvas.height = Math.max(1, frame.displayHeight);
+            const context = canvas.getContext('2d');
+            if (!context) {
+              frame.close();
+              break;
+            }
+            context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+            out.push(context.getImageData(0, 0, canvas.width, canvas.height));
+            delays.push(frame.duration ? Math.max(16, Math.round(frame.duration / 1000)) : 100);
+            frame.close();
+          }
+          decoder.close();
+          if (alive && out.length > 0) {
+            setFrames(out);
+            setFrameDelays(delays);
+          } else if (alive) {
+            setFallbackImg(true);
+          }
+        } else if (ext === 'webp') {
+          if (alive) setFallbackImg(true);
         } else {
           const UPNG = await import('upng-js');
           const img = UPNG.decode(buf);
@@ -1342,8 +1389,13 @@ const AnimatedFrameViewer: React.FC<{ assetUrl: string; ext: string; title: stri
           const out = rgbaList.map(
             (ab) => new ImageData(new Uint8ClampedArray(ab), img.width, img.height),
           );
-          if (alive && out.length > 0) setFrames(out);
-          else if (alive) setFallbackImg(true);
+          const delays = img.frames.map((frame) => Math.max(16, frame.delay || 90));
+          if (alive && out.length > 0) {
+            setFrames(out);
+            setFrameDelays(delays);
+          } else if (alive) {
+            setFallbackImg(true);
+          }
         }
       } catch {
         if (alive) setFallbackImg(true);
@@ -1356,11 +1408,12 @@ const AnimatedFrameViewer: React.FC<{ assetUrl: string; ext: string; title: stri
 
   useEffect(() => {
     if (!playing || frames.length <= 1) return;
-    const t = setInterval(() => {
+    const delay = frameDelays[frameIdx] ?? 90;
+    const timer = window.setTimeout(() => {
       setFrameIdx((idx) => (idx + 1) % frames.length);
-    }, 90);
-    return () => clearInterval(t);
-  }, [playing, frames.length]);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [playing, frames.length, frameDelays, frameIdx]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1396,6 +1449,19 @@ const AnimatedFrameViewer: React.FC<{ assetUrl: string; ext: string; title: stri
               <PraxisText type="code" size="xs" tabularNums>
                 Frame {frameIdx + 1} / {frames.length}
               </PraxisText>
+              <div style={{ width: 220 }}>
+                <PraxisSlider
+                  label="Timeline"
+                  min={0}
+                  max={Math.max(0, frames.length - 1)}
+                  step={1}
+                  value={frameIdx}
+                  onChange={(value) => {
+                    setPlaying(false);
+                    setFrameIdx(Math.round(value));
+                  }}
+                />
+              </div>
             </div>
           </PraxisSurface>
         </div>

@@ -1,0 +1,18 @@
+id: gallery-hover-preview
+title: Add delayed image/URL hover preview portal with pan/zoom and iframe
+statement: 'Implement gallery hover previews for images and URL bookmarks: delayed larger preview portal next to the card, interactive image pan/zoom, sandboxed URL iframe, and safe dismiss/hover-handoff behavior. Verify.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+from_turns:
+- t0013
+history:
+- turn: t0013
+  ts: 2026-12-15T01:50:58Z
+  statement: 'Implement gallery hover previews for images and URL bookmarks: delayed larger preview portal next to the card, interactive image pan/zoom, sandboxed URL iframe, and safe dismiss/hover-handoff behavior. Verify.'
+created: 2026-12-15T01:50:58Z
+updated: 2026-12-15T01:52:56Z
+task: task-t0013
