@@ -1,0 +1,25 @@
+id: t0017
+turn_hash: turn-bd6f840a01d5
+alias: t0017
+epoch_id: epoch-024da5
+token_hash: a57777360e49c6dd03adc64eea48512f8222b69cc4e449b79d071b25e0c0c6bc
+base_head: c66d67834f840bfb5d733726a0a4f5db61eeeddd
+last_activity: 2026-12-15T04:16:33Z
+ts: 2026-12-15T04:16:33Z
+origin: llm:deepseek-flash
+prompt: "Implement a power-user custom theme token editor: persisted Praxis token overrides, JSON editing in Settings > Appearance with validation/apply/reset, and app-wide StyleX token application. Update docs and verify.\r\n"
+prompt_hash: 084a195043b13683
+task: task-t0017
+targets:
+- apps/desktop/src
+- docs
+scope: {}
+status: open
+touched: {}
+strength: unverified
+confidence: 0.0
+gate:
+  decision: ''
+footer_shown: false
+turn_token: afwe_tok_896a1b4a25a80a4a3d1d44642f71cfcf
+session_id: sess-a584e2
