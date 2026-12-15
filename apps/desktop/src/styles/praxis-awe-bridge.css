@@ -220,3 +220,11 @@ body.vvault-internal-dragging * {
   cursor: grabbing !important;
   user-select: none !important;
 }
+
+/* WebGL atmosphere canvas sits behind the workspace on dark mode. The AWE
+ * shell becomes transparent so the shader is visible between panel gaps. */
+html[data-vvault-atmosphere='true'] .awe-root,
+html[data-vvault-atmosphere='true'] .awe-app-frame {
+  background-color: transparent !important;
+  background-image: none !important;
+}

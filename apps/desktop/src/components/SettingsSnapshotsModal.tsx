@@ -388,6 +388,30 @@ export const SettingsSnapshotsModal: React.FC = () => {
 
             <div {...stylex.props(sharedStyles.rowBetween)}>
               <PraxisText size="xs" color="secondary">
+                WebGL Atmosphere (dark mode)
+              </PraxisText>
+              <PraxisSwitch
+                label="WebGL Atmosphere"
+                checked={preferences.atmosphereEnabled}
+                onChange={(value) => updatePreferences({ atmosphereEnabled: value })}
+              />
+            </div>
+            {preferences.atmosphereEnabled && (
+              <div style={{ width: 220 }}>
+                <PraxisSlider
+                  label="Atmosphere intensity"
+                  min={0}
+                  max={100}
+                  step={1}
+                  unit="%"
+                  value={Math.round(preferences.atmosphereIntensity * 100)}
+                  onChange={(value) => updatePreferences({ atmosphereIntensity: value / 100 })}
+                />
+              </div>
+            )}
+
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <PraxisText size="xs" color="secondary">
                 Sidebar Tree Connector Lines
               </PraxisText>
               <PraxisSegmented<TreeLineStyle>

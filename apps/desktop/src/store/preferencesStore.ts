@@ -15,6 +15,8 @@ interface AppPreferences {
   salvageMaxWidth: number;
   salvageGap: number;
   accentColor: string | null;
+  atmosphereEnabled: boolean;
+  atmosphereIntensity: number;
 }
 
 const STORAGE_KEY = 'vvault.appPreferences.v1';
@@ -30,6 +32,8 @@ const DEFAULT_APP_PREFERENCES: AppPreferences = {
   salvageMaxWidth: 300,
   salvageGap: 18,
   accentColor: null,
+  atmosphereEnabled: true,
+  atmosphereIntensity: 0.55,
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -63,6 +67,12 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
       typeof value.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(value.accentColor)
         ? value.accentColor
         : null,
+    atmosphereEnabled: value.atmosphereEnabled !== false,
+    atmosphereIntensity: clamp(
+      Number(value.atmosphereIntensity ?? DEFAULT_APP_PREFERENCES.atmosphereIntensity),
+      0,
+      1,
+    ),
   };
 }
 

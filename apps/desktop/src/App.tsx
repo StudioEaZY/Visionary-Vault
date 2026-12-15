@@ -35,6 +35,7 @@ import { InspectorPanelView } from './panels/InspectorPanelView';
 import { SidebarPanel } from './panels/SidebarPanel';
 import { useVaultStore } from './store/vaultStore';
 import { useAppPreferences } from './store/preferencesStore';
+import { AtmosphereCanvas } from './components/AtmosphereCanvas';
 import { copySelection, duplicateSelection, pasteClipboard } from './clipboard/clipboardActions';
 import { useClipboardStore, type FocusZone } from './clipboard/clipboardStore';
 import { vaultTransport, type CrashReportDto } from './transport';
@@ -625,7 +626,28 @@ export default function App() {
     appliedStyleVarsRef.current = nextNames;
   }, [preferences.popupAlpha, preferences.popupBlur, praxisTokenStyle]);
 
-  const rootStyle = useMemo(() => AWE_PRAXIS_THEME_VARS, []);
+  const atmosphereActive =
+    preferences.atmosphereEnabled &&
+    colorMode === 'dark' &&
+    preferences.atmosphereIntensity > 0;
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.vvaultAtmosphere = atmosphereActive ? 'true' : 'false';
+    return () => {
+      delete root.dataset.vvaultAtmosphere;
+    };
+  }, [atmosphereActive]);
+
+  const rootStyle = useMemo(
+    () => ({
+      ...AWE_PRAXIS_THEME_VARS,
+      ...(preferences.atmosphereEnabled && colorMode === 'dark'
+        ? { backgroundColor: 'transparent' }
+        : {}),
+    }),
+    [colorMode, preferences.atmosphereEnabled],
+  );
 
   return (
     <PraxisProvider
@@ -641,6 +663,10 @@ export default function App() {
         data-vvault-drop="gallery"
         data-vvault-drop-id="gallery"
       >
+        {atmosphereActive && (
+          <AtmosphereCanvas intensity={preferences.atmosphereIntensity} />
+        )}
+        <div style={{ position: 'relative', zIndex: 1, width: '100%', height: '100%' }}>
         <AweWorkspace
           initialPanels={INITIAL_PANELS}
           initialLayoutId="vvault-default-3pane"
@@ -672,6 +698,7 @@ export default function App() {
             </div>
           )}
         />
+        </div>
         <Suspense fallback={null}>
           {ghostActive && <EagleGhostHelper />}
           {vaultModalOpen && <VaultManagerModal />}
