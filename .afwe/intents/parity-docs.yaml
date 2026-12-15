@@ -1,0 +1,17 @@
+id: parity-docs
+title: Document the parity overhaul scope, verification, and known gaps
+statement: 'Run final parity QA: full workspace tests, frontend typecheck/build, document the parity implementation and known gaps, and verify the desktop app launches. Commit the documentation.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - docs/PARITY_OVERHAUL.md
+from_turns:
+- t0016
+history:
+- turn: t0016
+  ts: 2026-12-15T04:08:39Z
+  statement: 'Run final parity QA: full workspace tests, frontend typecheck/build, document the parity implementation and known gaps, and verify the desktop app launches. Commit the documentation.'
+created: 2026-12-15T04:08:39Z
+updated: 2026-12-15T04:08:39Z
+task: task-t0016
