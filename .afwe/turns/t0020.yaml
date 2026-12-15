@@ -1,0 +1,232 @@
+id: t0020
+turn_hash: turn-b473e83cbefd
+alias: t0020
+epoch_id: epoch-96ccbf
+token_hash: 6c075a2599cfc4761ceb64ab5876d8de450737b3beadaea90b06c49006029089
+base_head: f4126b74f89dcf28ab1c224a9ad3f0240b9cd2d2
+last_activity: 2026-12-15T21:41:34Z
+ts: 2026-12-15T21:36:07Z
+origin: llm:deepseek-flash
+prompt: "Refine AI: ensure AI Studio description/tags/folders pass the image thumbnail to vision-capable models; redesign AI settings with provider-type presets (OpenAI, Claude, Gemini, DeepSeek, custom), a two-step test/fetch model flow, model dropdown, simplified fields, and correct DeepSeek V4.1 vision/model defaults. Add backend probe support if needed and verify.\r\n"
+prompt_hash: a7b48645e41676f3
+task: task-t0020
+targets:
+- apps/desktop/src
+- crates/vvault-core/src
+scope: {}
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .gitattributes
+  - .gitignore
+  - apps/desktop/src/ai/providerPresets.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src/ai/providerPresets.ts::PROVIDER_PRESETS
+  - apps/desktop/src/ai/providerPresets.ts::ProviderPreset
+  - apps/desktop/src/ai/providerPresets.ts::ProviderPresetId
+  - apps/desktop/src/ai/providerPresets.ts::detectProviderPreset
+  - apps/desktop/src/ai/providerPresets.ts::getProviderPreset
+  - apps/desktop/src/ai/providerPresets.ts::modelSupportsVision
+  - apps/desktop/src/ai/providerPresets.ts::uniqueProviderId
+  - apps/desktop/src/components/AiSettingsPanel.tsx::AiSettingsPanel
+  - apps/desktop/src/components/AiSettingsPanel.tsx::ProviderFormState
+  - apps/desktop/src/components/AiSettingsPanel.tsx::freshForm
+  - apps/desktop/src/components/AiSettingsPanel.tsx::modelChoices
+  - apps/desktop/src/components/AiSettingsPanel.tsx::styles
+  - crates/vvault-core/src/ai.rs::handle_ai_query
+  - crates/vvault-core/src/messages.rs::AiQuery
+  - crates/vvault-core/src/messages.rs::op_catalog
+  - crates/vvault-core/tests/ai_provider.rs::inline_provider_probe_lists_models_before_saving
+  - apps/desktop/src/components/AiSettingsPanel.tsx::EMPTY_FORM
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .gitignore
+  - AGENTS.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/ai/providerPresets.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AtmosphereCanvas.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/ShortcutSettings.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/keyboard/shortcuts.ts
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - docs/PARITY_OVERHAUL.md
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - docs/roadmap/infinite-canvas-mode.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 0.85
+confidence_parts:
+  clarity: 0.85
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: Add provider presets and an unsaved auto-test/model-discovery flow to AI settings, enable DeepSeek V4.1 vision defaults, and cover inline provider probing
+committed_at: 2026-12-15T21:41:37Z
+turn_token: afwe_tok_639ce708b14eb9906ac5589f868daa7c
+post_hashes:
+  .gitattributes: 21316a75c1ce7711
+  .gitignore: 84fd00ec68b6eb3d
+  apps/desktop/src/ai/providerPresets.ts: d7d0aa630f18fce1
+  apps/desktop/src/components/AiSettingsPanel.tsx: e10e40d38eff5196
+  crates/vvault-core/src/ai.rs: e37550a848a8e970
+  crates/vvault-core/src/messages.rs: 819053ecb8946c0b
+  crates/vvault-core/tests/ai_provider.rs: 00ab2a741144f0f4
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

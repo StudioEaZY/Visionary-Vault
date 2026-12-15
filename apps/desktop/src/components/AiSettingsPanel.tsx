@@ -14,6 +14,14 @@ import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { sharedStyles } from '../styles/shared';
 import { vaultTransport } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
+import {
+  detectProviderPreset,
+  getProviderPreset,
+  modelSupportsVision,
+  PROVIDER_PRESETS,
+  uniqueProviderId,
+  type ProviderPresetId,
+} from '../ai/providerPresets';
 
 interface AiModelConfig {
   id: string;
@@ -62,30 +70,35 @@ interface AiStatusDto {
 }
 
 interface ProviderFormState {
+  providerType: ProviderPresetId;
   id: string;
   label: string;
   baseUrl: string;
   model: string;
-  modelLabel: string;
   chat: boolean;
   vision: boolean;
   apiKey: string;
   keyRef: string;
+  advancedOpen: boolean;
 }
 
-const EMPTY_FORM: ProviderFormState = {
-  id: '',
-  label: '',
-  baseUrl: '',
-  model: '',
-  modelLabel: '',
-  chat: true,
-  vision: true,
-  apiKey: '',
-  keyRef: '',
-};
-
 const emptyConfig: AiConfig = { providers: [], routing: {}, personalization: true };
+
+function freshForm(providers: Array<{ id: string }>): ProviderFormState {
+  const preset = getProviderPreset('openai');
+  return {
+    providerType: 'openai',
+    id: uniqueProviderId('openai', preset.label, providers),
+    label: preset.label,
+    baseUrl: preset.baseUrl,
+    model: preset.defaultModel,
+    chat: preset.chat,
+    vision: preset.vision,
+    apiKey: '',
+    keyRef: '',
+    advancedOpen: false,
+  };
+}
 
 const styles = stylex.create({
   root: {
@@ -102,17 +115,17 @@ const styles = stylex.create({
     padding: '10px',
     display: 'flex',
     flexDirection: 'column',
-    gap: '7px',
+    gap: '8px',
   },
   formGrid: {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
     gap: '7px',
   },
-  modelChips: {
+  formStack: {
     display: 'flex',
-    flexWrap: 'wrap',
-    gap: '5px',
+    flexDirection: 'column',
+    gap: '7px',
   },
   hint: {
     fontSize: '10px',
@@ -125,10 +138,27 @@ const styles = stylex.create({
     justifyContent: 'flex-end',
     gap: '6px',
   },
+  inlineLink: {
+    alignSelf: 'flex-start',
+    border: 'none',
+    background: 'none',
+    padding: 0,
+    color: praxisVars.accentPrimary,
+    fontSize: '10px',
+    cursor: 'pointer',
+    fontFamily: praxisVars.fontUi,
+  },
+  fieldLabel: {
+    fontSize: '10px',
+    color: praxisVars.textSecondary,
+    marginBottom: '3px',
+  },
 });
 
 function modelChoices(status: AiStatusDto | null) {
-  const choices: Array<{ value: string; label: string }> = [{ value: '', label: 'Auto (first capable model)' }];
+  const choices: Array<{ value: string; label: string }> = [
+    { value: '', label: 'Auto (first capable model)' },
+  ];
   if (!status) return choices;
   choices.push({ value: 'local::heuristics', label: 'Local heuristics (offline)' });
   for (const provider of status.providers) {
@@ -148,10 +178,11 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
   const addToast = useVaultStore((s) => s.addToast);
   const [config, setConfig] = useState<AiConfig>(emptyConfig);
   const [status, setStatus] = useState<AiStatusDto | null>(null);
-  const [form, setForm] = useState<ProviderFormState>(EMPTY_FORM);
+  const [form, setForm] = useState<ProviderFormState>(() => freshForm([]));
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [manualModel, setManualModel] = useState(false);
   const [legacyGeminiKey, setLegacyGeminiKey] = useState(false);
 
   const reload = useCallback(async () => {
@@ -172,7 +203,9 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
       } else {
         setConfig(emptyConfig);
       }
-      setLegacyGeminiKey(typeof settings.gemini_api_key === 'string' && settings.gemini_api_key.length > 0);
+      setLegacyGeminiKey(
+        typeof settings.gemini_api_key === 'string' && settings.gemini_api_key.length > 0,
+      );
       setStatus(nextStatus);
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -198,69 +231,173 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
     [addToast, reload],
   );
 
+  useEffect(() => {
+    if (editingId) return;
+    setForm((previous) => {
+      const preset = getProviderPreset(previous.providerType);
+      const desired = uniqueProviderId(
+        previous.providerType,
+        previous.label || preset.label,
+        config.providers,
+      );
+      if (previous.id === desired) return previous;
+      return { ...previous, id: desired };
+    });
+  }, [config.providers, editingId]);
+
   const resetForm = () => {
-    setForm(EMPTY_FORM);
+    setForm(freshForm(config.providers));
     setEditingId(null);
     setAvailableModels([]);
+    setManualModel(false);
   };
 
   const beginEdit = (provider: AiProviderConfig) => {
+    const providerType = detectProviderPreset(provider);
     setEditingId(provider.id);
     setForm({
+      providerType,
       id: provider.id,
       label: provider.label,
       baseUrl: provider.base_url,
       model: provider.models[0]?.id ?? '',
-      modelLabel: provider.models[0]?.label ?? '',
       chat: provider.models[0]?.capabilities?.includes('chat') ?? true,
       vision: provider.models[0]?.capabilities?.includes('vision') ?? false,
       apiKey: '',
       keyRef: provider.api_key_ref ?? '',
+      advancedOpen: false,
     });
+    setAvailableModels(provider.models.map((model) => model.id));
+    setManualModel(false);
+  };
+
+  const handleProviderTypeChange = (value: string) => {
+    const providerType = value as ProviderPresetId;
+    const preset = getProviderPreset(providerType);
     setAvailableModels([]);
+    setManualModel(false);
+    setForm((previous) => ({
+      ...previous,
+      providerType,
+      id: editingId
+        ? previous.id
+        : uniqueProviderId(providerType, preset.label, config.providers),
+      label: preset.label,
+      baseUrl: preset.baseUrl,
+      model: preset.defaultModel,
+      chat: preset.chat,
+      vision: preset.vision,
+    }));
+  };
+
+  const resolveProviderId = () =>
+    editingId ||
+    form.id.trim() ||
+    uniqueProviderId(form.providerType, form.label.trim(), config.providers);
+
+  const applyModel = (modelId: string) => {
+    setForm((previous) => {
+      const inferred = modelSupportsVision(previous.providerType, modelId);
+      return { ...previous, model: modelId, vision: inferred ?? previous.vision };
+    });
+  };
+
+  const handleTestConnection = async () => {
+    const baseUrl = form.baseUrl.trim();
+    if (!baseUrl) {
+      addToast('Base URL is required for the connection test', 'error');
+      return;
+    }
+    const providerId = resolveProviderId();
+    const existing = config.providers.find((provider) => provider.id === providerId);
+    let apiKeyRef = form.keyRef.trim() || existing?.api_key_ref || null;
+    if (form.apiKey.trim()) {
+      await invoke('vvault_ai_secret_set', {
+        providerId,
+        secret: form.apiKey.trim(),
+      });
+      apiKeyRef = `keyring:${providerId}`;
+    }
+    setBusy(true);
+    try {
+      const result = await vaultTransport.query<{
+        ok: boolean;
+        latency_ms: number;
+        models: string[];
+      }>('ai.test_provider', {
+        provider_id: providerId,
+        base_url: baseUrl,
+        api_key_ref: apiKeyRef,
+        models_path: existing?.models_path ?? 'models',
+      });
+      const preset = getProviderPreset(form.providerType);
+      let models = (result.models ?? []).filter(Boolean);
+      if (models.length === 0) models = preset.suggestedModels;
+      setAvailableModels(models);
+      setManualModel(false);
+      const preferred = preset.defaultModel;
+      const nextModel =
+        form.model && (models.length === 0 || models.includes(form.model))
+          ? form.model
+          : models.includes(preferred)
+            ? preferred
+            : models[0] ?? form.model;
+      if (nextModel) applyModel(nextModel);
+      setForm((previous) => ({ ...previous, keyRef: apiKeyRef ?? previous.keyRef }));
+      addToast(
+        `Connected in ${result.latency_ms} ms${models.length > 0 ? ` · ${models.length} models` : ''}`,
+        'success',
+      );
+    } catch (err) {
+      const fallback = getProviderPreset(form.providerType).suggestedModels;
+      if (fallback.length > 0) setAvailableModels(fallback);
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleSaveProvider = async () => {
     const label = form.label.trim();
     const baseUrl = form.baseUrl.trim();
     const modelId = form.model.trim();
-    if (!label && !form.id.trim()) {
+    if (!label) {
       addToast('Provider label is required', 'error');
       return;
     }
     if (!baseUrl) {
-      addToast('Base URL is required, for example https://api.openai.com/v1', 'error');
+      addToast('Base URL is required', 'error');
       return;
     }
     if (!modelId) {
-      addToast('Model ID is required', 'error');
+      addToast('Select or enter a model ID', 'error');
       return;
     }
     setBusy(true);
     try {
-      const id = (editingId || form.id.trim() || label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || `provider-${Date.now()}`);
-      let apiKeyRef = form.keyRef.trim() || null;
+      const id = resolveProviderId();
+      const existing = config.providers.find((provider) => provider.id === id);
+      let apiKeyRef = form.keyRef.trim() || existing?.api_key_ref || null;
       if (form.apiKey.trim()) {
         await invoke('vvault_ai_secret_set', { providerId: id, secret: form.apiKey.trim() });
         apiKeyRef = `keyring:${id}`;
       }
-      const existing = config.providers.find((provider) => provider.id === id);
       const capabilities = [
         ...(form.chat ? ['chat'] : []),
         ...(form.vision ? ['vision'] : []),
       ];
       const nextModels = existing ? [...existing.models] : [];
-      const modelIndex = nextModels.findIndex((model) => model.id === modelId);
       const modelConfig: AiModelConfig = {
         id: modelId,
-        label: form.modelLabel.trim() || modelId,
+        label: modelId,
         capabilities: capabilities.length > 0 ? capabilities : ['chat'],
       };
+      const modelIndex = nextModels.findIndex((model) => model.id === modelId);
       if (modelIndex >= 0) nextModels[modelIndex] = { ...nextModels[modelIndex], ...modelConfig };
       else nextModels.push(modelConfig);
       const provider: AiProviderConfig = {
         id,
-        label: label || id,
+        label,
         protocol: existing?.protocol ?? 'openai_compatible',
         base_url: baseUrl,
         api_key_ref: apiKeyRef,
@@ -275,19 +412,19 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
         ? config.providers.map((item) => (item.id === id ? provider : item))
         : [...config.providers, provider];
       const routing = { ...config.routing };
-      const modelKey = `${id}::${modelId}`;
-      if (!routing.chat || !routing.chat.provider_id) {
+      if (!routing.chat || routing.chat.provider_id === id) {
         routing.chat = { provider_id: id, model: modelId };
       }
-      if (form.vision && !routing.vision) {
-        routing.vision = { provider_id: id, model: modelId };
+      if (form.vision) {
+        if (!routing.vision || routing.vision.provider_id === id) {
+          routing.vision = { provider_id: id, model: modelId };
+        }
+      } else if (routing.vision?.provider_id === id) {
+        delete routing.vision;
       }
-      const saved = await saveConfig({ ...config, providers, routing });
-      if (saved) {
-        addToast(`Saved AI provider "${label || id}"`, 'success');
+      if (await saveConfig({ ...config, providers, routing })) {
+        addToast(`Saved AI provider "${label}"`, 'success');
         resetForm();
-      } else {
-        void modelKey;
       }
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -323,37 +460,13 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
   const handleTestProvider = async (providerId: string) => {
     setBusy(true);
     try {
-      const result = await vaultTransport.query<{ ok: boolean; latency_ms: number; models: string[] }>(
-        'ai.test_provider',
-        { provider_id: providerId },
-      );
-      if (providerId === 'local') {
-        setAvailableModels(['heuristics']);
-      } else {
-        setAvailableModels(result.models ?? []);
-      }
+      const result = await vaultTransport.query<{
+        ok: boolean;
+        latency_ms: number;
+        models: string[];
+      }>('ai.test_provider', { provider_id: providerId });
+      if (editingId === providerId) setAvailableModels(result.models ?? []);
       addToast(`Provider connected in ${result.latency_ms} ms`, 'success');
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : String(err), 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleFetchModels = async () => {
-    if (!form.id.trim() && !editingId) {
-      addToast('Save the provider before fetching models', 'error');
-      return;
-    }
-    setBusy(true);
-    try {
-      const providerId = editingId || form.id.trim();
-      const models = await vaultTransport.query<string[]>('ai.list_models', { provider_id: providerId });
-      setAvailableModels(models);
-      if (!form.model && models.length > 0) {
-        setForm((prev) => ({ ...prev, model: models[0] }));
-      }
-      addToast(`Found ${models.length} models`, 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -377,14 +490,16 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
   };
 
   const handleUseLocalFallback = async () => {
-    if (await saveConfig({
-      ...config,
-      routing: {
-        ...config.routing,
-        chat: { provider_id: 'local', model: 'heuristics' },
-        vision: { provider_id: 'local', model: 'heuristics' },
-      },
-    })) {
+    if (
+      await saveConfig({
+        ...config,
+        routing: {
+          ...config.routing,
+          chat: { provider_id: 'local', model: 'heuristics' },
+          vision: { provider_id: 'local', model: 'heuristics' },
+        },
+      })
+    ) {
       addToast('Routed AI tasks to local heuristics', 'success');
     }
   };
@@ -403,8 +518,20 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
   };
 
   const choices = useMemo(() => modelChoices(status), [status]);
-  const chatRoute = config.routing.chat ? `${config.routing.chat.provider_id}::${config.routing.chat.model}` : '';
-  const visionRoute = config.routing.vision ? `${config.routing.vision.provider_id}::${config.routing.vision.model}` : '';
+  const chatRoute = config.routing.chat
+    ? `${config.routing.chat.provider_id}::${config.routing.chat.model}`
+    : '';
+  const visionRoute = config.routing.vision
+    ? `${config.routing.vision.provider_id}::${config.routing.vision.model}`
+    : '';
+  const preset = getProviderPreset(form.providerType);
+  const modelOptions = useMemo(() => {
+    const options = availableModels.map((model) => ({ value: model, label: model }));
+    if (form.model && !availableModels.includes(form.model)) {
+      options.push({ value: form.model, label: `${form.model} (current)` });
+    }
+    return options;
+  }, [availableModels, form.model]);
 
   return (
     <div {...stylex.props(styles.root)}>
@@ -417,10 +544,15 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
                 Legacy plaintext Gemini key found in this vault
               </PraxisText>
             </div>
-            <PraxisButton label="Remove"  variant="ghost" onClick={() => void handleDeleteLegacyKey()} />
+            <PraxisButton
+              label="Remove"
+              variant="ghost"
+              onClick={() => void handleDeleteLegacyKey()}
+            />
           </div>
           <div {...stylex.props(styles.hint)}>
-            The old Gemini key field is no longer used. Add a Gemini OpenAI-compatible provider below to store the key in the OS keychain instead.
+            The old Gemini key field is no longer used. Add a Gemini provider below to store the
+            key in the OS keychain instead.
           </div>
         </div>
       )}
@@ -429,9 +561,7 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
         <div {...stylex.props(sharedStyles.rowBetween)}>
           <div {...stylex.props(sharedStyles.rowCompact)}>
             <Cpu size={14} />
-            <PraxisText  weight="semibold">
-              AI providers
-            </PraxisText>
+            <PraxisText weight="semibold">AI providers</PraxisText>
             {status?.configured ? (
               <PraxisBadge label="Configured" variant="success" />
             ) : (
@@ -440,20 +570,25 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
           </div>
           <PraxisButton
             label="Refresh"
-            
             variant="ghost"
             icon={<RefreshCw size={12} />}
             onClick={() => void reload()}
           />
         </div>
         <div {...stylex.props(styles.hint)}>
-          Any OpenAI-compatible endpoint works: OpenAI, OpenRouter, DeepSeek, Groq, Together, a Gemini OpenAI endpoint, or a local server. API keys are stored in the OS keychain, never in vault SQLite.
+          Pick a provider type, paste a key, and test the connection to fetch models. Keys are
+          stored in the OS keychain, never in vault SQLite.
         </div>
         {config.providers.length === 0 ? (
-          <div {...stylex.props(styles.hint)}>No providers yet. Add one below, or use the explicit local heuristics fallback.</div>
+          <div {...stylex.props(styles.hint)}>
+            No providers yet. Add one below, or use the explicit local heuristics fallback.
+          </div>
         ) : (
           config.providers.map((provider) => {
             const live = status?.providers.find((item) => item.id === provider.id);
+            const hasVision = provider.models.some((model) =>
+              model.capabilities.includes('vision'),
+            );
             return (
               <div key={provider.id} {...stylex.props(styles.card)}>
                 <div {...stylex.props(sharedStyles.rowBetween)}>
@@ -463,25 +598,23 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
                     </PraxisText>
                     <PraxisBadge label={provider.id} variant="neutral" />
                     {live?.key_present && <PraxisBadge label="Key present" variant="success" />}
+                    {hasVision && <PraxisBadge label="Vision" variant="info" />}
                   </div>
                   <div {...stylex.props(styles.rowEnd)}>
                     <PraxisButton
                       label="Test"
-                      
                       variant="ghost"
                       isDisabled={busy}
                       onClick={() => void handleTestProvider(provider.id)}
                     />
                     <PraxisButton
                       label="Edit"
-                      
                       variant="ghost"
                       isDisabled={busy}
                       onClick={() => beginEdit(provider)}
                     />
                     <PraxisButton
                       label="Delete"
-                      
                       variant="ghost"
                       icon={<Trash2 size={11} />}
                       isDisabled={busy}
@@ -505,104 +638,182 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
             {editingId ? 'Edit provider' : 'Add provider'}
           </PraxisText>
           {editingId && (
-            <PraxisButton label="Cancel"  variant="ghost" icon={<X size={11} />} onClick={resetForm} />
+            <PraxisButton
+              label="Cancel"
+              variant="ghost"
+              icon={<X size={11} />}
+              onClick={resetForm}
+            />
           )}
         </div>
         <div {...stylex.props(styles.formGrid)}>
-          <PraxisTextInput
-            value={form.label}
-            onChange={(value) => setForm((prev) => ({ ...prev, label: value }))}
-            placeholder="Label (e.g. OpenAI, Local Ollama)"
-            ariaLabel="AI provider label"
-          />
-          <PraxisTextInput
-            value={form.id}
-            onChange={(value) => setForm((prev) => ({ ...prev, id: value }))}
-            placeholder="Stable ID (optional)"
-            ariaLabel="AI provider ID"
-            isDisabled={Boolean(editingId)}
-          />
-          <PraxisTextInput
-            value={form.baseUrl}
-            onChange={(value) => setForm((prev) => ({ ...prev, baseUrl: value }))}
-            placeholder="Base URL (e.g. https://api.openai.com/v1)"
-            ariaLabel="AI provider base URL"
-          />
-          <PraxisTextInput
-            value={form.model}
-            onChange={(value) => setForm((prev) => ({ ...prev, model: value }))}
-            placeholder="Model ID"
-            ariaLabel="AI model ID"
-          />
-          <PraxisTextInput
-            value={form.apiKey}
-            onChange={(value) => setForm((prev) => ({ ...prev, apiKey: value }))}
-            placeholder="API key (stored in keychain; blank keeps existing)"
-            ariaLabel="AI provider API key"
-            type="password"
-          />
-          <PraxisTextInput
-            value={form.keyRef}
-            onChange={(value) => setForm((prev) => ({ ...prev, keyRef: value }))}
-            placeholder="Key ref (env:OPENAI_API_KEY) — optional"
-            ariaLabel="AI provider key reference"
-          />
-        </div>
-        {availableModels.length > 0 && (
-          <div {...stylex.props(styles.modelChips)}>
-            {availableModels.slice(0, 18).map((model) => (
-              <PraxisButton
-                key={model}
-                label={model}
-                
-                variant="ghost"
-                onClick={() => setForm((prev) => ({ ...prev, model }))}
-              />
-            ))}
+          <div>
+            <div {...stylex.props(styles.fieldLabel)}>Provider type</div>
+            <PraxisSelect
+              ariaLabel="AI provider type"
+              value={form.providerType}
+              options={PROVIDER_PRESETS.map((item) => ({
+                value: item.id,
+                label: item.label,
+              }))}
+              onChange={handleProviderTypeChange}
+              fullWidth
+            />
           </div>
-        )}
-        <div {...stylex.props(sharedStyles.rowCompact)}>
-          <PraxisSwitch
-            label="Chat"
-            checked={form.chat}
-            onChange={(next) => setForm((prev) => ({ ...prev, chat: next }))}
-          />
-          <PraxisSwitch
-            label="Vision"
-            checked={form.vision}
-            onChange={(next) => setForm((prev) => ({ ...prev, vision: next }))}
-          />
+          <div>
+            <div {...stylex.props(styles.fieldLabel)}>Provider name</div>
+            <PraxisTextInput
+              value={form.label}
+              onChange={(value) => setForm((previous) => ({ ...previous, label: value }))}
+              placeholder="Provider name"
+              ariaLabel="AI provider label"
+            />
+          </div>
         </div>
-        <div {...stylex.props(styles.rowEnd)}>
-          <PraxisButton
-            label="Fetch models"
-            
-            variant="secondary"
-            isDisabled={busy || (!editingId && !form.id.trim())}
-            onClick={() => void handleFetchModels()}
-          />
-          <PraxisButton
-            label={editingId ? 'Save provider' : 'Add provider'}
-            
-            variant="primary"
-            icon={<Check size={12} />}
-            isDisabled={busy}
-            onClick={() => void handleSaveProvider()}
-          />
+        <div {...stylex.props(styles.hint)}>
+          {preset.description}
+          {form.baseUrl ? ` · ${form.baseUrl}` : ''}
+        </div>
+        <div {...stylex.props(styles.formStack)}>
+          <div>
+            <div {...stylex.props(styles.fieldLabel)}>API key</div>
+            <PraxisTextInput
+              value={form.apiKey}
+              onChange={(value) => setForm((previous) => ({ ...previous, apiKey: value }))}
+              placeholder={
+                editingId
+                  ? 'Paste a new API key, or leave blank to keep the stored key'
+                  : 'Paste your API key'
+              }
+              ariaLabel="AI provider API key"
+              type="password"
+            />
+          </div>
+          <div {...stylex.props(sharedStyles.rowWrap)}>
+            <PraxisButton
+              label={busy ? 'Testing…' : 'Test & fetch models'}
+              variant="secondary"
+              isDisabled={busy || !form.baseUrl.trim()}
+              onClick={() => void handleTestConnection()}
+            />
+            <PraxisText size="xs" color="secondary">
+              {availableModels.length > 0
+                ? `${availableModels.length} models ready`
+                : 'Models appear here after the connection test'}
+            </PraxisText>
+          </div>
+          {availableModels.length > 0 ? (
+            <>
+              <div>
+                <div {...stylex.props(styles.fieldLabel)}>Model</div>
+                <PraxisSelect
+                  ariaLabel="AI model"
+                  value={form.model}
+                  options={modelOptions}
+                  onChange={applyModel}
+                  fullWidth
+                />
+              </div>
+              {manualModel ? (
+                <PraxisTextInput
+                  value={form.model}
+                  onChange={applyModel}
+                  placeholder="Model ID"
+                  ariaLabel="AI model ID"
+                />
+              ) : (
+                <button
+                  type="button"
+                  {...stylex.props(styles.inlineLink)}
+                  onClick={() => setManualModel(true)}
+                >
+                  Use a custom model ID
+                </button>
+              )}
+            </>
+          ) : (
+            <PraxisTextInput
+              value={form.model}
+              onChange={applyModel}
+              placeholder="Model ID"
+              ariaLabel="AI model ID"
+            />
+          )}
+          <div {...stylex.props(sharedStyles.rowWrap)}>
+            <PraxisSwitch
+              label="Chat"
+              checked={form.chat}
+              onChange={(next) => setForm((previous) => ({ ...previous, chat: next }))}
+            />
+            <PraxisSwitch
+              label="Vision"
+              checked={form.vision}
+              onChange={(next) => setForm((previous) => ({ ...previous, vision: next }))}
+            />
+            <PraxisText size="xs" color="secondary">
+              Vision is required for image-aware Describe and suggestions.
+            </PraxisText>
+          </div>
+          <button
+            type="button"
+            {...stylex.props(styles.inlineLink)}
+            onClick={() =>
+              setForm((previous) => ({ ...previous, advancedOpen: !previous.advancedOpen }))
+            }
+          >
+            {form.advancedOpen ? 'Hide advanced settings' : 'Advanced settings'}
+          </button>
+          {form.advancedOpen && (
+            <div {...stylex.props(styles.formStack)}>
+              <div>
+                <div {...stylex.props(styles.fieldLabel)}>Base URL</div>
+                <PraxisTextInput
+                  value={form.baseUrl}
+                  onChange={(value) => setForm((previous) => ({ ...previous, baseUrl: value }))}
+                  placeholder="Base URL"
+                  ariaLabel="AI provider base URL"
+                />
+              </div>
+              <div>
+                <div {...stylex.props(styles.fieldLabel)}>Key reference (optional)</div>
+                <PraxisTextInput
+                  value={form.keyRef}
+                  onChange={(value) => setForm((previous) => ({ ...previous, keyRef: value }))}
+                  placeholder="env:OPENAI_API_KEY or keyring:provider-id"
+                  ariaLabel="AI provider key reference"
+                />
+              </div>
+              <div {...stylex.props(styles.hint)}>
+                Provider ID: <code>{form.id}</code>
+              </div>
+            </div>
+          )}
+          <div {...stylex.props(styles.rowEnd)}>
+            <PraxisButton
+              label={editingId ? 'Save provider' : 'Add provider'}
+              variant="primary"
+              icon={<Check size={12} />}
+              isDisabled={busy}
+              onClick={() => void handleSaveProvider()}
+            />
+          </div>
         </div>
       </div>
 
       <div {...stylex.props(styles.card)}>
         <div {...stylex.props(sharedStyles.rowCompact)}>
-          <PraxisText size="xs" weight="semibold">Routing</PraxisText>
-          <PraxisText size="xs" color="secondary">Choose which model handles each task type.</PraxisText>
+          <PraxisText size="xs" weight="semibold">
+            Routing
+          </PraxisText>
+          <PraxisText size="xs" color="secondary">
+            Choose which model handles each task type.
+          </PraxisText>
         </div>
         <div {...stylex.props(styles.formGrid)}>
           <div>
             <div {...stylex.props(styles.hint)}>Chat / text tasks</div>
             <PraxisSelect
               ariaLabel="AI chat route"
-              
               value={chatRoute}
               options={choices}
               onChange={(value) => void handleRoute('chat', value)}
@@ -612,7 +823,6 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
             <div {...stylex.props(styles.hint)}>Vision / image-aware tasks</div>
             <PraxisSelect
               ariaLabel="AI vision route"
-              
               value={visionRoute}
               options={choices}
               onChange={(value) => void handleRoute('vision', value)}
@@ -627,14 +837,13 @@ export const AiSettingsPanel: React.FC<{ active: boolean }> = ({ active }) => {
           />
           <PraxisButton
             label="Use local heuristics"
-            
             variant="ghost"
             isDisabled={busy}
             onClick={() => void handleUseLocalFallback()}
           />
         </div>
         <div {...stylex.props(styles.hint)}>
-          Local heuristics work offline but are limited; they are never selected silently. Use Routing → Auto to let the first capable provider handle a task.
+          Local heuristics work offline but are limited; they are never selected silently.
         </div>
       </div>
     </div>

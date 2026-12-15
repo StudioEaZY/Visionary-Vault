@@ -1088,15 +1088,41 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 "personalization": config.personalization
             }))
         }
-        AiQuery::TestProvider { provider_id } => {
+        AiQuery::TestProvider {
+            provider_id,
+            base_url,
+            api_key_ref,
+            models_path,
+        } => {
             if provider_id == "local" {
                 return Ok(json!({ "ok": true, "provider_id": "local", "latency_ms": 0, "models": ["heuristics"] }));
             }
-            let provider = config
+            let saved_provider = config
                 .providers
                 .iter()
-                .find(|p| p.id == provider_id && p.enabled)
-                .ok_or_else(|| CoreError::NotFound(format!("AI provider {provider_id} not found")))?;
+                .find(|p| p.id == provider_id && p.enabled);
+            let provider_owned;
+            let provider = if let Some(base_url) = base_url {
+                provider_owned = AiProviderConfig {
+                    id: provider_id.clone(),
+                    label: provider_id.clone(),
+                    protocol: "openai_compatible".into(),
+                    base_url,
+                    api_key_ref: api_key_ref.or_else(|| {
+                        saved_provider.and_then(|p| p.api_key_ref.clone())
+                    }),
+                    headers: Default::default(),
+                    models: Vec::new(),
+                    enabled: true,
+                    chat_path: default_chat_path(),
+                    models_path: models_path.unwrap_or_else(default_models_path),
+                    timeout_secs: Some(30),
+                };
+                &provider_owned
+            } else {
+                saved_provider
+                    .ok_or_else(|| CoreError::NotFound(format!("AI provider {provider_id} not found")))?
+            };
             let started = Instant::now();
             let models = list_provider_models(provider)?;
             let latency_ms = started.elapsed().as_millis() as u64;

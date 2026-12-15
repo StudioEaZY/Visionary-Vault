@@ -229,7 +229,15 @@ pub enum ClipboardAction {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum AiQuery {
     Status,
-    TestProvider { provider_id: String },
+    TestProvider {
+        provider_id: String,
+        #[serde(default)]
+        base_url: Option<String>,
+        #[serde(default)]
+        api_key_ref: Option<String>,
+        #[serde(default)]
+        models_path: Option<String>,
+    },
     ListModels { provider_id: String },
     DescribeEntry {
         entry_id: i64,
@@ -703,7 +711,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("snapshot.diff", OpKind::Query, "Compare current vault state against latest exported snapshot", serde_json::json!({"type":"object"})),
         spec("clipboard.ingest_smart", OpKind::Message, "Smart-ingest clipboard HTML/Markdown/URL/Email/Phone/Color", serde_json::json!({"type":"object"})),
         spec("ai.status", OpKind::Query, "Report configured AI providers, capabilities, and key-presence status without exposing secrets", serde_json::json!({"type":"object"})),
-        spec("ai.test_provider", OpKind::Query, "Test an OpenAI-compatible provider and return latency/models", serde_json::json!({"type":"object","required":["provider_id"]})),
+        spec("ai.test_provider", OpKind::Query, "Test an OpenAI-compatible provider and return latency/models", serde_json::json!({"type":"object","properties":{"provider_id":{"type":"string"},"base_url":{"type":"string"},"api_key_ref":{"type":"string"},"models_path":{"type":"string"}},"required":["provider_id"]})),
         spec("ai.list_models", OpKind::Query, "List models exposed by a configured OpenAI-compatible provider", serde_json::json!({"type":"object","required":["provider_id"]})),
         spec("ai.describe_entry", OpKind::Query, "Generate an entry description with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("ai.suggest_tags", OpKind::Query, "Suggest tags with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),

@@ -191,3 +191,47 @@ fn openai_compatible_provider_routes_and_keeps_keys_out_of_status() {
 
     std::env::remove_var(env_name);
 }
+
+#[test]
+fn inline_provider_probe_lists_models_before_saving() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let (request_line, authorization, _, _) = read_http_request(&mut stream);
+        assert_eq!(request_line, "GET /v1/models HTTP/1.1");
+        assert_eq!(authorization, "Bearer inline-test-key");
+        let response = json!({ "data": [{ "id": "deepseek-flash" }, { "id": "deepseek-v4-pro" }] })
+            .to_string();
+        let message = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        stream.write_all(message.as_bytes()).unwrap();
+    });
+
+    let env_name = format!("VVAULT_TEST_AI_INLINE_KEY_{}", std::process::id());
+    std::env::set_var(&env_name, "inline-test-key");
+    let vault_tmp = TempDir::new("vvault_ai_inline_probe");
+    let mut dispatcher = Dispatcher::new();
+    call_op(
+        &mut dispatcher,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "AI Probe Vault" }),
+    );
+    let result = call_op(
+        &mut dispatcher,
+        "ai.test_provider",
+        json!({
+            "provider_id": "deepseek-probe",
+            "base_url": format!("http://{}", address),
+            "api_key_ref": format!("env:{env_name}"),
+            "models_path": "v1/models"
+        }),
+    );
+    assert_eq!(result["ok"], json!(true));
+    assert_eq!(result["models"][0], json!("deepseek-flash"));
+    assert_eq!(result["models"][1], json!("deepseek-v4-pro"));
+    server.join().unwrap();
+    std::env::remove_var(env_name);
+}
