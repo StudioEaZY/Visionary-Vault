@@ -1,0 +1,17 @@
+id: gallery-keyboard-navigation
+title: Add spatial arrow-key navigation, shift range extension, and initial selection
+statement: 'Implement Phase 2 gallery correctness on the existing parity branch: server-side grouping contracts (group_by/group_key and complete group counts), deterministic seeded random sorting, a group-aware gallery that removes the 400-card cap, keyboard navigation, hover previews, and initial-selection recovery. Keep large-library behavior scalable and preserve prior Phase 1 work. Add focused tests, type…'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/panels/GalleryPanel.tsx
+from_turns:
+- t0006
+history:
+- turn: t0006
+  ts: 2026-12-15T00:55:36Z
+  statement: 'Implement Phase 2 gallery correctness on the existing parity branch: server-side grouping contracts (group_by/group_key and complete group counts), deterministic seeded random sorting, a group-aware gallery that removes the 400-card cap, keyboard navigation, hover previews, and initial-selection recovery. Keep large-library behavior scalable and preserve prior Phase 1 work. Add focused tests, type…'
+created: 2026-12-15T00:55:36Z
+updated: 2026-12-15T00:55:36Z
+task: task-t0006

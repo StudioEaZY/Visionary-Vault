@@ -53,6 +53,9 @@ export interface EntryCardDto {
   top_colors: string[];
   link_status: string;
   duration_ms: number | null;
+  created_at: string;
+  modified_at: string;
+  primary_folder_id: string | null;
 }
 
 export interface TagSummaryDto {
@@ -226,6 +229,7 @@ export interface SearchWindowParams {
   special_view?: string | null;
   sort_field?: string | null;
   sort_order?: string | null;
+  sort_seed?: number | null;
   offset: number;
   limit: number;
   query_seq: number;

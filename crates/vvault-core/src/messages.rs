@@ -412,6 +412,8 @@ pub struct SearchWindowParams {
     #[serde(default)]
     pub sort_order: Option<String>,
     #[serde(default)]
+    pub sort_seed: Option<u64>,
+    #[serde(default)]
     pub offset: u64,
     #[serde(default = "default_limit")]
     pub limit: u32,
@@ -516,6 +518,12 @@ pub struct EntryCardDto {
     pub top_colors: Vec<String>,
     pub link_status: String,
     pub duration_ms: Option<u64>,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub modified_at: String,
+    #[serde(default)]
+    pub primary_folder_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

@@ -1232,6 +1232,113 @@ fn smart_paste_appends_notes_and_creates_contact_and_text_entries() {
     assert_eq!(markdown["ext"], json!("md"));
 }
 
+#[test]
+fn search_cards_include_primary_folder_and_date_metadata_and_seeded_random_is_stable() {
+    let vault_tmp = TempDir::new("vvault_phase2_gallery_metadata");
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "Gallery Metadata Vault" }),
+    );
+    let folder_id = call_op(&mut d, "folder.create", json!({ "name": "Primary", "parent_id": null }))
+        ["folder_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut ids = Vec::new();
+    for title in ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot"] {
+        let created = call_op(
+            &mut d,
+            "entry.create_virtual",
+            json!({ "title": title, "file_type": "md", "note": title }),
+        );
+        let id = created["entry_id"].as_i64().unwrap();
+        ids.push(id);
+        if title == "Alpha" {
+            call_op(
+                &mut d,
+                "folder.assign_entries",
+                json!({ "folder_id": folder_id, "entry_ids": [id] }),
+            );
+        }
+    }
+    let window = call_op(
+        &mut d,
+        "search.window",
+        json!({
+            "sort_field": "title",
+            "sort_order": "asc",
+            "offset": 0,
+            "limit": 20,
+            "query_seq": 1
+        }),
+    );
+    assert_eq!(window["total_count"], json!(6));
+    let cards = window["window"].as_array().unwrap();
+    let alpha = cards
+        .iter()
+        .find(|card| card["title"] == json!("Alpha"))
+        .unwrap();
+    assert_eq!(alpha["primary_folder_id"], json!(folder_id));
+    assert!(alpha["created_at"].as_str().unwrap().len() >= 10);
+    assert!(alpha["modified_at"].as_str().unwrap().len() >= 10);
+
+    let random_page_0 = call_op(
+        &mut d,
+        "search.window",
+        json!({
+            "sort_field": "random",
+            "sort_seed": 42,
+            "offset": 0,
+            "limit": 3,
+            "query_seq": 7
+        }),
+    );
+    let repeat_page_0 = call_op(
+        &mut d,
+        "search.window",
+        json!({
+            "sort_field": "random",
+            "sort_seed": 42,
+            "offset": 0,
+            "limit": 3,
+            "query_seq": 5
+        }),
+    );
+    let page_1 = call_op(
+        &mut d,
+        "search.window",
+        json!({
+            "sort_field": "random",
+            "sort_seed": 42,
+            "offset": 3,
+            "limit": 3,
+            "query_seq": 7
+        }),
+    );
+    assert_eq!(random_page_0["window"], repeat_page_0["window"]);
+    let first_ids: Vec<i64> = random_page_0["window"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|card| card["id"].as_i64().unwrap())
+        .collect();
+    let second_ids: Vec<i64> = page_1["window"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|card| card["id"].as_i64().unwrap())
+        .collect();
+    assert!(first_ids.iter().all(|id| !second_ids.contains(id)));
+    let mut seen = first_ids;
+    seen.extend(second_ids);
+    seen.sort_unstable();
+    let mut expected = ids;
+    expected.sort_unstable();
+    assert_eq!(seen, expected);
+}
+
 fn encode_base64_test(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

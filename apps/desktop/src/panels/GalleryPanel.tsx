@@ -148,33 +148,57 @@ const styles = stylex.create({
   },
 });
 
-function groupBucketForCard(card: EntryCardDto, groupBy: GroupByMode, activeFolderLabel: string | null): string {
+const GROUP_PREVIEW_LIMIT = 60;
+
+const SIZE_GROUP_ORDER = [
+  'Tiny (< 100 KB)',
+  'Small (100 KB – 1 MB)',
+  'Medium (1 – 25 MB)',
+  'Large (> 25 MB)',
+];
+
+function groupBucketForCard(
+  card: EntryCardDto,
+  groupBy: GroupByMode,
+  folderNameMap: Map<string, string>,
+): string {
   switch (groupBy) {
     case 'fileType':
       return card.ext ? card.ext.toUpperCase() : 'UNKNOWN';
     case 'folder':
-      return activeFolderLabel ?? 'Vault Collection';
+      return card.primary_folder_id
+        ? folderNameMap.get(card.primary_folder_id) ?? 'Uncategorized'
+        : 'Uncategorized';
     case 'name': {
       const ch = (card.title[0] ?? '#').toUpperCase();
       return /[A-Z]/.test(ch) ? ch : /[0-9]/.test(ch) ? '0–9' : '#';
     }
     case 'size':
-      if (card.size_bytes < 100 * 1024) return 'Tiny (< 100 KB)';
-      if (card.size_bytes < 1024 * 1024) return 'Small (100 KB – 1 MB)';
-      if (card.size_bytes < 25 * 1024 * 1024) return 'Medium (1 – 25 MB)';
-      return 'Large (> 25 MB)';
+      if (card.size_bytes < 100 * 1024) return SIZE_GROUP_ORDER[0];
+      if (card.size_bytes < 1024 * 1024) return SIZE_GROUP_ORDER[1];
+      if (card.size_bytes < 25 * 1024 * 1024) return SIZE_GROUP_ORDER[2];
+      return SIZE_GROUP_ORDER[3];
     case 'dateModified':
-    case 'dateCreated': {
-      if (card.w > 0 && card.h > 0) {
-        if (card.w > card.h * 1.15) return 'Landscape Assets';
-        if (card.h > card.w * 1.15) return 'Portrait Assets';
-        return 'Square Assets';
-      }
-      return 'Unmeasured Assets';
-    }
+      return (card.modified_at ?? '').slice(0, 10) || 'Unknown date';
+    case 'dateCreated':
+      return (card.created_at ?? '').slice(0, 10) || 'Unknown date';
     default:
       return 'All';
   }
+}
+
+function compareGroupLabels(groupBy: GroupByMode, a: string, b: string): number {
+  if (groupBy === 'size') {
+    return SIZE_GROUP_ORDER.indexOf(a) - SIZE_GROUP_ORDER.indexOf(b);
+  }
+  if (groupBy === 'dateModified' || groupBy === 'dateCreated') {
+    return b.localeCompare(a);
+  }
+  if (groupBy === 'folder') {
+    if (a === 'Uncategorized') return 1;
+    if (b === 'Uncategorized') return -1;
+  }
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 }
 
 export const GalleryPanel: React.FC = () => {
@@ -191,6 +215,7 @@ export const GalleryPanel: React.FC = () => {
   const thumbSize = useVaultStore((s) => s.thumbSize);
   const showFilterBar = useVaultStore((s) => s.showFilterBar);
   const totalCount = useVaultStore((s) => s.totalCount);
+  const querySeq = useVaultStore((s) => s.querySeq);
   const cardsByIndex = useVaultStore((s) => s.cardsByIndex);
   const selectedIds = useVaultStore((s) => s.selectedIds);
   const folders = useVaultStore((s) => s.folders);
@@ -223,6 +248,8 @@ export const GalleryPanel: React.FC = () => {
     entryId: number;
   } | null>(null);
   const [backgroundMenu, setBackgroundMenu] = useState<{ x: number; y: number } | null>(null);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const navAnchorRef = useRef<number | null>(null);
   const [renameDialog, setRenameDialog] = useState<{
     open: boolean;
     entryId: number;
@@ -249,10 +276,22 @@ export const GalleryPanel: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    setExpandedGroups({});
+  }, [groupBy]);
+
+  useEffect(() => {
     if (groupBy !== 'none' && totalCount > 0) {
-      ensureRangeLoaded(0, Math.min(totalCount, 400));
+      ensureRangeLoaded(0, totalCount - 1);
     }
   }, [groupBy, totalCount, ensureRangeLoaded]);
+
+  useEffect(() => {
+    if (selectedIds.length === 1) {
+      navAnchorRef.current = selectedIds[0];
+    } else if (selectedIds.length === 0) {
+      navAnchorRef.current = null;
+    }
+  }, [selectedIds]);
 
   useEffect(() => {
     if (!marquee) return;
@@ -381,19 +420,19 @@ export const GalleryPanel: React.FC = () => {
 
   const groupedBuckets = useMemo(() => {
     if (groupBy === 'none') return null;
-    const activeFolderLabel = activeFolderId ? folderNameMap.get(activeFolderId) ?? null : null;
     const map = new Map<string, Array<{ card: EntryCardDto; index: number }>>();
-    const maxScan = Math.min(totalCount, 400);
-    for (let i = 0; i < maxScan; i += 1) {
+    for (let i = 0; i < totalCount; i += 1) {
       const card = cardsByIndex[i];
       if (!card) continue;
-      const label = groupBucketForCard(card, groupBy, activeFolderLabel);
+      const label = groupBucketForCard(card, groupBy, folderNameMap);
       const list = map.get(label) ?? [];
       list.push({ card, index: i });
       map.set(label, list);
     }
-    return Array.from(map.entries());
-  }, [groupBy, totalCount, cardsByIndex, folderNameMap, activeFolderId]);
+    return Array.from(map.entries()).sort(([a], [b]) =>
+      compareGroupLabels(groupBy, a, b),
+    );
+  }, [groupBy, totalCount, cardsByIndex, folderNameMap]);
 
   const targetEntryIds = useMemo(() => {
     if (!ctxMenu) return [];
@@ -740,6 +779,143 @@ export const GalleryPanel: React.FC = () => {
     activeView !== 'salvage' &&
     activeView !== 'relink';
 
+  useEffect(() => {
+    if (!isGallerySurface || totalCount === 0) return;
+    const st = useVaultStore.getState();
+    if (st.selectedIds.length > 0) return;
+    if (
+      st.lightboxEntryId !== null ||
+      st.commandPaletteOpen ||
+      st.filtersModalOpen ||
+      st.manageTagsModalOpen ||
+      st.manageFoldersModalOpen ||
+      st.settingsModalOpen ||
+      st.emmetModalOpen ||
+      st.vaultModalOpen ||
+      st.folderDeleteModal.open
+    ) {
+      return;
+    }
+    const first = st.cardsByIndex[0];
+    if (first) st.setSelectionIds([first.id]);
+  }, [isGallerySurface, totalCount, querySeq, cardsByIndex]);
+
+  useEffect(() => {
+    if (!isGallerySurface) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+        return;
+      }
+      const st = useVaultStore.getState();
+      if (
+        st.lightboxEntryId !== null ||
+        st.commandPaletteOpen ||
+        st.filtersModalOpen ||
+        st.manageTagsModalOpen ||
+        st.manageFoldersModalOpen ||
+        st.settingsModalOpen ||
+        st.emmetModalOpen ||
+        st.vaultModalOpen ||
+        st.folderDeleteModal.open
+      ) {
+        return;
+      }
+      const activeElement = document.activeElement as HTMLElement | null;
+      const activeInGallery = Boolean(activeElement?.closest('[data-vvault-zone="gallery"]'));
+      const focusZone = useClipboardStore.getState().focusZone;
+      if (!activeInGallery && focusZone !== 'gallery' && activeElement !== document.body) {
+        return;
+      }
+      const root = viewportRef.current;
+      if (!root) return;
+      const cardElements = Array.from(root.querySelectorAll<HTMLElement>('[data-entry-id]')).filter(
+        (element) => {
+          const rect = element.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        },
+      );
+      if (cardElements.length === 0) return;
+      const currentId = st.selectedIds[0] ?? navAnchorRef.current;
+      let currentIndex = cardElements.findIndex(
+        (element) => Number(element.dataset.entryId) === currentId,
+      );
+      let targetIndex: number;
+      if (event.key === 'Home') {
+        targetIndex = 0;
+      } else if (event.key === 'End') {
+        targetIndex = cardElements.length - 1;
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        if (currentIndex < 0) {
+          targetIndex = event.key === 'ArrowLeft' ? cardElements.length - 1 : 0;
+        } else {
+          targetIndex = currentIndex + (event.key === 'ArrowRight' ? 1 : -1);
+        }
+      } else {
+        if (currentIndex < 0) {
+          targetIndex = 0;
+        } else {
+          const currentRect = cardElements[currentIndex].getBoundingClientRect();
+          const currentCenterX = currentRect.left + currentRect.width / 2;
+          const currentCenterY = currentRect.top + currentRect.height / 2;
+          let bestIndex = -1;
+          let bestScore = Number.POSITIVE_INFINITY;
+          cardElements.forEach((element, index) => {
+            if (index === currentIndex) return;
+            const rect = element.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+            if (event.key === 'ArrowUp' && centerY >= currentCenterY - 2) return;
+            if (event.key === 'ArrowDown' && centerY <= currentCenterY + 2) return;
+            const dx = Math.abs(centerX - currentCenterX);
+            const dy = Math.abs(centerY - currentCenterY);
+            const score = dy * 1000 + dx;
+            if (score < bestScore) {
+              bestScore = score;
+              bestIndex = index;
+            }
+          });
+          if (bestIndex < 0) return;
+          targetIndex = bestIndex;
+        }
+      }
+      targetIndex = Math.max(0, Math.min(cardElements.length - 1, targetIndex));
+      const targetElement = cardElements[targetIndex];
+      const targetId = Number(targetElement.dataset.entryId);
+      if (!Number.isFinite(targetId)) return;
+      event.preventDefault();
+      targetElement.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (event.shiftKey) {
+        const anchorId = navAnchorRef.current ?? currentId;
+        const anchorIndex = cardElements.findIndex(
+          (element) => Number(element.dataset.entryId) === anchorId,
+        );
+        const baseIndex = anchorIndex >= 0 ? anchorIndex : currentIndex >= 0 ? currentIndex : targetIndex;
+        const start = Math.min(baseIndex, targetIndex);
+        const end = Math.max(baseIndex, targetIndex);
+        const ids = cardElements
+          .slice(start, end + 1)
+          .map((element) => Number(element.dataset.entryId))
+          .filter((id) => Number.isFinite(id));
+        if (ids.length > 0) st.setSelectionIds(ids);
+      } else {
+        navAnchorRef.current = targetId;
+        st.setSelectionIds([targetId]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isGallerySurface]);
+
   return (
     <div
       {...stylex.props(styles.root)}
@@ -936,39 +1112,65 @@ export const GalleryPanel: React.FC = () => {
           </div>
         ) : groupedBuckets ? (
           <div {...stylex.props(styles.groupWrap)}>
-            {groupedBuckets.map(([groupLabel, groupItems]) => (
-              <section key={groupLabel}>
-                <div {...stylex.props(styles.groupHeader)}>
-                  <PraxisText size="xs" weight="semibold">
-                    {groupLabel}
-                  </PraxisText>
-                  <PraxisBadge label={`${groupItems.length}`} variant="neutral" />
-                </div>
-                <div
-                  {...stylex.props(styles.groupGrid)}
-                  style={{
-                    gridTemplateColumns:
-                      displayMode === 'list' ? 'minmax(0, 1fr)' : `repeat(${cols}, minmax(0, 1fr))`,
-                  }}
-                >
-                  {groupItems.map(({ card, index }) => (
-                    <GalleryCard
-                      key={card.id}
-                      card={card}
-                      index={index}
-                      selected={selectedSet.has(card.id)}
-                      mode={displayMode}
-                      showName={showName}
-                      extensionDisplay={extensionDisplay}
-                      selectedIds={selectedIds}
-                      onSelect={handleCardSelect}
-                      onDoubleClick={openLightbox}
-                      onContextMenu={handleCardContextMenu}
-                    />
-                  ))}
-                </div>
-              </section>
-            ))}
+            {groupedBuckets.map(([groupLabel, groupItems]) => {
+              const isExpanded = Boolean(expandedGroups[groupLabel]);
+              const visibleItems = isExpanded
+                ? groupItems
+                : groupItems.slice(0, GROUP_PREVIEW_LIMIT);
+              return (
+                <section key={groupLabel}>
+                  <div {...stylex.props(styles.groupHeader)}>
+                    <PraxisText size="xs" weight="semibold">
+                      {groupLabel}
+                    </PraxisText>
+                    <PraxisBadge label={`${groupItems.length}`} variant="neutral" />
+                  </div>
+                  <div
+                    {...stylex.props(styles.groupGrid)}
+                    style={{
+                      gridTemplateColumns:
+                        displayMode === 'list'
+                          ? 'minmax(0, 1fr)'
+                          : `repeat(${cols}, minmax(0, 1fr))`,
+                    }}
+                  >
+                    {visibleItems.map(({ card, index }) => (
+                      <GalleryCard
+                        key={card.id}
+                        card={card}
+                        index={index}
+                        selected={selectedSet.has(card.id)}
+                        mode={displayMode}
+                        showName={showName}
+                        extensionDisplay={extensionDisplay}
+                        selectedIds={selectedIds}
+                        onSelect={handleCardSelect}
+                        onDoubleClick={openLightbox}
+                        onContextMenu={handleCardContextMenu}
+                      />
+                    ))}
+                  </div>
+                  {groupItems.length > GROUP_PREVIEW_LIMIT && (
+                    <div style={{ marginTop: 8 }}>
+                      <PraxisButton
+                        label={
+                          isExpanded
+                            ? `Show first ${GROUP_PREVIEW_LIMIT}`
+                            : `Show all ${groupItems.length}`
+                        }
+                        variant="ghost"
+                        onClick={() =>
+                          setExpandedGroups((prev) => ({
+                            ...prev,
+                            [groupLabel]: !prev[groupLabel],
+                          }))
+                        }
+                      />
+                    </div>
+                  )}
+                </section>
+              );
+            })}
           </div>
         ) : displayMode === 'river' ? (
           <RiverLayout

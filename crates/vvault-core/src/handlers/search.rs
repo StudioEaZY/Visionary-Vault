@@ -195,6 +195,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 special_view,
                 sort_field,
                 sort_order,
+                sort_seed,
                 offset,
                 limit,
                 query_seq,
@@ -470,7 +471,10 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 _ => "DESC",
             };
             let order_sql = if sort_field.as_deref() == Some("random") {
-                "ORDER BY RANDOM()".to_string()
+                let seed = (sort_seed.unwrap_or(1) % 2_147_483_647).max(1);
+                format!(
+                    "ORDER BY ((e.id * {seed}) % 2147483647) ASC, e.id ASC"
+                )
             } else {
                 format!("ORDER BY {order_col} {order_dir}, e.id {order_dir}")
             };
@@ -488,6 +492,10 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 let sql = format!(
                     "{cte_sql}SELECT e.id, e.title, e.ext, e.width, e.height, e.is_animated,
                             COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)), e.size_bytes, e.link_status, e.duration_ms,
+                            e.created_at, e.modified_at,
+                            (SELECT ef.folder_id FROM entry_folders ef JOIN folders f ON f.id = ef.folder_id
+                             WHERE ef.entry_id = e.id AND f.deletion_date IS NULL
+                             ORDER BY f.sort_order, f.name LIMIT 1),
                             e.filename, COALESCE(e.rel_path, ''), e.note
                      FROM entries e {join_sql}
                      WHERE {where_sql}
@@ -509,10 +517,13 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                             top_colors: vec![],
                             link_status: r.get(8)?,
                             duration_ms: r.get::<_, Option<i64>>(9)?.map(|d| d.max(0) as u64),
+                            created_at: r.get(10)?,
+                            modified_at: r.get(11)?,
+                            primary_folder_id: r.get(12)?,
                         },
-                        r.get::<_, String>(10)?,
-                        r.get::<_, String>(11)?,
-                        r.get::<_, String>(12)?,
+                        r.get::<_, String>(13)?,
+                        r.get::<_, String>(14)?,
+                        r.get::<_, String>(15)?,
                     ))
                 })? {
                     let (card, fname, rpath, note) = row?;
@@ -556,7 +567,11 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
 
             let window_sql = format!(
                 "{cte_sql}SELECT e.id, e.title, e.ext, e.width, e.height, e.is_animated,
-                        COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)), e.size_bytes, e.link_status, e.duration_ms
+                        COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)), e.size_bytes, e.link_status, e.duration_ms,
+                        e.created_at, e.modified_at,
+                        (SELECT ef.folder_id FROM entry_folders ef JOIN folders f ON f.id = ef.folder_id
+                         WHERE ef.entry_id = e.id AND f.deletion_date IS NULL
+                         ORDER BY f.sort_order, f.name LIMIT 1)
                  FROM entries e {join_sql}
                  WHERE {where_sql}
                  {order_sql}
@@ -578,6 +593,9 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                         top_colors: vec![],
                         link_status: r.get(8)?,
                         duration_ms: r.get::<_, Option<i64>>(9)?.map(|d| d.max(0) as u64),
+                        created_at: r.get(10)?,
+                        modified_at: r.get(11)?,
+                        primary_folder_id: r.get(12)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

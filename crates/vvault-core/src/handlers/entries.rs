@@ -585,7 +585,12 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
                 .collect::<Vec<_>>()
                 .join(",");
             let sql = format!(
-                "SELECT id, title, ext, width, height, is_animated, COALESCE(quick_hash_blake3, CAST(id AS TEXT)), size_bytes, link_status, duration_ms
+                "SELECT id, title, ext, width, height, is_animated,
+                        COALESCE(quick_hash_blake3, CAST(id AS TEXT)), size_bytes, link_status, duration_ms,
+                        created_at, modified_at,
+                        (SELECT ef.folder_id FROM entry_folders ef JOIN folders f ON f.id = ef.folder_id
+                         WHERE ef.entry_id = entries.id AND f.deletion_date IS NULL
+                         ORDER BY f.sort_order, f.name LIMIT 1)
                  FROM entries
                  WHERE id IN ({placeholders})"
             );
@@ -605,6 +610,9 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
                         top_colors: vec![],
                         link_status: r.get(8)?,
                         duration_ms: r.get::<_, Option<i64>>(9)?.map(|d| d.max(0) as u64),
+                        created_at: r.get(10)?,
+                        modified_at: r.get(11)?,
+                        primary_folder_id: r.get(12)?,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

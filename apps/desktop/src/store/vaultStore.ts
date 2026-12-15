@@ -226,7 +226,14 @@ export type ActiveViewKind =
   | 'folder';
 
 export type DisplayMode = 'grid' | 'landscape' | 'waterfall' | 'list' | 'justified' | 'river';
-export type SortField = 'modified_at' | 'created_at' | 'title' | 'size_bytes' | 'ext' | 'width';
+export type SortField =
+  | 'modified_at'
+  | 'created_at'
+  | 'title'
+  | 'size_bytes'
+  | 'ext'
+  | 'width'
+  | 'random';
 export type SortOrder = 'desc' | 'asc';
 export type ShapeFilter = 'any' | 'horizontal' | 'vertical' | 'square';
 export type TriFlag = 'any' | 'yes' | 'no';
@@ -586,6 +593,7 @@ function buildSearchParams(
       activeView === 'uncategorized' || activeView === 'untagged' ? activeView : null,
     sort_field: sortField,
     sort_order: sortOrder,
+    sort_seed: sortField === 'random' ? querySeq : null,
     offset,
     limit: PAGE_SIZE,
     query_seq: querySeq,

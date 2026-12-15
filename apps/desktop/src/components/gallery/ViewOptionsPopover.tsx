@@ -135,6 +135,7 @@ export const ViewOptionsPopover: React.FC = () => {
     { value: 'modified_at', label: 'Modified' },
     { value: 'created_at', label: 'Created' },
     { value: 'size_bytes', label: 'Size' },
+    { value: 'random', label: 'Random' },
   ];
 
   return (
