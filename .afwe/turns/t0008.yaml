@@ -1,0 +1,249 @@
+id: t0008
+turn_hash: turn-29639e12dd77
+alias: t0008
+epoch_id: epoch-418757
+token_hash: fb14e57213c4932622be0158bd18ae9e48d1bd00c435ca8214e4a718e660d575
+base_head: 4cc603d93934e68ebfdb6ff7ab694110497d0036
+last_activity: 2026-12-15T01:17:52Z
+ts: 2026-12-15T01:14:21Z
+origin: llm:deepseek-flash
+prompt: "Implement Phase 2 Lightbox and renderer parity on the parity branch: ODT and bundled RTF rendering, URL embedded preview toggle, font Preview/Glyphs/Info tabs, code viewer line numbers and broader language coverage, and richer color viewer copy affordance. Keep the viewer lazy and sanitized. Verify with typecheck/build and commit.\r\n"
+prompt_hash: 6a33575f5f130a4d
+task: task-t0008
+targets:
+- apps/desktop/src
+- apps/desktop/package.json
+scope:
+  files:
+  - apps/desktop/package.json
+intents:
+- id: odt-rtf-renderers
+  action: create
+  targets:
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/package.json
+  title: Add sanitized ODT and bundled RTF document renderers
+- id: font-url-code-parity
+  action: update
+  targets:
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  title: Add font tabs/glyph grid, URL embedded preview, code line numbers, and color copy-all
+- id: prism-component-types
+  action: update
+  targets:
+  - apps/desktop/src/ambient.d.ts
+  title: Declare lazily imported Prism language component modules
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/font-url-code-parity.yaml
+  - .afwe/intents/odt-rtf-renderers.yaml
+  - .afwe/intents/prism-component-types.yaml
+  - .gitattributes
+  - .gitignore
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx::CODE_EXTS
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx::CodeViewer
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx::FontViewer
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx::OfflineAssetViewer
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx::PRISM_LANGUAGE_BY_EXT
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx::PRISM_LANGUAGE_LOADERS
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx::UrlViewer
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx::OdtViewer
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx::RichStage
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx::RtfViewer
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx::TEXT_NS
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx::XLINK_NS
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx::escapeHtml
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx::odtDocumentToHtml
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx::odtNodeToHtml
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx::stripRtf
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx::styles
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .gitignore
+  - AGENTS.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: Add sanitized ODT/RTF renderers, URL embedded preview, font Preview/Glyphs/Info tabs, code line numbers with lazy language highlighting, and color copy-all in the Lightbox
+committed_at: 2026-12-15T01:17:55Z
+turn_token: afwe_tok_d505bb2fb0907a4c0d3b3f47b9ce61ee
+post_hashes:
+  .afwe/intents/font-url-code-parity.yaml: 2e5a56db5020ec5a
+  .afwe/intents/odt-rtf-renderers.yaml: 5ad39da7069084ba
+  .afwe/intents/prism-component-types.yaml: 2eba99600e3ad5f4
+  .gitattributes: 21316a75c1ce7711
+  .gitignore: 84fd00ec68b6eb3d
+  apps/desktop/package.json: c6f842eed4546fc1
+  apps/desktop/pnpm-lock.yaml: 93cc6942bdbcfe70
+  apps/desktop/src/ambient.d.ts: bdf95503266953b2
+  apps/desktop/src/components/renderers/OfflineAssetViewer.tsx: 851b51ee4d107095
+  apps/desktop/src/components/renderers/RichTextViewer.tsx: 7bfa46e0027cafea
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 
+declare module 'prismjs/components/*';
+
 declare module 'opentype.js' {
   export interface ParsedFont {
     names?: Record<string, Record<string, string>>;

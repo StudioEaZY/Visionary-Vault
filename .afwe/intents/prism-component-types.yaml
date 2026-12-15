@@ -1,0 +1,17 @@
+id: prism-component-types
+title: Declare lazily imported Prism language component modules
+statement: 'Implement Phase 2 Lightbox and renderer parity on the parity branch: ODT and bundled RTF rendering, URL embedded preview toggle, font Preview/Glyphs/Info tabs, code viewer line numbers and broader language coverage, and richer color viewer copy affordance. Keep the viewer lazy and sanitized. Verify with typecheck/build and commit.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/ambient.d.ts
+from_turns:
+- t0008
+history:
+- turn: t0008
+  ts: 2026-12-15T01:17:46Z
+  statement: 'Implement Phase 2 Lightbox and renderer parity on the parity branch: ODT and bundled RTF rendering, URL embedded preview toggle, font Preview/Glyphs/Info tabs, code viewer line numbers and broader language coverage, and richer color viewer copy affordance. Keep the viewer lazy and sanitized. Verify with typecheck/build and commit.'
+created: 2026-12-15T01:17:46Z
+updated: 2026-12-15T01:17:46Z
+task: task-t0008

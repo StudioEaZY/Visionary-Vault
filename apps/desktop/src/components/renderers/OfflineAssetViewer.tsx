@@ -6,6 +6,7 @@ import {
   PraxisButton,
   PraxisCheckboxListItem,
   PraxisIconButton,
+  PraxisSegmented,
   PraxisSlider,
   PraxisSurface,
   PraxisText,
@@ -14,6 +15,7 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type EntryDetailDto } from '../../transport';
 import { formatBytes, sharedStyles } from '../../styles/shared';
+import { OdtViewer, RtfViewer } from './RichTextViewer';
 
 const styles = stylex.create({
   stage: {
@@ -124,13 +126,67 @@ const CODE_EXTS = new Set([
   'py',
   'cpp',
   'c',
+  'cs',
+  'java',
   'xml',
   'sh',
   'ps1',
+  'bat',
+  'cmd',
   'csv',
   'ini',
   'log',
 ]);
+
+const PRISM_LANGUAGE_BY_EXT: Record<string, string> = {
+  ts: 'typescript',
+  tsx: 'tsx',
+  js: 'javascript',
+  jsx: 'jsx',
+  mjs: 'javascript',
+  rs: 'rust',
+  json: 'json',
+  css: 'css',
+  html: 'markup',
+  htm: 'markup',
+  toml: 'toml',
+  sql: 'sql',
+  yaml: 'yaml',
+  yml: 'yaml',
+  py: 'python',
+  cpp: 'cpp',
+  c: 'c',
+  cs: 'csharp',
+  java: 'java',
+  xml: 'markup',
+  sh: 'bash',
+  ps1: 'powershell',
+  bat: 'batch',
+  cmd: 'batch',
+};
+
+const PRISM_LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
+  typescript: () => import('prismjs/components/prism-typescript'),
+  tsx: async () => {
+    await import('prismjs/components/prism-jsx');
+    await import('prismjs/components/prism-typescript');
+    await import('prismjs/components/prism-tsx');
+  },
+  jsx: () => import('prismjs/components/prism-jsx'),
+  rust: () => import('prismjs/components/prism-rust'),
+  json: () => import('prismjs/components/prism-json'),
+  toml: () => import('prismjs/components/prism-toml'),
+  sql: () => import('prismjs/components/prism-sql'),
+  yaml: () => import('prismjs/components/prism-yaml'),
+  python: () => import('prismjs/components/prism-python'),
+  cpp: () => import('prismjs/components/prism-cpp'),
+  c: () => import('prismjs/components/prism-c'),
+  csharp: () => import('prismjs/components/prism-csharp'),
+  java: () => import('prismjs/components/prism-java'),
+  bash: () => import('prismjs/components/prism-bash'),
+  powershell: () => import('prismjs/components/prism-powershell'),
+  batch: () => import('prismjs/components/prism-batch'),
+};
 
 interface PsdLayerInfo {
   name: string;
@@ -151,21 +207,33 @@ export const OfflineAssetViewer: React.FC<{
   if (ext === 'colour') {
     return (
       <div {...stylex.props(styles.stage)}>
-        <div {...stylex.props(styles.colorGrid)}>
-          {detail.palette.map((hex) => (
-            <button
-              key={hex}
-              type="button"
-              style={{ backgroundColor: hex }}
-              {...stylex.props(styles.swatchCard)}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, width: '100%' }}>
+          {detail.palette.length > 0 && (
+            <PraxisButton
+              label={`Copy All (${detail.palette.length})`}
+              variant="secondary"
               onClick={() => {
-                void navigator.clipboard?.writeText(hex);
-                onToast?.(`Copied ${hex}`);
+                void navigator.clipboard?.writeText(detail.palette.join(', '));
+                onToast?.(`Copied ${detail.palette.length} color(s)`);
               }}
-            >
-              <PraxisBadge label={hex} variant="neutral" />
-            </button>
-          ))}
+            />
+          )}
+          <div {...stylex.props(styles.colorGrid)}>
+            {detail.palette.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                style={{ backgroundColor: hex }}
+                {...stylex.props(styles.swatchCard)}
+                onClick={() => {
+                  void navigator.clipboard?.writeText(hex);
+                  onToast?.(`Copied ${hex}`);
+                }}
+              >
+                <PraxisBadge label={hex} variant="neutral" />
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -173,6 +241,14 @@ export const OfflineAssetViewer: React.FC<{
 
   if (ext === 'url') {
     return <UrlViewer detail={detail} assetUrl={isVirtual ? null : assetUrl} />;
+  }
+
+  if (ext === 'odt') {
+    return <OdtViewer assetUrl={assetUrl} />;
+  }
+
+  if (ext === 'rtf') {
+    return <RtfViewer assetUrl={isVirtual ? null : assetUrl} noteFallback={detail.note} />;
   }
 
   if (ext === 'md' || ext === 'txt' || (isVirtual && !CODE_EXTS.has(ext) && ext !== 'colour')) {
@@ -267,6 +343,8 @@ const UrlViewer: React.FC<{ detail: EntryDetailDto; assetUrl: string | null }> =
   assetUrl,
 }) => {
   const [resolvedUrl, setResolvedUrl] = useState<string>(detail.links[0] ?? '');
+  const [embed, setEmbed] = useState(false);
+  const embeddable = /^https?:\/\//i.test(resolvedUrl);
 
   useEffect(() => {
     if (detail.links[0]) {
@@ -299,15 +377,24 @@ const UrlViewer: React.FC<{ detail: EntryDetailDto; assetUrl: string | null }> =
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div {...stylex.props(sharedStyles.rowBetween)}>
               <PraxisBadge label="URL BOOKMARK" variant="info" />
-              <PraxisButton
-                label="Open Link"
-                variant="primary"
-                icon={<ExternalLink size={13} />}
-                onClick={() => {
-                  if (resolvedUrl) window.open(resolvedUrl, '_blank', 'noopener,noreferrer');
-                  else void vaultTransport.openInOs(detail.id);
-                }}
-              />
+              <div {...stylex.props(sharedStyles.rowCompact)}>
+                {embeddable && (
+                  <PraxisButton
+                    label={embed ? 'Close Preview' : 'Embed Preview'}
+                    variant="secondary"
+                    onClick={() => setEmbed((value) => !value)}
+                  />
+                )}
+                <PraxisButton
+                  label="Open Link"
+                  variant="primary"
+                  icon={<ExternalLink size={13} />}
+                  onClick={() => {
+                    if (resolvedUrl) window.open(resolvedUrl, '_blank', 'noopener,noreferrer');
+                    else void vaultTransport.openInOs(detail.id);
+                  }}
+                />
+              </div>
             </div>
             <PraxisText size="md" weight="semibold">
               {detail.title}
@@ -316,6 +403,21 @@ const UrlViewer: React.FC<{ detail: EntryDetailDto; assetUrl: string | null }> =
               <PraxisText type="code" size="xs" color="secondary">
                 {resolvedUrl}
               </PraxisText>
+            )}
+            {embed && embeddable && (
+              <iframe
+                title={`Embedded preview of ${detail.title}`}
+                src={resolvedUrl}
+                sandbox="allow-scripts allow-forms allow-popups"
+                referrerPolicy="no-referrer"
+                style={{
+                  width: '100%',
+                  height: 'min(60vh, 560px)',
+                  border: '1px solid rgba(255,255,255,0.12)',
+                  borderRadius: 8,
+                  backgroundColor: '#fff',
+                }}
+              />
             )}
           </div>
         </PraxisSurface>
@@ -677,8 +779,17 @@ const CodeViewer: React.FC<{ assetUrl: string; ext: string }> = ({ assetUrl, ext
         if (!alive) return;
         setRaw(text);
         const Prism = prismMod.default;
-        const lang = Prism.languages[ext] ?? Prism.languages.javascript;
-        setHighlighted(lang ? Prism.highlight(text, lang, ext) : '');
+        const language = PRISM_LANGUAGE_BY_EXT[ext] ?? ext ?? 'javascript';
+        const loader = PRISM_LANGUAGE_LOADERS[language];
+        if (loader) {
+          try {
+            await loader();
+          } catch {
+            // highlight with the base grammar when an optional language fails
+          }
+        }
+        const lang = Prism.languages[language] ?? Prism.languages.javascript;
+        setHighlighted(lang ? Prism.highlight(text, lang, language) : '');
       } catch {
         // fallback plain text
       }
@@ -688,12 +799,34 @@ const CodeViewer: React.FC<{ assetUrl: string; ext: string }> = ({ assetUrl, ext
     };
   }, [assetUrl, ext]);
 
+  const lineCount = Math.max(1, raw.split('\n').length);
+  const lineNumbers = Array.from({ length: lineCount }, (_, index) => index + 1).join('\n');
+
   return (
     <div {...stylex.props(styles.stage)}>
       <div {...stylex.props(styles.docCard)}>
         <PraxisSurface variant="panel" padding="md">
           {highlighted ? (
-            <pre {...stylex.props(styles.codePre)} dangerouslySetInnerHTML={{ __html: highlighted }} />
+            <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', columnGap: 12 }}>
+              <pre
+                aria-hidden="true"
+                style={{
+                  margin: 0,
+                  fontFamily: praxisVars.fontMono,
+                  fontSize: '12px',
+                  lineHeight: 1.55,
+                  color: praxisVars.textMuted,
+                  textAlign: 'right',
+                  userSelect: 'none',
+                }}
+              >
+                {lineNumbers}
+              </pre>
+              <pre
+                {...stylex.props(styles.codePre)}
+                dangerouslySetInnerHTML={{ __html: highlighted }}
+              />
+            </div>
           ) : (
             <pre {...stylex.props(styles.codePre)}>{raw}</pre>
           )}
@@ -762,6 +895,15 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
   const [loaded, setLoaded] = useState(false);
   const [glyphCount, setGlyphCount] = useState<number | null>(null);
   const [sampleSize, setSampleSize] = useState(36);
+  const [tab, setTab] = useState<'preview' | 'glyphs' | 'info'>('preview');
+  const [glyphs, setGlyphs] = useState<number[]>([]);
+  const [meta, setMeta] = useState({
+    family: '—',
+    style: '—',
+    designer: '—',
+    license: '—',
+    version: '—',
+  });
 
   useEffect(() => {
     let alive = true;
@@ -781,6 +923,30 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
         document.fonts.add(face);
         addedFace = face;
         setGlyphCount(font.numGlyphs ?? font.glyphs?.length ?? null);
+        const names = (
+          font as unknown as {
+            names?: Record<string, Record<string, string> | undefined>;
+          }
+        ).names;
+        const name = (key: string) => names?.[key]?.en ?? names?.[key]?.['en-US'] ?? '—';
+        setMeta({
+          family: name('fontFamily'),
+          style: name('fontSubfamily'),
+          designer: name('designer'),
+          license: name('license'),
+          version: name('version'),
+        });
+        const glyphMap = (
+          font as unknown as {
+            tables?: { cmap?: { glyphIndexMap?: Record<string, number> } };
+          }
+        ).tables?.cmap?.glyphIndexMap;
+        setGlyphs(
+          Object.keys(glyphMap ?? {})
+            .map(Number)
+            .filter((codePoint) => Number.isFinite(codePoint) && codePoint > 32 && codePoint < 0x3000)
+            .slice(0, 160),
+        );
         setLoaded(true);
       } catch {
         // ignore parse errors
@@ -803,27 +969,118 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
               <PraxisText size="sm" weight="semibold">
                 {title} {glyphCount !== null ? `(${glyphCount} glyphs)` : ''}
               </PraxisText>
-              <div style={{ width: 160 }}>
-                <PraxisSlider
-                  label="Specimen"
-                  min={18}
-                  max={72}
-                  step={2}
-                  unit="px"
-                  value={sampleSize}
-                  onChange={setSampleSize}
-                />
+              <PraxisSegmented<'preview' | 'glyphs' | 'info'>
+                ariaLabel="Font viewer tab"
+                value={tab}
+                onChange={setTab}
+                options={[
+                  { value: 'preview', label: 'Preview' },
+                  { value: 'glyphs', label: 'Glyphs' },
+                  { value: 'info', label: 'Info' },
+                ]}
+              />
+            </div>
+            {tab === 'preview' && (
+              <>
+                <div style={{ width: 160 }}>
+                  <PraxisSlider
+                    label="Specimen"
+                    min={18}
+                    max={72}
+                    step={2}
+                    unit="px"
+                    value={sampleSize}
+                    onChange={setSampleSize}
+                  />
+                </div>
+                <div
+                  style={{
+                    fontFamily: loaded ? family : 'inherit',
+                    fontSize: sampleSize,
+                    lineHeight: 1.35,
+                  }}
+                >
+                  The quick brown fox jumps over the lazy dog. 0123456789
+                </div>
+              </>
+            )}
+            {tab === 'glyphs' && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(54px, 1fr))',
+                  gap: 6,
+                }}
+              >
+                {glyphs.map((codePoint) => (
+                  <div
+                    key={codePoint}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 2,
+                      padding: '6px 4px',
+                      borderRadius: 6,
+                      backgroundColor: 'rgba(255,255,255,0.03)',
+                      border: `1px solid ${praxisVars.borderSubtle}`,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontFamily: loaded ? family : 'inherit',
+                        fontSize: 24,
+                        lineHeight: 1.2,
+                      }}
+                    >
+                      {String.fromCodePoint(codePoint)}
+                    </span>
+                    <span
+                      style={{
+                        fontFamily: praxisVars.fontMono,
+                        fontSize: 9,
+                        color: praxisVars.textMuted,
+                      }}
+                    >
+                      U+{codePoint.toString(16).toUpperCase().padStart(4, '0')}
+                    </span>
+                  </div>
+                ))}
+                {glyphs.length === 0 && (
+                  <PraxisText size="sm" color="secondary">
+                    Glyph table unavailable.
+                  </PraxisText>
+                )}
               </div>
-            </div>
-            <div
-              style={{
-                fontFamily: loaded ? family : 'inherit',
-                fontSize: sampleSize,
-                lineHeight: 1.35,
-              }}
-            >
-              The quick brown fox jumps over the lazy dog. 0123456789
-            </div>
+            )}
+            {tab === 'info' && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '110px minmax(0, 1fr)',
+                  rowGap: 8,
+                  columnGap: 12,
+                  fontSize: 12,
+                }}
+              >
+                {[
+                  ['Family', meta.family],
+                  ['Style', meta.style],
+                  ['Designer', meta.designer],
+                  ['License', meta.license],
+                  ['Version', meta.version],
+                  ['Glyphs', glyphCount !== null ? String(glyphCount) : '—'],
+                ].map(([label, value]) => (
+                  <React.Fragment key={label}>
+                    <span style={{ color: praxisVars.textMuted }}>{label}</span>
+                    <span style={{ color: praxisVars.textPrimary, wordBreak: 'break-word' }}>
+                      {value}
+                    </span>
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
           </div>
         </PraxisSurface>
       </div>
