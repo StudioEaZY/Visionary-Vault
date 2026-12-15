@@ -43,11 +43,12 @@ import {
 import { sharedStyles } from '../styles/shared';
 import { vaultTransport, type SnapshotDiffDto } from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
+import { ShortcutSettings } from './ShortcutSettings';
 import { StudioDialog } from './StudioDialog';
 
 type PraxisPlatform = 'desktop' | 'web' | 'mobile';
 type ColorMode = 'dark' | 'light';
-type SettingsTab = 'general' | 'appearance' | 'ai' | 'workspace' | 'about';
+type SettingsTab = 'general' | 'appearance' | 'ai' | 'shortcuts' | 'workspace' | 'about';
 
 const styles = stylex.create({
   bodyCol: {
@@ -173,6 +174,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
               { value: 'general', label: 'General' },
               { value: 'appearance', label: 'Appearance' },
               { value: 'ai', label: 'AI' },
+              { value: 'shortcuts', label: 'Shortcuts' },
               { value: 'workspace', label: 'Workspace' },
               { value: 'about', label: 'About' },
             ]}
@@ -564,6 +566,12 @@ export const SettingsSnapshotsModal: React.FC = () => {
         {tab === 'ai' && (
         <PraxisSurface variant="inset" padding="sm" noise={false}>
           <AiSettingsPanel active={open} />
+        </PraxisSurface>
+        )}
+
+        {tab === 'shortcuts' && (
+        <PraxisSurface variant="inset" padding="sm" noise={false}>
+          <ShortcutSettings />
         </PraxisSurface>
         )}
 

@@ -35,6 +35,7 @@ import { InspectorPanelView } from './panels/InspectorPanelView';
 import { SidebarPanel } from './panels/SidebarPanel';
 import { useVaultStore } from './store/vaultStore';
 import { useAppPreferences } from './store/preferencesStore';
+import { resolveShortcut, type ShortcutCommandId } from './keyboard/shortcuts';
 import { AtmosphereCanvas } from './components/AtmosphereCanvas';
 import { copySelection, duplicateSelection, pasteClipboard } from './clipboard/clipboardActions';
 import { useClipboardStore, type FocusZone } from './clipboard/clipboardStore';
@@ -399,115 +400,72 @@ export default function App() {
         useClipboardStore.getState().setFocusZone(zone as FocusZone);
       }
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isInput =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable);
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        useVaultStore.getState().setCommandPaletteOpen(true);
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
-        e.preventDefault();
-        useVaultStore.getState().setFiltersModalOpen(true);
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {
-        e.preventDefault();
-        const st = useVaultStore.getState();
-        st.setShowFilterBar(!st.showFilterBar);
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key === '[') {
-        e.preventDefault();
-        togglePanelDeepCollapse('vvault-sidebar');
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key === ']') {
-        e.preventDefault();
-        togglePanelDeepCollapse('vvault-inspector');
-        return;
-      }
-
-      if (isInput) return;
-
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
-        const key = e.key.toLowerCase();
-        if (key === 'c' || key === 'x') {
-          const handled = copySelection(key === 'c' ? 'copy' : 'cut');
-          if (handled) {
-            e.preventDefault();
-            return;
-          }
-        }
-        if (key === 'v' && useClipboardStore.getState().payload) {
-          e.preventDefault();
+    const runShortcutCommand = (commandId: ShortcutCommandId): boolean => {
+      const st = useVaultStore.getState();
+      switch (commandId) {
+        case 'command-palette':
+          st.setCommandPaletteOpen(true);
+          return true;
+        case 'open-filters':
+          st.setFiltersModalOpen(true);
+          return true;
+        case 'toggle-filter-bar':
+          st.setShowFilterBar(!st.showFilterBar);
+          return true;
+        case 'collapse-sidebar':
+          togglePanelDeepCollapse('vvault-sidebar');
+          return true;
+        case 'collapse-inspector':
+          togglePanelDeepCollapse('vvault-inspector');
+          return true;
+        case 'copy':
+        case 'cut':
+          return copySelection(commandId === 'copy' ? 'copy' : 'cut');
+        case 'paste':
+          if (!useClipboardStore.getState().payload) return false;
           void pasteClipboard();
-          return;
-        }
-        if (key === 'd') {
-          e.preventDefault();
+          return true;
+        case 'duplicate':
           void duplicateSelection();
-          return;
-        }
-      }
-
-      if (e.altKey && !e.ctrlKey && !e.metaKey) {
-        const modeMap: Record<string, 'grid' | 'list' | 'waterfall' | 'landscape' | 'justified' | 'river'> = {
-          '1': 'grid',
-          '2': 'list',
-          '3': 'waterfall',
-          '4': 'landscape',
-          '5': 'justified',
-          '6': 'river',
-        };
-        if (modeMap[e.key]) {
-          e.preventDefault();
-          useVaultStore.getState().setDisplayMode(modeMap[e.key]);
-          return;
-        }
-      }
-
-      if (e.shiftKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 't') {
-        e.preventDefault();
-        useVaultStore.getState().setManageTagsModalOpen(true);
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        useVaultStore.getState().setManageFoldersModalOpen(true);
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-        const st = useVaultStore.getState();
-        if (
-          st.activeView !== 'tags' &&
-          st.activeView !== 'relations' &&
-          st.activeView !== 'trash' &&
-          st.activeView !== 'salvage'
-        ) {
-          e.preventDefault();
+          return true;
+        case 'mode-grid':
+          st.setDisplayMode('grid');
+          return true;
+        case 'mode-list':
+          st.setDisplayMode('list');
+          return true;
+        case 'mode-waterfall':
+          st.setDisplayMode('waterfall');
+          return true;
+        case 'mode-landscape':
+          st.setDisplayMode('landscape');
+          return true;
+        case 'mode-justified':
+          st.setDisplayMode('justified');
+          return true;
+        case 'mode-river':
+          st.setDisplayMode('river');
+          return true;
+        case 'manage-tags':
+          st.setManageTagsModalOpen(true);
+          return true;
+        case 'manage-folders':
+          st.setManageFoldersModalOpen(true);
+          return true;
+        case 'select-all':
+          if (
+            st.activeView === 'tags' ||
+            st.activeView === 'relations' ||
+            st.activeView === 'trash' ||
+            st.activeView === 'salvage'
+          ) {
+            return false;
+          }
           st.selectAllInGallery();
-        }
-        return;
-      }
-
-      if (e.key === 'Delete') {
-        const st = useVaultStore.getState();
-        const ids = st.selectedIds;
-        if (ids.length > 0) {
-          e.preventDefault();
+          return true;
+        case 'delete': {
+          const ids = st.selectedIds;
+          if (ids.length === 0) return false;
           const prefs = useAppPreferences.getState().preferences;
           if (
             prefs.confirmDeletions &&
@@ -515,19 +473,48 @@ export default function App() {
               `Move ${ids.length === 1 ? 'this item' : `${ids.length} items`} to Trash?`,
             )
           ) {
-            return;
+            return true;
           }
           void st.softDeleteEntries(ids, prefs.trashDefaultPolicy);
+          return true;
         }
+        case 'lightbox':
+          if (st.selectedIds.length !== 1 || st.lightboxEntryId) return false;
+          st.openLightbox(st.selectedIds[0]);
+          return true;
+        default:
+          return false;
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable);
+      const shortcuts = useAppPreferences.getState().preferences.shortcuts;
+
+      const alwaysAvailable = resolveShortcut(
+        e,
+        shortcuts,
+        (command) => command.allowInInput === true,
+      );
+      if (alwaysAvailable) {
+        if (runShortcutCommand(alwaysAvailable.id)) e.preventDefault();
         return;
       }
 
-      if (e.code === 'Space') {
-        const st = useVaultStore.getState();
-        if (st.selectedIds.length === 1 && !st.lightboxEntryId) {
-          e.preventDefault();
-          st.openLightbox(st.selectedIds[0]);
-        }
+      if (isInput) return;
+
+      const command = resolveShortcut(
+        e,
+        shortcuts,
+        (candidate) => candidate.allowInInput !== true,
+      );
+      if (command && runShortcutCommand(command.id)) {
+        e.preventDefault();
       }
     };
 

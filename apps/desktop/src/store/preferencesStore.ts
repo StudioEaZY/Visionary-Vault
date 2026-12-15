@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { DEFAULT_SHORTCUTS } from '../keyboard/shortcuts';
 
 export type PasteBehavior = 'default' | 'uncategorized' | 'ask';
 export type DensityPreference = 'comfortable' | 'compact';
@@ -17,6 +18,7 @@ interface AppPreferences {
   accentColor: string | null;
   atmosphereEnabled: boolean;
   atmosphereIntensity: number;
+  shortcuts: Record<string, string>;
 }
 
 const STORAGE_KEY = 'vvault.appPreferences.v1';
@@ -34,6 +36,7 @@ const DEFAULT_APP_PREFERENCES: AppPreferences = {
   accentColor: null,
   atmosphereEnabled: true,
   atmosphereIntensity: 0.55,
+  shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -73,6 +76,14 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
       0,
       1,
     ),
+    shortcuts: {
+      ...DEFAULT_SHORTCUTS,
+      ...Object.fromEntries(
+        Object.entries(value.shortcuts ?? {}).filter(
+          ([key, binding]) => typeof key === 'string' && typeof binding === 'string',
+        ),
+      ),
+    },
   };
 }
 

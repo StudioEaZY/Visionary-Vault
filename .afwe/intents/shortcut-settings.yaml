@@ -1,0 +1,18 @@
+id: shortcut-settings
+title: Add Shortcuts settings tab with capture, collision handling, and reset
+statement: 'Implement configurable keyboard shortcuts: a centralized command/binding registry, persisted shortcut overrides, App keyboard dispatch using the registry, a Shortcuts settings tab with rebinding capture and reset, and collision handling. Verify typecheck/build.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/ShortcutSettings.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+from_turns:
+- t0014
+history:
+- turn: t0014
+  ts: 2026-12-15T03:58:02Z
+  statement: 'Implement configurable keyboard shortcuts: a centralized command/binding registry, persisted shortcut overrides, App keyboard dispatch using the registry, a Shortcuts settings tab with rebinding capture and reset, and collision handling. Verify typecheck/build.'
+created: 2026-12-15T03:58:02Z
+updated: 2026-12-15T03:58:02Z
+task: task-t0014
