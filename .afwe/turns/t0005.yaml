@@ -1,0 +1,271 @@
+id: t0005
+turn_hash: turn-2b817be8792a
+alias: t0005
+epoch_id: epoch-a044b0
+token_hash: 0f225c32861679edda275d8b98ced112ffd56817416bb891eca2e83170d333ed
+base_head: 820a282c67be57923a36a5cf00c6b3e923857983
+last_activity: 2026-12-15T00:37:53Z
+ts: 2026-12-15T00:31:06Z
+origin: llm:deepseek-flash
+prompt: "Complete and harden Phase 1 of the approved Tauri parity plan: keep the dependency lockfile consistent, refresh folder-filtered gallery windows after assignment/move operations, finish smart paste improvements, add export/download/share/copy actions where practical, add deletion and paste confirmations, context menu type-to-search, gallery background and app-logo menus, and expose AI suggestions in Manage Tags. Preserve prior AI provider and clipboard work and verify with core tests, typecheck, build, and desktop compile before committing.\r\n"
+prompt_hash: 53e9e94fbffbbc23
+task: task-t0005
+targets:
+- apps/desktop/src
+- apps/desktop/src-tauri
+- crates/vvault-core/src
+- crates/vvault-core/tests
+scope: {}
+intents:
+- id: folder-membership-refresh
+  action: update
+  targets:
+  - apps/desktop/src/store/vaultStore.ts
+  title: Refresh folder-filtered gallery windows after assign, unassign, and move operations
+- id: smart-paste-extensions
+  action: update
+  targets:
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  title: Append pasted text to selected notes and create email, vCard, and text virtual entries
+- id: export-download
+  action: create
+  targets:
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  title: Add download/export command and gallery menu action for physical and virtual entries
+- id: menu-search-and-context-menus
+  action: update
+  targets:
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  title: Add type-to-search context menus, gallery background menu, and app-logo settings access
+- id: ai-tag-suggestions
+  action: update
+  targets:
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  title: Expose provider-backed AI tag suggestions in Manage Tags
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/ai-tag-suggestions.yaml
+  - .afwe/intents/export-download.yaml
+  - .afwe/intents/folder-membership-refresh.yaml
+  - .afwe/intents/menu-search-and-context-menus.yaml
+  - .afwe/intents/smart-paste-extensions.yaml
+  - .gitattributes
+  - .gitignore
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src-tauri/src/lib.rs::export_filename_safe
+  - apps/desktop/src-tauri/src/lib.rs::run
+  - apps/desktop/src-tauri/src/lib.rs::unique_export_path
+  - apps/desktop/src-tauri/src/lib.rs::vvault_export_entries
+  - apps/desktop/src/actions/exportEntries.ts::exportEntries
+  - apps/desktop/src/components/ManageTagsModal.tsx::ManageTagsModal
+  - apps/desktop/src/components/VaultContextMenu.tsx::VaultContextMenu
+  - apps/desktop/src/panels/GalleryPanel.tsx::GalleryPanel
+  - apps/desktop/src/panels/SidebarPanel.tsx::SidebarPanel
+  - apps/desktop/src/store/vaultStore.ts::useVaultStore
+  - crates/vvault-core/src/handlers/clipboard_ai.rs::handle_clipboard_action
+  - crates/vvault-core/src/handlers/clipboard_ai.rs::looks_like_email
+  - crates/vvault-core/src/handlers/clipboard_ai.rs::looks_like_markdown
+  - crates/vvault-core/src/handlers/clipboard_ai.rs::looks_like_phone
+  - crates/vvault-core/tests/engine_phase5.rs::smart_paste_appends_notes_and_creates_contact_and_text_entries
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .gitignore
+  - AGENTS.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: 'Harden Phase 1: refresh folder-filtered windows, extend smart paste (append/email/vCard/text), add export/download, searchable context menus, background/logo menus, and AI tag suggestions'
+committed_at: 2026-12-15T00:37:56Z
+turn_token: afwe_tok_0bf69ee015cc715a0f95a35aacb37a67
+post_hashes:
+  .afwe/intents/ai-tag-suggestions.yaml: 42f301c90184331b
+  .afwe/intents/export-download.yaml: 871ea78758335f71
+  .afwe/intents/folder-membership-refresh.yaml: 87fae66d354b597d
+  .afwe/intents/menu-search-and-context-menus.yaml: 0550360a15fe4aff
+  .afwe/intents/smart-paste-extensions.yaml: 28b9fcb01d789ed2
+  .gitattributes: 21316a75c1ce7711
+  .gitignore: 84fd00ec68b6eb3d
+  apps/desktop/src-tauri/src/lib.rs: 8a7a919800357397
+  apps/desktop/src/actions/exportEntries.ts: 348296c9287d5472
+  apps/desktop/src/components/ManageTagsModal.tsx: 46d7d30f451472db
+  apps/desktop/src/components/VaultContextMenu.tsx: 03400996c84e7cd6
+  apps/desktop/src/panels/GalleryPanel.tsx: 4c12b6b2b46f094d
+  apps/desktop/src/panels/SidebarPanel.tsx: 251276b3840f8886
+  apps/desktop/src/store/vaultStore.ts: 86891a5b74c8e76f
+  crates/vvault-core/src/handlers/clipboard_ai.rs: 64ff5c2e7407a6c6
+  crates/vvault-core/tests/engine_phase5.rs: 46ca983b59cd433c
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

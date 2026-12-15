@@ -137,6 +137,7 @@ export const ManageTagsModal: React.FC = () => {
   const unassignTags = useVaultStore((s) => s.unassignTags);
   const createTag = useVaultStore((s) => s.createTag);
   const createAndAssignTag = useVaultStore((s) => s.createAndAssignTag);
+  const aiSuggestTags = useVaultStore((s) => s.aiSuggestTags);
 
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
@@ -145,6 +146,8 @@ export const ManageTagsModal: React.FC = () => {
     uncategorized: false,
   });
   const [checkedNames, setCheckedNames] = useState<Set<string>>(new Set());
+  const [aiTags, setAiTags] = useState<string[]>([]);
+  const [aiBusy, setAiBusy] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const initialNames = useMemo(() => {
@@ -158,6 +161,7 @@ export const ManageTagsModal: React.FC = () => {
     if (isOpen) {
       setQuery('');
       setCheckedNames(new Set(initialNames));
+      setAiTags([]);
     }
   }, [isOpen, initialNames]);
 
@@ -355,6 +359,39 @@ export const ManageTagsModal: React.FC = () => {
         <div {...stylex.props(styles.sectionsScroll)}>
           {!qLower && (
             <>
+              <div {...stylex.props(styles.section)}>
+                <div {...stylex.props(styles.sectionHeader)}>
+                  <span {...stylex.props(styles.sectionTitle)} style={{ color: praxisVars.textMuted }}>
+                    AI SUGGESTIONS
+                  </span>
+                  <PraxisButton
+                    label={aiBusy ? 'Thinking…' : 'Suggest with AI'}
+                    variant="ghost"
+                    isDisabled={aiBusy || selectedIds.length === 0}
+                    onClick={() => {
+                      setAiBusy(true);
+                      void aiSuggestTags(selectedIds[0])
+                        .then(setAiTags)
+                        .finally(() => setAiBusy(false));
+                    }}
+                  />
+                </div>
+                {aiTags.length > 0 && (
+                  <div {...stylex.props(styles.chipsWrap)}>
+                    {aiTags.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => toggleName(name)}
+                        {...stylex.props(styles.pill, checkedNames.has(name) && styles.pillSelected)}
+                      >
+                        <span>+ #{name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div {...stylex.props(styles.section)}>
                 <button
                   type="button"

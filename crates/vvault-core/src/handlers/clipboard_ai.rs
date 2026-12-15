@@ -108,6 +108,37 @@ fn is_single_url(text: &str) -> bool {
         && (t.starts_with("http://") || t.starts_with("https://"))
 }
 
+fn looks_like_email(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.contains(char::is_whitespace) || trimmed.len() > 320 {
+        return false;
+    }
+    Regex::new(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+        .map(|re| re.is_match(trimmed))
+        .unwrap_or(false)
+}
+
+fn looks_like_phone(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.contains('\n') || trimmed.len() > 48 {
+        return false;
+    }
+    let digits = trimmed.chars().filter(|ch| ch.is_ascii_digit()).count();
+    digits >= 7
+        && Regex::new(r"^\+?[0-9()\-.\s]+$")
+            .map(|re| re.is_match(trimmed))
+            .unwrap_or(false)
+}
+
+fn looks_like_markdown(text: &str) -> bool {
+    Regex::new(r"(?m)^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```)")
+        .map(|re| re.is_match(text))
+        .unwrap_or(false)
+        || Regex::new(r"\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|__[^_]+__|`[^`]+`")
+            .map(|re| re.is_match(text))
+            .unwrap_or(false)
+}
+
 fn derive_title_from_text(text: &str, fallback: &str) -> String {
     for line in text.lines() {
         let clean = line.trim().trim_start_matches('#').trim();
@@ -345,7 +376,67 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                 ));
             }
 
-            // 2. Color palette snippet -> create `.colour` virtual entry
+            let body_md = if !clean_html.is_empty() {
+                let converted = html_to_markdown_basic(&clean_html);
+                if converted.is_empty() {
+                    clean_text.clone()
+                } else {
+                    converted
+                }
+            } else {
+                clean_text.clone()
+            };
+
+            // 2. Selected entries: append pasted text/HTML to each note instead of creating a new item.
+            if !selected_entry_ids.is_empty() && !body_md.trim().is_empty() {
+                let tx = vault.writer.transaction()?;
+                let mut updated = Vec::new();
+                for &eid in &selected_entry_ids {
+                    let existing: Option<String> = tx
+                        .query_row(
+                            "SELECT note FROM entries WHERE id = ?1 AND deletion_date IS NULL",
+                            params![eid],
+                            |r| r.get(0),
+                        )
+                        .ok();
+                    let Some(existing_note) = existing else {
+                        continue;
+                    };
+                    let next_note = if existing_note.trim().is_empty() {
+                        body_md.clone()
+                    } else {
+                        format!("{}\n\n{}", existing_note.trim_end(), body_md)
+                    };
+                    tx.execute(
+                        "UPDATE entries SET note = ?1, modified_at = ?2 WHERE id = ?3",
+                        params![next_note, now, eid],
+                    )?;
+                    updated.push(eid);
+                }
+                if !updated.is_empty() {
+                    tx.commit()?;
+                    let followups = updated
+                        .iter()
+                        .map(|&entry_id| VaultMessage::Internal(InternalAction::RefreshFts { entry_id }))
+                        .collect();
+                    return Ok((
+                        json!({
+                            "mode": "appended_text",
+                            "updated_entry_ids": updated,
+                        }),
+                        StateDelta {
+                            updated_entry_ids: updated,
+                            facets_dirty: true,
+                            ..Default::default()
+                        },
+                        followups,
+                        None,
+                    ));
+                }
+                drop(tx);
+            }
+
+            // 3. Color palette snippet -> create `.colour` virtual entry
             let colors = extract_colors_from_text(&clean_text);
             if looks_like_palette_snippet(&clean_text, &colors) {
                 let palette_colors: Vec<String> = colors.into_iter().take(7).collect();
@@ -390,25 +481,86 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                 ));
             }
 
-            // 3. HTML / Markdown / Plain text -> create virtual `.md` entry
-            let body_md = if !clean_html.is_empty() {
-                let converted = html_to_markdown_basic(&clean_html);
-                if converted.is_empty() {
-                    clean_text.clone()
-                } else {
-                    converted
-                }
-            } else {
-                clean_text.clone()
-            };
+            // 4. Email / phone snippets become portable contact virtual entries.
+            if clean_html.is_empty() && looks_like_email(&clean_text) {
+                let title = clean_text.clone();
+                let filename = format!("{title}.eml");
+                let tx = vault.writer.transaction()?;
+                tx.execute(
+                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
+                     VALUES (NULL, NULL, ?1, 'eml', ?2, ?3, ?4, ?5, ?5, ?5)",
+                    params![filename, title, clean_text, clean_text.len() as i64, now],
+                )?;
+                let entry_id = tx.last_insert_rowid();
+                assign_folder_in_tx(&tx, entry_id, folder_id.as_deref())?;
+                refresh_entry_fts(&tx, entry_id)?;
+                tx.commit()?;
+                return Ok((
+                    json!({
+                        "mode": "created_email",
+                        "entry_id": entry_id,
+                        "title": title,
+                        "ext": "eml",
+                    }),
+                    StateDelta {
+                        updated_entry_ids: vec![entry_id],
+                        facets_dirty: true,
+                        ..Default::default()
+                    },
+                    vec![],
+                    None,
+                ));
+            }
+
+            if clean_html.is_empty() && looks_like_phone(&clean_text) {
+                let title = format!("Contact {}", clean_text.trim());
+                let vcard = format!(
+                    "BEGIN:VCARD\nVERSION:3.0\nFN:{}\nTEL:{}\nEND:VCARD",
+                    clean_text.trim(),
+                    clean_text.trim()
+                );
+                let filename = format!("{title}.vcf");
+                let tx = vault.writer.transaction()?;
+                tx.execute(
+                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
+                     VALUES (NULL, NULL, ?1, 'vcf', ?2, ?3, ?4, ?5, ?5, ?5)",
+                    params![filename, title, vcard, vcard.len() as i64, now],
+                )?;
+                let entry_id = tx.last_insert_rowid();
+                assign_folder_in_tx(&tx, entry_id, folder_id.as_deref())?;
+                refresh_entry_fts(&tx, entry_id)?;
+                tx.commit()?;
+                return Ok((
+                    json!({
+                        "mode": "created_contact",
+                        "entry_id": entry_id,
+                        "title": title,
+                        "ext": "vcf",
+                    }),
+                    StateDelta {
+                        updated_entry_ids: vec![entry_id],
+                        facets_dirty: true,
+                        ..Default::default()
+                    },
+                    vec![],
+                    None,
+                ));
+            }
+
+            // 5. HTML / Markdown / Plain text -> create virtual `.md` or `.txt` entry
             let title = derive_title_from_text(&body_md, "Clipboard Note");
-            let filename = format!("{title}.md");
+            let ext = if clean_html.is_empty() && !looks_like_markdown(&body_md) {
+                "txt"
+            } else {
+                "md"
+            };
+            let filename = format!("{title}.{ext}");
 
             let tx = vault.writer.transaction()?;
             tx.execute(
                 "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
-                 VALUES (NULL, NULL, ?1, 'md', ?2, ?3, ?4, ?5, ?5, ?5)",
-                params![filename, title, body_md, body_md.len() as i64, now],
+                 VALUES (NULL, NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
+                params![filename, ext, title, body_md, body_md.len() as i64, now],
             )?;
             let entry_id = tx.last_insert_rowid();
             assign_folder_in_tx(&tx, entry_id, folder_id.as_deref())?;
@@ -420,7 +572,7 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                     "mode": "created_note",
                     "entry_id": entry_id,
                     "title": title,
-                    "ext": "md",
+                    "ext": ext,
                 }),
                 StateDelta {
                     updated_entry_ids: vec![entry_id],

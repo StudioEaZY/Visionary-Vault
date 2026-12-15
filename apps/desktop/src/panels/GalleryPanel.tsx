@@ -5,9 +5,11 @@ import {
   ClipboardPaste,
   Copy,
   CopyPlus,
+  Download,
   ExternalLink,
   FolderInput,
   FolderOpen,
+  FolderPlus,
   FolderTree,
   Maximize2,
   Pencil,
@@ -51,6 +53,7 @@ import {
   revealSelected,
 } from '../clipboard/clipboardActions';
 import { useClipboardStore } from '../clipboard/clipboardStore';
+import { exportEntries } from '../actions/exportEntries';
 import { type GroupByMode, useVaultStore } from '../store/vaultStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
 
@@ -197,6 +200,9 @@ export const GalleryPanel: React.FC = () => {
   const setEagleModalOpen = useVaultStore((s) => s.setEagleModalOpen);
   const setManageTagsModalOpen = useVaultStore((s) => s.setManageTagsModalOpen);
   const setManageFoldersModalOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
+  const setEmmetModalOpen = useVaultStore((s) => s.setEmmetModalOpen);
+  const selectAllInGallery = useVaultStore((s) => s.selectAllInGallery);
+  const fetchWindow = useVaultStore((s) => s.fetchWindow);
   const openLightbox = useVaultStore((s) => s.openLightbox);
   const selectEntry = useVaultStore((s) => s.selectEntry);
   const setSelectionIds = useVaultStore((s) => s.setSelectionIds);
@@ -216,6 +222,7 @@ export const GalleryPanel: React.FC = () => {
     y: number;
     entryId: number;
   } | null>(null);
+  const [backgroundMenu, setBackgroundMenu] = useState<{ x: number; y: number } | null>(null);
   const [renameDialog, setRenameDialog] = useState<{
     open: boolean;
     entryId: number;
@@ -538,6 +545,16 @@ export const GalleryPanel: React.FC = () => {
         },
       },
       {
+        id: 'download',
+        label: targetEntryIds.length > 1 ? `Download ${targetEntryIds.length} Items` : 'Download...',
+        icon: <Download size={13} />,
+        disabled: vaultTransport.runtimeKind !== 'tauri',
+        onClick: () => {
+          const name = card ? `${card.title}.${card.ext}` : undefined;
+          void exportEntries(targetEntryIds, name);
+        },
+      },
+      {
         id: 'copy-id',
         label: 'Copy ID',
         icon: <Copy size={13} />,
@@ -724,7 +741,21 @@ export const GalleryPanel: React.FC = () => {
     activeView !== 'relink';
 
   return (
-    <div {...stylex.props(styles.root)} data-vvault-zone="gallery">
+    <div
+      {...stylex.props(styles.root)}
+      data-vvault-zone="gallery"
+      onContextMenu={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (
+          target?.closest('[data-entry-id]') ||
+          target?.closest('input,textarea,select,button,[contenteditable="true"]')
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setBackgroundMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
       <GalleryHeader />
       {isGallerySurface && showFilterBar && <FilterBar />}
 
@@ -1019,6 +1050,42 @@ export const GalleryPanel: React.FC = () => {
         onClose={() => setCtxMenu(null)}
         quickActions={ctxQuickActions}
         items={ctxMenuItems}
+      />
+
+      <VaultContextMenu
+        open={Boolean(backgroundMenu)}
+        x={backgroundMenu?.x ?? 0}
+        y={backgroundMenu?.y ?? 0}
+        onClose={() => setBackgroundMenu(null)}
+        items={[
+          {
+            id: 'background-new-folder',
+            label: 'New Folder...',
+            icon: <FolderPlus size={13} />,
+            onClick: () => setEmmetModalOpen(true),
+          },
+          {
+            id: 'background-paste',
+            label: 'Paste',
+            icon: <ClipboardPaste size={13} />,
+            disabled: !useClipboardStore.getState().payload,
+            onClick: () => void pasteClipboard(),
+          },
+          { kind: 'separator', id: 'background-sep' },
+          {
+            id: 'background-select-all',
+            label: 'Select All',
+            icon: <Copy size={13} />,
+            shortcut: 'Ctrl+A',
+            onClick: () => selectAllInGallery(),
+          },
+          {
+            id: 'background-refresh',
+            label: 'Refresh',
+            icon: <RefreshCw size={13} />,
+            onClick: () => void fetchWindow(0, true),
+          },
+        ]}
       />
 
       <StudioDialog

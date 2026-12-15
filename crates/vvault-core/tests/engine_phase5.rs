@@ -1166,6 +1166,72 @@ fn entry_and_folder_clipboard_operations_preserve_metadata_and_files() {
     assert_eq!(reordered_ids, root_ids);
 }
 
+#[test]
+fn smart_paste_appends_notes_and_creates_contact_and_text_entries() {
+    let vault_tmp = TempDir::new("vvault_phase1_smartpaste");
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "Smart Paste Vault" }),
+    );
+    let target = call_op(
+        &mut d,
+        "entry.create_virtual",
+        json!({ "title": "Existing Note", "file_type": "md", "note": "Old note" }),
+    )["entry_id"]
+        .as_i64()
+        .unwrap();
+    let appended = call_op(
+        &mut d,
+        "clipboard.ingest_smart",
+        json!({
+            "text": "Appended clipboard text",
+            "html": null,
+            "selected_entry_ids": [target]
+        }),
+    );
+    assert_eq!(appended["mode"], json!("appended_text"));
+    let target_detail = call_op(&mut d, "entry.get_detail", json!({ "entry_id": target }));
+    let note = target_detail["note"].as_str().unwrap();
+    assert!(note.contains("Old note"));
+    assert!(note.contains("Appended clipboard text"));
+
+    let email = call_op(
+        &mut d,
+        "clipboard.ingest_smart",
+        json!({ "text": "artist@example.com", "html": null, "selected_entry_ids": [] }),
+    );
+    assert_eq!(email["mode"], json!("created_email"));
+    assert_eq!(email["ext"], json!("eml"));
+
+    let contact = call_op(
+        &mut d,
+        "clipboard.ingest_smart",
+        json!({ "text": "+1 (555) 010-0199", "html": null, "selected_entry_ids": [] }),
+    );
+    assert_eq!(contact["mode"], json!("created_contact"));
+    assert_eq!(contact["ext"], json!("vcf"));
+    let contact_detail = call_op(&mut d, "entry.get_detail", json!({ "entry_id": contact["entry_id"] }));
+    assert!(contact_detail["note"].as_str().unwrap().contains("BEGIN:VCARD"));
+
+    let plain = call_op(
+        &mut d,
+        "clipboard.ingest_smart",
+        json!({ "text": "A plain clipboard thought", "html": null, "selected_entry_ids": [] }),
+    );
+    assert_eq!(plain["mode"], json!("created_note"));
+    assert_eq!(plain["ext"], json!("txt"));
+
+    let markdown = call_op(
+        &mut d,
+        "clipboard.ingest_smart",
+        json!({ "text": "# A heading\n\n- item", "html": null, "selected_entry_ids": [] }),
+    );
+    assert_eq!(markdown["mode"], json!("created_note"));
+    assert_eq!(markdown["ext"], json!("md"));
+}
+
 fn encode_base64_test(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

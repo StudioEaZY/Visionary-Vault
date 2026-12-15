@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as stylex from '@stylexjs/stylex';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Search } from 'lucide-react';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 
 export interface VaultQuickAction {
@@ -180,6 +180,7 @@ export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
   items,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState('');
   const [pos, setPos] = useState({ left: x, top: y });
   const [openSub, setOpenSub] = useState<{
     id: string;
@@ -188,6 +189,10 @@ export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
     subitems: VaultMenuItem[];
   } | null>(null);
   const closeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (open) setQuery('');
+  }, [open]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -204,7 +209,7 @@ export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
       left: Math.min(Math.max(8, x), maxL),
       top: Math.min(Math.max(8, y), maxT),
     });
-  }, [open, x, y, items.length, quickActions.length]);
+  }, [open, x, y, items.length, quickActions.length, query]);
 
   useEffect(() => {
     if (!open) return;
@@ -293,6 +298,27 @@ export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
       );
     });
 
+  const normalizedQuery = query.trim().toLowerCase();
+  const filterItems = (list: VaultMenuItem[]): VaultMenuItem[] => {
+    if (!normalizedQuery) return list;
+    const out: VaultMenuItem[] = [];
+    for (const item of list) {
+      if (item.kind === 'separator') continue;
+      const labelMatches = item.label.toLowerCase().includes(normalizedQuery);
+      const filteredSubitems = item.subitems ? filterItems(item.subitems) : undefined;
+      if (labelMatches) {
+        out.push(item);
+      } else if (filteredSubitems && filteredSubitems.length > 0) {
+        out.push({ ...item, subitems: filteredSubitems });
+      }
+    }
+    return out;
+  };
+  const filteredItems = filterItems(items);
+  const filteredQuickActions = normalizedQuery
+    ? quickActions.filter((qa) => qa.label.toLowerCase().includes(normalizedQuery))
+    : quickActions;
+
   return createPortal(
     <>
       <div
@@ -301,9 +327,38 @@ export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
         onContextMenu={(e) => e.preventDefault()}
         {...stylex.props(styles.menuRoot)}
       >
-        {quickActions.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '4px 7px',
+            marginBottom: 3,
+            borderRadius: 6,
+            border: `1px solid ${praxisVars.borderSubtle}`,
+            background: 'rgba(255,255,255,0.035)',
+            color: praxisVars.textSecondary,
+          }}
+        >
+          <Search size={12} />
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Type to search actions…"
+            aria-label="Search menu actions"
+            style={{
+              all: 'unset',
+              flex: 1,
+              minWidth: 0,
+              fontSize: 11,
+              color: praxisVars.textPrimary,
+            }}
+          />
+        </div>
+        {filteredQuickActions.length > 0 && (
           <div {...stylex.props(styles.quickStrip)}>
-            {quickActions.map((qa) => (
+            {filteredQuickActions.map((qa) => (
               <button
                 key={qa.id}
                 type="button"
@@ -327,7 +382,13 @@ export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
           </div>
         )}
         <div {...stylex.props(styles.listWrap)} onMouseLeave={scheduleCloseSub}>
-          {renderMenuRows(items)}
+          {filteredItems.length > 0 ? (
+            renderMenuRows(filteredItems)
+          ) : (
+            <div style={{ padding: '8px 10px', fontSize: 11, color: praxisVars.textMuted }}>
+              No matching actions
+            </div>
+          )}
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -400,6 +400,145 @@ fn vvault_ai_secret_status(provider_id: String) -> bool {
     ai_secret_status(&provider_id)
 }
 
+fn export_filename_safe(value: &str) -> String {
+    let cleaned: String = value
+        .chars()
+        .map(|ch| match ch {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            ch if ch.is_control() => '_',
+            ch => ch,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches('.').trim();
+    if trimmed.is_empty() {
+        "asset".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn unique_export_path(dir: &Path, filename: &str) -> PathBuf {
+    let direct = dir.join(filename);
+    if !direct.exists() {
+        return direct;
+    }
+    let (stem, extension) = match filename.rsplit_once('.') {
+        Some((stem, ext)) if !ext.is_empty() => (stem.to_string(), format!(".{ext}")),
+        _ => (filename.to_string(), String::new()),
+    };
+    for index in 2..100_000 {
+        let candidate = dir.join(format!("{stem} ({index}){extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{stem} (copy){extension}"))
+}
+
+#[tauri::command]
+async fn vvault_export_entries(
+    state: State<'_, AppEngineState>,
+    entry_ids: Vec<i64>,
+    destination: String,
+    destination_is_file: bool,
+) -> Result<Vec<String>, String> {
+    if entry_ids.is_empty() {
+        return Err("No entries selected for export".into());
+    }
+    let vdir = state
+        .active_vault_dir
+        .read()
+        .map_err(|_| "vault dir lock poisoned".to_string())?
+        .clone()
+        .ok_or_else(|| "no vault is currently open".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if destination_is_file && entry_ids.len() != 1 {
+            return Err("A single destination file can only be used for one entry".into());
+        }
+        let dest = PathBuf::from(&destination);
+        if !destination_is_file {
+            std::fs::create_dir_all(&dest).map_err(|err| err.to_string())?;
+        }
+        let mut written = Vec::new();
+        for entry_id in entry_ids {
+            let detail = query_vault_dir(
+                Some(&vdir),
+                0,
+                VaultQuery::Entry(EntryQuery::GetDetail { entry_id }),
+            )
+            .map_err(|err| err.to_string())?;
+            let title = detail.get("title").and_then(Value::as_str).unwrap_or("asset");
+            let ext = detail
+                .get("ext")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let note = detail.get("note").and_then(Value::as_str).unwrap_or("");
+            let links = detail
+                .get("links")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let is_physical = detail.get("root_id").and_then(Value::as_i64).is_some();
+            let source = resolve_asset_file_for_dir(&vdir, entry_id)
+                .map_err(|err| err.to_string())?
+                .map(|(path, _)| path);
+            let base_name = if destination_is_file {
+                dest.file_name()
+                    .and_then(|name| name.to_str())
+                    .map(export_filename_safe)
+                    .unwrap_or_else(|| export_filename_safe(title))
+            } else if let Some(path) = source.as_ref() {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .map(export_filename_safe)
+                    .unwrap_or_else(|| export_filename_safe(title))
+            } else if ext.is_empty() {
+                export_filename_safe(title)
+            } else {
+                format!("{}.{}", export_filename_safe(title), ext)
+            };
+            let target = if destination_is_file {
+                dest.clone()
+            } else {
+                unique_export_path(&dest, &base_name)
+            };
+            if let Some(source_path) = source {
+                if !source_path.is_file() {
+                    return Err(format!(
+                        "the source file for entry {entry_id} is missing: {}",
+                        source_path.display()
+                    ));
+                }
+                std::fs::copy(&source_path, &target).map_err(|err| err.to_string())?;
+            } else if is_physical {
+                return Err(format!(
+                    "entry {entry_id} has no resolvable physical source file"
+                ));
+            } else {
+                let content = if !note.trim().is_empty() {
+                    note.to_string()
+                } else if let Some(link) = links.first() {
+                    link.clone()
+                } else {
+                    String::new()
+                };
+                std::fs::write(&target, content).map_err(|err| err.to_string())?;
+            }
+            written.push(target.to_string_lossy().to_string());
+        }
+        Ok(written)
+    })
+    .await
+    .map_err(|err| format!("export task join error: {err}"))?
+}
+
 #[tauri::command]
 fn vvault_scan_async(
     app: tauri::AppHandle,
@@ -740,7 +879,8 @@ pub fn run() {
             vvault_open_crash_log,
             vvault_ai_secret_set,
             vvault_ai_secret_delete,
-            vvault_ai_secret_status
+            vvault_ai_secret_status,
+            vvault_export_entries
         ])
         .run(tauri::generate_context!())
         .expect("error while running Visionary Vault Tauri application");

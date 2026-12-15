@@ -962,6 +962,11 @@ export const SidebarPanel: React.FC = () => {
           <img
             src="/vvault-logo.png"
             alt=""
+            title="Right-click for Settings"
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setSettingsModalOpen(true);
+            }}
             width={20}
             height={20}
             style={{ borderRadius: 5, flexShrink: 0 }}

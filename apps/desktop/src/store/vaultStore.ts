@@ -1960,6 +1960,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       });
       get().notifyDocumentEdit();
       await get().applyDelta(outcome.delta);
+      if (get().activeView === 'folder') await get().fetchWindow(0, true);
       get().addToast(`Assigned ${entryIds.length} item(s) to folder`, 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -1974,6 +1975,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       });
       get().notifyDocumentEdit();
       await get().applyDelta(outcome.delta);
+      if (get().activeView === 'folder') await get().fetchWindow(0, true);
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -1987,6 +1989,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       });
       get().notifyDocumentEdit();
       await get().applyDelta(outcome.delta);
+      if (get().activeView === 'folder') await get().fetchWindow(0, true);
       get().addToast(`Removed ${entryIds.length} item(s) from all folders`, 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -2601,6 +2604,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         remove_folder_ids: removeFolderIds,
       });
       await get().applyDelta(outcome.delta);
+      if (get().activeView === 'folder') await get().fetchWindow(0, true);
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       throw err;
@@ -2616,6 +2620,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         to_folder_id: toFolderId,
       });
       await get().applyDelta(outcome.delta);
+      if (get().activeView === 'folder') await get().fetchWindow(0, true);
       get().addToast(`Moved ${entryIds.length} item(s)`, 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');

@@ -1,0 +1,17 @@
+id: ai-tag-suggestions
+title: Expose provider-backed AI tag suggestions in Manage Tags
+statement: 'Complete and harden Phase 1 of the approved Tauri parity plan: keep the dependency lockfile consistent, refresh folder-filtered gallery windows after assignment/move operations, finish smart paste improvements, add export/download/share/copy actions where practical, add deletion and paste confirmations, context menu type-to-search, gallery background and app-logo menus, and expose AI suggestions i…'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/ManageTagsModal.tsx
+from_turns:
+- t0005
+history:
+- turn: t0005
+  ts: 2026-12-15T00:36:55Z
+  statement: 'Complete and harden Phase 1 of the approved Tauri parity plan: keep the dependency lockfile consistent, refresh folder-filtered gallery windows after assignment/move operations, finish smart paste improvements, add export/download/share/copy actions where practical, add deletion and paste confirmations, context menu type-to-search, gallery background and app-logo menus, and expose AI suggestions i…'
+created: 2026-12-15T00:36:55Z
+updated: 2026-12-15T00:36:55Z
+task: task-t0005
