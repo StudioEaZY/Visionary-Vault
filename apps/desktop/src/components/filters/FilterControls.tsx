@@ -11,6 +11,7 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import type { FolderTreeNodeDto, SearchFacetsDto, TagDetailDto, TagGroupDto } from '../../transport';
 import type { ActiveFiltersState, ShapeFilter, TriFlag } from '../../store/vaultStore';
+import { FolderGridPicker } from '../FolderGridPicker';
 
 const styles = stylex.create({
   col: {
@@ -500,68 +501,19 @@ export const TagsFilterControl: React.FC<{
   );
 };
 
-function flattenFolders(nodes: FolderTreeNodeDto[], prefix = ''): Array<{ id: string; name: string; color: string | null }> {
-  const out: Array<{ id: string; name: string; color: string | null }> = [];
-  for (const n of nodes) {
-    out.push({ id: n.id, name: prefix ? `${prefix} / ${n.name}` : n.name, color: n.color });
-    out.push(...flattenFolders(n.children, prefix ? `${prefix} / ${n.name}` : n.name));
-  }
-  return out;
-}
-
 export const FoldersFilterControl: React.FC<{
   folders: FolderTreeNodeDto[];
   selectedFolderIds: string[];
   onSelectFolders: (ids: string[]) => void;
-}> = ({ folders, selectedFolderIds, onSelectFolders }) => {
-  const [q, setQ] = useState('');
-  const flat = useMemo(() => flattenFolders(folders), [folders]);
-  const list = useMemo(
-    () => (q.trim() ? flat.filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase())) : flat),
-    [flat, q],
-  );
-  const toggle = (id: string) => {
-    const exists = selectedFolderIds.includes(id);
-    onSelectFolders(exists ? selectedFolderIds.filter((x) => x !== id) : [...selectedFolderIds, id]);
-  };
-  return (
-    <div {...stylex.props(styles.col)}>
-      <PraxisTextInput
-        type="search"
-        value={q}
-        onChange={setQ}
-        placeholder="Search folders..."
-        ariaLabel="Filter folders"
-      />
-      <div {...stylex.props(styles.twoColGrid)}>
-        {list.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            onClick={() => toggle(f.id)}
-            {...stylex.props(
-              styles.pillBtn,
-              selectedFolderIds.includes(f.id) && styles.pillBtnActive,
-            )}
-          >
-            <span
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: '999px',
-                backgroundColor: f.color ?? '#94a3b8',
-                flexShrink: 0,
-              }}
-            />
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {f.name}
-            </span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-};
+}> = ({ folders, selectedFolderIds, onSelectFolders }) => (
+  <FolderGridPicker
+    folders={folders}
+    selectedIds={selectedFolderIds}
+    onChange={onSelectFolders}
+    multiple
+    searchPlaceholder="Search folders..."
+  />
+);
 
 export const ShapeFilterControl: React.FC<{
   filters: ActiveFiltersState;

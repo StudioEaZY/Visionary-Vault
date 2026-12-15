@@ -1,0 +1,246 @@
+id: t0023
+turn_hash: turn-17247dc47622
+alias: t0023
+epoch_id: epoch-ba4024
+token_hash: 235a8fde72e8a51964e57da25cce5b5e496866c3cf4d581152ceaac91942a550
+base_head: e576489a7d3baa1c61d3ee09079c5320b573c630
+last_activity: 2026-12-15T22:00:24Z
+ts: 2026-12-15T21:57:49Z
+origin: llm:deepseek-flash
+prompt: "Unify folder pickers: create a reusable searchable two-column FolderGridPicker, adopt it in Filters, Emmet parent selection, and Manage Folders create-under; remove the limited right-click Add to Folder submenu in favor of the Manage Folders modal; keep the folder-tree Manage modal. Verify.\r\n"
+prompt_hash: d77243921b986518
+task: task-t0023
+targets:
+- apps/desktop/src
+scope: {}
+intents:
+- id: reusable-folder-picker
+  action: create
+  targets:
+  - apps/desktop/src/components/FolderGridPicker.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  title: Adopt a shared searchable folder grid picker and remove limited folder menus
+- id: select-portal-stacking
+  action: update
+  targets:
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  title: Raise portaled select menus above dialogs so mouse selection works
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/reusable-folder-picker.yaml
+  - .afwe/intents/select-portal-stacking.yaml
+  - .gitattributes
+  - .gitignore
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FolderGridPicker.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src/components/EmmetFolderModal.tsx::EmmetFolderModal
+  - apps/desktop/src/components/FolderGridPicker.tsx::FlatFolder
+  - apps/desktop/src/components/FolderGridPicker.tsx::FolderGridPicker
+  - apps/desktop/src/components/FolderGridPicker.tsx::flattenFolders
+  - apps/desktop/src/components/FolderGridPicker.tsx::styles
+  - apps/desktop/src/components/ManageFoldersModal.tsx::ManageFoldersModal
+  - apps/desktop/src/components/filters/FilterControls.tsx::FoldersFilterControl
+  - apps/desktop/src/panels/GalleryPanel.tsx::GalleryPanel
+  - apps/desktop/src/components/EmmetFolderModal.tsx::flattenFolders
+  - apps/desktop/src/components/filters/FilterControls.tsx::flattenFolders
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .gitignore
+  - AGENTS.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/ai/providerPresets.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AtmosphereCanvas.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/FolderGridPicker.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/ShortcutSettings.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/keyboard/shortcuts.ts
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - docs/PARITY_OVERHAUL.md
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - docs/roadmap/infinite-canvas-mode.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: Add a reusable searchable folder grid picker, adopt it in Filters/Emmet/Manage Folders, replace the limited context folder submenu with the Manage Folders modal, and raise select portals above dialogs
+committed_at: 2026-12-15T22:00:28Z
+turn_token: afwe_tok_57eee9fc140305bf560f5b7e82ce7a3c
+post_hashes:
+  .afwe/intents/reusable-folder-picker.yaml: 24775bd771f6071b
+  .afwe/intents/select-portal-stacking.yaml: d8c8b9beef1a2c51
+  .gitattributes: 21316a75c1ce7711
+  .gitignore: 84fd00ec68b6eb3d
+  apps/desktop/src/components/EmmetFolderModal.tsx: 84e3cf959b03631b
+  apps/desktop/src/components/FolderGridPicker.tsx: 29974f530b240a42
+  apps/desktop/src/components/ManageFoldersModal.tsx: 158a0150fb59799c
+  apps/desktop/src/components/filters/FilterControls.tsx: e139842102d061da
+  apps/desktop/src/panels/GalleryPanel.tsx: a9fb41640c826ae2
+  apps/desktop/src/styles/praxis-awe-bridge.css: 008a9ea90a2f4a37
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

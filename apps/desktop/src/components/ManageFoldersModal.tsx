@@ -4,7 +4,6 @@ import { Cpu, FolderPlus, Plus, RotateCcw, Search } from 'lucide-react';
 import {
   PraxisBadge,
   PraxisButton,
-  PraxisSelect,
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
@@ -12,6 +11,7 @@ import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { useVaultStore } from '../store/vaultStore';
 import { vaultTransport, type FolderTreeNodeDto } from '../transport';
 import { FolderIcon } from '../folders/folderIcons';
+import { FolderGridPicker } from './FolderGridPicker';
 import { StudioDialog } from './StudioDialog';
 
 interface FlatFolder {
@@ -177,6 +177,7 @@ export const ManageFoldersModal: React.FC = () => {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [initial, setInitial] = useState<string[]>([]);
   const [createParentId, setCreateParentId] = useState('');
+  const [parentPickerOpen, setParentPickerOpen] = useState(false);
   const [emmetPreview, setEmmetPreview] = useState<EmmetPreview | null>(null);
   const [aiSuggestions, setAiSuggestions] = useState<
     Array<{ folder_id: string | null; name: string; path?: string; is_new?: boolean }>
@@ -196,6 +197,7 @@ export const ManageFoldersModal: React.FC = () => {
     if (!open) return;
     setQuery('');
     setCreateParentId('');
+    setParentPickerOpen(false);
     setEmmetPreview(null);
     setAiSuggestions([]);
     setBusy(true);
@@ -416,18 +418,35 @@ export const ManageFoldersModal: React.FC = () => {
           <PraxisText size="xs" color="secondary">
             Create under
           </PraxisText>
-          <div style={{ minWidth: 220 }}>
-            <PraxisSelect
-              ariaLabel="Parent folder for creation"
-              value={createParentId}
-              options={[
-                { value: '', label: 'Root folder' },
-                ...flat.map((folder) => ({ value: folder.id, label: folder.path })),
-              ]}
-              onChange={setCreateParentId}
-            />
-          </div>
+          <PraxisButton
+            label={
+              createParentId
+                ? selectedPathMap.get(createParentId) ?? createParentId
+                : 'Root folder'
+            }
+            variant="secondary"
+            icon={<FolderIcon name="folder" size={12} />}
+            onClick={() => setParentPickerOpen((value) => !value)}
+          />
         </div>
+        {parentPickerOpen && (
+          <FolderGridPicker
+            folders={folders}
+            selectedIds={createParentId ? [createParentId] : []}
+            onChange={(ids) => {
+              setCreateParentId(ids[0] ?? '');
+              setParentPickerOpen(false);
+            }}
+            includeRoot
+            rootSelected={!createParentId}
+            onSelectRoot={() => {
+              setCreateParentId('');
+              setParentPickerOpen(false);
+            }}
+            searchPlaceholder="Search parent folders..."
+            maxHeight={170}
+          />
+        )}
 
         {emmetPreview && (
           <div {...stylex.props(styles.panel)}>

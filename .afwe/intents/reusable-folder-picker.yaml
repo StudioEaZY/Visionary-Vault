@@ -1,0 +1,21 @@
+id: reusable-folder-picker
+title: Adopt a shared searchable folder grid picker and remove limited folder menus
+statement: 'Unify folder pickers: create a reusable searchable two-column FolderGridPicker, adopt it in Filters, Emmet parent selection, and Manage Folders create-under; remove the limited right-click Add to Folder submenu in favor of the Manage Folders modal; keep the folder-tree Manage modal. Verify.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/FolderGridPicker.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+from_turns:
+- t0023
+history:
+- turn: t0023
+  ts: 2026-12-15T21:58:04Z
+  statement: 'Unify folder pickers: create a reusable searchable two-column FolderGridPicker, adopt it in Filters, Emmet parent selection, and Manage Folders create-under; remove the limited right-click Add to Folder submenu in favor of the Manage Folders modal; keep the folder-tree Manage modal. Verify.'
+created: 2026-12-15T21:58:04Z
+updated: 2026-12-15T21:59:52Z
+task: task-t0023

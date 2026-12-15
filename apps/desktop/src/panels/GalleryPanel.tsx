@@ -235,7 +235,7 @@ export const GalleryPanel: React.FC = () => {
   const ensureRangeLoaded = useVaultStore((s) => s.ensureRangeLoaded);
   const softDeleteEntries = useVaultStore((s) => s.softDeleteEntries);
   const renameEntryOnDisk = useVaultStore((s) => s.renameEntryOnDisk);
-  const assignEntriesToFolder = useVaultStore((s) => s.assignEntriesToFolder);
+
   const runDotOp = useVaultStore((s) => s.runDotOp);
   const addToast = useVaultStore((s) => s.addToast);
 
@@ -500,12 +500,6 @@ export const GalleryPanel: React.FC = () => {
   const ctxMenuItems = useMemo<VaultMenuItem[]>(() => {
     if (!ctxMenu) return [];
     const card = Object.values(cardsByIndex).find((c) => c.id === ctxMenu.entryId);
-    const folderSubitems: VaultMenuItem[] = folders.slice(0, 14).map((f) => ({
-      id: `assign-${f.id}`,
-      label: f.name,
-      icon: <FolderInput size={13} />,
-      onClick: () => void assignEntriesToFolder(f.id, targetEntryIds),
-    }));
 
     const trashPolicySubitems: VaultMenuItem[] = (
       [
@@ -548,7 +542,7 @@ export const GalleryPanel: React.FC = () => {
       },
       {
         id: 'manage-folders',
-        label: `Manage Folders (${targetEntryIds.length})`,
+        label: `Add / Manage Folders (${targetEntryIds.length})`,
         icon: <FolderTree size={13} />,
         shortcut: 'Ctrl+Shift+K',
         onClick: () => {
@@ -657,13 +651,6 @@ export const GalleryPanel: React.FC = () => {
         },
       },
       {
-        id: 'assign-folder',
-        label: 'Add to Folder',
-        icon: <FolderInput size={13} />,
-        disabled: folderSubitems.length === 0,
-        subitems: folderSubitems,
-      },
-      {
         id: 'rename',
         label: 'Rename File on Disk...',
         icon: <Pencil size={13} />,
@@ -705,7 +692,6 @@ export const GalleryPanel: React.FC = () => {
     cardsByIndex,
     folders,
     targetEntryIds,
-    assignEntriesToFolder,
     softDeleteEntries,
     openLightbox,
     setManageTagsModalOpen,

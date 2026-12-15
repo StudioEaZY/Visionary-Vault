@@ -228,3 +228,10 @@ html[data-vvault-atmosphere='true'] .awe-app-frame {
   background-color: transparent !important;
   background-image: none !important;
 }
+
+/* PraxisSelect portals its option list to <body>. Keep the list above modal
+ * dialogs (z-index 9999 in this bridge) so mouse clicks reach the options. */
+[role="listbox"][data-praxis-platform] {
+  z-index: 10001 !important;
+  pointer-events: auto !important;
+}

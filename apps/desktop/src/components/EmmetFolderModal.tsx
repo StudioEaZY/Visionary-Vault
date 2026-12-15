@@ -5,7 +5,6 @@ import {
   PraxisAdaptiveDialog,
   PraxisBadge,
   PraxisButton,
-  PraxisSelect,
   PraxisSurface,
   PraxisText,
   PraxisTextArea,
@@ -17,8 +16,8 @@ import {
   vaultTransport,
   type EmmetNodeDto,
   type EmmetPreviewDto,
-  type FolderTreeNodeDto,
 } from '../transport';
+import { FolderGridPicker } from './FolderGridPicker';
 
 const styles = stylex.create({
   bodyCol: {
@@ -50,19 +49,6 @@ const styles = stylex.create({
   },
 });
 
-function flattenFolders(
-  nodes: FolderTreeNodeDto[],
-  prefix = '',
-): Array<{ value: string; label: string }> {
-  const out: Array<{ value: string; label: string }> = [];
-  for (const n of nodes) {
-    const label = prefix ? `${prefix} / ${n.name}` : n.name;
-    out.push({ value: n.id, label });
-    out.push(...flattenFolders(n.children, label));
-  }
-  return out;
-}
-
 const EMMET_PRESETS = [
   { label: 'Worlds>(SciFi+Fantasy)*2', expr: 'Worlds>(SciFi+Fantasy)*2' },
   { label: 'Shots>Shot$$*4>(Refs+Renders+Comp)', expr: 'Shots>Shot$$*4>(Refs+Renders+Comp)' },
@@ -84,11 +70,6 @@ export const EmmetFolderModal: React.FC = () => {
   const [preview, setPreview] = useState<EmmetPreviewDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
-
-  const parentOptions = [
-    { value: '', label: 'Root Level (Top)' },
-    ...flattenFolders(folders),
-  ];
 
   useEffect(() => {
     if (!open) return;
@@ -180,13 +161,21 @@ export const EmmetFolderModal: React.FC = () => {
           ))}
         </div>
 
-        <PraxisSelect
-          ariaLabel="Parent virtual folder"
-          value={parentId}
-          options={parentOptions}
-          onChange={setParentId}
-          fullWidth
-        />
+        <div>
+          <PraxisText size="xs" color="secondary">
+            Parent folder (searchable grid)
+          </PraxisText>
+          <FolderGridPicker
+            folders={folders}
+            selectedIds={parentId ? [parentId] : []}
+            onChange={(ids) => setParentId(ids[0] ?? '')}
+            includeRoot
+            rootSelected={!parentId}
+            onSelectRoot={() => setParentId('')}
+            searchPlaceholder="Search parent folders..."
+            maxHeight={170}
+          />
+        </div>
 
         {selectedIds.length > 0 && (
           <div {...stylex.props(sharedStyles.rowBetween)}>
