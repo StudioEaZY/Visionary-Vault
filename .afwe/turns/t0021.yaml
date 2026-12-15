@@ -1,0 +1,233 @@
+id: t0021
+turn_hash: turn-780195eba776
+alias: t0021
+epoch_id: epoch-830deb
+token_hash: e1dca0af0b8498150bf9cc036c4ee3f08cf9db4dd89d899cf476de3e10e97103
+base_head: b92f6b8f370488f55c04d31ee8714e3b24955e70
+last_activity: 2026-12-15T21:45:35Z
+ts: 2026-12-15T21:43:01Z
+origin: llm:deepseek-flash
+prompt: "Make gallery hover previews configurable: add off/near-card/anchored modes, a persisted 3x3 Praxis AnchorGrid placement defaulting to bottom-right, use it in GalleryCard/GalleryHoverPreview, expose it under Settings > Appearance, and show a contextual magnifier on preview-capable cards.\r\n"
+prompt_hash: 047cd6f3153ca11f
+task: task-t0021
+targets:
+- apps/desktop/src
+scope: {}
+intents:
+- id: hover-preview-modes
+  action: update
+  targets:
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  title: Add off/near-card/anchored hover preview mode and AnchorGrid placement
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/hover-preview-modes.yaml
+  - .gitattributes
+  - .gitignore
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/store/preferencesStore.ts
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src/components/GalleryCard.tsx::GalleryCard
+  - apps/desktop/src/components/GalleryCard.tsx::styles
+  - apps/desktop/src/components/GalleryHoverPreview.tsx::GalleryHoverPreview
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx::SettingsSnapshotsModal
+  - apps/desktop/src/store/preferencesStore.ts::AppPreferences
+  - apps/desktop/src/store/preferencesStore.ts::DEFAULT_APP_PREFERENCES
+  - apps/desktop/src/store/preferencesStore.ts::HOVER_PREVIEW_ANCHORS
+  - apps/desktop/src/store/preferencesStore.ts::HoverPreviewAnchor
+  - apps/desktop/src/store/preferencesStore.ts::HoverPreviewMode
+  - apps/desktop/src/store/preferencesStore.ts::sanitize
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .gitignore
+  - AGENTS.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/ai/providerPresets.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AtmosphereCanvas.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/ShortcutSettings.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/keyboard/shortcuts.ts
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - docs/PARITY_OVERHAUL.md
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - docs/roadmap/infinite-canvas-mode.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: Add hover preview off/beside/anchored modes with a 3x3 AnchorGrid placement control and contextual magnifier hint
+committed_at: 2026-12-15T21:45:38Z
+turn_token: afwe_tok_fa600153604461d3e7a00f54441b486e
+post_hashes:
+  .afwe/intents/hover-preview-modes.yaml: fb7707d82d17fe8b
+  .gitattributes: 21316a75c1ce7711
+  .gitignore: 84fd00ec68b6eb3d
+  apps/desktop/src/components/GalleryCard.tsx: e722b18d9e5e75ae
+  apps/desktop/src/components/GalleryHoverPreview.tsx: 490fcad745272152
+  apps/desktop/src/components/SettingsSnapshotsModal.tsx: 82a1ec2f62c842ed
+  apps/desktop/src/store/preferencesStore.ts: 73418d86e112f69f
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

@@ -1,0 +1,20 @@
+id: hover-preview-modes
+title: Add off/near-card/anchored hover preview mode and AnchorGrid placement
+statement: 'Make gallery hover previews configurable: add off/near-card/anchored modes, a persisted 3x3 Praxis AnchorGrid placement defaulting to bottom-right, use it in GalleryCard/GalleryHoverPreview, expose it under Settings > Appearance, and show a contextual magnifier on preview-capable cards.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+from_turns:
+- t0021
+history:
+- turn: t0021
+  ts: 2026-12-15T21:43:14Z
+  statement: 'Make gallery hover previews configurable: add off/near-card/anchored modes, a persisted 3x3 Praxis AnchorGrid placement defaulting to bottom-right, use it in GalleryCard/GalleryHoverPreview, expose it under Settings > Appearance, and show a contextual magnifier on preview-capable cards.'
+created: 2026-12-15T21:43:14Z
+updated: 2026-12-15T21:43:14Z
+task: task-t0021

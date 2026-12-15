@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import {
+  AnchorGrid,
   PraxisBadge,
   PraxisButton,
   PraxisIconButton,
@@ -36,6 +37,8 @@ import {
 import { type TreeLineStyle, useVaultStore } from '../store/vaultStore';
 import {
   type DensityPreference,
+  type HoverPreviewAnchor,
+  type HoverPreviewMode,
   type PasteBehavior,
   type TrashPreference,
   useAppPreferences,
@@ -410,6 +413,38 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   onChange={(value) => updatePreferences({ atmosphereIntensity: value / 100 })}
                 />
               </div>
+            )}
+
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <PraxisText size="xs" color="secondary">
+                Image / URL hover previews
+              </PraxisText>
+              <PraxisSegmented<HoverPreviewMode>
+                ariaLabel="Hover preview mode"
+                value={preferences.hoverPreviewMode}
+                onChange={(value) => updatePreferences({ hoverPreviewMode: value })}
+                options={[
+                  { value: 'off', label: 'Off' },
+                  { value: 'near-card', label: 'Beside card' },
+                  { value: 'anchored', label: 'Anchored' },
+                ]}
+              />
+            </div>
+            {preferences.hoverPreviewMode === 'anchored' && (
+              <>
+                <PraxisText size="xs" color="secondary">
+                  Anchored preview position — default is bottom-right.
+                </PraxisText>
+                <div style={{ maxWidth: 240 }}>
+                  <AnchorGrid
+                    label="Hover preview anchor"
+                    value={preferences.hoverPreviewAnchor}
+                    onChange={(value: HoverPreviewAnchor) =>
+                      updatePreferences({ hoverPreviewAnchor: value })
+                    }
+                  />
+                </div>
+              </>
             )}
 
             <div {...stylex.props(sharedStyles.rowBetween)}>

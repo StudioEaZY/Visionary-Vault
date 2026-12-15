@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import type { AnchorPoint } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type EntryCardDto, type EntryDetailDto } from '../transport';
+import type { HoverPreviewMode } from '../store/preferencesStore';
 
 const PREVIEW_WIDTH = 520;
 const PREVIEW_HEIGHT = 380;
@@ -14,9 +16,11 @@ function clamp(value: number, min: number, max: number): number {
 export const GalleryHoverPreview: React.FC<{
   card: EntryCardDto;
   anchor: { left: number; top: number; width: number; height: number };
+  placement: Exclude<HoverPreviewMode, 'off'>;
+  anchorPoint: AnchorPoint;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
-}> = ({ card, anchor, onMouseEnter, onMouseLeave }) => {
+}> = ({ card, anchor, placement, anchorPoint, onMouseEnter, onMouseLeave }) => {
   const ext = card.ext.toLowerCase();
   const isUrl = ext === 'url';
   const [url, setUrl] = useState<string | null>(null);
@@ -61,16 +65,42 @@ export const GalleryHoverPreview: React.FC<{
     setImageError(false);
   }, [card.id]);
 
-  const leftCandidate = anchor.left + anchor.width + PREVIEW_GAP;
-  const fitsRight = leftCandidate + PREVIEW_WIDTH <= window.innerWidth - 12;
-  const left = fitsRight
-    ? leftCandidate
-    : clamp(anchor.left - PREVIEW_WIDTH - PREVIEW_GAP, 12, Math.max(12, window.innerWidth - PREVIEW_WIDTH - 12));
-  const top = clamp(
-    anchor.top,
-    12,
-    Math.max(12, window.innerHeight - PREVIEW_HEIGHT - 12),
-  );
+  const viewportMargin = 12;
+  const maxLeft = Math.max(viewportMargin, window.innerWidth - PREVIEW_WIDTH - viewportMargin);
+  const maxTop = Math.max(viewportMargin, window.innerHeight - PREVIEW_HEIGHT - viewportMargin);
+  const horizontal = anchorPoint.endsWith('left')
+    ? 'left'
+    : anchorPoint.endsWith('right')
+      ? 'right'
+      : 'center';
+  const vertical = anchorPoint.startsWith('top')
+    ? 'top'
+    : anchorPoint.startsWith('bottom')
+      ? 'bottom'
+      : 'middle';
+  let left: number;
+  let top: number;
+  if (placement === 'anchored') {
+    left =
+      horizontal === 'left'
+        ? viewportMargin
+        : horizontal === 'right'
+          ? maxLeft
+          : clamp((window.innerWidth - PREVIEW_WIDTH) / 2, viewportMargin, maxLeft);
+    top =
+      vertical === 'top'
+        ? viewportMargin
+        : vertical === 'bottom'
+          ? maxTop
+          : clamp((window.innerHeight - PREVIEW_HEIGHT) / 2, viewportMargin, maxTop);
+  } else {
+    const leftCandidate = anchor.left + anchor.width + PREVIEW_GAP;
+    const fitsRight = leftCandidate + PREVIEW_WIDTH <= window.innerWidth - viewportMargin;
+    left = fitsRight
+      ? leftCandidate
+      : clamp(anchor.left - PREVIEW_WIDTH - PREVIEW_GAP, viewportMargin, maxLeft);
+    top = clamp(anchor.top, viewportMargin, maxTop);
+  }
 
   return createPortal(
     <div

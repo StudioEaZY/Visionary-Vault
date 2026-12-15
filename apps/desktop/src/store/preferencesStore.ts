@@ -1,9 +1,24 @@
 import { create } from 'zustand';
+import type { AnchorPoint } from '@praxis/core';
 import { DEFAULT_SHORTCUTS } from '../keyboard/shortcuts';
 
 export type PasteBehavior = 'default' | 'uncategorized' | 'ask';
 export type DensityPreference = 'comfortable' | 'compact';
 export type TrashPreference = 'today' | '14d' | 'forever';
+export type HoverPreviewMode = 'off' | 'near-card' | 'anchored';
+export type HoverPreviewAnchor = AnchorPoint;
+
+const HOVER_PREVIEW_ANCHORS: HoverPreviewAnchor[] = [
+  'top-left',
+  'top-center',
+  'top-right',
+  'middle-left',
+  'center',
+  'middle-right',
+  'bottom-left',
+  'bottom-center',
+  'bottom-right',
+];
 
 interface AppPreferences {
   pasteBehavior: PasteBehavior;
@@ -18,6 +33,8 @@ interface AppPreferences {
   accentColor: string | null;
   atmosphereEnabled: boolean;
   atmosphereIntensity: number;
+  hoverPreviewMode: HoverPreviewMode;
+  hoverPreviewAnchor: HoverPreviewAnchor;
   shortcuts: Record<string, string>;
 }
 
@@ -36,6 +53,8 @@ const DEFAULT_APP_PREFERENCES: AppPreferences = {
   accentColor: null,
   atmosphereEnabled: true,
   atmosphereIntensity: 0.55,
+  hoverPreviewMode: 'off',
+  hoverPreviewAnchor: 'bottom-right',
   shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 
@@ -76,6 +95,13 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
       0,
       1,
     ),
+    hoverPreviewMode:
+      value.hoverPreviewMode === 'near-card' || value.hoverPreviewMode === 'anchored'
+        ? value.hoverPreviewMode
+        : 'off',
+    hoverPreviewAnchor: HOVER_PREVIEW_ANCHORS.includes(value.hoverPreviewAnchor as HoverPreviewAnchor)
+      ? (value.hoverPreviewAnchor as HoverPreviewAnchor)
+      : 'bottom-right',
     shortcuts: {
       ...DEFAULT_SHORTCUTS,
       ...Object.fromEntries(

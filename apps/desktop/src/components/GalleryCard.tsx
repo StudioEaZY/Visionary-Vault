@@ -12,6 +12,7 @@ import {
   Layers,
   Music,
   Play,
+  Search,
 } from 'lucide-react';
 import { mergeSx, PraxisBadge } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
@@ -19,6 +20,7 @@ import { isTauriRuntime, startPointerDrag } from '../dnd/dragDrop';
 import type { ExtensionDisplayMode } from '../store/vaultStore';
 import { formatBytes } from '../styles/shared';
 import { vaultTransport, type EntryCardDto } from '../transport';
+import { useAppPreferences } from '../store/preferencesStore';
 import { GalleryHoverPreview } from './GalleryHoverPreview';
 
 const styles = stylex.create({
@@ -236,6 +238,22 @@ const styles = stylex.create({
     color: '#ffffff',
     pointerEvents: 'none',
   },
+  previewHint: {
+    position: 'absolute',
+    right: '8px',
+    bottom: '8px',
+    width: '26px',
+    height: '26px',
+    borderRadius: '7px',
+    backgroundColor: 'rgba(10, 12, 16, 0.76)',
+    backdropFilter: 'blur(6px)',
+    border: '1px solid rgba(255, 255, 255, 0.18)',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    color: '#e5e7eb',
+    pointerEvents: 'none',
+  },
   footer: {
     display: 'flex',
     flexDirection: 'column',
@@ -420,6 +438,9 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     onContextMenu,
   }) => {
     const ext = card.ext.toLowerCase();
+    const hoverPreviewMode = useAppPreferences((state) => state.preferences.hoverPreviewMode);
+    const hoverPreviewAnchor = useAppPreferences((state) => state.preferences.hoverPreviewAnchor);
+    const [hoverActive, setHoverActive] = useState(false);
     const [imgFailed, setImgFailed] = useState(false);
     const [videoHover, setVideoHover] = useState(false);
     const [audioHover, setAudioHover] = useState(false);
@@ -449,6 +470,8 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       setModelHover(false);
       setMediaProgress(0);
       setColorCopied(false);
+      setHoverActive(false);
+      setPreviewAnchor(null);
     }, [card.id, card.thumb_key]);
 
     useEffect(() => {
@@ -580,6 +603,8 @@ export const GalleryCard = React.memo<GalleryCardProps>(
 
     const handlePreviewEnter = (e: React.MouseEvent<HTMLDivElement>) => {
       if (!canHoverPreview) return;
+      setHoverActive(true);
+      if (hoverPreviewMode === 'off') return;
       if (previewHideTimerRef.current !== null) {
         window.clearTimeout(previewHideTimerRef.current);
         previewHideTimerRef.current = null;
@@ -599,6 +624,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     };
 
     const handlePreviewLeave = () => {
+      setHoverActive(false);
       if (previewTimerRef.current !== null) {
         window.clearTimeout(previewTimerRef.current);
         previewTimerRef.current = null;
@@ -630,10 +656,12 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     };
 
     const previewPortal =
-      previewAnchor && canHoverPreview ? (
+      previewAnchor && canHoverPreview && hoverPreviewMode !== 'off' ? (
         <GalleryHoverPreview
           card={card}
           anchor={previewAnchor}
+          placement={hoverPreviewMode}
+          anchorPoint={hoverPreviewAnchor}
           onMouseEnter={handleOverlayEnter}
           onMouseLeave={handleOverlayLeave}
         />
@@ -974,6 +1002,11 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           {isVideo && !videoHover && (
             <div {...stylex.props(styles.playPill)}>
               <Play size={12} fill="currentColor" />
+            </div>
+          )}
+          {canHoverPreview && hoverPreviewMode !== 'off' && hoverActive && (
+            <div {...stylex.props(styles.previewHint)} title="Hover preview">
+              <Search size={13} />
             </div>
           )}
           {card.link_status !== 'ok' && (
