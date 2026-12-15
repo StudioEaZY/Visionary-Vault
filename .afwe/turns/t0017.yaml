@@ -14,12 +14,14 @@ targets:
 - apps/desktop/src
 - docs
 scope: {}
-status: open
+status: abandoned
 touched: {}
 strength: unverified
 confidence: 0.0
 gate:
-  decision: ''
+  decision: abandoned
+  reasons:
+  - turn explicitly abandoned
 footer_shown: false
 turn_token: afwe_tok_896a1b4a25a80a4a3d1d44642f71cfcf
 session_id: sess-a584e2

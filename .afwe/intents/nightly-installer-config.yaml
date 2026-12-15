@@ -1,0 +1,18 @@
+id: nightly-installer-config
+title: Add side-by-side dev/nightly Tauri identity and build script
+statement: Add a side-by-side nightly/dev Tauri configuration with a distinct product name, identifier, prerelease version, current-user NSIS install mode, and a build script. Build and install it without replacing the existing Visionary Vault install.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/package.json
+from_turns:
+- t0018
+history:
+- turn: t0018
+  ts: 2026-12-15T04:49:36Z
+  statement: Add a side-by-side nightly/dev Tauri configuration with a distinct product name, identifier, prerelease version, current-user NSIS install mode, and a build script. Build and install it without replacing the existing Visionary Vault install.
+created: 2026-12-15T04:49:36Z
+updated: 2026-12-15T04:49:36Z
+task: task-t0018
