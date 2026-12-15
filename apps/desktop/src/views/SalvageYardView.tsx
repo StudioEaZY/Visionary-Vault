@@ -521,6 +521,16 @@ export const SalvageYardView: React.FC = () => {
             })}
           </div>
 
+          {salvageData.window.length < salvageData.total_count && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
+              <PraxisButton
+                label={`Load More (${salvageData.total_count - salvageData.window.length} remaining)`}
+                variant="secondary"
+                onClick={() => void loadSalvage(salvageData.window.length, 100)}
+              />
+            </div>
+          )}
+
           <div {...stylex.props(styles.scrubber)}>
             {selectedIds.length > 0 ? (
               <>

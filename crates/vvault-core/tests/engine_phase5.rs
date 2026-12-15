@@ -1339,6 +1339,88 @@ fn search_cards_include_primary_folder_and_date_metadata_and_seeded_random_is_st
     assert_eq!(seen, expected);
 }
 
+#[test]
+fn trash_list_exposes_links_and_folders_and_supports_folder_only_restore() {
+    let vault_tmp = TempDir::new("vvault_phase3_trash_restore");
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "Trash Restore Vault" }),
+    );
+    let folder_id = call_op(&mut d, "folder.create", json!({ "name": "Archived", "parent_id": null }))
+        ["folder_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let entry_id = call_op(
+        &mut d,
+        "entry.create_virtual",
+        json!({ "title": "Trashed brief", "file_type": "md", "note": "content" }),
+    )["entry_id"]
+        .as_i64()
+        .unwrap();
+    call_op(
+        &mut d,
+        "folder.assign_entries",
+        json!({ "folder_id": folder_id, "entry_ids": [entry_id] }),
+    );
+    call_op(
+        &mut d,
+        "entry.set_links",
+        json!({ "entry_id": entry_id, "links": ["https://example.com/brief"] }),
+    );
+    call_op(
+        &mut d,
+        "trash.soft_delete_entries",
+        json!({ "entry_ids": [entry_id], "policy": "14d" }),
+    );
+    call_op(
+        &mut d,
+        "trash.soft_delete_folder",
+        json!({ "folder_id": folder_id, "policy": "14d" }),
+    );
+    let listed = call_op(&mut d, "trash.list_by_policy", json!({}));
+    let entry = listed["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == json!(entry_id))
+        .unwrap();
+    assert_eq!(entry["folder_ids"], json!([folder_id]));
+    assert_eq!(entry["links"], json!(["https://example.com/brief"]));
+    assert!(entry["thumb_key"].as_str().is_some());
+
+    call_op(
+        &mut d,
+        "trash.restore",
+        json!({ "folder_ids": [folder_id], "restore_contents": false }),
+    );
+    let listed_after_folder_only = call_op(&mut d, "trash.list_by_policy", json!({}));
+    assert!(listed_after_folder_only["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == json!(entry_id)));
+    assert!(listed_after_folder_only["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["id"] != json!(folder_id)));
+
+    call_op(
+        &mut d,
+        "trash.restore",
+        json!({ "folder_ids": [folder_id], "restore_contents": true }),
+    );
+    let listed_after_contents = call_op(&mut d, "trash.list_by_policy", json!({}));
+    assert!(listed_after_contents["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["id"] != json!(entry_id)));
+}
+
 fn encode_base64_test(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

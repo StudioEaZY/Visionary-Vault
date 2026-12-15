@@ -333,6 +333,8 @@ export interface TrashEntryDto {
   deletion_policy: TrashPolicy;
   /** Optional cache key; previews fall back to the entry id when absent. */
   thumb_key?: string;
+  folder_ids: string[];
+  links: string[];
 }
 
 export interface TrashFolderDto {

@@ -483,7 +483,11 @@ export interface VaultStoreState {
   restoreEntries: (entryIds: number[]) => Promise<void>;
   loadTrash: () => Promise<void>;
   setTrashPolicy: (entryIds: number[], folderIds: string[], policy: TrashPolicy) => Promise<void>;
-  restoreFromTrash: (entryIds: number[], folderIds: string[]) => Promise<void>;
+  restoreFromTrash: (
+    entryIds: number[],
+    folderIds: string[],
+    restoreContents?: boolean,
+  ) => Promise<void>;
   purgeFromTrash: (entryIds: number[], folderIds: string[]) => Promise<void>;
   softDeleteFolder: (folderId: string, policy: TrashPolicy) => Promise<void>;
   loadSalvage: (offset?: number, limit?: number) => Promise<void>;
@@ -2312,11 +2316,12 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  restoreFromTrash: async (entryIds, folderIds) => {
+  restoreFromTrash: async (entryIds, folderIds, restoreContents = true) => {
     try {
       const outcome = await vaultTransport.dispatch('trash.restore', {
         entry_ids: entryIds,
         folder_ids: folderIds,
+        restore_contents: restoreContents,
       });
       await get().applyDelta(outcome.delta);
       await get().loadTrash();
@@ -2364,7 +2369,16 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         offset,
         limit,
       });
-      set({ salvageData: data });
+      if (offset > 0 && get().salvageData) {
+        set({
+          salvageData: {
+            total_count: data.total_count,
+            window: [...get().salvageData!.window, ...data.window],
+          },
+        });
+      } else {
+        set({ salvageData: data });
+      }
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }

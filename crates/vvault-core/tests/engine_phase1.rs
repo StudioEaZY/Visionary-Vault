@@ -283,6 +283,7 @@ fn full_relational_lifecycle_fields_tags_trash_salvage_and_undo() {
     d.dispatch(VaultMessage::Trash(TrashAction::Restore {
         entry_ids: vec![],
         folder_ids: vec![f_child.clone()],
+        restore_contents: Some(true),
     }))
     .unwrap();
 

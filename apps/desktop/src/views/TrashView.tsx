@@ -16,6 +16,7 @@ import {
 import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
 import { useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
+import { StudioDialog } from '../components/StudioDialog';
 import {
   vaultTransport,
   type TrashEntryDto,
@@ -202,6 +203,46 @@ interface TrashSelectionKey {
   id: string;
 }
 
+type TrashRow =
+  | { kind: 'folder'; folder: TrashFolderDto; depth: number }
+  | { kind: 'entry'; entry: TrashEntryDto; depth: number };
+
+function buildTrashRows(folders: TrashFolderDto[], entries: TrashEntryDto[]): TrashRow[] {
+  const folderIds = new Set(folders.map((folder) => folder.id));
+  const children = new Map<string | null, TrashFolderDto[]>();
+  for (const folder of folders) {
+    const parentId =
+      folder.parent_id && folderIds.has(folder.parent_id) ? folder.parent_id : null;
+    const bucket = children.get(parentId) ?? [];
+    bucket.push(folder);
+    children.set(parentId, bucket);
+  }
+  const entriesByFolder = new Map<string | null, TrashEntryDto[]>();
+  for (const entry of entries) {
+    const folderId = entry.folder_ids.find((id) => folderIds.has(id)) ?? null;
+    const bucket = entriesByFolder.get(folderId) ?? [];
+    bucket.push(entry);
+    entriesByFolder.set(folderId, bucket);
+  }
+  const rows: TrashRow[] = [];
+  const pushFolder = (folder: TrashFolderDto, depth: number) => {
+    rows.push({ kind: 'folder', folder, depth });
+    for (const entry of entriesByFolder.get(folder.id) ?? []) {
+      rows.push({ kind: 'entry', entry, depth: depth + 1 });
+    }
+    for (const child of children.get(folder.id) ?? []) {
+      pushFolder(child, depth + 1);
+    }
+  };
+  for (const entry of entriesByFolder.get(null) ?? []) {
+    rows.push({ kind: 'entry', entry, depth: 0 });
+  }
+  for (const folder of children.get(null) ?? []) {
+    pushFolder(folder, 0);
+  }
+  return rows;
+}
+
 const VIDEO_PREVIEW_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
 const IMAGE_PREVIEW_EXTS = new Set([
   'png',
@@ -285,6 +326,10 @@ export const TrashView: React.FC = () => {
   const [selectedEntries, setSelectedEntries] = useState<number[]>([]);
   const [selectedFolders, setSelectedFolders] = useState<string[]>([]);
   const [selectionAnchor, setSelectionAnchor] = useState<TrashSelectionKey | null>(null);
+  const [restorePrompt, setRestorePrompt] = useState<{
+    entryIds: number[];
+    folderIds: string[];
+  } | null>(null);
   const [incineratorHot, setIncineratorHot] = useState(false);
   const incineratorPointerHot = useDndStore(
     (s) => s.drag?.target?.kind === 'trash-incinerator',
@@ -341,6 +386,14 @@ export const TrashView: React.FC = () => {
     return '14d';
   };
 
+  const beginRestore = (entryIds: number[], folderIds: string[]) => {
+    if (folderIds.length > 0) {
+      setRestorePrompt({ entryIds, folderIds });
+      return;
+    }
+    void restoreFromTrash(entryIds, folderIds, true);
+  };
+
   const entrySet = useMemo(() => new Set(selectedEntries), [selectedEntries]);
   const folderSet = useMemo(() => new Set(selectedFolders), [selectedFolders]);
   const totalSelected = selectedEntries.length + selectedFolders.length;
@@ -356,8 +409,14 @@ export const TrashView: React.FC = () => {
       const entries = trashData.entries.filter(
         (e) => normalizePolicy(e.deletion_policy) === col.policy,
       );
-      for (const folder of folders) out.push({ kind: 'folder', id: folder.id });
-      for (const entry of entries) out.push({ kind: 'entry', id: String(entry.id) });
+      const rows = buildTrashRows(folders, entries);
+      for (const row of rows) {
+        out.push(
+          row.kind === 'folder'
+            ? { kind: 'folder', id: row.folder.id }
+            : { kind: 'entry', id: String(row.entry.id) },
+        );
+      }
     }
     return out;
   }, [trashData]);
@@ -480,7 +539,7 @@ export const TrashView: React.FC = () => {
         id: 'restore',
         label: 'Restore',
         icon: <RotateCcw size={14} />,
-        onClick: () => void restoreFromTrash(eIds, fIds),
+        onClick: () => beginRestore(eIds, fIds),
       },
       {
         id: 'purge',
@@ -501,7 +560,7 @@ export const TrashView: React.FC = () => {
         id: 'restore',
         label: 'Restore to Library',
         icon: <RotateCcw size={13} />,
-        onClick: () => void restoreFromTrash(eIds, fIds),
+        onClick: () => beginRestore(eIds, fIds),
       },
       {
         id: 'policy',
@@ -560,7 +619,7 @@ export const TrashView: React.FC = () => {
                 variant="secondary"
                 icon={<RotateCcw size={12} />}
                 onClick={() => {
-                  void restoreFromTrash(selectedEntries, selectedFolders);
+                  beginRestore(selectedEntries, selectedFolders);
                   setSelectedEntries([]);
                   setSelectedFolders([]);
                 }}
@@ -592,6 +651,7 @@ export const TrashView: React.FC = () => {
           const colFolders = trashData.folders.filter(
             (f) => normalizePolicy(f.deletion_policy) === col.policy,
           );
+          const colRows = buildTrashRows(colFolders, colEntries);
 
           return (
             <div key={col.policy} {...stylex.props(styles.column)}>
@@ -618,7 +678,7 @@ export const TrashView: React.FC = () => {
                     variant="secondary"
                     icon={<RotateCcw size={12} />}
                     onClick={() =>
-                      void restoreFromTrash(
+                      beginRestore(
                         colEntries.map((e) => e.id),
                         colFolders.map((f) => f.id),
                       )
@@ -638,64 +698,67 @@ export const TrashView: React.FC = () => {
               )}
 
               <div {...stylex.props(styles.colScroll)}>
-                {colFolders.map((folder) => {
-                  const sel = folderSet.has(folder.id);
-                  return (
-                    <div
-                      key={`f-${folder.id}`}
-                      draggable={htmlDragEnabled}
-                      onPointerDown={(e) =>
-                        startPointerDrag(e, buildPointerTrashPayload({ kind: 'folder', id: folder.id }))
-                      }
-                      onDragStart={(e) =>
-                        e.dataTransfer.setData(
-                          'application/x-vvault-trash',
-                          buildDragPayload({ kind: 'folder', id: folder.id }),
-                        )
-                      }
-                      onClick={(e) => toggleFolder(folder.id, e)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        setCtxMenu({ x: e.clientX, y: e.clientY, target: { kind: 'folder', item: folder } });
-                      }}
-                      {...stylex.props(styles.itemCard, sel && styles.itemSelected)}
-                    >
-                      <div {...stylex.props(sharedStyles.rowBetween)}>
-                        <PraxisText size="sm" weight="semibold" maxLines={1}>
-                          Folder: {folder.name}
-                        </PraxisText>
-                        <PraxisBadge label="FOLDER" variant="info" />
+                {colRows.map((row) => {
+                  if (row.kind === 'folder') {
+                    const folder = row.folder;
+                    const sel = folderSet.has(folder.id);
+                    return (
+                      <div
+                        key={`f-${folder.id}`}
+                        draggable={htmlDragEnabled}
+                        style={{ marginLeft: row.depth * 14 }}
+                        onPointerDown={(e) =>
+                          startPointerDrag(e, buildPointerTrashPayload({ kind: 'folder', id: folder.id }))
+                        }
+                        onDragStart={(e) =>
+                          e.dataTransfer.setData(
+                            'application/x-vvault-trash',
+                            buildDragPayload({ kind: 'folder', id: folder.id }),
+                          )
+                        }
+                        onClick={(e) => toggleFolder(folder.id, e)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setCtxMenu({ x: e.clientX, y: e.clientY, target: { kind: 'folder', item: folder } });
+                        }}
+                        {...stylex.props(styles.itemCard, sel && styles.itemSelected)}
+                      >
+                        <div {...stylex.props(sharedStyles.rowBetween)}>
+                          <PraxisText size="sm" weight="semibold" maxLines={1}>
+                            Folder: {folder.name}
+                          </PraxisText>
+                          <PraxisBadge label="FOLDER" variant="info" />
+                        </div>
+                        <div {...stylex.props(sharedStyles.rowCompact)}>
+                          <PraxisSelect
+                            size="sm"
+                            ariaLabel={`Policy for folder ${folder.name}`}
+                            value={col.policy}
+                            options={[
+                              { value: 'today', label: 'Today' },
+                              { value: '14d', label: '14 Days' },
+                              { value: 'forever', label: 'Forever' },
+                            ]}
+                            onChange={(p) =>
+                              void setTrashPolicy([], [folder.id], p as TrashPolicy)
+                            }
+                          />
+                          <PraxisButton
+                            label="Restore"
+                            variant="ghost"
+                            onClick={() => beginRestore([], [folder.id])}
+                          />
+                        </div>
                       </div>
-                      <div {...stylex.props(sharedStyles.rowCompact)}>
-                        <PraxisSelect
-                          size="sm"
-                          ariaLabel={`Policy for folder ${folder.name}`}
-                          value={col.policy}
-                          options={[
-                            { value: 'today', label: 'Today' },
-                            { value: '14d', label: '14 Days' },
-                            { value: 'forever', label: 'Forever' },
-                          ]}
-                          onChange={(p) =>
-                            void setTrashPolicy([], [folder.id], p as TrashPolicy)
-                          }
-                        />
-                        <PraxisButton
-                          label="Restore"
-                          variant="ghost"
-                          onClick={() => void restoreFromTrash([], [folder.id])}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {colEntries.map((entry) => {
+                    );
+                  }
+                  const entry = row.entry;
                   const sel = entrySet.has(entry.id);
                   return (
                     <div
                       key={`e-${entry.id}`}
                       draggable={htmlDragEnabled}
+                      style={{ marginLeft: row.depth * 14 }}
                       onPointerDown={(e) =>
                         startPointerDrag(e, buildPointerTrashPayload({ kind: 'entry', id: String(entry.id) }))
                       }
@@ -721,6 +784,26 @@ export const TrashView: React.FC = () => {
                       <div {...stylex.props(styles.preview)}>
                         <TrashEntryPreview entry={entry} />
                       </div>
+                      {entry.links.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                          {entry.links.slice(0, 2).map((url) => (
+                            <span
+                              key={url}
+                              title={url}
+                              style={{
+                                fontSize: 10,
+                                color: praxisVars.textMuted,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                                maxWidth: '100%',
+                              }}
+                            >
+                              {url.replace(/^https?:\/\//i, '')}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
                         #{entry.id} · Policy: {entry.deletion_policy ?? col.policy}
                       </PraxisText>
@@ -741,7 +824,7 @@ export const TrashView: React.FC = () => {
                         <PraxisButton
                           label="Restore"
                           variant="ghost"
-                          onClick={() => void restoreFromTrash([entry.id], [])}
+                          onClick={() => beginRestore([entry.id], [])}
                         />
                       </div>
                     </div>
@@ -805,6 +888,48 @@ export const TrashView: React.FC = () => {
         quickActions={ctxQuickActions}
         items={ctxMenuItems}
       />
+
+      <StudioDialog
+        isOpen={Boolean(restorePrompt)}
+        onOpenChange={(next) => {
+          if (!next) setRestorePrompt(null);
+        }}
+        title="Restore Folders"
+        subtitle="Choose whether linked trashed entries should return with the folder tree."
+        width="min(460px, 92vw)"
+        footer={
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            <PraxisButton label="Cancel" variant="ghost" onClick={() => setRestorePrompt(null)} />
+            <PraxisButton
+              label="Folder Only"
+              variant="secondary"
+              onClick={() => {
+                const prompt = restorePrompt;
+                setRestorePrompt(null);
+                if (prompt) {
+                  void restoreFromTrash(prompt.entryIds, prompt.folderIds, false);
+                }
+              }}
+            />
+            <PraxisButton
+              label="Folder + Contents"
+              variant="primary"
+              onClick={() => {
+                const prompt = restorePrompt;
+                setRestorePrompt(null);
+                if (prompt) {
+                  void restoreFromTrash(prompt.entryIds, prompt.folderIds, true);
+                }
+              }}
+            />
+          </div>
+        }
+      >
+        <PraxisText size="xs" color="secondary">
+          Folders are restored first. &quot;Folder Only&quot; leaves linked entries in Trash for a
+          later decision; &quot;Folder + Contents&quot; also restores those entries.
+        </PraxisText>
+      </StudioDialog>
     </div>
   );
 };

@@ -68,6 +68,7 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                 undo_msg: VaultMessage::Trash(TrashAction::Restore {
                     entry_ids: entry_ids.clone(),
                     folder_ids: vec![],
+                    restore_contents: None,
                 }),
                 redo_msg: VaultMessage::Trash(TrashAction::SoftDeleteEntries {
                     entry_ids: entry_ids.clone(),
@@ -168,7 +169,9 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
         TrashAction::Restore {
             entry_ids,
             folder_ids,
+            restore_contents,
         } => {
+            let restore_contents = restore_contents.unwrap_or(true);
             let tx = vault.writer.transaction()?;
             let mut restored_entries = entry_ids.clone();
 
@@ -207,22 +210,26 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                     )?;
                 }
 
-                // Restore entries linked to this folder
-                let mut estmt = tx.prepare("SELECT entry_id FROM entry_folders WHERE folder_id = ?1")?;
-                let f_entries: Vec<i64> = estmt
-                    .query_map(params![fid], |r| r.get(0))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                drop(estmt);
-                for eid in f_entries {
-                    tx.execute(
-                        "UPDATE entries SET deletion_date = NULL, deletion_policy = NULL WHERE id = ?1",
-                        params![eid],
-                    )?;
-                    tx.execute(
-                        "DELETE FROM salvage_palettes WHERE source_entry_id = ?1",
-                        params![eid],
-                    )?;
-                    restored_entries.push(eid);
+                // Restore entries linked to this folder unless the caller explicitly
+                // requested a folder-only restoration.
+                if restore_contents {
+                    let mut estmt =
+                        tx.prepare("SELECT entry_id FROM entry_folders WHERE folder_id = ?1")?;
+                    let f_entries: Vec<i64> = estmt
+                        .query_map(params![fid], |r| r.get(0))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    drop(estmt);
+                    for eid in f_entries {
+                        tx.execute(
+                            "UPDATE entries SET deletion_date = NULL, deletion_policy = NULL WHERE id = ?1",
+                            params![eid],
+                        )?;
+                        tx.execute(
+                            "DELETE FROM salvage_palettes WHERE source_entry_id = ?1",
+                            params![eid],
+                        )?;
+                        restored_entries.push(eid);
+                    }
                 }
             }
             tx.commit()?;
@@ -328,17 +335,29 @@ pub fn query_trash(db: Option<&VaultDb>, q: TrashQuery) -> Result<Value, CoreErr
     match q {
         TrashQuery::ListByPolicy => {
             let mut e_stmt = vault.reader.prepare(
-                "SELECT id, title, ext, deletion_date, COALESCE(deletion_policy, '14d')
-                 FROM entries WHERE deletion_date IS NOT NULL ORDER BY deletion_date DESC",
+                "SELECT e.id, e.title, e.ext, e.deletion_date, COALESCE(e.deletion_policy, '14d'),
+                        COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
+                        (SELECT COALESCE(json_group_array(ef.folder_id), '[]')
+                         FROM entry_folders ef WHERE ef.entry_id = e.id),
+                        (SELECT COALESCE(json_group_array(el.url), '[]')
+                         FROM entry_links el WHERE el.entry_id = e.id)
+                 FROM entries e
+                 WHERE e.deletion_date IS NOT NULL
+                 ORDER BY e.deletion_date DESC",
             )?;
             let entries: Vec<Value> = e_stmt
                 .query_map([], |r| {
+                    let folder_ids_json = r.get::<_, String>(6)?;
+                    let links_json = r.get::<_, String>(7)?;
                     Ok(json!({
                         "id": r.get::<_, i64>(0)?,
                         "title": r.get::<_, String>(1)?,
                         "ext": r.get::<_, String>(2)?,
                         "deletion_date": r.get::<_, String>(3)?,
                         "deletion_policy": r.get::<_, String>(4)?,
+                        "thumb_key": r.get::<_, String>(5)?,
+                        "folder_ids": serde_json::from_str::<Vec<String>>(&folder_ids_json).unwrap_or_default(),
+                        "links": serde_json::from_str::<Vec<String>>(&links_json).unwrap_or_default(),
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

@@ -176,7 +176,14 @@ pub enum PaletteAction {
 pub enum TrashAction {
     SoftDeleteEntries { entry_ids: Vec<i64>, policy: String },
     SoftDeleteFolder { folder_id: String, policy: String },
-    Restore { #[serde(default)] entry_ids: Vec<i64>, #[serde(default)] folder_ids: Vec<String> },
+    Restore {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        folder_ids: Vec<String>,
+        #[serde(default)]
+        restore_contents: Option<bool>,
+    },
     SetPolicy { #[serde(default)] entry_ids: Vec<i64>, #[serde(default)] folder_ids: Vec<String>, policy: String },
     Purge { #[serde(default)] entry_ids: Vec<i64>, #[serde(default)] folder_ids: Vec<String> },
 }
@@ -684,7 +691,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("palette.set", OpKind::Message, "Override entry color palette", serde_json::json!({"type":"object","required":["entry_id","colors"]})),
         spec("trash.soft_delete_entries", OpKind::Message, "Soft-delete entries with deletion policy", serde_json::json!({"type":"object","required":["entry_ids","policy"]})),
         spec("trash.soft_delete_folder", OpKind::Message, "Soft-delete a folder with deletion policy", serde_json::json!({"type":"object","required":["folder_id","policy"]})),
-        spec("trash.restore", OpKind::Message, "Restore trashed entries or folders", serde_json::json!({"type":"object"})),
+        spec("trash.restore", OpKind::Message, "Restore trashed entries or folders", serde_json::json!({"type":"object","properties":{"entry_ids":{"type":"array"},"folder_ids":{"type":"array"},"restore_contents":{"type":"boolean"}}})),
         spec("trash.set_policy", OpKind::Message, "Change deletion policy for trashed items", serde_json::json!({"type":"object","required":["policy"]})),
         spec("trash.purge", OpKind::Message, "Permanently purge trashed metadata/virtual entries", serde_json::json!({"type":"object"})),
         spec("trash.list_by_policy", OpKind::Query, "List trashed items grouped by policy", serde_json::json!({"type":"object"})),

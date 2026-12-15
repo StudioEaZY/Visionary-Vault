@@ -1,0 +1,20 @@
+id: trash-salvage-ui
+title: Render nested Trash hierarchy, restore contents prompt, and Salvage load-more
+statement: 'Implement Trash/Salvage hierarchy and pagination: trash listing exposes folder IDs, links, and thumb keys; folder restore supports contents vs folder-only; Trash renders nested folders and entries with restore prompt; Salvage supports load-more pagination. Add engine test and verify.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+from_turns:
+- t0010
+history:
+- turn: t0010
+  ts: 2026-12-15T01:37:12Z
+  statement: 'Implement Trash/Salvage hierarchy and pagination: trash listing exposes folder IDs, links, and thumb keys; folder restore supports contents vs folder-only; Trash renders nested folders and entries with restore prompt; Salvage supports load-more pagination. Add engine test and verify.'
+created: 2026-12-15T01:37:12Z
+updated: 2026-12-15T01:37:12Z
+task: task-t0010
