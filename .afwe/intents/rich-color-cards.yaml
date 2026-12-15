@@ -1,0 +1,17 @@
+id: rich-color-cards
+title: Render richer color cards with hex and copy affordance
+statement: 'Implement Phase 2 rich gallery cards on the parity branch: audio waveform hover playback/scrub and progress, video hover seek progress bar, animated image hover playback, lazy 3D orbit preview for GLB/GLTF, richer color thumbnails with copy affordance, and bounded heavy-media behavior. Preserve the River no-crop invariant and prior Phase 2 grouping/navigation work. Verify and commit.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/GalleryCard.tsx
+from_turns:
+- t0007
+history:
+- turn: t0007
+  ts: 2026-12-15T01:07:07Z
+  statement: 'Implement Phase 2 rich gallery cards on the parity branch: audio waveform hover playback/scrub and progress, video hover seek progress bar, animated image hover playback, lazy 3D orbit preview for GLB/GLTF, richer color thumbnails with copy affordance, and bounded heavy-media behavior. Preserve the River no-crop invariant and prior Phase 2 grouping/navigation work. Verify and commit.'
+created: 2026-12-15T01:07:07Z
+updated: 2026-12-15T01:07:07Z
+task: task-t0007

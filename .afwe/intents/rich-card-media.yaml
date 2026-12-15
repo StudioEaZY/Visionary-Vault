@@ -1,0 +1,17 @@
+id: rich-card-media
+title: Add audio waveform playback/scrub, video progress, animated hover, and lazy 3D previews
+statement: Hover media previews must remain lightweight, pause when leaving, seek from pointer movement, and never interfere with selection or drag.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/components/GalleryCard.tsx
+from_turns:
+- t0007
+history:
+- turn: t0007
+  ts: 2026-12-15T01:07:07Z
+  statement: Hover media previews must remain lightweight, pause when leaving, seek from pointer movement, and never interfere with selection or drag.
+created: 2026-12-15T01:07:07Z
+updated: 2026-12-15T01:07:07Z
+task: task-t0007

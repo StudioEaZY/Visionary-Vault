@@ -3,6 +3,8 @@ import * as stylex from '@stylexjs/stylex';
 import {
   AlertTriangle,
   Box,
+  Check,
+  Copy,
   FileCode,
   FileText,
   Film,
@@ -138,6 +140,63 @@ const styles = stylex.create({
     borderRadius: '2px',
     backgroundColor: praxisVars.accentPrimary,
     opacity: 0.72,
+  },
+  mediaProgressTrack: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '3px',
+    backgroundColor: 'rgba(5, 8, 12, 0.46)',
+    pointerEvents: 'none',
+  },
+  mediaProgressFill: {
+    height: '100%',
+    backgroundColor: praxisVars.accentPrimary,
+    pointerEvents: 'none',
+  },
+  modelViewer: {
+    width: '100%',
+    height: '100%',
+    pointerEvents: 'none',
+    backgroundColor: 'transparent',
+  },
+  colorHero: {
+    position: 'relative',
+    width: '100%',
+    height: '100%',
+  },
+  colorHexChip: {
+    position: 'absolute',
+    left: '8px',
+    bottom: '8px',
+    paddingInline: '6px',
+    paddingBlock: '3px',
+    borderRadius: '5px',
+    backgroundColor: 'rgba(5, 8, 12, 0.64)',
+    color: '#ffffff',
+    fontSize: '10px',
+    fontFamily: praxisVars.fontMono,
+    backdropFilter: 'blur(8px)',
+    pointerEvents: 'none',
+  },
+  colorCopyBtn: {
+    position: 'absolute',
+    right: '7px',
+    bottom: '7px',
+    width: '24px',
+    height: '24px',
+    borderRadius: '6px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: 'rgba(5, 8, 12, 0.64)',
+    color: '#ffffff',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+    backdropFilter: 'blur(8px)',
   },
   swatchStrip: {
     display: 'flex',
@@ -278,6 +337,9 @@ export const THUMBNAILABLE_EXTS = new Set([
 
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
+const THREE_D_EXTS = new Set(['glb', 'gltf']);
+const ANIMATED_IMAGE_EXTS = new Set(['gif', 'apng', 'webp', 'svg']);
+const AUDIO_BARS = [8, 16, 12, 22, 14, 19, 10, 15, 9, 18, 11, 20, 13, 17, 8, 22, 10, 15];
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
 const DOC_CODE_EXTS = new Set([
   'txt',
@@ -347,20 +409,81 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const ext = card.ext.toLowerCase();
     const [imgFailed, setImgFailed] = useState(false);
     const [videoHover, setVideoHover] = useState(false);
+    const [audioHover, setAudioHover] = useState(false);
+    const [animatedHover, setAnimatedHover] = useState(false);
+    const [modelHover, setModelHover] = useState(false);
+    const [modelReady, setModelReady] = useState(false);
+    const [mediaProgress, setMediaProgress] = useState(0);
+    const [colorCopied, setColorCopied] = useState(false);
     const hoverVideoRef = useRef<HTMLVideoElement>(null);
+    const hoverAudioRef = useRef<HTMLAudioElement>(null);
+    const modelViewerRef = useRef<HTMLElement | null>(null);
+    const copyTimerRef = useRef<number | null>(null);
 
     useEffect(() => {
       setImgFailed(false);
+      setVideoHover(false);
+      setAudioHover(false);
+      setAnimatedHover(false);
+      setModelHover(false);
+      setMediaProgress(0);
+      setColorCopied(false);
     }, [card.id, card.thumb_key]);
+
+    useEffect(() => {
+      const audio = hoverAudioRef.current;
+      if (!audio) return;
+      if (audioHover) {
+        audio.currentTime = 0;
+        const playPromise = audio.play();
+        if (playPromise) void playPromise.catch(() => {});
+      } else {
+        audio.pause();
+        audio.currentTime = 0;
+        setMediaProgress(0);
+      }
+    }, [audioHover]);
+
+    useEffect(() => {
+      if (!modelHover || modelReady) return;
+      let alive = true;
+      const load = async () => {
+        try {
+          if (typeof customElements !== 'undefined' && !customElements.get('model-viewer')) {
+            await import('@google/model-viewer');
+          }
+          if (alive) setModelReady(true);
+        } catch {
+          // keep the lightweight placeholder if the 3D viewer cannot load
+        }
+      };
+      void load();
+      return () => {
+        alive = false;
+      };
+    }, [modelHover, modelReady]);
+
+    useEffect(
+      () => () => {
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+      },
+      [],
+    );
 
     const isVideo = VIDEO_EXTS.has(ext);
     const isAudio = AUDIO_EXTS.has(ext);
+    const isModel = THREE_D_EXTS.has(ext);
+    const isAnimatedRaster = ANIMATED_IMAGE_EXTS.has(ext) && card.is_animated;
     const isFont = FONT_EXTS.has(ext);
     const isDocCode = DOC_CODE_EXTS.has(ext);
     const isColour = ext === 'colour';
     const isAvif = ext === 'avif';
     const hasRaster = THUMBNAILABLE_EXTS.has(ext) && !imgFailed;
     const thumbUrl = vaultTransport.resolveThumbUrl(card.id, card.thumb_key);
+    const assetUrl = vaultTransport.resolveAssetUrl(card.id);
+    const isSingleColor = isColour && card.top_colors.length === 1;
 
     const draggedIds = selected && selectedIds.length > 0 ? selectedIds : [card.id];
     const htmlDragEnabled = !isTauriRuntime();
@@ -384,13 +507,44 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       });
     };
 
-    const handleVideoMove = (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!isVideo || !hoverVideoRef.current) return;
+    const handleMediaMove = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!isVideo && !isAudio && !isModel) return;
       const rect = e.currentTarget.getBoundingClientRect();
       const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-      const dur = hoverVideoRef.current.duration;
-      if (Number.isFinite(dur) && dur > 0) {
-        hoverVideoRef.current.currentTime = dur * pct;
+      if (isVideo && hoverVideoRef.current) {
+        const duration = hoverVideoRef.current.duration;
+        if (Number.isFinite(duration) && duration > 0) {
+          hoverVideoRef.current.currentTime = duration * pct;
+          setMediaProgress(pct);
+        }
+        return;
+      }
+      if (isAudio && hoverAudioRef.current) {
+        const duration = hoverAudioRef.current.duration;
+        if (Number.isFinite(duration) && duration > 0) {
+          hoverAudioRef.current.currentTime = duration * pct;
+          setMediaProgress(pct);
+        }
+        return;
+      }
+      if (isModel && modelViewerRef.current) {
+        const angle = (pct - 0.5) * 240;
+        (modelViewerRef.current as HTMLElement & { cameraOrbit?: string }).cameraOrbit = `${angle}deg 75deg auto`;
+      }
+    };
+
+    const handleCopyColors = async (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        await navigator.clipboard.writeText(
+          card.top_colors.length === 1 ? card.top_colors[0] : card.top_colors.join(', '),
+        );
+        setColorCopied(true);
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => setColorCopied(false), 1400);
+      } catch {
+        // clipboard unavailable
       }
     };
 
@@ -462,19 +616,21 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     }
 
     const mediaStyle: React.CSSProperties =
-      mode === 'landscape'
-        ? { aspectRatio: '16 / 9' }
-        : (mode === 'waterfall' || mode === 'river') && boxHeight
-          ? { height: boxHeight }
-          : (mode === 'waterfall' || mode === 'river') && card.w > 0 && card.h > 0
-            ? { aspectRatio: `${card.w} / ${card.h}` }
-            : mode === 'waterfall'
-              ? { aspectRatio: '1 / 0.9' }
-              : mode === 'river'
-                ? { aspectRatio: '16 / 9' }
-                : mode === 'justified' && boxHeight
-                  ? { height: boxHeight }
-                  : { aspectRatio: '1 / 1' };
+      isAudio && mode !== 'river' && mode !== 'waterfall'
+        ? { aspectRatio: '2 / 1' }
+        : mode === 'landscape'
+          ? { aspectRatio: '16 / 9' }
+          : (mode === 'waterfall' || mode === 'river') && boxHeight
+            ? { height: boxHeight }
+            : (mode === 'waterfall' || mode === 'river') && card.w > 0 && card.h > 0
+              ? { aspectRatio: `${card.w} / ${card.h}` }
+              : mode === 'waterfall'
+                ? { aspectRatio: '1 / 0.9' }
+                : mode === 'river'
+                  ? { aspectRatio: '16 / 9' }
+                  : mode === 'justified' && boxHeight
+                    ? { height: boxHeight }
+                    : { aspectRatio: '1 / 1' };
 
     const footerHeight = showName ? 48 : 26;
 
@@ -497,32 +653,113 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           style={mediaStyle}
           onMouseEnter={() => {
             if (isVideo) setVideoHover(true);
+            if (isAudio) setAudioHover(true);
+            if (isAnimatedRaster) setAnimatedHover(true);
+            if (isModel) setModelHover(true);
           }}
           onMouseLeave={() => {
-            if (isVideo) setVideoHover(false);
+            setVideoHover(false);
+            setAudioHover(false);
+            setAnimatedHover(false);
+            setModelHover(false);
+            setMediaProgress(0);
           }}
-          onMouseMove={handleVideoMove}
+          onMouseMove={handleMediaMove}
         >
           {isColour && card.top_colors.length > 0 ? (
-            <div {...stylex.props(styles.swatchStrip)}>
-              {card.top_colors.map((hex) => (
-                <div
-                  key={hex}
-                  title={hex}
-                  style={{ backgroundColor: hex }}
-                  {...stylex.props(styles.swatchSlice)}
-                />
-              ))}
+            <div
+              style={{
+                position: 'relative',
+                width: '100%',
+                height: '100%',
+                backgroundColor: isSingleColor ? card.top_colors[0] : undefined,
+              }}
+            >
+              {!isSingleColor && (
+                <div {...stylex.props(styles.swatchStrip)}>
+                  {card.top_colors.map((hex) => (
+                    <div
+                      key={hex}
+                      title={hex}
+                      style={{ backgroundColor: hex }}
+                      {...stylex.props(styles.swatchSlice)}
+                    />
+                  ))}
+                </div>
+              )}
+              {isSingleColor && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#ffffff',
+                    fontFamily: praxisVars.fontMono,
+                    fontSize: 18,
+                    fontWeight: 600,
+                    textShadow: '0 1px 8px rgba(0, 0, 0, 0.55)',
+                  }}
+                >
+                  {card.top_colors[0]}
+                </span>
+              )}
+              {isSingleColor && (
+                <span {...stylex.props(styles.colorHexChip)}>{card.top_colors[0]}</span>
+              )}
+              <button
+                type="button"
+                aria-label="Copy color values"
+                title="Copy color values"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => void handleCopyColors(e)}
+                {...stylex.props(styles.colorCopyBtn)}
+              >
+                {colorCopied ? <Check size={12} /> : <Copy size={12} />}
+              </button>
             </div>
           ) : isVideo && videoHover ? (
             <video
               ref={hoverVideoRef}
-              src={vaultTransport.resolveAssetUrl(card.id)}
+              src={assetUrl}
               muted
               loop
               autoPlay
               playsInline
               preload="metadata"
+              onTimeUpdate={(e) => {
+                const duration = e.currentTarget.duration;
+                setMediaProgress(
+                  Number.isFinite(duration) && duration > 0
+                    ? e.currentTarget.currentTime / duration
+                    : 0,
+                );
+              }}
+              {...imageSx}
+            />
+          ) : isModel && modelHover ? (
+            modelReady ? (
+              <model-viewer
+                ref={modelViewerRef}
+                src={assetUrl}
+                alt={card.title}
+                auto-rotate
+                shadow-intensity="0.8"
+                {...stylex.props(styles.modelViewer)}
+              />
+            ) : (
+              <div {...stylex.props(styles.placeholder)}>
+                <Box size={22} />
+                <span {...stylex.props(styles.metaRow)}>Loading 3D…</span>
+              </div>
+            )
+          ) : isAnimatedRaster && animatedHover ? (
+            <img
+              src={assetUrl}
+              alt={card.title}
+              decoding="async"
+              draggable={false}
               {...imageSx}
             />
           ) : hasRaster ? (
@@ -537,7 +774,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             />
           ) : isVideo ? (
             <video
-              src={`${vaultTransport.resolveAssetUrl(card.id)}#t=0.5`}
+              src={`${assetUrl}#t=0.5`}
               muted
               playsInline
               preload="metadata"
@@ -545,7 +782,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             />
           ) : isAvif ? (
             <img
-              src={vaultTransport.resolveAssetUrl(card.id)}
+              src={assetUrl}
               alt={card.title}
               loading="lazy"
               decoding="async"
@@ -554,11 +791,38 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             />
           ) : isAudio ? (
             <div {...stylex.props(styles.placeholder)}>
+              <audio
+                ref={hoverAudioRef}
+                src={assetUrl}
+                preload="metadata"
+                onTimeUpdate={(e) => {
+                  const duration = e.currentTarget.duration;
+                  setMediaProgress(
+                    Number.isFinite(duration) && duration > 0
+                      ? e.currentTarget.currentTime / duration
+                      : 0,
+                  );
+                }}
+                style={{ display: 'none' }}
+              />
               <Music size={22} />
               <div {...stylex.props(styles.audioWaveRow)}>
-                {[8, 16, 12, 22, 14, 19, 10, 15, 9].map((h, i) => (
-                  <span key={i} {...stylex.props(styles.audioBar)} style={{ height: h }} />
-                ))}
+                {AUDIO_BARS.map((height, index) => {
+                  const active = index / AUDIO_BARS.length <= mediaProgress;
+                  return (
+                    <span
+                      key={index}
+                      {...stylex.props(styles.audioBar)}
+                      style={{
+                        height,
+                        opacity: active ? 1 : 0.32,
+                        backgroundColor: active
+                          ? praxisVars.accentPrimary
+                          : praxisVars.textMuted,
+                      }}
+                    />
+                  );
+                })}
               </div>
               <span {...stylex.props(styles.metaRow)}>.{card.ext}</span>
             </div>
@@ -588,6 +852,15 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             <div {...stylex.props(styles.placeholder)}>
               <FallbackIcon ext={ext} />
               <span {...stylex.props(styles.metaRow)}>.{card.ext}</span>
+            </div>
+          )}
+
+          {(videoHover || audioHover) && (
+            <div {...stylex.props(styles.mediaProgressTrack)}>
+              <div
+                {...stylex.props(styles.mediaProgressFill)}
+                style={{ width: `${Math.max(0, Math.min(1, mediaProgress)) * 100}%` }}
+              />
             </div>
           )}
 
