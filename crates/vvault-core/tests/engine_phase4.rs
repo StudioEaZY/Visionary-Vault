@@ -67,7 +67,22 @@ fn clipboard_smart_ingest_and_all_ai_ops_work() {
     assert_eq!(pal_res["mode"], json!("created_palette"));
     let pal_id = pal_res["entry_id"].as_i64().unwrap();
 
-    // 4. AI actions: DescribeEntry, SuggestTags, SuggestFolders, SalvageLore, GenerateTheme
+    // 4. AI queries: route explicitly to the local heuristics provider
+    call_op(
+        &mut d,
+        "settings.set",
+        json!({
+            "key": "ai.config",
+            "value": {
+                "providers": [],
+                "routing": {
+                    "chat": { "provider_id": "local", "model": "heuristics" },
+                    "vision": { "provider_id": "local", "model": "heuristics" }
+                },
+                "personalization": true
+            }
+        }),
+    );
     call_op(&mut d, "folder.create", json!({ "name": "Concept" }));
     let desc = call_op(&mut d, "ai.describe_entry", json!({ "entry_id": eid }));
     assert!(desc["description"].as_str().unwrap().contains("Hero Concept Brief"));

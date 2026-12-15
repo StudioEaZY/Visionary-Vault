@@ -6,6 +6,7 @@ export type DropPayload =
   | { kind: 'entries'; ids: number[]; thumbUrl?: string; title?: string }
   | { kind: 'folder'; id: string; title: string }
   | { kind: 'library'; id: ActiveViewKind; title: string }
+  | { kind: 'tags'; ids: number[]; title: string }
   | { kind: 'trash'; entryIds: number[]; folderIds: string[]; title: string };
 
 type DropTargetKind =
@@ -13,6 +14,7 @@ type DropTargetKind =
   | 'folder-root'
   | 'library'
   | 'gallery'
+  | 'tag-group'
   | 'trash-incinerator';
 
 export interface DropTarget {
@@ -73,6 +75,9 @@ function isCompatible(payload: DropPayload, target: DropTarget): boolean {
   if (payload.kind === 'folder') {
     if (target.kind === 'gallery' || target.kind === 'library') return false;
     return target.kind === 'folder' || target.kind === 'folder-root';
+  }
+  if (payload.kind === 'tags') {
+    return target.kind === 'tag-group';
   }
   // Library views can be reordered by dragging one onto another.
   return target.kind === 'library' && target.id !== payload.id;

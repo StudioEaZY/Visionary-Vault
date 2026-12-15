@@ -1,0 +1,21 @@
+id: interaction-foundations
+title: Add preferences, workspace clipboard, focus zones, and actionable toasts
+statement: Create a versioned preference store, focus-aware command routing, workspace clipboard store, and actionable toasts with hover pause for Phase 1.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+from_turns:
+- t0004
+history:
+- turn: t0004
+  ts: 2026-12-14T23:56:48Z
+  statement: Create a versioned preference store, focus-aware command routing, workspace clipboard store, and actionable toasts with hover pause for Phase 1.
+created: 2026-12-14T23:56:48Z
+updated: 2026-12-14T23:56:48Z
+task: task-t0004

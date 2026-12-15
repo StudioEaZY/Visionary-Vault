@@ -262,6 +262,7 @@ export const InspectorPanelView: React.FC = () => {
   const softDeleteEntries = useVaultStore((s) => s.softDeleteEntries);
   const openLightbox = useVaultStore((s) => s.openLightbox);
   const setManageTagsModalOpen = useVaultStore((s) => s.setManageTagsModalOpen);
+  const setManageFoldersModalOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
   const setEmmetModalOpen = useVaultStore((s) => s.setEmmetModalOpen);
   const aiDescribeEntry = useVaultStore((s) => s.aiDescribeEntry);
   const aiSuggestTags = useVaultStore((s) => s.aiSuggestTags);
@@ -286,7 +287,13 @@ export const InspectorPanelView: React.FC = () => {
   const [aiResult, setAiResult] = useState<{
     description?: string;
     tags?: string[];
-    folders?: Array<{ folder_id: string; name: string; score: number }>;
+    folders?: Array<{
+      folder_id: string | null;
+      name: string;
+      score: number;
+      path?: string;
+      is_new?: boolean;
+    }>;
   } | null>(null);
 
   useEffect(() => {
@@ -311,7 +318,7 @@ export const InspectorPanelView: React.FC = () => {
 
   if (selectedIds.length === 0) {
     return (
-      <div {...stylex.props(styles.root)}>
+      <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
         <div {...stylex.props(styles.section)}>
           <div {...stylex.props(styles.sectionHead)}>
             <span {...stylex.props(styles.sectionTitle)}>Vault Telemetry</span>
@@ -347,7 +354,7 @@ export const InspectorPanelView: React.FC = () => {
     const rotations = [-7, 5, 0];
     const offsets = [-20, 18, 0];
     return (
-      <div {...stylex.props(styles.root)}>
+      <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
         <div {...stylex.props(styles.multiStackWrap)}>
           {(stackCards.length > 0 ? stackCards : selectedIds.slice(0, 3).map((id) => ({ id, thumb_key: '', title: `#${id}` }))).map(
             (item, idx, arr) => {
@@ -423,14 +430,24 @@ export const InspectorPanelView: React.FC = () => {
         <div {...stylex.props(styles.section)}>
           <div {...stylex.props(styles.sectionHead)}>
             <span {...stylex.props(styles.sectionTitle)}>Batch Folder Assignment</span>
-            <button
-              type="button"
-              onClick={() => setEmmetModalOpen(true)}
-              {...stylex.props(styles.miniBtn)}
-            >
-              <FolderPlus size={11} />
-              <span>Multi-Create</span>
-            </button>
+            <div {...stylex.props(sharedStyles.rowCompact)}>
+              <button
+                type="button"
+                onClick={() => setManageFoldersModalOpen(true)}
+                {...stylex.props(styles.miniBtn)}
+              >
+                <FolderOpen size={11} />
+                <span>Manage</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEmmetModalOpen(true)}
+                {...stylex.props(styles.miniBtn)}
+              >
+                <FolderPlus size={11} />
+                <span>Multi-Create</span>
+              </button>
+            </div>
           </div>
           {flatFolders.length > 0 && (
             <PraxisSelect
@@ -457,7 +474,7 @@ export const InspectorPanelView: React.FC = () => {
 
   if (!selectedDetail) {
     return (
-      <div {...stylex.props(styles.root)}>
+      <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
         <PraxisText size="sm" color="secondary">
           {detailLoading ? 'Loading entry details...' : 'Select an entry'}
         </PraxisText>
@@ -468,7 +485,7 @@ export const InspectorPanelView: React.FC = () => {
   const d = selectedDetail;
 
   return (
-    <div {...stylex.props(styles.root)}>
+    <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
       <div
         role="button"
         tabIndex={0}
@@ -716,15 +733,26 @@ export const InspectorPanelView: React.FC = () => {
       <div {...stylex.props(styles.section)}>
         <div {...stylex.props(styles.sectionHead)}>
           <span {...stylex.props(styles.sectionTitle)}>Folders ({d.folders.length})</span>
-          <button
-            type="button"
-            onClick={() => setEmmetModalOpen(true)}
-            {...stylex.props(styles.miniBtn)}
-            aria-label="Open Emmet Multi-Create Folders"
-          >
-            <Plus size={11} />
-            <span>New</span>
-          </button>
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            <button
+              type="button"
+              onClick={() => setManageFoldersModalOpen(true)}
+              {...stylex.props(styles.miniBtn)}
+              aria-label="Manage folders for the selected asset"
+            >
+              <FolderOpen size={11} />
+              <span>Manage</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setEmmetModalOpen(true)}
+              {...stylex.props(styles.miniBtn)}
+              aria-label="Open Emmet Multi-Create Folders"
+            >
+              <Plus size={11} />
+              <span>New</span>
+            </button>
+          </div>
         </div>
         {d.folders.length > 0 && (
           <div {...stylex.props(sharedStyles.rowWrap)}>
@@ -852,14 +880,17 @@ export const InspectorPanelView: React.FC = () => {
         )}
         {aiResult?.folders && aiResult.folders.length > 0 && (
           <div {...stylex.props(sharedStyles.rowWrap)}>
-            {aiResult.folders.map((f) => (
-              <PraxisButton
-                key={f.folder_id}
-                label={`+ ${f.name}`}
-                variant="ghost"
-                onClick={() => void assignEntriesToFolder(f.folder_id, [d.id])}
-              />
-            ))}
+            {aiResult.folders.map((f) => {
+              if (!f.folder_id) return null;
+              return (
+                <PraxisButton
+                  key={f.folder_id}
+                  label={`+ ${f.path ?? f.name}`}
+                  variant="ghost"
+                  onClick={() => void assignEntriesToFolder(f.folder_id as string, [d.id])}
+                />
+              );
+            })}
           </div>
         )}
       </div>

@@ -1,0 +1,26 @@
+id: manage-folders-modal
+title: Add the Manage Folders modal and folder tooling
+statement: Provide fuzzy full-path search, tree multi-selection, nested/Emmet creation, AI suggestions, folder icon selection, sibling reorder, inline rename, batch apply, and pointer-based tag drag and drop.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/messages.rs
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+from_turns:
+- t0004
+history:
+- turn: t0004
+  ts: 2026-12-14T23:56:48Z
+  statement: Provide fuzzy full-path search, tree multi-selection, nested/Emmet creation, AI suggestions, folder icon selection, sibling reorder, inline rename, batch apply, and pointer-based tag drag and drop.
+created: 2026-12-14T23:56:48Z
+updated: 2026-12-14T23:56:48Z
+task: task-t0004

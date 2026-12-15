@@ -1,0 +1,27 @@
+id: ai-provider-platform
+title: Replace Gemini-only heuristic AI with a BYOK OpenAI-compatible provider platform
+statement: Use extensible read-only ai queries for generation, provider/model/capability routing in ai.config, secure keychain or env secrets, explicit local fallback provider, and provider-backed UI surfaces.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/Cargo.toml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+from_turns:
+- t0004
+history:
+- turn: t0004
+  ts: 2026-12-14T23:56:48Z
+  statement: Use extensible read-only ai queries for generation, provider/model/capability routing in ai.config, secure keychain or env secrets, explicit local fallback provider, and provider-backed UI surfaces.
+created: 2026-12-14T23:56:48Z
+updated: 2026-12-14T23:56:48Z
+task: task-t0004

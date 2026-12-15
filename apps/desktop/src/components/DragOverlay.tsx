@@ -75,7 +75,9 @@ export const DragOverlay: React.FC = () => {
       ? `${drag.payload.ids.length} ${drag.payload.ids.length === 1 ? 'asset' : 'assets'}`
       : drag.payload.kind === 'folder'
         ? drag.payload.title
-        : drag.payload.title;
+        : drag.payload.kind === 'tags'
+          ? `${drag.payload.ids.length} ${drag.payload.ids.length === 1 ? 'tag' : 'tags'}`
+          : drag.payload.title;
 
   return (
     <div

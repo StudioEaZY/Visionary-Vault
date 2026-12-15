@@ -9,9 +9,10 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{http::Response, Emitter, State};
 use vvault_core::{
-    mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range, query_vault_dir, read_file_range,
-    resolve_asset_file_for_dir, resolve_thumb_file_for_dir, scan_roots_with_progress, Dispatcher,
-    EntryQuery, OpSpec, ParsedOp, ScanProgressEvent, VaultDb, VaultQuery,
+    ai_secret_status, delete_ai_secret, mime_type_for_ext, op_catalog, parse_dot_op,
+    parse_http_range, query_vault_dir, read_file_range, resolve_asset_file_for_dir,
+    resolve_thumb_file_for_dir, scan_roots_with_progress, set_ai_secret, Dispatcher, EntryQuery,
+    OpSpec, ParsedOp, ScanProgressEvent, VaultDb, VaultQuery,
 };
 
 const MAX_OPEN_RANGE_CHUNK: u64 = 2 * 1024 * 1024;
@@ -385,6 +386,21 @@ fn vvault_open_crash_log() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn vvault_ai_secret_set(provider_id: String, secret: String) -> Result<(), String> {
+    set_ai_secret(&provider_id, &secret).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_ai_secret_delete(provider_id: String) -> Result<(), String> {
+    delete_ai_secret(&provider_id).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_ai_secret_status(provider_id: String) -> bool {
+    ai_secret_status(&provider_id)
+}
+
+#[tauri::command]
 fn vvault_scan_async(
     app: tauri::AppHandle,
     state: State<'_, AppEngineState>,
@@ -721,7 +737,10 @@ pub fn run() {
             vvault_log_crash,
             vvault_get_last_crash,
             vvault_clear_last_crash,
-            vvault_open_crash_log
+            vvault_open_crash_log,
+            vvault_ai_secret_set,
+            vvault_ai_secret_delete,
+            vvault_ai_secret_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running Visionary Vault Tauri application");

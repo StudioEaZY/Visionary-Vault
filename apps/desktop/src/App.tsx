@@ -26,6 +26,8 @@ import { GalleryPanel } from './panels/GalleryPanel';
 import { InspectorPanelView } from './panels/InspectorPanelView';
 import { SidebarPanel } from './panels/SidebarPanel';
 import { useVaultStore } from './store/vaultStore';
+import { copySelection, duplicateSelection, pasteClipboard } from './clipboard/clipboardActions';
+import { useClipboardStore, type FocusZone } from './clipboard/clipboardStore';
 import { vaultTransport, type CrashReportDto } from './transport';
 
 const CommandPaletteModal = lazy(() =>
@@ -51,6 +53,9 @@ const LightboxModal = lazy(() =>
 );
 const ManageTagsModal = lazy(() =>
   import('./components/ManageTagsModal').then((m) => ({ default: m.ManageTagsModal })),
+);
+const ManageFoldersModal = lazy(() =>
+  import('./components/ManageFoldersModal').then((m) => ({ default: m.ManageFoldersModal })),
 );
 const SettingsSnapshotsModal = lazy(() =>
   import('./components/SettingsSnapshotsModal').then((m) => ({
@@ -228,6 +233,7 @@ export default function App() {
   const eagleModalOpen = useVaultStore((s) => s.eagleModalOpen);
   const filtersModalOpen = useVaultStore((s) => s.filtersModalOpen);
   const manageTagsModalOpen = useVaultStore((s) => s.manageTagsModalOpen);
+  const manageFoldersModalOpen = useVaultStore((s) => s.manageFoldersModalOpen);
   const commandPaletteOpen = useVaultStore((s) => s.commandPaletteOpen);
   const emmetModalOpen = useVaultStore((s) => s.emmetModalOpen);
   const folderDeleteOpen = useVaultStore((s) => s.folderDeleteModal.open);
@@ -361,6 +367,13 @@ export default function App() {
   }, [bootstrap]);
 
   useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      const zone = target?.closest('[data-vvault-zone]')?.getAttribute('data-vvault-zone');
+      if (zone === 'gallery' || zone === 'sidebar' || zone === 'inspector') {
+        useClipboardStore.getState().setFocusZone(zone as FocusZone);
+      }
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isInput =
@@ -402,6 +415,27 @@ export default function App() {
 
       if (isInput) return;
 
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'c' || key === 'x') {
+          const handled = copySelection(key === 'c' ? 'copy' : 'cut');
+          if (handled) {
+            e.preventDefault();
+            return;
+          }
+        }
+        if (key === 'v' && useClipboardStore.getState().payload) {
+          e.preventDefault();
+          void pasteClipboard();
+          return;
+        }
+        if (key === 'd') {
+          e.preventDefault();
+          void duplicateSelection();
+          return;
+        }
+      }
+
       if (e.altKey && !e.ctrlKey && !e.metaKey) {
         const modeMap: Record<string, 'grid' | 'list' | 'waterfall' | 'landscape' | 'justified' | 'river'> = {
           '1': 'grid',
@@ -421,6 +455,12 @@ export default function App() {
       if (e.shiftKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         useVaultStore.getState().setManageTagsModalOpen(true);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        useVaultStore.getState().setManageFoldersModalOpen(true);
         return;
       }
 
@@ -488,9 +528,11 @@ export default function App() {
       }
     };
 
+    window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('paste', onPaste);
     return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('paste', onPaste);
     };
@@ -542,6 +584,7 @@ export default function App() {
           {eagleModalOpen && <EaglePortModal />}
           {filtersModalOpen && <FiltersModal />}
           {manageTagsModalOpen && <ManageTagsModal />}
+          {manageFoldersModalOpen && <ManageFoldersModal />}
           {commandPaletteOpen && <CommandPaletteModal />}
           {emmetModalOpen && <EmmetFolderModal />}
           {folderDeleteOpen && <FolderDeleteModal />}

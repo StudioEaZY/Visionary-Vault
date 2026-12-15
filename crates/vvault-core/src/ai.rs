@@ -1,0 +1,1309 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::time::{Duration, Instant};
+
+use reqwest::blocking::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::db::VaultDb;
+use crate::handlers::clipboard_ai::handle_ai_action;
+use crate::media::mime_type_for_ext;
+use crate::messages::{AiAction, AiQuery};
+use crate::CoreError;
+
+const AI_CONFIG_KEY: &str = "ai.config";
+const KEYRING_SERVICE: &str = "vvault.ai";
+const DEFAULT_CHAT_PATH: &str = "chat/completions";
+const DEFAULT_MODELS_PATH: &str = "models";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum AiCapability {
+    Chat,
+    Vision,
+    Embeddings,
+    Rerank,
+    Upscale,
+    ImageGeneration,
+}
+
+impl AiCapability {
+    fn route_key(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Vision => "vision",
+            Self::Embeddings => "embeddings",
+            Self::Rerank => "rerank",
+            Self::Upscale => "upscale",
+            Self::ImageGeneration => "image_generation",
+        }
+    }
+
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AiModelConfig {
+    pub id: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub capabilities: Vec<AiCapability>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AiProviderConfig {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
+    pub base_url: String,
+    #[serde(default)]
+    pub api_key_ref: Option<String>,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
+    #[serde(default)]
+    pub models: Vec<AiModelConfig>,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(default = "default_chat_path")]
+    pub chat_path: String,
+    #[serde(default = "default_models_path")]
+    pub models_path: String,
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AiModelRef {
+    pub provider_id: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AiConfig {
+    #[serde(default)]
+    pub providers: Vec<AiProviderConfig>,
+    #[serde(default)]
+    pub routing: BTreeMap<String, AiModelRef>,
+    #[serde(default = "default_true")]
+    pub personalization: bool,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            providers: Vec::new(),
+            routing: BTreeMap::new(),
+            personalization: true,
+        }
+    }
+}
+
+fn default_protocol() -> String {
+    "openai_compatible".to_string()
+}
+fn default_enabled() -> bool {
+    true
+}
+fn default_true() -> bool {
+    true
+}
+fn default_chat_path() -> String {
+    DEFAULT_CHAT_PATH.to_string()
+}
+fn default_models_path() -> String {
+    DEFAULT_MODELS_PATH.to_string()
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedTarget {
+    provider: Option<AiProviderConfig>,
+    model: String,
+    local: bool,
+    vision: bool,
+}
+
+#[derive(Debug, Clone)]
+struct FolderInfo {
+    id: String,
+    name: String,
+    path: String,
+}
+
+#[derive(Debug, Clone)]
+struct EntryContext {
+    title: String,
+    filename: String,
+    ext: String,
+    width: i64,
+    height: i64,
+    size_bytes: i64,
+    note: String,
+    rel_path: Option<String>,
+    thumbnail: Option<Vec<u8>>,
+    thumbnail_ext: String,
+    tags: Vec<String>,
+    folders: Vec<String>,
+    links: Vec<String>,
+    colors: Vec<String>,
+}
+
+fn load_config(vault: &VaultDb) -> Result<AiConfig, CoreError> {
+    let raw: Option<String> = vault
+        .reader
+        .query_row(
+            "SELECT value_json FROM settings WHERE key = ?1",
+            rusqlite::params![AI_CONFIG_KEY],
+            |r| r.get(0),
+        )
+        .ok();
+    match raw {
+        Some(raw) if !raw.trim().is_empty() => {
+            serde_json::from_str(&raw).map_err(|err| CoreError::Validation(format!("invalid ai.config: {err}")))
+        }
+        _ => Ok(AiConfig::default()),
+    }
+}
+
+fn secret_ref_label(api_key_ref: Option<&str>) -> Option<String> {
+    api_key_ref
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != "none")
+        .map(ToString::to_string)
+}
+
+fn resolve_api_key(provider: &AiProviderConfig) -> Result<Option<String>, CoreError> {
+    let Some(key_ref) = secret_ref_label(provider.api_key_ref.as_deref()) else {
+        return Ok(None);
+    };
+    if let Some(var) = key_ref.strip_prefix("env:") {
+        let var = var.trim();
+        if var.is_empty() {
+            return Err(CoreError::Validation(
+                "API key reference env: requires a variable name".into(),
+            ));
+        }
+        return std::env::var(var)
+            .map(Some)
+            .map_err(|_| CoreError::Validation(format!("environment variable {var} is not set")));
+    }
+    if key_ref == "keyring" || key_ref.starts_with("keyring:") {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        {
+            let account = key_ref.strip_prefix("keyring:").unwrap_or(&provider.id);
+            let entry = keyring::Entry::new(KEYRING_SERVICE, account)
+                .map_err(|err| CoreError::Validation(format!("OS keychain unavailable: {err}")))?;
+            return entry
+                .get_password()
+                .map(Some)
+                .map_err(|_| CoreError::Validation("API key is not present in the OS keychain".into()));
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        {
+            return Err(CoreError::Validation(
+                "OS keychain secret refs are not supported on this platform; use env:VAR".into(),
+            ));
+        }
+    }
+    Err(CoreError::Validation(format!(
+        "unsupported API key reference: {key_ref}"
+    )))
+}
+
+pub fn set_ai_secret(provider_id: &str, secret: &str) -> Result<(), CoreError> {
+    let secret = secret.trim();
+    if secret.is_empty() {
+        return Err(CoreError::Validation("API key cannot be empty".into()));
+    }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, provider_id)
+            .map_err(|err| CoreError::Validation(format!("OS keychain unavailable: {err}")))?;
+        entry
+            .set_password(secret)
+            .map_err(|err| CoreError::Validation(format!("could not store API key: {err}")))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (provider_id, secret);
+        Err(CoreError::Validation(
+            "OS keychain is not supported on this platform; use env:VAR".into(),
+        ))
+    }
+}
+
+pub fn delete_ai_secret(provider_id: &str) -> Result<(), CoreError> {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, provider_id)
+            .map_err(|err| CoreError::Validation(format!("OS keychain unavailable: {err}")))?;
+        entry
+            .delete_credential()
+            .map_err(|err| CoreError::Validation(format!("could not delete API key: {err}")))?;
+        Ok(())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = provider_id;
+        Err(CoreError::Validation(
+            "OS keychain is not supported on this platform; use env:VAR".into(),
+        ))
+    }
+}
+
+pub fn ai_secret_status(provider_id: &str) -> bool {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        keyring::Entry::new(KEYRING_SERVICE, provider_id)
+            .ok()
+            .and_then(|entry| entry.get_password().ok())
+            .is_some()
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = provider_id;
+        false
+    }
+}
+
+fn provider_key_present(provider: &AiProviderConfig) -> bool {
+    let Some(key_ref) = secret_ref_label(provider.api_key_ref.as_deref()) else {
+        return false;
+    };
+    if let Some(var) = key_ref.strip_prefix("env:") {
+        return std::env::var(var.trim()).ok().is_some_and(|value| !value.is_empty());
+    }
+    if let Some(account) = key_ref.strip_prefix("keyring:") {
+        return ai_secret_status(account);
+    }
+    if key_ref == "keyring" {
+        return ai_secret_status(&provider.id);
+    }
+    false
+}
+
+fn folder_catalog(vault: &VaultDb) -> Result<Vec<FolderInfo>, CoreError> {
+    let mut stmt = vault.reader.prepare(
+        "SELECT id, name, parent_id FROM folders WHERE deletion_date IS NULL ORDER BY sort_order, name",
+    )?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let by_id: HashMap<String, (String, Option<String>)> = rows
+        .iter()
+        .map(|(id, name, parent)| (id.clone(), (name.clone(), parent.clone())))
+        .collect();
+    let mut out = Vec::new();
+    for (id, name, _) in &rows {
+        let mut parts = vec![name.clone()];
+        let mut parent = by_id.get(id).and_then(|(_, p)| p.clone());
+        let mut guard = 0usize;
+        while let Some(pid) = parent {
+            guard += 1;
+            if guard > 256 {
+                break;
+            }
+            let Some((pname, next)) = by_id.get(&pid) else {
+                break;
+            };
+            parts.push(pname.clone());
+            parent = next.clone();
+        }
+        parts.reverse();
+        out.push(FolderInfo {
+            id: id.clone(),
+            name: name.clone(),
+            path: parts.join("/"),
+        });
+    }
+    out.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
+    Ok(out)
+}
+
+fn load_entry_context(vault: &VaultDb, entry_id: i64) -> Result<EntryContext, CoreError> {
+    let row = vault.reader.query_row(
+        "SELECT e.title, e.filename, e.ext, e.width, e.height, e.size_bytes, e.note,
+                e.rel_path, r.abs_path, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT))
+         FROM entries e LEFT JOIN roots r ON r.id = e.root_id WHERE e.id = ?1",
+        rusqlite::params![entry_id],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, Option<String>>(8)?,
+                r.get::<_, String>(9)?,
+            ))
+        },
+    );
+    let (
+        title,
+        filename,
+        ext,
+        width,
+        height,
+        size_bytes,
+        note,
+        rel_path,
+        root_abs,
+        thumb_key,
+    ) = row.map_err(|_| CoreError::NotFound(format!("entry {entry_id} not found")))?;
+    let abs_path = root_abs.and_then(|root| rel_path.as_ref().map(|rel| format!("{root}/{rel}")));
+
+    let mut tag_stmt = vault.reader.prepare(
+        "SELECT t.name FROM tags t JOIN entry_tags et ON et.tag_id = t.id
+         WHERE et.entry_id = ?1 ORDER BY t.name",
+    )?;
+    let tags: Vec<String> = tag_stmt
+        .query_map(rusqlite::params![entry_id], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let folder_catalog = folder_catalog(vault)?;
+    let folder_by_id: HashMap<&str, &FolderInfo> =
+        folder_catalog.iter().map(|f| (f.id.as_str(), f)).collect();
+    let mut folder_stmt = vault.reader.prepare(
+        "SELECT folder_id FROM entry_folders WHERE entry_id = ?1 ORDER BY folder_id",
+    )?;
+    let folders: Vec<String> = folder_stmt
+        .query_map(rusqlite::params![entry_id], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .filter_map(|id| folder_by_id.get(id.as_str()).map(|f| f.path.clone()))
+        .collect();
+
+    let mut link_stmt = vault
+        .reader
+        .prepare("SELECT url FROM entry_links WHERE entry_id = ?1 ORDER BY id")?;
+    let links: Vec<String> = link_stmt
+        .query_map(rusqlite::params![entry_id], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut pal_stmt = vault
+        .reader
+        .prepare("SELECT hex FROM entry_palettes WHERE entry_id = ?1 ORDER BY rank")?;
+    let colors: Vec<String> = pal_stmt
+        .query_map(rusqlite::params![entry_id], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let thumb_path = vault
+        .vault_dir
+        .join("thumbs")
+        .join(format!("{thumb_key}.webp"));
+    let mut thumbnail = fs::read(&thumb_path).ok();
+    let mut thumbnail_ext = "webp".to_string();
+    if thumbnail.is_none() {
+        let source_ext = ext.to_ascii_lowercase();
+        if matches!(
+            source_ext.as_str(),
+            "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif"
+        ) {
+            if let Some(path) = abs_path.as_ref() {
+                if let Ok(meta) = fs::metadata(path) {
+                    if meta.len() <= 6 * 1024 * 1024 {
+                        if let Ok(bytes) = fs::read(path) {
+                            thumbnail = Some(bytes);
+                            thumbnail_ext = source_ext;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(EntryContext {
+        title,
+        filename,
+        ext,
+        width,
+        height,
+        size_bytes,
+        note,
+        rel_path,
+        thumbnail,
+        thumbnail_ext,
+        tags,
+        folders,
+        links,
+        colors,
+    })
+}
+
+fn provider_candidates(config: &AiConfig) -> Vec<(&AiProviderConfig, &AiModelConfig)> {
+    let mut out = Vec::new();
+    for provider in &config.providers {
+        if !provider.enabled {
+            continue;
+        }
+        for model in &provider.models {
+            out.push((provider, model));
+        }
+    }
+    out
+}
+
+fn model_has_capability(model: &AiModelConfig, capability: AiCapability) -> bool {
+    model.capabilities.contains(&capability)
+}
+
+fn resolve_target(
+    config: &AiConfig,
+    wants_vision: bool,
+    provider_id: Option<&str>,
+    model: Option<&str>,
+) -> Result<ResolvedTarget, CoreError> {
+    let explicit_provider = provider_id.map(str::trim).filter(|p| !p.is_empty());
+    let explicit_model = model.map(str::trim).filter(|m| !m.is_empty());
+
+    if explicit_provider == Some("local") || (explicit_provider.is_none() && explicit_model == Some("heuristics")) {
+        return Ok(ResolvedTarget {
+            provider: None,
+            model: "heuristics".into(),
+            local: true,
+            vision: false,
+        });
+    }
+
+    let route = if explicit_provider.is_none() && explicit_model.is_none() {
+        config
+            .routing
+            .get(if wants_vision { "vision" } else { "chat" })
+            .or_else(|| (wants_vision).then(|| config.routing.get("chat")).flatten())
+    } else {
+        None
+    };
+
+    if let Some(route) = route {
+        if route.provider_id == "local" {
+            return Ok(ResolvedTarget {
+                provider: None,
+                model: "heuristics".into(),
+                local: true,
+                vision: false,
+            });
+        }
+        let Some(provider) = config.providers.iter().find(|p| p.id == route.provider_id && p.enabled) else {
+            return Err(CoreError::Validation(format!(
+                "AI route references missing provider {}",
+                route.provider_id
+            )));
+        };
+        let model_config = provider.models.iter().find(|m| m.id == route.model).cloned();
+        let vision = model_config
+            .as_ref()
+            .map(|m| model_has_capability(m, AiCapability::Vision))
+            .unwrap_or(wants_vision);
+        return Ok(ResolvedTarget {
+            provider: Some(provider.clone()),
+            model: route.model.clone(),
+            local: false,
+            vision,
+        });
+    }
+
+    if let Some(provider) = explicit_provider {
+        let Some(provider) = config.providers.iter().find(|p| p.id == provider && p.enabled) else {
+            return Err(CoreError::Validation(format!(
+                "AI provider {provider} is not configured"
+            )));
+        };
+        if let Some(model_id) = explicit_model {
+            let model_config = provider.models.iter().find(|m| m.id == model_id).cloned();
+            let vision = model_config
+                .as_ref()
+                .map(|m| model_has_capability(m, AiCapability::Vision))
+                .unwrap_or(wants_vision);
+            return Ok(ResolvedTarget {
+                provider: Some(provider.clone()),
+                model: model_id.to_string(),
+                local: false,
+                vision,
+            });
+        }
+        let selected = provider
+            .models
+            .iter()
+            .find(|model| model_has_capability(model, if wants_vision { AiCapability::Vision } else { AiCapability::Chat }))
+            .or_else(|| provider.models.first())
+            .ok_or_else(|| {
+                CoreError::Validation(format!("AI provider {provider} has no configured models", provider = provider.id))
+            })?;
+        return Ok(ResolvedTarget {
+            provider: Some(provider.clone()),
+            model: selected.id.clone(),
+            local: false,
+            vision: model_has_capability(selected, AiCapability::Vision),
+        });
+    }
+
+    if let Some(model_id) = explicit_model {
+        if let Some((provider, model_config)) = provider_candidates(config)
+            .into_iter()
+            .find(|(_, model)| model.id == model_id)
+        {
+            return Ok(ResolvedTarget {
+                provider: Some(provider.clone()),
+                model: model_config.id.clone(),
+                local: false,
+                vision: model_has_capability(model_config, AiCapability::Vision),
+            });
+        }
+    }
+
+    let capability = if wants_vision { AiCapability::Vision } else { AiCapability::Chat };
+    if let Some((provider, model)) = provider_candidates(config)
+        .into_iter()
+        .find(|(_, model)| model_has_capability(model, capability))
+        .or_else(|| {
+            (wants_vision).then(|| {
+                provider_candidates(config)
+                    .into_iter()
+                    .find(|(_, model)| model_has_capability(model, AiCapability::Chat))
+            })
+            .flatten()
+        })
+    {
+        return Ok(ResolvedTarget {
+            provider: Some(provider.clone()),
+            model: model.id.clone(),
+            local: false,
+            vision: model_has_capability(model, AiCapability::Vision),
+        });
+    }
+
+    Err(CoreError::Validation(
+        "No AI provider configured. Open Settings → AI Providers and add an OpenAI-compatible provider, or select the local heuristics provider.".into(),
+    ))
+}
+
+fn join_url(base: &str, path: &str) -> String {
+    let base = base.trim_end_matches('/');
+    let path = path.trim_start_matches('/');
+    if base.ends_with(&format!("/{path}")) {
+        base.to_string()
+    } else {
+        format!("{base}/{path}")
+    }
+}
+
+fn build_client(provider: &AiProviderConfig) -> Result<Client, CoreError> {
+    Client::builder()
+        .timeout(Duration::from_secs(provider.timeout_secs.unwrap_or(120)))
+        .build()
+        .map_err(|err| CoreError::Validation(format!("could not initialize HTTP client: {err}")))
+}
+
+fn apply_auth_and_headers(
+    request: reqwest::blocking::RequestBuilder,
+    provider: &AiProviderConfig,
+) -> Result<reqwest::blocking::RequestBuilder, CoreError> {
+    let mut request = request;
+    if let Some(key) = resolve_api_key(provider)? {
+        request = request.bearer_auth(key);
+    }
+    for (name, value) in &provider.headers {
+        request = request.header(name, value);
+    }
+    Ok(request)
+}
+
+fn redact_error(status: u16, body: &str, provider: &AiProviderConfig) -> String {
+    let mut text = body.trim().chars().take(600).collect::<String>();
+    if let Some(key) = resolve_api_key(provider).ok().flatten() {
+        if !key.is_empty() {
+            text = text.replace(&key, "***");
+        }
+    }
+    format!("AI provider {} returned HTTP {status}: {text}", provider.id)
+}
+
+fn chat_content(value: &Value) -> Option<String> {
+    let content = value.get("choices")?.get(0)?.get("message")?.get("content")?;
+    if let Some(text) = content.as_str() {
+        return Some(text.to_string());
+    }
+    if let Some(parts) = content.as_array() {
+        let text = parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !text.trim().is_empty() {
+            return Some(text);
+        }
+    }
+    None
+}
+
+fn complete_text(
+    provider: &AiProviderConfig,
+    model: &str,
+    messages: &[Value],
+) -> Result<String, CoreError> {
+    let client = build_client(provider)?;
+    let url = join_url(&provider.base_url, &provider.chat_path);
+    let request = client
+        .post(&url)
+        .json(&json!({ "model": model, "messages": messages }));
+    let request = apply_auth_and_headers(request, provider)?;
+    let response = request
+        .send()
+        .map_err(|err| CoreError::Validation(format!("AI provider {} request failed: {err}", provider.id)))?;
+    let status = response.status();
+    let body = response
+        .text()
+        .map_err(|err| CoreError::Validation(format!("AI provider response read failed: {err}")))?;
+    if !status.is_success() {
+        return Err(CoreError::Validation(redact_error(status.as_u16(), &body, provider)));
+    }
+    let parsed: Value = serde_json::from_str(&body)
+        .map_err(|err| CoreError::Validation(format!("AI provider returned invalid JSON: {err}")))?;
+    chat_content(&parsed)
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| CoreError::Validation("AI provider returned an empty response".into()))
+}
+
+fn list_provider_models(provider: &AiProviderConfig) -> Result<Vec<String>, CoreError> {
+    let client = build_client(provider)?;
+    let url = join_url(&provider.base_url, &provider.models_path);
+    let request = client.get(&url);
+    let request = apply_auth_and_headers(request, provider)?;
+    let response = request
+        .send()
+        .map_err(|err| CoreError::Validation(format!("AI provider {} models request failed: {err}", provider.id)))?;
+    let status = response.status();
+    let body = response
+        .text()
+        .map_err(|err| CoreError::Validation(format!("AI provider response read failed: {err}")))?;
+    if !status.is_success() {
+        return Err(CoreError::Validation(redact_error(status.as_u16(), &body, provider)));
+    }
+    let parsed: Value = serde_json::from_str(&body)
+        .map_err(|err| CoreError::Validation(format!("AI provider returned invalid JSON: {err}")))?;
+    let mut models: Vec<String> = parsed
+        .get("data")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("id").and_then(Value::as_str).map(ToString::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    models.sort();
+    models.dedup();
+    if models.is_empty() {
+        models = provider.models.iter().map(|model| model.id.clone()).collect();
+    }
+    Ok(models)
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut i = 0usize;
+    while i < data.len() {
+        let b0 = data[i];
+        let b1 = if i + 1 < data.len() { data[i + 1] } else { 0 };
+        let b2 = if i + 2 < data.len() { data[i + 2] } else { 0 };
+        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if i + 1 < data.len() { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if i + 2 < data.len() { TABLE[(n & 63) as usize] as char } else { '=' });
+        i += 3;
+    }
+    out
+}
+
+fn trim_for_prompt(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    text.chars().take(max_chars).collect::<String>() + "…"
+}
+
+fn entry_context_prompt(context: &EntryContext, include_personalization: bool) -> String {
+    let mut lines = vec![
+        format!("Title: {}", context.title),
+        format!("Filename: {}", context.filename),
+        format!("Extension: {}", context.ext),
+        format!("Size: {} bytes", context.size_bytes),
+        format!("Dimensions: {}×{}", context.width, context.height),
+    ];
+    if let Some(path) = &context.rel_path {
+        lines.push(format!("Relative path: {path}"));
+    }
+    if !context.note.trim().is_empty() {
+        lines.push(format!("Note: {}", trim_for_prompt(context.note.trim(), 1600)));
+    }
+    if !context.tags.is_empty() {
+        lines.push(format!("Current tags: {}", context.tags.join(", ")));
+    }
+    if !context.folders.is_empty() {
+        lines.push(format!("Current folders: {}", context.folders.join(", ")));
+    }
+    if !context.links.is_empty() {
+        lines.push(format!("Links: {}", context.links.join(", ")));
+    }
+    if !context.colors.is_empty() {
+        lines.push(format!("Palette: {}", context.colors.join(" ")));
+    }
+    if include_personalization {
+        lines.push("Personalization: use your knowledge of the vault context carefully; do not invent facts.".into());
+    }
+    lines.join("\n")
+}
+
+fn user_message_with_image(prompt: String, context: &EntryContext, target: &ResolvedTarget) -> Value {
+    if target.vision {
+        if let Some(bytes) = &context.thumbnail {
+            let mime = mime_type_for_ext(&context.thumbnail_ext);
+            let data_uri = format!("data:{mime};base64,{}", base64_encode(bytes));
+            return json!({
+                "role": "user",
+                "content": [
+                    { "type": "text", "text": prompt },
+                    { "type": "image_url", "image_url": { "url": data_uri } }
+                ]
+            });
+        }
+    }
+    json!({ "role": "user", "content": prompt })
+}
+
+fn extract_json(raw: &str) -> Result<Value, CoreError> {
+    let trimmed = raw.trim();
+    let trimmed = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .unwrap_or(trimmed)
+        .trim_end_matches("```")
+        .trim();
+    if let Ok(value) = serde_json::from_str(trimmed) {
+        return Ok(value);
+    }
+    let start = trimmed.find(['{', '[']);
+    let end = trimmed.rfind(['}', ']']);
+    if let (Some(start), Some(end)) = (start, end) {
+        if end > start {
+            if let Ok(value) = serde_json::from_str(&trimmed[start..=end]) {
+                return Ok(value);
+            }
+        }
+    }
+    Err(CoreError::Validation(format!(
+        "AI response was not valid JSON: {}",
+        trim_for_prompt(trimmed, 240)
+    )))
+}
+
+fn run_local_fallback(vault: &VaultDb, action: AiAction) -> Result<Value, CoreError> {
+    let mut local_db = Some(VaultDb::open_readonly(&vault.vault_dir)?);
+    let (payload, _, _, _) = handle_ai_action(&mut local_db, action)?;
+    Ok(payload)
+}
+
+fn with_engine(mut payload: Value, target: &ResolvedTarget) -> Value {
+    if let Some(object) = payload.as_object_mut() {
+        object.insert(
+            "engine".into(),
+            json!(if target.local {
+                "local-heuristics"
+            } else {
+                "openai-compatible"
+            }),
+        );
+        object.insert(
+            "provider_id".into(),
+            json!(if target.local { "local" } else { target.provider.as_ref().map(|p| p.id.as_str()).unwrap_or("") }),
+        );
+        object.insert("model".into(), json!(target.model));
+    }
+    payload
+}
+
+fn run_remote_or_local(
+    vault: &VaultDb,
+    config: &AiConfig,
+    wants_vision: bool,
+    provider_id: Option<&str>,
+    model: Option<&str>,
+    prompt: String,
+    entry_context: Option<&EntryContext>,
+    local_action: AiAction,
+) -> Result<(Value, ResolvedTarget), CoreError> {
+    let target = resolve_target(config, wants_vision, provider_id, model)?;
+    if target.local {
+        let payload = run_local_fallback(vault, local_action)?;
+        return Ok((payload, target));
+    }
+    let provider = target
+        .provider
+        .clone()
+        .ok_or_else(|| CoreError::Validation("resolved remote AI provider is missing".into()))?;
+    let system = "You are the AI assistant inside Visionary Vault, a local digital asset manager. Return only valid JSON matching the requested schema. Do not invent facts that are not in the supplied context.";
+    let user = match entry_context {
+        Some(context) => user_message_with_image(prompt, context, &target),
+        None => json!({ "role": "user", "content": prompt }),
+    };
+    let messages = vec![json!({ "role": "system", "content": system }), user];
+    let text = complete_text(&provider, &target.model, &messages)?;
+    let parsed = extract_json(&text).unwrap_or(Value::String(text));
+    Ok((parsed, target))
+}
+
+fn provider_status_list(config: &AiConfig) -> Vec<Value> {
+    config
+        .providers
+        .iter()
+        .map(|provider| {
+            let caps: HashSet<String> = provider
+                .models
+                .iter()
+                .flat_map(|model| model.capabilities.iter().map(|cap| cap.route_key().to_string()))
+                .collect();
+            json!({
+                "id": provider.id,
+                "label": provider.label,
+                "protocol": provider.protocol,
+                "base_url": provider.base_url,
+                "enabled": provider.enabled,
+                "api_key_ref": provider.api_key_ref,
+                "key_present": provider_key_present(provider),
+                "models": provider.models,
+                "capabilities": caps
+            })
+        })
+        .collect()
+}
+
+fn handle_entry_task_prompt(
+    context: &EntryContext,
+    include_personalization: bool,
+    task: &str,
+) -> String {
+    let base = entry_context_prompt(context, include_personalization);
+    match task {
+        "describe" => format!(
+            "{base}\n\nDescribe this asset for a searchable creative library. Return JSON: {{\"description\":\"short markdown note\"}}. Focus on visible/useful content, not file-system trivia. Do not invent unseen details."
+        ),
+        "tags" => format!(
+            "{base}\n\nSuggest concise reusable tags. Return JSON: {{\"tags\":[\"tag\"]}}. Prefer existing-style lowercase tags; include only useful tags, at most 12. Do not invent folders or facts."
+        ),
+        "folders" => {
+            let mut prompt = format!(
+                "{base}\n\nSuggest the best matching existing folders (or new folder paths if necessary). Return JSON: {{\"folders\":[{{\"path\":\"Parent/Child\",\"reason\":\"why\"}}]}}. Use at most 6 results."
+            );
+            prompt.push_str("\nExisting vault folders are supplied in the next section when personalization is enabled.");
+            prompt
+        }
+        _ => base,
+    }
+}
+
+fn folder_task_prompt(config: &AiConfig, folders: &[FolderInfo]) -> String {
+    if !config.personalization {
+        return "\nVault folder catalog omitted because AI personalization is disabled.".into();
+    }
+    let paths: Vec<String> = folders.iter().map(|folder| folder.path.clone()).collect();
+    format!(
+        "\nExisting vault folder paths (use exact paths when matching): {}",
+        paths.join(" | ")
+    )
+}
+
+fn tag_task_prompt(config: &AiConfig, vault: &VaultDb) -> Result<String, CoreError> {
+    if !config.personalization {
+        return Ok(String::new());
+    }
+    let mut stmt = vault
+        .reader
+        .prepare("SELECT name FROM tags WHERE name IS NOT NULL ORDER BY name LIMIT 200")?;
+    let tags: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(if tags.is_empty() {
+        String::new()
+    } else {
+        format!("\nExisting vault tags for style/context: {}", tags.join(", "))
+    })
+}
+
+fn normalize_folder_key(path: &str) -> String {
+    path.chars()
+        .filter(|ch| !ch.is_whitespace())
+        .flat_map(|ch| ch.to_lowercase())
+        .collect()
+}
+
+fn suggest_folders_from_ai(
+    data: &Value,
+    folder_catalog: &[FolderInfo],
+) -> Vec<Value> {
+    let existing: HashMap<String, &FolderInfo> = folder_catalog
+        .iter()
+        .map(|folder| (normalize_folder_key(&folder.path), folder))
+        .collect();
+    let names: HashMap<String, &FolderInfo> = folder_catalog
+        .iter()
+        .map(|folder| (folder.name.to_lowercase(), folder))
+        .collect();
+    let items = data
+        .get("folders")
+        .or_else(|| data.get("suggested_folders"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for item in items {
+        let (raw_path, reason, raw_name) = if let Some(path) = item.as_str() {
+            (path.to_string(), None, None)
+        } else if let Some(object) = item.as_object() {
+            let path = object
+                .get("path")
+                .and_then(Value::as_str)
+                .or_else(|| object.get("name").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string();
+            let name = object
+                .get("name")
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            let reason = object
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            (path, reason, name)
+        } else {
+            continue;
+        };
+        if raw_path.trim().is_empty() {
+            continue;
+        }
+        let normalized = normalize_folder_key(&raw_path);
+        let matched = existing.get(&normalized).copied().or_else(|| {
+            raw_name
+                .as_deref()
+                .map(str::to_lowercase)
+                .and_then(|name| names.get(&name).copied())
+        });
+        out.push(json!({
+            "folder_id": matched.map(|folder| folder.id.clone()),
+            "name": matched.map(|folder| folder.name.clone()).or(raw_name).unwrap_or_else(|| raw_path.rsplit('/').next().unwrap_or(&raw_path).to_string()),
+            "path": matched.map(|folder| folder.path.clone()).unwrap_or(raw_path.clone()),
+            "score": 0.9,
+            "is_new": matched.is_none(),
+            "reason": reason
+        }));
+        if out.len() >= 8 {
+            break;
+        }
+    }
+    out
+}
+
+fn normalize_theme_tokens(data: &Value) -> Result<Value, CoreError> {
+    let tokens = data
+        .get("tokens")
+        .and_then(Value::as_object)
+        .or_else(|| data.as_object())
+        .cloned()
+        .ok_or_else(|| CoreError::Validation("AI theme response did not contain tokens".into()))?;
+    let allowed = [
+        "accentPrimary",
+        "accentSoft",
+        "accentContrast",
+        "surfaceCanvas",
+        "surfacePanel",
+        "surfaceStage",
+        "surfaceElevated",
+        "surfaceInset",
+        "borderSubtle",
+        "borderStrong",
+        "textPrimary",
+        "textSecondary",
+        "textMuted",
+    ];
+    let mut safe = serde_json::Map::new();
+    for key in allowed {
+        if let Some(Value::String(value)) = tokens.get(key) {
+            if value.starts_with('#') || value.starts_with("rgba(") || value.starts_with("rgb(") {
+                safe.insert(key.to_string(), Value::String(value.clone()));
+            }
+        }
+    }
+    if safe.is_empty() {
+        return Err(CoreError::Validation(
+            "AI theme response contained no valid color tokens".into(),
+        ));
+    }
+    let color_mode = data
+        .get("color_mode")
+        .and_then(Value::as_str)
+        .filter(|mode| *mode == "light" || *mode == "dark")
+        .unwrap_or("dark");
+    let name = data
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("AI Theme");
+    Ok(json!({ "name": name, "color_mode": color_mode, "tokens": Value::Object(safe) }))
+}
+
+pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value, CoreError> {
+    let vault = db.ok_or(CoreError::VaultNotOpen)?;
+    let config = load_config(vault)?;
+    match q {
+        AiQuery::Status => {
+            let local_provider = json!({
+                "id": "local",
+                "label": "Local heuristics (offline)",
+                "protocol": "local",
+                "base_url": null,
+                "enabled": true,
+                "api_key_ref": null,
+                "key_present": true,
+                "models": [{ "id": "heuristics", "label": "Deterministic local heuristics", "capabilities": ["chat"] }],
+                "capabilities": ["chat"],
+                "built_in": true
+            });
+            Ok(json!({
+                "configured": !config.providers.is_empty() || !config.routing.is_empty(),
+                "providers": provider_status_list(&config),
+                "local_provider": local_provider,
+                "routing": config.routing,
+                "personalization": config.personalization
+            }))
+        }
+        AiQuery::TestProvider { provider_id } => {
+            if provider_id == "local" {
+                return Ok(json!({ "ok": true, "provider_id": "local", "latency_ms": 0, "models": ["heuristics"] }));
+            }
+            let provider = config
+                .providers
+                .iter()
+                .find(|p| p.id == provider_id && p.enabled)
+                .ok_or_else(|| CoreError::NotFound(format!("AI provider {provider_id} not found")))?;
+            let started = Instant::now();
+            let models = list_provider_models(provider)?;
+            let latency_ms = started.elapsed().as_millis() as u64;
+            Ok(json!({
+                "ok": true,
+                "provider_id": provider.id,
+                "latency_ms": latency_ms,
+                "models": models
+            }))
+        }
+        AiQuery::ListModels { provider_id } => {
+            if provider_id == "local" {
+                return Ok(json!(["heuristics"]));
+            }
+            let provider = config
+                .providers
+                .iter()
+                .find(|p| p.id == provider_id && p.enabled)
+                .ok_or_else(|| CoreError::NotFound(format!("AI provider {provider_id} not found")))?;
+            Ok(json!(list_provider_models(provider)?))
+        }
+        AiQuery::DescribeEntry {
+            entry_id,
+            provider_id,
+            model,
+        } => {
+            let context = load_entry_context(vault, entry_id)?;
+            let prompt = handle_entry_task_prompt(&context, config.personalization, "describe");
+            let (payload, target) = run_remote_or_local(
+                vault,
+                &config,
+                true,
+                provider_id.as_deref(),
+                model.as_deref(),
+                prompt,
+                Some(&context),
+                AiAction::DescribeEntry { entry_id },
+            )?;
+            let mut description = payload
+                .get("description")
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+                .or_else(|| payload.as_str().map(ToString::to_string))
+                .unwrap_or_default();
+            if description.trim().is_empty() {
+                return Err(CoreError::Validation("AI provider returned no description".into()));
+            }
+            if description.chars().count() > 5000 {
+                description = description.chars().take(5000).collect();
+            }
+            Ok(with_engine(
+                json!({
+                    "entry_id": entry_id,
+                    "description": description,
+                    "had_note": !context.note.trim().is_empty()
+                }),
+                &target,
+            ))
+        }
+        AiQuery::SuggestTags {
+            entry_id,
+            provider_id,
+            model,
+        } => {
+            let context = load_entry_context(vault, entry_id)?;
+            let mut prompt = handle_entry_task_prompt(&context, config.personalization, "tags");
+            prompt.push_str(&tag_task_prompt(&config, vault)?);
+            let (payload, target) = run_remote_or_local(
+                vault,
+                &config,
+                true,
+                provider_id.as_deref(),
+                model.as_deref(),
+                prompt,
+                Some(&context),
+                AiAction::SuggestTags { entry_id },
+            )?;
+            let items = payload
+                .get("tags")
+                .or_else(|| payload.get("suggested_tags"))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut tags = Vec::new();
+            for item in items {
+                let tag = item
+                    .as_str()
+                    .map(ToString::to_string)
+                    .or_else(|| item.get("name").and_then(Value::as_str).map(ToString::to_string));
+                if let Some(tag) = tag {
+                    let clean = tag.trim().trim_start_matches('#').trim().to_lowercase();
+                    if !clean.is_empty() && clean.chars().count() <= 40 && !tags.contains(&clean) {
+                        tags.push(clean);
+                    }
+                }
+                if tags.len() >= 16 {
+                    break;
+                }
+            }
+            Ok(with_engine(
+                json!({
+                    "entry_id": entry_id,
+                    "suggested_tags": tags
+                }),
+                &target,
+            ))
+        }
+        AiQuery::SuggestFolders {
+            entry_id,
+            provider_id,
+            model,
+        } => {
+            let context = load_entry_context(vault, entry_id)?;
+            let folders = folder_catalog(vault)?;
+            let mut prompt = handle_entry_task_prompt(&context, config.personalization, "folders");
+            prompt.push_str(&folder_task_prompt(&config, &folders));
+            let (payload, target) = run_remote_or_local(
+                vault,
+                &config,
+                true,
+                provider_id.as_deref(),
+                model.as_deref(),
+                prompt,
+                Some(&context),
+                AiAction::SuggestFolders { entry_id },
+            )?;
+            let suggestions = if payload.get("suggested_folders").is_some() && target.local {
+                payload
+                    .get("suggested_folders")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                suggest_folders_from_ai(&payload, &folders)
+            };
+            Ok(with_engine(
+                json!({
+                    "entry_id": entry_id,
+                    "suggested_folders": suggestions
+                }),
+                &target,
+            ))
+        }
+        AiQuery::SalvageLore {
+            salvage_id,
+            provider_id,
+            model,
+        } => {
+            let (title, cause, colors_json): (String, String, String) = vault
+                .reader
+                .query_row(
+                    "SELECT title, cause_of_death, colors_json FROM salvage_palettes WHERE id = ?1",
+                    rusqlite::params![salvage_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .map_err(|_| CoreError::NotFound(format!("salvage palette {salvage_id} not found")))?;
+            let prompt = format!(
+                "Generate a short, witty epitaph/lore for a deleted asset named \"{title}\". Cause of death: {cause}. Palette: {colors_json}. Keep it under 80 words and do not invent personal data. Return JSON: {{\"lore\":\"...\"}}."
+            );
+            let (payload, target) = run_remote_or_local(
+                vault,
+                &config,
+                false,
+                provider_id.as_deref(),
+                model.as_deref(),
+                prompt,
+                None,
+                AiAction::SalvageLore { salvage_id },
+            )?;
+            let lore = payload
+                .get("lore")
+                .and_then(Value::as_str)
+                .or_else(|| payload.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if lore.is_empty() {
+                return Err(CoreError::Validation("AI provider returned empty lore".into()));
+            }
+            Ok(with_engine(
+                json!({ "salvage_id": salvage_id, "lore": lore }),
+                &target,
+            ))
+        }
+        AiQuery::GenerateTheme {
+            prompt,
+            provider_id,
+            model,
+        } => {
+            let original_prompt = prompt.clone();
+            let prompt = format!(
+                "Create a coherent {original_prompt} visual theme for a dark or light desktop asset manager. Return JSON: {{\"name\":\"...\",\"color_mode\":\"dark\",\"tokens\":{{\"accentPrimary\":\"#RRGGBB\",\"surfaceCanvas\":\"#RRGGBB\",\"surfacePanel\":\"#RRGGBB\"}}}}. Use valid hex colors and include only theme tokens."
+            );
+            let (payload, target) = run_remote_or_local(
+                vault,
+                &config,
+                false,
+                provider_id.as_deref(),
+                model.as_deref(),
+                prompt,
+                None,
+                AiAction::GenerateTheme {
+                    prompt: original_prompt,
+                },
+            )?;
+            let theme = normalize_theme_tokens(&payload)?;
+            Ok(with_engine(theme, &target))
+        }
+    }
+}

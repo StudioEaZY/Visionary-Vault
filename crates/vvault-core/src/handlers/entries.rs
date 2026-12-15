@@ -189,6 +189,210 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 None,
             ))
         }
+        EntryAction::Duplicate {
+            entry_ids,
+            folder_override,
+        } => {
+            if entry_ids.is_empty() {
+                return Err(CoreError::Validation("no entries selected to duplicate".into()));
+            }
+            let mut copied_paths: Vec<std::path::PathBuf> = Vec::new();
+            let result = (|| -> Result<(Vec<i64>, bool), CoreError> {
+                let tx = vault.writer.transaction()?;
+                let now = now_iso();
+                let mut new_ids = Vec::new();
+                for entry_id in &entry_ids {
+                    let source = read_duplicate_source(&tx, *entry_id)?;
+                    let new_filename: String;
+                    let new_rel_path: Option<String>;
+                    let new_title: String;
+                    let copy_title = format!("{} (Copy)", source.title);
+                    if let Some(root_id) = source.root_id {
+                        let root_abs = source.root_abs.clone().ok_or_else(|| {
+                            CoreError::NotFound(format!(
+                                "root path missing for entry {entry_id}"
+                            ))
+                        })?;
+                        let rel_path = source.rel_path.clone().ok_or_else(|| {
+                            CoreError::Validation(format!(
+                                "physical entry {entry_id} has no relative path"
+                            ))
+                        })?;
+                        let source_path = std::path::Path::new(&root_abs).join(&rel_path);
+                        if !source_path.is_file() {
+                            return Err(CoreError::NotFound(format!(
+                                "source file is missing: {}",
+                                source_path.display()
+                            )));
+                        }
+                        let ext = source.ext.as_str();
+                        let stem = std::path::Path::new(&source.filename)
+                            .file_stem()
+                            .and_then(|value| value.to_str())
+                            .unwrap_or(source.filename.as_str());
+                        let parent = rel_path
+                            .rsplit_once('/')
+                            .map(|(parent, _)| parent.to_string())
+                            .unwrap_or_default();
+                        let mut copy_index = 1usize;
+                        let (candidate_filename, candidate_rel_path) = loop {
+                            let suffix = if copy_index == 1 {
+                                " (Copy)".to_string()
+                            } else {
+                                format!(" (Copy {copy_index})")
+                            };
+                            let candidate_filename = if ext.is_empty() {
+                                format!("{stem}{suffix}")
+                            } else {
+                                format!("{stem}{suffix}.{ext}")
+                            };
+                            let candidate_rel_path = if parent.is_empty() {
+                                candidate_filename.clone()
+                            } else {
+                                format!("{parent}/{candidate_filename}")
+                            };
+                            let exists_in_db: i64 = tx
+                                .query_row(
+                                    "SELECT COUNT(*) FROM entries WHERE root_id = ?1 AND rel_path = ?2",
+                                    params![root_id, candidate_rel_path],
+                                    |row| row.get(0),
+                                )?;
+                            let candidate_path = std::path::Path::new(&root_abs)
+                                .join(&candidate_rel_path);
+                            if exists_in_db == 0 && !candidate_path.exists() {
+                                break (candidate_filename, candidate_rel_path);
+                            }
+                            copy_index += 1;
+                            if copy_index > 10_000 {
+                                return Err(CoreError::Validation(format!(
+                                    "could not find a free copy name for {}",
+                                    source.filename
+                                )));
+                            }
+                        };
+                        let destination = std::path::Path::new(&root_abs)
+                            .join(&candidate_rel_path);
+                        std::fs::copy(&source_path, &destination)?;
+                        copied_paths.push(destination);
+                        new_filename = candidate_filename;
+                        new_rel_path = Some(candidate_rel_path);
+                        let new_stem = std::path::Path::new(&new_filename)
+                            .file_stem()
+                            .and_then(|value| value.to_str())
+                            .unwrap_or(new_filename.as_str());
+                        new_title = new_stem.to_string();
+                    } else {
+                        let ext = source.ext.as_str();
+                        new_title = copy_title;
+                        new_filename = if ext.is_empty() {
+                            new_title.clone()
+                        } else {
+                            format!("{new_title}.{ext}")
+                        };
+                        new_rel_path = None;
+                    }
+
+                    tx.execute(
+                        "INSERT INTO entries
+                         (root_id, rel_path, filename, ext, title, note, size_bytes, width, height,
+                          duration_ms, file_mtime_ms, quick_hash_blake3, full_hash_blake3,
+                          is_animated, link_status, shadow_rel_path, shadow_mode,
+                          original_missing_since, source_external_id, created_at, modified_at,
+                          indexed_at, deletion_date, deletion_policy)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                                 'ok', NULL, 'none', NULL, NULL, ?15, ?15, ?15, NULL, NULL)",
+                        params![
+                            source.root_id,
+                            new_rel_path,
+                            new_filename,
+                            source.ext,
+                            new_title,
+                            source.note,
+                            source.size_bytes,
+                            source.width,
+                            source.height,
+                            source.duration_ms,
+                            source.file_mtime_ms,
+                            source.quick_hash_blake3,
+                            source.full_hash_blake3,
+                            source.is_animated,
+                            now
+                        ],
+                    )?;
+                    let new_id = tx.last_insert_rowid();
+                    new_ids.push(new_id);
+
+                    tx.execute(
+                        "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, added_at)
+                         SELECT ?1, tag_id, ?2 FROM entry_tags WHERE entry_id = ?3",
+                        params![new_id, now, entry_id],
+                    )?;
+
+                    if let Some(folders) = folder_override.as_ref() {
+                        for folder_id in folders {
+                            tx.execute(
+                                "INSERT OR IGNORE INTO entry_folders (entry_id, folder_id)
+                                 VALUES (?1, ?2)",
+                                params![new_id, folder_id],
+                            )?;
+                        }
+                    } else {
+                        tx.execute(
+                            "INSERT OR IGNORE INTO entry_folders (entry_id, folder_id)
+                             SELECT ?1, folder_id FROM entry_folders WHERE entry_id = ?2",
+                            params![new_id, entry_id],
+                        )?;
+                    }
+
+                    tx.execute(
+                        "INSERT INTO entry_links (entry_id, url, label)
+                         SELECT ?1, url, label FROM entry_links WHERE entry_id = ?2 ORDER BY id",
+                        params![new_id, entry_id],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO entry_palettes (entry_id, rank, hex, r, g, b, l, a, b_ok)
+                         SELECT ?1, rank, hex, r, g, b, l, a, b_ok
+                         FROM entry_palettes WHERE entry_id = ?2",
+                        params![new_id, entry_id],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO entry_fields (entry_id, field_def_id, value_json, updated_at)
+                         SELECT ?1, field_def_id, value_json, ?2
+                         FROM entry_fields WHERE entry_id = ?3",
+                        params![new_id, now, entry_id],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO entry_comments
+                         (id, entry_id, text, rect_x, rect_y, rect_w, rect_h, created_at)
+                         SELECT lower(hex(randomblob(16))), ?1, text, rect_x, rect_y, rect_w, rect_h, ?2
+                         FROM entry_comments WHERE entry_id = ?3",
+                        params![new_id, now, entry_id],
+                    )?;
+                    refresh_entry_fts(&tx, new_id)?;
+                }
+                tx.commit()?;
+                Ok((new_ids, true))
+            })();
+            match result {
+                Ok((new_entry_ids, folders_dirty)) => Ok((
+                    json!({ "new_entry_ids": new_entry_ids, "count": new_entry_ids.len() }),
+                    StateDelta {
+                        updated_entry_ids: new_entry_ids,
+                        facets_dirty: true,
+                        folders_dirty,
+                        ..Default::default()
+                    },
+                    vec![],
+                    None,
+                )),
+                Err(err) => {
+                    for path in copied_paths {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    Err(err)
+                }
+            }
+        }
     }
 }
 
@@ -484,4 +688,60 @@ pub fn attach_top_colors(
         }
     }
     Ok(())
+}
+
+struct DuplicateSource {
+    root_id: Option<i64>,
+    rel_path: Option<String>,
+    filename: String,
+    ext: String,
+    title: String,
+    note: String,
+    size_bytes: i64,
+    width: i64,
+    height: i64,
+    duration_ms: Option<i64>,
+    file_mtime_ms: Option<i64>,
+    quick_hash_blake3: Option<String>,
+    full_hash_blake3: Option<String>,
+    is_animated: i64,
+    root_abs: Option<String>,
+}
+
+fn read_duplicate_source(
+    conn: &rusqlite::Connection,
+    entry_id: i64,
+) -> Result<DuplicateSource, CoreError> {
+    conn.query_row(
+        "SELECT e.root_id, e.rel_path, e.filename, e.ext, e.title, e.note, e.size_bytes,
+                e.width, e.height, e.duration_ms, e.file_mtime_ms, e.quick_hash_blake3,
+                e.full_hash_blake3, e.is_animated, r.abs_path
+         FROM entries e LEFT JOIN roots r ON r.id = e.root_id WHERE e.id = ?1",
+        params![entry_id],
+        |row| {
+            Ok(DuplicateSource {
+                root_id: row.get(0)?,
+                rel_path: row.get(1)?,
+                filename: row.get(2)?,
+                ext: row.get(3)?,
+                title: row.get(4)?,
+                note: row.get(5)?,
+                size_bytes: row.get(6)?,
+                width: row.get(7)?,
+                height: row.get(8)?,
+                duration_ms: row.get(9)?,
+                file_mtime_ms: row.get(10)?,
+                quick_hash_blake3: row.get(11)?,
+                full_hash_blake3: row.get(12)?,
+                is_animated: row.get(13)?,
+                root_abs: row.get(14)?,
+            })
+        },
+    )
+    .map_err(|err| match err {
+        rusqlite::Error::QueryReturnedNoRows => {
+            CoreError::NotFound(format!("entry {entry_id} not found"))
+        }
+        other => CoreError::Db(other),
+    })
 }

@@ -4,10 +4,11 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
   Copy,
+  CopyPlus,
   Folder,
   FolderInput,
-  FolderOpen,
   FolderPlus,
   FolderTree,
   GitFork,
@@ -16,6 +17,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Scissors,
   Settings,
   ShieldAlert,
   SlidersHorizontal,
@@ -36,6 +38,10 @@ import type { FolderTreeNodeDto } from '../transport';
 import { type ActiveViewKind, useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
 import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
+import { FOLDER_ICON_CHOICES, FolderIcon } from '../folders/folderIcons';
+import { pasteClipboard } from '../clipboard/clipboardActions';
+import { useClipboardStore } from '../clipboard/clipboardStore';
+import { moveFolderRelative } from '../dnd/dropActions';
 import { StudioDialog } from '../components/StudioDialog';
 import {
   VaultContextMenu,
@@ -415,6 +421,8 @@ export const SidebarPanel: React.FC = () => {
   const createFolder = useVaultStore((s) => s.createFolder);
   const renameFolder = useVaultStore((s) => s.renameFolder);
   const moveFolder = useVaultStore((s) => s.moveFolder);
+  const duplicateFolders = useVaultStore((s) => s.duplicateFolders);
+  const addToast = useVaultStore((s) => s.addToast);
   const customizeFolder = useVaultStore((s) => s.customizeFolder);
 
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
@@ -438,6 +446,7 @@ export const SidebarPanel: React.FC = () => {
 
   const [draftIconColor, setDraftIconColor] = useState<string | undefined>(undefined);
   const [draftLineColor, setDraftLineColor] = useState<string | undefined>(undefined);
+  const [draftIcon, setDraftIcon] = useState('folder');
   const draggedViewRef = useRef<ActiveViewKind | null>(null);
   const dropTargetKind = useDndStore(
     (s) => s.drag?.target?.kind ?? s.external?.target?.kind ?? null,
@@ -453,6 +462,7 @@ export const SidebarPanel: React.FC = () => {
   const openCustomizer = (folder: FolderTreeNodeDto) => {
     setDraftIconColor(folder.color ?? undefined);
     setDraftLineColor(folder.line_color ?? undefined);
+    setDraftIcon(folder.icon || 'folder');
     setCustomizerFolder(folder);
   };
 
@@ -718,7 +728,7 @@ export const SidebarPanel: React.FC = () => {
               if (currentZone?.pos === 'on' || !currentZone) {
                 void moveFolder(draggedFolderId, node.id);
               } else {
-                void moveFolder(draggedFolderId, node.parent_id ?? null);
+                void moveFolderRelative(draggedFolderId, node.id, currentZone.pos);
               }
               return;
             }
@@ -764,10 +774,10 @@ export const SidebarPanel: React.FC = () => {
               ) : null}
             </button>
 
-            <FolderOpen
+            <FolderIcon
+              name={node.icon}
               size={13}
               color={isActive ? praxisVars.accentPrimary : node.color ?? undefined}
-              style={{ flexShrink: 0 }}
             />
             <span
               {...stylex.props(sharedStyles.truncate)}
@@ -885,6 +895,60 @@ export const SidebarPanel: React.FC = () => {
             if (folderCtxMenu.folder) openCustomizer(folderCtxMenu.folder);
           },
         },
+        {
+          id: 'duplicate-folder',
+          label: 'Duplicate Folder',
+          icon: <CopyPlus size={13} />,
+          onClick: () => {
+            if (folderCtxMenu.folder) {
+              void duplicateFolders([folderCtxMenu.folder.id], folderCtxMenu.folder.parent_id);
+            }
+          },
+        },
+        {
+          id: 'copy-folder',
+          label: 'Copy Folder',
+          icon: <Copy size={13} />,
+          onClick: () => {
+            if (folderCtxMenu.folder) {
+              useClipboardStore.getState().setPayload({
+                kind: 'folders',
+                mode: 'copy',
+                folderIds: [folderCtxMenu.folder.id],
+              });
+              addToast(`Copied folder "${folderCtxMenu.folder.name}"`, 'info');
+            }
+          },
+        },
+        {
+          id: 'cut-folder',
+          label: 'Cut Folder',
+          icon: <Scissors size={13} />,
+          onClick: () => {
+            if (folderCtxMenu.folder) {
+              useClipboardStore.getState().setPayload({
+                kind: 'folders',
+                mode: 'cut',
+                folderIds: [folderCtxMenu.folder.id],
+              });
+              addToast(`Cut folder "${folderCtxMenu.folder.name}"`, 'info');
+            }
+          },
+        },
+        {
+          id: 'paste-folder',
+          label: 'Paste Folder',
+          icon: <ClipboardPaste size={13} />,
+          disabled: !useClipboardStore.getState().payload,
+          onClick: () => {
+            if (folderCtxMenu.folder) {
+              void useVaultStore
+                .getState()
+                .selectFolders([folderCtxMenu.folder.id], folderCtxMenu.folder.id)
+                .then(() => pasteClipboard());
+            }
+          },
+        },
       ]
     : [];
 
@@ -892,7 +956,7 @@ export const SidebarPanel: React.FC = () => {
   const visibleSwitcherVaults = knownVaults.slice(0, 5);
 
   return (
-    <div {...stylex.props(styles.root)}>
+    <div {...stylex.props(styles.root)} data-vvault-zone="sidebar">
       <div {...stylex.props(styles.header)}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <img
@@ -1196,6 +1260,7 @@ export const SidebarPanel: React.FC = () => {
               onClick={() => {
                 if (customizerFolder) {
                   void customizeFolder(customizerFolder.id, {
+                    icon: draftIcon,
                     color: draftIconColor ?? '',
                     line_color: draftLineColor ?? '',
                   });
@@ -1207,6 +1272,38 @@ export const SidebarPanel: React.FC = () => {
         }
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <PraxisText size="xs" weight="semibold" color="secondary">
+              FOLDER ICON
+            </PraxisText>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              {FOLDER_ICON_CHOICES.map((iconName) => (
+                <button
+                  key={iconName}
+                  type="button"
+                  title={iconName}
+                  onClick={() => setDraftIcon(iconName)}
+                  style={{
+                    width: 28,
+                    height: 28,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: 6,
+                    border: '1px solid',
+                    borderColor:
+                      draftIcon === iconName ? praxisVars.accentPrimary : praxisVars.borderSubtle,
+                    background:
+                      draftIcon === iconName ? praxisVars.accentSoft : 'rgba(255,255,255,0.025)',
+                    color: draftIconColor ?? praxisVars.textPrimary,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <FolderIcon name={iconName} size={14} />
+                </button>
+              ))}
+            </div>
+          </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <PraxisText size="xs" weight="semibold" color="secondary">
               FOLDER ICON COLOR

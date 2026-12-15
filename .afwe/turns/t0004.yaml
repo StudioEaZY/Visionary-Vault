@@ -1,0 +1,464 @@
+id: t0004
+turn_hash: turn-b76a250ee641
+alias: t0004
+epoch_id: epoch-c6c9e2
+token_hash: 7bbf29ea8b5df33bd81d09497b83d3407907118ed89ca13d1a6aeb20ae52d2ca
+base_head: ba2156d4c4eea88ca64fcf2a8f800ef8d6cec354
+last_activity: 2026-12-15T00:28:57Z
+ts: 2026-12-14T23:56:16Z
+origin: llm:deepseek-flash
+prompt: "Execute Phase 1 of the approved Tauri parity plan on a new branch from the current HEAD: BYOK OpenAI-compatible AI provider platform with extensible capabilities and OS-keychain/env secret storage, internal clipboard plus item/folder operations and confirmation flows, and the Manage Folders modal with fuzzy path search, multi-select, nested creation, advanced Emmet editing, folder icons/ordering, and pointer-based tag drag and drop. Replace the old heuristic AI message operations with provider-backed read-only ai queries. Keep the dev app stopped while editing; commit the phase only after tests and verification pass.\r\n"
+prompt_hash: 02b63384224f45a3
+task: task-t0004
+targets:
+- apps/desktop/src
+- apps/desktop/src-tauri
+- crates/vvault-core/src
+- crates/vvault-core/tests
+scope: {}
+intents:
+- id: ai-provider-platform
+  action: replace
+  targets:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/Cargo.toml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+  title: Replace Gemini-only heuristic AI with a BYOK OpenAI-compatible provider platform
+  statement: Use extensible read-only ai queries for generation, provider/model/capability routing in ai.config, secure keychain or env secrets, explicit local fallback provider, and provider-backed UI surfaces.
+- id: clipboard-item-operations
+  action: create
+  targets:
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/messages.rs
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/transport/types.ts
+  title: Add internal clipboard, item/folder duplication, export, and confirmation flows
+  statement: Support focus-aware cut/copy/paste, smart paste, duplicate entries and folders, copy/paste tags and folders, download/share/copy URL and ID, reveal in sidebar, context menu search, background menu, app-logo settings access, smart toast undo, and item/bulk/link confirmation dialogs.
+- id: manage-folders-modal
+  action: create
+  targets:
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/messages.rs
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  title: Add the Manage Folders modal and folder tooling
+  statement: Provide fuzzy full-path search, tree multi-selection, nested/Emmet creation, AI suggestions, folder icon selection, sibling reorder, inline rename, batch apply, and pointer-based tag drag and drop.
+- id: interaction-foundations
+  action: create
+  targets:
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  title: Add preferences, workspace clipboard, focus zones, and actionable toasts
+  statement: Create a versioned preference store, focus-aware command routing, workspace clipboard store, and actionable toasts with hover pause for Phase 1.
+- id: phase1-tests
+  action: create
+  targets:
+  - crates/vvault-core/tests/engine_phase5.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  title: Cover Phase 1 engine behavior with tests
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/ai-provider-platform.yaml
+  - .afwe/intents/clipboard-item-operations.yaml
+  - .afwe/intents/interaction-foundations.yaml
+  - .afwe/intents/manage-folders-modal.yaml
+  - .afwe/intents/phase1-tests.yaml
+  - .gitattributes
+  - .gitignore
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/TagManagerView.tsx
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src-tauri/src/lib.rs::run
+  - apps/desktop/src-tauri/src/lib.rs::vvault_ai_secret_delete
+  - apps/desktop/src-tauri/src/lib.rs::vvault_ai_secret_set
+  - apps/desktop/src-tauri/src/lib.rs::vvault_ai_secret_status
+  - apps/desktop/src/App.tsx::App
+  - apps/desktop/src/App.tsx::ManageFoldersModal
+  - apps/desktop/src/clipboard/clipboardActions.ts::copySelectedFolders
+  - apps/desktop/src/clipboard/clipboardActions.ts::copySelectedTags
+  - apps/desktop/src/clipboard/clipboardActions.ts::copySelection
+  - apps/desktop/src/clipboard/clipboardActions.ts::copyText
+  - apps/desktop/src/clipboard/clipboardActions.ts::duplicateSelection
+  - apps/desktop/src/clipboard/clipboardActions.ts::pasteClipboard
+  - apps/desktop/src/clipboard/clipboardActions.ts::pasteEntries
+  - apps/desktop/src/clipboard/clipboardActions.ts::pasteFolderAssignments
+  - apps/desktop/src/clipboard/clipboardActions.ts::pasteFolders
+  - apps/desktop/src/clipboard/clipboardActions.ts::pasteTags
+  - apps/desktop/src/clipboard/clipboardActions.ts::revealSelected
+  - apps/desktop/src/clipboard/clipboardActions.ts::selectedEntryIds
+  - apps/desktop/src/clipboard/clipboardActions.ts::selectedFolderIds
+  - apps/desktop/src/clipboard/clipboardActions.ts::targetFolderId
+  - apps/desktop/src/clipboard/clipboardActions.ts::toast
+  - apps/desktop/src/clipboard/clipboardStore.ts::ClipboardPayload
+  - apps/desktop/src/clipboard/clipboardStore.ts::ClipboardState
+  - apps/desktop/src/clipboard/clipboardStore.ts::FocusZone
+  - apps/desktop/src/clipboard/clipboardStore.ts::useClipboardStore
+  - apps/desktop/src/components/AiSettingsPanel.tsx::AiConfig
+  - apps/desktop/src/components/AiSettingsPanel.tsx::AiModelConfig
+  - apps/desktop/src/components/AiSettingsPanel.tsx::AiProviderConfig
+  - apps/desktop/src/components/AiSettingsPanel.tsx::AiSettingsPanel
+  - apps/desktop/src/components/AiSettingsPanel.tsx::AiStatusDto
+  - apps/desktop/src/components/AiSettingsPanel.tsx::AiStatusProvider
+  - apps/desktop/src/components/AiSettingsPanel.tsx::EMPTY_FORM
+  - apps/desktop/src/components/AiSettingsPanel.tsx::ProviderFormState
+  - apps/desktop/src/components/AiSettingsPanel.tsx::emptyConfig
+  - apps/desktop/src/components/AiSettingsPanel.tsx::modelChoices
+  - apps/desktop/src/components/AiSettingsPanel.tsx::styles
+  - apps/desktop/src/components/DragOverlay.tsx::DragOverlay
+  - apps/desktop/src/components/ManageFoldersModal.tsx::EmmetPreview
+  - apps/desktop/src/components/ManageFoldersModal.tsx::FlatFolder
+  - apps/desktop/src/components/ManageFoldersModal.tsx::FolderTreeRows
+  - apps/desktop/src/components/ManageFoldersModal.tsx::ManageFoldersModal
+  - apps/desktop/src/components/ManageFoldersModal.tsx::flattenFolders
+  - apps/desktop/src/components/ManageFoldersModal.tsx::fuzzyPathMatch
+  - apps/desktop/src/components/ManageFoldersModal.tsx::isEmmetExpression
+  - apps/desktop/src/components/ManageFoldersModal.tsx::styles
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx::SettingsSnapshotsModal
+  - apps/desktop/src/dnd/dragDrop.ts::DropPayload
+  - apps/desktop/src/dnd/dragDrop.ts::DropTargetKind
+  - apps/desktop/src/dnd/dragDrop.ts::isCompatible
+  - apps/desktop/src/dnd/dropActions.ts::applyDrop
+  - apps/desktop/src/dnd/dropActions.ts::findFolderContext
+  - apps/desktop/src/dnd/dropActions.ts::moveFolderRelative
+  - apps/desktop/src/folders/folderIcons.tsx::FOLDER_ICON_CHOICES
+  - apps/desktop/src/folders/folderIcons.tsx::FolderIcon
+  - apps/desktop/src/folders/folderIcons.tsx::ICONS
+  - apps/desktop/src/folders/folderIcons.tsx::normalizeFolderIconName
+  - apps/desktop/src/panels/GalleryPanel.tsx::GalleryPanel
+  - apps/desktop/src/panels/InspectorPanelView.tsx::InspectorPanelView
+  - apps/desktop/src/panels/SidebarPanel.tsx::SidebarPanel
+  - apps/desktop/src/store/vaultStore.ts::VaultStoreState
+  - apps/desktop/src/store/vaultStore.ts::useVaultStore
+  - apps/desktop/src/transport/types.ts::FolderTreeNodeDto
+  - apps/desktop/src/views/TagManagerView.tsx::TagManagerView
+  - crates/vvault-core/src/ai.rs::AI_CONFIG_KEY
+  - crates/vvault-core/src/ai.rs::AiCapability
+  - crates/vvault-core/src/ai.rs::AiCapability.route_key
+  - crates/vvault-core/src/ai.rs::AiConfig
+  - crates/vvault-core/src/ai.rs::AiConfig[Default].default
+  - crates/vvault-core/src/ai.rs::AiModelConfig
+  - crates/vvault-core/src/ai.rs::AiModelRef
+  - crates/vvault-core/src/ai.rs::AiProviderConfig
+  - crates/vvault-core/src/ai.rs::DEFAULT_CHAT_PATH
+  - crates/vvault-core/src/ai.rs::DEFAULT_MODELS_PATH
+  - crates/vvault-core/src/ai.rs::EntryContext
+  - crates/vvault-core/src/ai.rs::FolderInfo
+  - crates/vvault-core/src/ai.rs::KEYRING_SERVICE
+  - crates/vvault-core/src/ai.rs::ResolvedTarget
+  - crates/vvault-core/src/ai.rs::ai_secret_status
+  - crates/vvault-core/src/ai.rs::apply_auth_and_headers
+  - crates/vvault-core/src/ai.rs::base64_encode
+  - crates/vvault-core/src/ai.rs::build_client
+  - crates/vvault-core/src/ai.rs::chat_content
+  - crates/vvault-core/src/ai.rs::complete_text
+  - crates/vvault-core/src/ai.rs::default_chat_path
+  - crates/vvault-core/src/ai.rs::default_enabled
+  - crates/vvault-core/src/ai.rs::default_models_path
+  - crates/vvault-core/src/ai.rs::default_protocol
+  - crates/vvault-core/src/ai.rs::default_true
+  - crates/vvault-core/src/ai.rs::delete_ai_secret
+  - crates/vvault-core/src/ai.rs::entry_context_prompt
+  - crates/vvault-core/src/ai.rs::extract_json
+  - crates/vvault-core/src/ai.rs::folder_catalog
+  - crates/vvault-core/src/ai.rs::folder_task_prompt
+  - crates/vvault-core/src/ai.rs::handle_ai_query
+  - crates/vvault-core/src/ai.rs::handle_entry_task_prompt
+  - crates/vvault-core/src/ai.rs::join_url
+  - crates/vvault-core/src/ai.rs::list_provider_models
+  - crates/vvault-core/src/ai.rs::load_config
+  - crates/vvault-core/src/ai.rs::load_entry_context
+  - crates/vvault-core/src/ai.rs::model_has_capability
+  - crates/vvault-core/src/ai.rs::normalize_folder_key
+  - crates/vvault-core/src/ai.rs::normalize_theme_tokens
+  - crates/vvault-core/src/ai.rs::provider_candidates
+  - crates/vvault-core/src/ai.rs::provider_key_present
+  - crates/vvault-core/src/ai.rs::provider_status_list
+  - crates/vvault-core/src/ai.rs::redact_error
+  - crates/vvault-core/src/ai.rs::resolve_api_key
+  - crates/vvault-core/src/ai.rs::resolve_target
+  - crates/vvault-core/src/ai.rs::run_local_fallback
+  - crates/vvault-core/src/ai.rs::run_remote_or_local
+  - crates/vvault-core/src/ai.rs::secret_ref_label
+  - crates/vvault-core/src/ai.rs::set_ai_secret
+  - crates/vvault-core/src/ai.rs::suggest_folders_from_ai
+  - crates/vvault-core/src/ai.rs::tag_task_prompt
+  - crates/vvault-core/src/ai.rs::trim_for_prompt
+  - crates/vvault-core/src/ai.rs::user_message_with_image
+  - crates/vvault-core/src/ai.rs::with_engine
+  - crates/vvault-core/src/dispatcher.rs::Dispatcher.handle_single
+  - crates/vvault-core/src/dispatcher.rs::query_with_db
+  - crates/vvault-core/src/handlers/entries.rs::DuplicateSource
+  - crates/vvault-core/src/handlers/entries.rs::handle_entry_action
+  - crates/vvault-core/src/handlers/entries.rs::read_duplicate_source
+  - crates/vvault-core/src/handlers/folders.rs::handle_folder_action
+  - crates/vvault-core/src/handlers/folders.rs::query_folder
+  - crates/vvault-core/src/lib.rs::ai
+  - crates/vvault-core/src/messages.rs::AiQuery
+  - crates/vvault-core/src/messages.rs::EntryAction
+  - crates/vvault-core/src/messages.rs::FolderAction
+  - crates/vvault-core/src/messages.rs::FolderQuery
+  - crates/vvault-core/src/messages.rs::VaultMessage
+  - crates/vvault-core/src/messages.rs::VaultQuery
+  - crates/vvault-core/src/messages.rs::op_catalog
+  - crates/vvault-core/src/messages.rs::parse_dot_op
+  - crates/vvault-core/tests/ai_provider.rs::TempDir
+  - crates/vvault-core/tests/ai_provider.rs::TempDir.new
+  - crates/vvault-core/tests/ai_provider.rs::TempDir[Drop].drop
+  - crates/vvault-core/tests/ai_provider.rs::call_op
+  - crates/vvault-core/tests/ai_provider.rs::openai_compatible_provider_routes_and_keeps_keys_out_of_status
+  - crates/vvault-core/tests/ai_provider.rs::read_http_request
+  - crates/vvault-core/tests/engine_phase4.rs::clipboard_smart_ingest_and_all_ai_ops_work
+  - crates/vvault-core/tests/engine_phase5.rs::entry_and_folder_clipboard_operations_preserve_metadata_and_files
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .gitignore
+  - AGENTS.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: Add BYOK OpenAI-compatible AI provider platform, read-only AI query routing with keychain/env secrets, provider settings UI, duplicate/clipboard/folder operations, internal clipboard shortcuts, and Manage Folders modal with icons, Emmet creation and pointer DnD foundations
+committed_at: 2026-12-15T00:29:00Z
+turn_token: afwe_tok_d0b48a47ba63a25fe3ebfd45c63e06b1
+post_hashes:
+  .afwe/intents/ai-provider-platform.yaml: 228d7d88d915c6f0
+  .afwe/intents/clipboard-item-operations.yaml: 9cd8587381d67e01
+  .afwe/intents/interaction-foundations.yaml: 9ee67da8dabb1571
+  .afwe/intents/manage-folders-modal.yaml: a1e3523e4a74963d
+  .afwe/intents/phase1-tests.yaml: 0045f8e580ff1db6
+  .gitattributes: 21316a75c1ce7711
+  .gitignore: 84fd00ec68b6eb3d
+  apps/desktop/src-tauri/src/lib.rs: 557c1db0c1965551
+  apps/desktop/src/App.tsx: d6693438d88e5446
+  apps/desktop/src/clipboard/clipboardActions.ts: 44c74bcd7745f647
+  apps/desktop/src/clipboard/clipboardStore.ts: 519a69c5d96825d0
+  apps/desktop/src/components/AiSettingsPanel.tsx: 9efedb48fc380547
+  apps/desktop/src/components/DragOverlay.tsx: bc4c352cd598bc14
+  apps/desktop/src/components/ManageFoldersModal.tsx: 59287e2c6057f585
+  apps/desktop/src/components/SettingsSnapshotsModal.tsx: 21b823a78dd6e19a
+  apps/desktop/src/dnd/dragDrop.ts: 5993d3867648fa51
+  apps/desktop/src/dnd/dropActions.ts: ccbf0ee3252ca6c4
+  apps/desktop/src/folders/folderIcons.tsx: b8ff667e4ce4d5b2
+  apps/desktop/src/panels/GalleryPanel.tsx: bf127fe727d87d6e
+  apps/desktop/src/panels/InspectorPanelView.tsx: 3e1789b50e29b488
+  apps/desktop/src/panels/SidebarPanel.tsx: 4859aefd4ee894fc
+  apps/desktop/src/store/vaultStore.ts: 0ad1b04d1852933e
+  apps/desktop/src/transport/types.ts: b2a63532bbc19dc3
+  apps/desktop/src/views/TagManagerView.tsx: 23dcc993c3771c8e
+  crates/vvault-core/Cargo.toml: 02bd4a1d2d64e58b
+  crates/vvault-core/src/ai.rs: f4de0750a02cc050
+  crates/vvault-core/src/dispatcher.rs: 3bda1168d08c8658
+  crates/vvault-core/src/handlers/entries.rs: c4d7ab7eef1a6f0e
+  crates/vvault-core/src/handlers/folders.rs: ceff988a4f49f3eb
+  crates/vvault-core/src/lib.rs: 4f305cc848638d47
+  crates/vvault-core/src/messages.rs: 46b83155a79234a9
+  crates/vvault-core/tests/ai_provider.rs: 5ad8594c75af16ee
+  crates/vvault-core/tests/engine_phase4.rs: cb0d3225f644b0d1
+  crates/vvault-core/tests/engine_phase5.rs: 163c3b899b9b4832
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

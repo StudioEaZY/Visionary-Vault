@@ -4,7 +4,6 @@ import {
   Download,
   FileWarning,
   GitCompare,
-  KeyRound,
   LayoutGrid,
   Palette,
   RotateCcw,
@@ -35,6 +34,7 @@ import {
 import { type TreeLineStyle, useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
 import { vaultTransport, type SnapshotDiffDto } from '../transport';
+import { AiSettingsPanel } from './AiSettingsPanel';
 import { StudioDialog } from './StudioDialog';
 
 type PraxisPlatform = 'desktop' | 'web' | 'mobile';
@@ -87,7 +87,6 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const checkSnapshotDiff = useVaultStore((s) => s.checkSnapshotDiff);
   const addToast = useVaultStore((s) => s.addToast);
 
-  const [geminiKey, setGeminiKey] = useState('');
   const [themePrompt, setThemePrompt] = useState('Cyber Neon Studio');
   const [themePreview, setThemePreview] = useState<{
     name: string;
@@ -104,40 +103,19 @@ export const SettingsSnapshotsModal: React.FC = () => {
   useEffect(() => {
     if (!open) return;
     setSavedLayouts(listSavedLayouts());
-    if (!stats?.vault_open) return;
-    void vaultTransport
-      .query<Record<string, unknown>>('vault.settings')
-      .then((settings) => {
-        if (typeof settings.gemini_api_key === 'string') {
-          setGeminiKey(settings.gemini_api_key);
-        }
-      })
-      .catch(() => {});
-  }, [open, stats?.vault_open]);
-
-  const handleSaveApiKey = async () => {
-    try {
-      await vaultTransport.dispatch('settings.set', {
-        key: 'gemini_api_key',
-        value: geminiKey.trim(),
-      });
-      addToast('Saved Gemini API key setting in vault DB', 'success');
-    } catch (err) {
-      addToast(err instanceof Error ? err.message : String(err), 'error');
-    }
-  };
+  }, [open]);
 
   const handleGenerateTheme = async () => {
     if (!themePrompt.trim()) return;
     try {
-      const res = await vaultTransport.dispatch<{
+      const res = await vaultTransport.query<{
         name: string;
         color_mode: 'light' | 'dark';
         tokens: Record<string, string>;
       }>('ai.generate_theme', { prompt: themePrompt.trim() });
-      setThemePreview(res.payload);
-      setColorMode(res.payload.color_mode);
-      addToast(`Applied theme preset "${res.payload.name}" (${res.payload.color_mode})`, 'success');
+      setThemePreview(res);
+      setColorMode(res.color_mode);
+      addToast(`Applied theme preset "${res.name}" (${res.color_mode})`, 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -353,31 +331,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
         </PraxisSurface>
 
         <PraxisSurface variant="inset" padding="sm" noise={false}>
-          <div {...stylex.props(styles.sectionCol)}>
-            <div {...stylex.props(sharedStyles.rowCompact)}>
-              <KeyRound size={13} />
-              <PraxisText size="xs" weight="semibold">
-                AI Assist Provider Key (Stored Locally in Vault SQLite)
-              </PraxisText>
-            </div>
-            <div {...stylex.props(styles.inputRow)}>
-              <div style={{ flex: 1 }}>
-                <PraxisTextInput
-                  type="password"
-                  value={geminiKey}
-                  onChange={setGeminiKey}
-                  placeholder="Optional Gemini API key (offline deterministic heuristics always work)..."
-                  ariaLabel="Gemini API Key"
-                />
-              </div>
-              <PraxisButton
-                label="Save Key"
-                variant="secondary"
-                isDisabled={!stats?.vault_open}
-                onClick={() => void handleSaveApiKey()}
-              />
-            </div>
-          </div>
+          <AiSettingsPanel active={open} />
         </PraxisSurface>
 
         <PraxisSurface variant="inset" padding="sm" noise={false}>

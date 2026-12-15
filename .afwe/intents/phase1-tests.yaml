@@ -1,0 +1,18 @@
+id: phase1-tests
+title: Cover Phase 1 engine behavior with tests
+statement: 'Execute Phase 1 of the approved Tauri parity plan on a new branch from the current HEAD: BYOK OpenAI-compatible AI provider platform with extensible capabilities and OS-keychain/env secret storage, internal clipboard plus item/folder operations and confirmation flows, and the Manage Folders modal with fuzzy path search, multi-select, nested creation, advanced Emmet editing, folder icons/ordering, …'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - crates/vvault-core/tests/engine_phase5.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+from_turns:
+- t0004
+history:
+- turn: t0004
+  ts: 2026-12-14T23:56:48Z
+  statement: 'Execute Phase 1 of the approved Tauri parity plan on a new branch from the current HEAD: BYOK OpenAI-compatible AI provider platform with extensible capabilities and OS-keychain/env secret storage, internal clipboard plus item/folder operations and confirmation flows, and the Manage Folders modal with fuzzy path search, multi-select, nested creation, advanced Emmet editing, folder icons/ordering, …'
+created: 2026-12-14T23:56:48Z
+updated: 2026-12-14T23:56:48Z
+task: task-t0004

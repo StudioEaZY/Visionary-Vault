@@ -20,7 +20,6 @@ pub enum VaultMessage {
     Salvage(SalvageAction),
     Snapshot(SnapshotAction),
     Clipboard(ClipboardAction),
-    Ai(AiAction),
     Settings(SettingsAction),
     History(HistoryAction),
     Shadow(ShadowAction),
@@ -92,6 +91,11 @@ pub enum EntryAction {
     SetLinks { entry_id: i64, links: Vec<String> },
     AddComment { entry_id: i64, text: String, x: f32, y: f32, w: f32, h: f32 },
     DeleteComment { entry_id: i64, comment_id: String },
+    Duplicate {
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        folder_override: Option<Vec<String>>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -105,6 +109,28 @@ pub enum FolderAction {
     AssignEntries { folder_id: String, entry_ids: Vec<i64> },
     UnassignEntries { folder_id: String, entry_ids: Vec<i64> },
     UnassignAllEntries { entry_ids: Vec<i64> },
+    Duplicate {
+        folder_ids: Vec<String>,
+        #[serde(default)]
+        target_parent_id: Option<String>,
+    },
+    ApplyAssignments {
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        add_folder_ids: Vec<String>,
+        #[serde(default)]
+        remove_folder_ids: Vec<String>,
+    },
+    MoveEntries {
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        from_folder_id: Option<String>,
+        to_folder_id: String,
+    },
+    Reorder {
+        parent_id: Option<String>,
+        ordered_ids: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -194,6 +220,50 @@ pub enum ClipboardAction {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum AiQuery {
+    Status,
+    TestProvider { provider_id: String },
+    ListModels { provider_id: String },
+    DescribeEntry {
+        entry_id: i64,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    SuggestTags {
+        entry_id: i64,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    SuggestFolders {
+        entry_id: i64,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    SalvageLore {
+        salvage_id: i64,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    GenerateTheme {
+        prompt: String,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+}
+
+/// Retained internal heuristic helpers; no longer exposed as a VaultMessage.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum AiAction {
     DescribeEntry { entry_id: i64 },
     SuggestTags { entry_id: i64 },
@@ -271,6 +341,7 @@ pub enum VaultQuery {
     Field(FieldQuery),
     Trash(TrashQuery),
     Salvage(SalvageQuery),
+    Ai(AiQuery),
     Root(RootQuery),
     Snapshot(SnapshotQuery),
     Shadow(ShadowQuery),
@@ -369,6 +440,7 @@ pub enum FolderQuery {
     TreeWithCounts,
     EmmetPreview { expr: String },
     DeleteImpactPreview { folder_id: String },
+    BatchAssignments { entry_ids: Vec<i64> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -551,6 +623,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("entry.set_links", OpKind::Message, "Set external URLs associated with an entry", serde_json::json!({"type":"object","required":["entry_id","links"]})),
         spec("entry.add_comment", OpKind::Message, "Attach a region comment inside Lightbox", serde_json::json!({"type":"object","required":["entry_id","text","x","y","w","h"]})),
         spec("entry.delete_comment", OpKind::Message, "Remove a region comment", serde_json::json!({"type":"object","required":["entry_id","comment_id"]})),
+        spec("entry.duplicate", OpKind::Message, "Duplicate entries with copied files and cloned metadata", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.get_detail", OpKind::Query, "Fetch full EntryDetailDto for inspector (lazy on selection)", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("entry.get_batch_cards", OpKind::Query, "Fetch compact EntryCardDto batch", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.get_comments", OpKind::Query, "Fetch region comments for an entry", serde_json::json!({"type":"object","required":["entry_id"]})),
@@ -566,6 +639,11 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("folder.assign_entries", OpKind::Message, "Assign entries to a virtual folder", serde_json::json!({"type":"object","required":["folder_id","entry_ids"]})),
         spec("folder.unassign_entries", OpKind::Message, "Remove entries from a virtual folder", serde_json::json!({"type":"object","required":["folder_id","entry_ids"]})),
         spec("folder.unassign_all_entries", OpKind::Message, "Remove entries from every virtual folder in one step", serde_json::json!({"type":"object","required":["entry_ids"]})),
+        spec("folder.duplicate", OpKind::Message, "Recursively duplicate virtual folders with their nested tree", serde_json::json!({"type":"object","required":["folder_ids"]})),
+        spec("folder.apply_assignments", OpKind::Message, "Apply add/remove folder assignments atomically for selected entries", serde_json::json!({"type":"object","required":["entry_ids"]})),
+        spec("folder.move_entries", OpKind::Message, "Move entries from one folder to another atomically", serde_json::json!({"type":"object","required":["entry_ids","to_folder_id"]})),
+        spec("folder.reorder", OpKind::Message, "Persist sibling folder ordering under a parent", serde_json::json!({"type":"object","required":["ordered_ids"]})),
+        spec("folder.batch_assignments", OpKind::Query, "Fetch folder assignments for a batch of entries", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("folder.tree_with_counts", OpKind::Query, "Return hierarchical folder tree with item counts", serde_json::json!({"type":"object"})),
         spec("folder.emmet_preview", OpKind::Query, "Preview virtual folder tree from an Emmet expression", serde_json::json!({"type":"object","required":["expr"]})),
         spec("folder.delete_impact_preview", OpKind::Query, "Preview items trashed vs preserved when deleting a folder", serde_json::json!({"type":"object","required":["folder_id"]})),
@@ -609,11 +687,14 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("snapshot.import", OpKind::Message, "Import/rebuild vault metadata from JSONL or Turtle snapshot", serde_json::json!({"type":"object","required":["format","in_path"]})),
         spec("snapshot.diff", OpKind::Query, "Compare current vault state against latest exported snapshot", serde_json::json!({"type":"object"})),
         spec("clipboard.ingest_smart", OpKind::Message, "Smart-ingest clipboard HTML/Markdown/URL/Email/Phone/Color", serde_json::json!({"type":"object"})),
-        spec("ai.describe_entry", OpKind::Message, "Generate AI description note for an entry", serde_json::json!({"type":"object","required":["entry_id"]})),
-        spec("ai.suggest_tags", OpKind::Message, "Suggest tags for an entry via AI", serde_json::json!({"type":"object","required":["entry_id"]})),
-        spec("ai.suggest_folders", OpKind::Message, "Suggest folders for an entry via AI", serde_json::json!({"type":"object","required":["entry_id"]})),
-        spec("ai.salvage_lore", OpKind::Message, "Generate Salvage Yard lore via AI", serde_json::json!({"type":"object","required":["salvage_id"]})),
-        spec("ai.generate_theme", OpKind::Message, "Generate theme tokens from prompt", serde_json::json!({"type":"object","required":["prompt"]})),
+        spec("ai.status", OpKind::Query, "Report configured AI providers, capabilities, and key-presence status without exposing secrets", serde_json::json!({"type":"object"})),
+        spec("ai.test_provider", OpKind::Query, "Test an OpenAI-compatible provider and return latency/models", serde_json::json!({"type":"object","required":["provider_id"]})),
+        spec("ai.list_models", OpKind::Query, "List models exposed by a configured OpenAI-compatible provider", serde_json::json!({"type":"object","required":["provider_id"]})),
+        spec("ai.describe_entry", OpKind::Query, "Generate an entry description with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("ai.suggest_tags", OpKind::Query, "Suggest tags with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("ai.suggest_folders", OpKind::Query, "Suggest folders with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("ai.salvage_lore", OpKind::Query, "Generate Salvage Yard lore with the routed AI provider", serde_json::json!({"type":"object","required":["salvage_id"]})),
+        spec("ai.generate_theme", OpKind::Query, "Generate validated theme tokens with the routed AI provider", serde_json::json!({"type":"object","required":["prompt"]})),
         spec("settings.set", OpKind::Message, "Update a vault/app setting", serde_json::json!({"type":"object","required":["key","value"]})),
         spec("settings.save_theme", OpKind::Message, "Save custom theme tokens", serde_json::json!({"type":"object","required":["id","name","tokens"]})),
         spec("settings.import_theme", OpKind::Message, "Import theme JSON", serde_json::json!({"type":"object","required":["json"]})),
@@ -650,12 +731,13 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths")
         | ("search", "window" | "facets")
         | ("entry", "get_detail" | "get_batch_cards" | "get_comments")
-        | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview")
+        | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
         | ("tag", "list_all" | "list_groups")
         | ("relation", "list_for_subject" | "graph_neighborhood")
         | ("field", "list_defs")
         | ("trash", "list_by_policy")
         | ("salvage", "list_window")
+        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme")
         | ("root", "list" | "relink_queue")
         | ("snapshot", "diff")
         | ("shadow", "check_volume" | "reconcile_queue")
@@ -674,6 +756,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
             | ("tag", "list_all" | "list_groups")
             | ("field", "list_defs")
             | ("trash", "list_by_policy")
+            | ("ai", "status")
             | ("root", "list" | "relink_queue")
             | ("snapshot", "diff")
             | ("shadow", "reconcile_queue")

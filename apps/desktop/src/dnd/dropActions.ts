@@ -1,5 +1,41 @@
 import { useVaultStore } from '../store/vaultStore';
 import type { DropPayload, DropTarget } from './dragDrop';
+import type { FolderTreeNodeDto } from '../transport';
+
+function findFolderContext(
+  nodes: FolderTreeNodeDto[],
+  targetId: string,
+  parentId: string | null = null,
+): { parentId: string | null; siblings: FolderTreeNodeDto[] } | null {
+  for (const node of nodes) {
+    if (node.id === targetId) return { parentId, siblings: nodes };
+    const nested = findFolderContext(node.children, targetId, node.id);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+export async function moveFolderRelative(
+  movedId: string,
+  targetId: string,
+  position: 'above' | 'below',
+): Promise<void> {
+  if (movedId === targetId) return;
+  const store = useVaultStore.getState();
+  const targetContext = findFolderContext(store.folders, targetId);
+  if (!targetContext) return;
+  const currentContext = findFolderContext(store.folders, movedId);
+  const siblings = targetContext.siblings
+    .filter((folder) => folder.id !== movedId)
+    .map((folder) => folder.id);
+  const targetIndex = siblings.indexOf(targetId);
+  if (targetIndex < 0) return;
+  siblings.splice(targetIndex + (position === 'below' ? 1 : 0), 0, movedId);
+  if (currentContext?.parentId !== targetContext.parentId) {
+    await store.moveFolder(movedId, targetContext.parentId);
+  }
+  await store.reorderFolders(targetContext.parentId, siblings);
+}
 
 /**
  * Executes the semantic action for an internal drop. Keeping this in one place
@@ -61,10 +97,16 @@ export function applyDrop(payload: DropPayload, target: DropTarget): void {
       if (target.position === 'on' || !target.position) {
         void store.moveFolder(payload.id, target.id);
       } else {
-        // Folder ordering is derived from parent traversal; above/below moves it
-        // to the target's parent, matching the existing sidebar behavior.
-        void store.moveFolder(payload.id, target.parentId ?? null);
+        void moveFolderRelative(payload.id, target.id, target.position);
       }
+    }
+    return;
+  }
+
+  if (payload.kind === 'tags' && target.kind === 'tag-group') {
+    const groupId = target.id === '__uncategorized__' ? null : target.id;
+    for (const tagId of payload.ids) {
+      void store.updateTag(tagId, { group_id: groupId });
     }
     return;
   }

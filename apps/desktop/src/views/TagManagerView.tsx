@@ -29,6 +29,7 @@ import {
   type VaultQuickAction,
 } from '../components/VaultContextMenu';
 import { useVaultStore } from '../store/vaultStore';
+import { isTauriRuntime, startPointerDrag } from '../dnd/dragDrop';
 import { sharedStyles } from '../styles/shared';
 import type { TagDetailDto } from '../transport';
 
@@ -524,6 +525,8 @@ export const TagManagerView: React.FC = () => {
 
         <button
           type="button"
+          data-vvault-drop="tag-group"
+          data-vvault-drop-id="__uncategorized__"
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('application/x-vvault-tags')) {
               e.preventDefault();
@@ -561,6 +564,8 @@ export const TagManagerView: React.FC = () => {
             <button
               key={grp.id}
               type="button"
+              data-vvault-drop="tag-group"
+              data-vvault-drop-id={grp.id}
               onDragOver={(e) => {
                 if (e.dataTransfer.types.includes('application/x-vvault-tags')) {
                   e.preventDefault();
@@ -830,7 +835,17 @@ export const TagManagerView: React.FC = () => {
                   return (
                     <div
                       key={t.id}
-                      draggable={!isRenaming}
+                      draggable={!isRenaming && !isTauriRuntime()}
+                      onPointerDown={(e) => {
+                        if (isRenaming) return;
+                        if ((e.target as HTMLElement).closest('button,input')) return;
+                        const dragIds = selectedSet.has(t.id) ? selectedTagIds : [t.id];
+                        startPointerDrag(e, {
+                          kind: 'tags',
+                          ids: dragIds,
+                          title: `${dragIds.length} ${dragIds.length === 1 ? 'tag' : 'tags'}`,
+                        });
+                      }}
                       onDragStart={(e) => {
                         const dragIds = selectedSet.has(t.id) ? selectedTagIds : [t.id];
                         e.dataTransfer.setData('application/x-vvault-tags', JSON.stringify(dragIds));

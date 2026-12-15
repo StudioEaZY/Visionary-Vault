@@ -9,7 +9,7 @@ use crate::eagle::{
     audit_eagle_cleanup, execute_eagle_cleanup, inspect_eagle_library, port_eagle_library,
 };
 use crate::handlers::{
-    clipboard_ai::{handle_ai_action, handle_clipboard_action},
+    clipboard_ai::handle_clipboard_action,
     entries::{handle_entry_action, query_entry},
     folders::{handle_folder_action, query_folder},
     relations_fields::{handle_field_action, handle_relation_action, query_field, query_relation},
@@ -220,7 +220,6 @@ impl Dispatcher {
                 }
             }
             VaultMessage::Clipboard(action) => handle_clipboard_action(&mut self.db, action),
-            VaultMessage::Ai(action) => handle_ai_action(&mut self.db, action),
             VaultMessage::Shadow(action) => match action {
                 ShadowAction::EnableRoot { root_id, enabled } => {
                     let vault = self.db.as_mut().ok_or(CoreError::VaultNotOpen)?;
@@ -357,6 +356,7 @@ pub fn query_with_db(
         VaultQuery::Search(q) => query_search(db, q),
         VaultQuery::Trash(q) => query_trash(db, q),
         VaultQuery::Salvage(q) => query_salvage(db, q),
+        VaultQuery::Ai(q) => crate::ai::handle_ai_query(db, q),
         VaultQuery::Snapshot(SnapshotQuery::Diff) => {
             let vault = db.ok_or(CoreError::VaultNotOpen)?;
             diff_snapshot(vault)

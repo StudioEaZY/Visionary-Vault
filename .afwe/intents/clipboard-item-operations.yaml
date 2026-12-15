@@ -1,0 +1,26 @@
+id: clipboard-item-operations
+title: Add internal clipboard, item/folder duplication, export, and confirmation flows
+statement: Support focus-aware cut/copy/paste, smart paste, duplicate entries and folders, copy/paste tags and folders, download/share/copy URL and ID, reveal in sidebar, context menu search, background menu, app-logo settings access, smart toast undo, and item/bulk/link confirmation dialogs.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/messages.rs
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/transport/types.ts
+from_turns:
+- t0004
+history:
+- turn: t0004
+  ts: 2026-12-14T23:56:48Z
+  statement: Support focus-aware cut/copy/paste, smart paste, duplicate entries and folders, copy/paste tags and folders, download/share/copy URL and ID, reveal in sidebar, context menu search, background menu, app-logo settings access, smart toast undo, and item/bulk/link confirmation dialogs.
+created: 2026-12-14T23:56:48Z
+updated: 2026-12-14T23:56:48Z
+task: task-t0004

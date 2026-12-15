@@ -332,6 +332,7 @@ export interface VaultStoreState {
   settingsModalOpen: boolean;
   filtersModalOpen: boolean;
   manageTagsModalOpen: boolean;
+  manageFoldersModalOpen: boolean;
   customizerFolder: FolderTreeNodeDto | null;
   folderDeleteModal: { open: boolean; folderId: string | null; folderName: string };
   lightboxEntryId: number | null;
@@ -356,6 +357,7 @@ export interface VaultStoreState {
   setSettingsModalOpen: (open: boolean) => void;
   setFiltersModalOpen: (open: boolean) => void;
   setManageTagsModalOpen: (open: boolean) => void;
+  setManageFoldersModalOpen: (open: boolean) => void;
   setCustomizerFolder: (folder: FolderTreeNodeDto | null) => void;
   setFolderDeleteModal: (state: { open: boolean; folderId: string | null; folderName: string }) => void;
   setShowName: (show: boolean) => void;
@@ -510,7 +512,26 @@ export interface VaultStoreState {
   ) => Promise<void>;
   aiDescribeEntry: (entryId: number) => Promise<string | null>;
   aiSuggestTags: (entryId: number) => Promise<string[]>;
-  aiSuggestFolders: (entryId: number) => Promise<Array<{ folder_id: string; name: string; score: number }>>;
+  aiSuggestFolders: (entryId: number) => Promise<Array<{
+    folder_id: string | null;
+    name: string;
+    score: number;
+    path?: string;
+    is_new?: boolean;
+  }>>;
+  duplicateEntries: (entryIds: number[], folderOverride?: string[] | null) => Promise<number[]>;
+  duplicateFolders: (folderIds: string[], targetParentId?: string | null) => Promise<string[]>;
+  applyFolderAssignments: (
+    entryIds: number[],
+    addFolderIds: string[],
+    removeFolderIds: string[],
+  ) => Promise<void>;
+  moveEntriesBetweenFolders: (
+    entryIds: number[],
+    fromFolderId: string | null,
+    toFolderId: string,
+  ) => Promise<void>;
+  reorderFolders: (parentId: string | null, orderedIds: string[]) => Promise<void>;
   exportSnapshot: (format: 'jsonl' | 'turtle') => Promise<string | null>;
   importSnapshot: (format: 'jsonl' | 'turtle', inPath: string) => Promise<void>;
   checkSnapshotDiff: () => Promise<SnapshotDiffDto | null>;
@@ -702,6 +723,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   settingsModalOpen: false,
   filtersModalOpen: false,
   manageTagsModalOpen: false,
+  manageFoldersModalOpen: false,
   customizerFolder: null,
   folderDeleteModal: { open: false, folderId: null, folderName: '' },
   lightboxEntryId: null,
@@ -749,6 +771,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   setSettingsModalOpen: (open) => set({ settingsModalOpen: open }),
   setFiltersModalOpen: (open) => set({ filtersModalOpen: open }),
   setManageTagsModalOpen: (open) => set({ manageTagsModalOpen: open }),
+  setManageFoldersModalOpen: (open) => set({ manageFoldersModalOpen: open }),
   setCustomizerFolder: (customizerFolder) => set({ customizerFolder }),
   setFolderDeleteModal: (folderDeleteModal) => set({ folderDeleteModal }),
   setShowName: (showName) => {
@@ -2360,10 +2383,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   generateSalvageLore: async (salvageId) => {
     try {
-      const res = await vaultTransport.dispatch<{ lore: string }>('ai.salvage_lore', {
+      const res = await vaultTransport.query<{ lore: string }>('ai.salvage_lore', {
         salvage_id: salvageId,
       });
-      return res.payload.lore;
+      return res.lore;
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       return null;
@@ -2535,12 +2558,88 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
+  duplicateEntries: async (entryIds, folderOverride = null) => {
+    if (entryIds.length === 0) return [];
+    try {
+      const outcome = await vaultTransport.dispatch<{ new_entry_ids: number[] }>('entry.duplicate', {
+        entry_ids: entryIds,
+        folder_override: folderOverride,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().fetchWindow(0, true);
+      get().addToast(`Duplicated ${entryIds.length} item(s)`, 'success');
+      return outcome.payload.new_entry_ids ?? [];
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return [];
+    }
+  },
+
+  duplicateFolders: async (folderIds, targetParentId = null) => {
+    if (folderIds.length === 0) return [];
+    try {
+      const outcome = await vaultTransport.dispatch<{ folder_ids: string[] }>('folder.duplicate', {
+        folder_ids: folderIds,
+        target_parent_id: targetParentId,
+      });
+      await get().applyDelta(outcome.delta);
+      get().addToast(`Duplicated ${folderIds.length} folder(s)`, 'success');
+      return outcome.payload.folder_ids ?? [];
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return [];
+    }
+  },
+
+  applyFolderAssignments: async (entryIds, addFolderIds, removeFolderIds) => {
+    if (entryIds.length === 0) return;
+    if (addFolderIds.length === 0 && removeFolderIds.length === 0) return;
+    try {
+      const outcome = await vaultTransport.dispatch('folder.apply_assignments', {
+        entry_ids: entryIds,
+        add_folder_ids: addFolderIds,
+        remove_folder_ids: removeFolderIds,
+      });
+      await get().applyDelta(outcome.delta);
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      throw err;
+    }
+  },
+
+  moveEntriesBetweenFolders: async (entryIds, fromFolderId, toFolderId) => {
+    if (entryIds.length === 0) return;
+    try {
+      const outcome = await vaultTransport.dispatch('folder.move_entries', {
+        entry_ids: entryIds,
+        from_folder_id: fromFolderId,
+        to_folder_id: toFolderId,
+      });
+      await get().applyDelta(outcome.delta);
+      get().addToast(`Moved ${entryIds.length} item(s)`, 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  reorderFolders: async (parentId, orderedIds) => {
+    try {
+      const outcome = await vaultTransport.dispatch('folder.reorder', {
+        parent_id: parentId,
+        ordered_ids: orderedIds,
+      });
+      await get().applyDelta(outcome.delta);
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
   aiDescribeEntry: async (entryId) => {
     try {
-      const res = await vaultTransport.dispatch<{ description: string }>('ai.describe_entry', {
+      const res = await vaultTransport.query<{ description: string }>('ai.describe_entry', {
         entry_id: entryId,
       });
-      return res.payload.description;
+      return res.description;
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       return null;
@@ -2549,10 +2648,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   aiSuggestTags: async (entryId) => {
     try {
-      const res = await vaultTransport.dispatch<{ suggested_tags: string[] }>('ai.suggest_tags', {
+      const res = await vaultTransport.query<{ suggested_tags: string[] }>('ai.suggest_tags', {
         entry_id: entryId,
       });
-      return res.payload.suggested_tags ?? [];
+      return res.suggested_tags ?? [];
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       return [];
@@ -2561,10 +2660,16 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   aiSuggestFolders: async (entryId) => {
     try {
-      const res = await vaultTransport.dispatch<{
-        suggested_folders: Array<{ folder_id: string; name: string; score: number }>;
+      const res = await vaultTransport.query<{
+        suggested_folders: Array<{
+          folder_id: string | null;
+          name: string;
+          score: number;
+          path?: string;
+          is_new?: boolean;
+        }>;
       }>('ai.suggest_folders', { entry_id: entryId });
-      return res.payload.suggested_folders ?? [];
+      return res.suggested_folders ?? [];
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       return [];

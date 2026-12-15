@@ -1,3 +1,4 @@
+mod ai;
 pub mod db;
 pub mod dispatcher;
 pub mod eagle;
@@ -9,6 +10,7 @@ pub mod messages;
 pub mod shadow;
 pub mod snapshot;
 
+pub use ai::{ai_secret_status, delete_ai_secret, set_ai_secret};
 pub use db::{hex_to_rgb_oklab, normalize_hex, refresh_entry_fts, slugify_tag, VaultDb};
 pub use dispatcher::{
     query_vault_dir, query_with_db, resolve_asset_file_for_db, resolve_asset_file_for_dir,

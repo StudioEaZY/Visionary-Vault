@@ -2,13 +2,17 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as stylex from '@stylexjs/stylex';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  ClipboardPaste,
   Copy,
+  CopyPlus,
   ExternalLink,
   FolderInput,
   FolderOpen,
+  FolderTree,
   Maximize2,
   Pencil,
   RefreshCw,
+  Scissors,
   Tag,
   Trash2,
   X,
@@ -38,7 +42,15 @@ import { RelationsGraphView } from '../views/RelationsGraphView';
 import { SalvageYardView } from '../views/SalvageYardView';
 import { TagManagerView } from '../views/TagManagerView';
 import { TrashView } from '../views/TrashView';
-import { vaultTransport, type EntryCardDto, type TrashPolicy } from '../transport';
+import { vaultTransport, type EntryCardDto, type EntryDetailDto, type TrashPolicy } from '../transport';
+import {
+  copySelectedFolders,
+  copySelectedTags,
+  copyText,
+  pasteClipboard,
+  revealSelected,
+} from '../clipboard/clipboardActions';
+import { useClipboardStore } from '../clipboard/clipboardStore';
 import { type GroupByMode, useVaultStore } from '../store/vaultStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
 
@@ -184,6 +196,7 @@ export const GalleryPanel: React.FC = () => {
   const setVaultModalOpen = useVaultStore((s) => s.setVaultModalOpen);
   const setEagleModalOpen = useVaultStore((s) => s.setEagleModalOpen);
   const setManageTagsModalOpen = useVaultStore((s) => s.setManageTagsModalOpen);
+  const setManageFoldersModalOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
   const openLightbox = useVaultStore((s) => s.openLightbox);
   const selectEntry = useVaultStore((s) => s.selectEntry);
   const setSelectionIds = useVaultStore((s) => s.setSelectionIds);
@@ -467,6 +480,106 @@ export const GalleryPanel: React.FC = () => {
         onClick: () => setManageTagsModalOpen(true),
       },
       {
+        id: 'manage-folders',
+        label: `Manage Folders (${targetEntryIds.length})`,
+        icon: <FolderTree size={13} />,
+        shortcut: 'Ctrl+Shift+K',
+        onClick: () => {
+          useVaultStore.getState().setSelectionIds(targetEntryIds);
+          setManageFoldersModalOpen(true);
+        },
+      },
+      {
+        id: 'duplicate',
+        label: targetEntryIds.length > 1 ? `Duplicate ${targetEntryIds.length} Items` : 'Duplicate',
+        icon: <CopyPlus size={13} />,
+        onClick: () => {
+          void useVaultStore.getState().duplicateEntries(targetEntryIds);
+        },
+      },
+      {
+        id: 'copy-items',
+        label: targetEntryIds.length > 1 ? `Copy ${targetEntryIds.length} Items` : 'Copy Item',
+        icon: <Copy size={13} />,
+        shortcut: 'Ctrl+C',
+        onClick: () => {
+          useClipboardStore.getState().setPayload({
+            kind: 'entries',
+            mode: 'copy',
+            entryIds: targetEntryIds,
+            sourceFolderId: null,
+          });
+          addToast(`Copied ${targetEntryIds.length} item(s)`, 'info');
+        },
+      },
+      {
+        id: 'cut-items',
+        label: targetEntryIds.length > 1 ? `Cut ${targetEntryIds.length} Items` : 'Cut Item',
+        icon: <Scissors size={13} />,
+        shortcut: 'Ctrl+X',
+        onClick: () => {
+          useClipboardStore.getState().setPayload({
+            kind: 'entries',
+            mode: 'cut',
+            entryIds: targetEntryIds,
+            sourceFolderId: activeView === 'folder' ? activeFolderId : null,
+          });
+          addToast(`Cut ${targetEntryIds.length} item(s)`, 'info');
+        },
+      },
+      {
+        id: 'paste-items',
+        label: 'Paste',
+        icon: <ClipboardPaste size={13} />,
+        shortcut: 'Ctrl+V',
+        disabled: !useClipboardStore.getState().payload,
+        onClick: () => {
+          void pasteClipboard();
+        },
+      },
+      {
+        id: 'copy-id',
+        label: 'Copy ID',
+        icon: <Copy size={13} />,
+        onClick: () => void copyText(String(ctxMenu.entryId), 'Entry ID'),
+      },
+      {
+        id: 'copy-tags',
+        label: 'Copy Tags',
+        icon: <Tag size={13} />,
+        onClick: () => void copySelectedTags(),
+      },
+      {
+        id: 'copy-folder-memberships',
+        label: 'Copy Folder Assignments',
+        icon: <FolderInput size={13} />,
+        onClick: () => void copySelectedFolders(),
+      },
+      {
+        id: 'reveal-sidebar',
+        label: 'Reveal in Sidebar',
+        icon: <FolderOpen size={13} />,
+        onClick: () => revealSelected(),
+      },
+      {
+        id: 'copy-source-url',
+        label: 'Copy Source URL',
+        icon: <ExternalLink size={13} />,
+        onClick: () => {
+          void vaultTransport
+            .query<EntryDetailDto>('entry.get_detail', { entry_id: ctxMenu.entryId })
+            .then((detail) => {
+              const url = detail.links.find((link) => /^https?:\/\//i.test(link));
+              if (!url) {
+                addToast('This item has no source URL', 'info');
+                return;
+              }
+              return copyText(url, 'Source URL');
+            })
+            .catch((err: unknown) => addToast(String(err), 'error'));
+        },
+      },
+      {
         id: 'assign-folder',
         label: 'Add to Folder',
         icon: <FolderInput size={13} />,
@@ -519,6 +632,9 @@ export const GalleryPanel: React.FC = () => {
     softDeleteEntries,
     openLightbox,
     setManageTagsModalOpen,
+    setManageFoldersModalOpen,
+    activeView,
+    activeFolderId,
     addToast,
   ]);
 
@@ -608,7 +724,7 @@ export const GalleryPanel: React.FC = () => {
     activeView !== 'relink';
 
   return (
-    <div {...stylex.props(styles.root)}>
+    <div {...stylex.props(styles.root)} data-vvault-zone="gallery">
       <GalleryHeader />
       {isGallerySurface && showFilterBar && <FilterBar />}
 

@@ -1017,6 +1017,155 @@ fn provision_gallery_keeps_the_active_vault_untouched() {
     assert_eq!(roots.as_array().unwrap().len(), 2);
 }
 
+#[test]
+fn entry_and_folder_clipboard_operations_preserve_metadata_and_files() {
+    let vault_tmp = TempDir::new("vvault_phase1_clipboard");
+    let sample_tmp = TempDir::new("vvault_phase1_clipboard_src");
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_tmp.0.to_string_lossy(), "name": "Clipboard Vault" }),
+    );
+    let folder_a = call_op(&mut d, "folder.create", json!({ "name": "Alpha", "parent_id": null }))
+        ["folder_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let folder_b = call_op(
+        &mut d,
+        "folder.create",
+        json!({ "name": "Beta", "parent_id": folder_a }),
+    )["folder_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    call_op(
+        &mut d,
+        "folder.customize",
+        json!({ "folder_id": folder_a, "icon": "camera", "color": "#ff5500" }),
+    );
+
+    let png_path = sample_tmp.0.join("clipboard.png");
+    write_tiny_png(&png_path, 255, 64, 32);
+    let b64 = encode_base64_test(&fs::read(&png_path).unwrap());
+    let ingest = call_op(
+        &mut d,
+        "clipboard.ingest_smart",
+        json!({
+            "image_base64": b64,
+            "image_ext": "png",
+            "selected_entry_ids": [],
+            "folder_id": folder_a
+        }),
+    );
+    let entry_id = ingest["entry_id"].as_i64().unwrap();
+    let tag_id = call_op(&mut d, "tag.create", json!({ "name": "clipboard-tag" }))["tag_id"]
+        .as_i64()
+        .unwrap();
+    call_op(
+        &mut d,
+        "tag.assign",
+        json!({ "entry_ids": [entry_id], "tag_ids": [tag_id] }),
+    );
+    call_op(
+        &mut d,
+        "entry.set_links",
+        json!({ "entry_id": entry_id, "links": ["https://example.com/clip"] }),
+    );
+
+    let duplicated = call_op(&mut d, "entry.duplicate", json!({ "entry_ids": [entry_id] }));
+    let new_id = duplicated["new_entry_ids"][0].as_i64().unwrap();
+    assert_eq!(duplicated["count"], json!(1));
+    let original = call_op(&mut d, "entry.get_detail", json!({ "entry_id": entry_id }));
+    let copy = call_op(&mut d, "entry.get_detail", json!({ "entry_id": new_id }));
+    assert_ne!(original["rel_path"], copy["rel_path"]);
+    assert_eq!(copy["tags"][0]["name"], json!("clipboard-tag"));
+    assert_eq!(copy["links"][0], json!("https://example.com/clip"));
+    assert_eq!(copy["folders"][0]["id"], json!(folder_a));
+    let copy_path = Path::new(copy["root_abs_path"].as_str().unwrap())
+        .join(copy["rel_path"].as_str().unwrap());
+    assert!(copy_path.is_file());
+    let copy_again = call_op(&mut d, "entry.duplicate", json!({ "entry_ids": [entry_id] }));
+    assert_ne!(copy_again["new_entry_ids"][0], json!(new_id));
+
+    let assignments = call_op(
+        &mut d,
+        "folder.batch_assignments",
+        json!({ "entry_ids": [entry_id, new_id] }),
+    );
+    assert_eq!(assignments["assignments"][0]["folder_ids"], json!([folder_a]));
+    call_op(
+        &mut d,
+        "folder.apply_assignments",
+        json!({
+            "entry_ids": [entry_id],
+            "add_folder_ids": [folder_b],
+            "remove_folder_ids": [folder_a]
+        }),
+    );
+    let moved = call_op(&mut d, "entry.get_detail", json!({ "entry_id": entry_id }));
+    let moved_ids: Vec<String> = moved["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|folder| folder["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(moved_ids, vec![folder_b.clone()]);
+
+    let folder_c = call_op(&mut d, "folder.create", json!({ "name": "Gamma", "parent_id": null }))
+        ["folder_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    call_op(
+        &mut d,
+        "folder.move_entries",
+        json!({
+            "entry_ids": [entry_id],
+            "from_folder_id": folder_b,
+            "to_folder_id": folder_c
+        }),
+    );
+    let after_move = call_op(&mut d, "entry.get_detail", json!({ "entry_id": entry_id }));
+    assert_eq!(after_move["folders"][0]["id"], json!(folder_c));
+
+    let dup_folders = call_op(&mut d, "folder.duplicate", json!({ "folder_ids": [folder_a] }));
+    let copied_root = dup_folders["folder_ids"][0].as_str().unwrap().to_string();
+    assert_eq!(dup_folders["created_count"], json!(2));
+    let tree = call_op(&mut d, "folder.tree_with_counts", json!({}));
+    let copied_node = tree
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == json!(copied_root))
+        .unwrap();
+    assert_eq!(copied_node["icon"], json!("camera"));
+    assert_eq!(copied_node["color"], json!("#ff5500"));
+    assert_eq!(copied_node["children"][0]["name"], json!("Beta"));
+
+    let mut root_ids: Vec<String> = tree
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["id"].as_str().unwrap().to_string())
+        .collect();
+    root_ids.reverse();
+    call_op(
+        &mut d,
+        "folder.reorder",
+        json!({ "parent_id": null, "ordered_ids": root_ids }),
+    );
+    let reordered = call_op(&mut d, "folder.tree_with_counts", json!({}));
+    let reordered_ids: Vec<String> = reordered
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(reordered_ids, root_ids);
+}
+
 fn encode_base64_test(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

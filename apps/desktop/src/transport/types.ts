@@ -95,6 +95,7 @@ export interface FolderTreeNodeDto {
   icon: string;
   color: string | null;
   line_color: string | null;
+  sort_order: number;
   direct_count: number;
   count: number;
   children: FolderTreeNodeDto[];
