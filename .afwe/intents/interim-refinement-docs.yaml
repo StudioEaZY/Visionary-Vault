@@ -1,0 +1,17 @@
+id: interim-refinement-docs
+title: Document interim AI vision, hover previews, tabbed Inspector, folder picker, Emmet AI, reveal, and modal select fixes
+statement: 'Document the interim parity refinement pass: DeepSeek vision provider presets and AI settings, hover preview modes, tabbed multi-select Inspector, folder picker unification, AI Emmet builder, reveal fixes, modal select portal fix, and the verification performed.'
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - docs/PARITY_OVERHAUL.md
+from_turns:
+- t0025
+history:
+- turn: t0025
+  ts: 2026-12-15T22:26:51Z
+  statement: 'Document the interim parity refinement pass: DeepSeek vision provider presets and AI settings, hover preview modes, tabbed multi-select Inspector, folder picker unification, AI Emmet builder, reveal fixes, modal select portal fix, and the verification performed.'
+created: 2026-12-15T22:26:51Z
+updated: 2026-12-15T22:26:51Z
+task: task-t0025
