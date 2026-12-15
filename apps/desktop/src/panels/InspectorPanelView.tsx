@@ -5,20 +5,24 @@ import {
   ExternalLink,
   FolderOpen,
   FolderPlus,
+  FolderTree,
   GitBranch,
+  Info,
   Link2,
+  ListPlus,
   Maximize2,
   Music,
-  Palette,
+  Pencil,
   Plus,
+  SlidersHorizontal,
   Tag,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
-  ColorPalette,
+  ColorPicker,
   PraxisBadge,
   PraxisButton,
-  PraxisHeading,
   PraxisIconButton,
   PraxisSelect,
   PraxisStatusDot,
@@ -28,15 +32,31 @@ import {
   PraxisToken,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
-import { vaultTransport, type CustomFieldType, type FolderTreeNodeDto } from '../transport';
+import {
+  vaultTransport,
+  type CustomFieldType,
+  type EntryDetailDto,
+} from '../transport';
 import { useVaultStore } from '../store/vaultStore';
 import { useAppPreferences } from '../store/preferencesStore';
 import { formatBytes, formatDateShort, sharedStyles, tagBadgeColor } from '../styles/shared';
 import { THUMBNAILABLE_EXTS } from '../components/GalleryCard';
 
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
-const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
+const MULTI_DETAIL_LIMIT = 200;
+
+type InspectorTab = 'details' | 'tags' | 'folders' | 'ai' | 'fields' | 'properties';
+
+const TAB_DEFS: Array<{ id: InspectorTab; label: string; icon: React.ReactNode }> = [
+  { id: 'details', label: 'Details', icon: <Info size={14} /> },
+  { id: 'tags', label: 'Tags', icon: <Tag size={14} /> },
+  { id: 'folders', label: 'Folders', icon: <FolderTree size={14} /> },
+  { id: 'ai', label: 'AI Studio', icon: <Cpu size={14} /> },
+  { id: 'fields', label: 'Custom fields', icon: <ListPlus size={14} /> },
+  { id: 'properties', label: 'Properties', icon: <SlidersHorizontal size={14} /> },
+];
 
 const styles = stylex.create({
   root: {
@@ -44,12 +64,66 @@ const styles = stylex.create({
     flexDirection: 'column',
     height: '100%',
     minHeight: 0,
-    overflowY: 'auto',
-    padding: '12px 14px 20px',
-    gap: '14px',
+    padding: '10px 12px 16px',
+    gap: '10px',
     backgroundColor: 'transparent',
     color: praxisVars.textPrimary,
     fontFamily: praxisVars.fontUi,
+  },
+  scroll: {
+    flex: 1,
+    minHeight: 0,
+    overflowY: 'auto',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+    paddingRight: '2px',
+  },
+  tabBar: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '4px',
+    paddingBottom: '8px',
+    borderBottomWidth: '1px',
+    borderBottomStyle: 'solid',
+    borderBottomColor: praxisVars.borderSubtle,
+    flexShrink: 0,
+  },
+  tabs: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '2px',
+    flex: 1,
+    minWidth: 0,
+    overflowX: 'auto',
+  },
+  tabButton: {
+    width: '30px',
+    height: '30px',
+    borderRadius: '7px',
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: praxisVars.textMuted,
+    cursor: 'pointer',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    ':hover': {
+      backgroundColor: 'rgba(255,255,255,0.07)',
+      color: praxisVars.textPrimary,
+    },
+  },
+  tabButtonActive: {
+    backgroundColor: praxisVars.accentSoft,
+    color: praxisVars.accentPrimary,
+    boxShadow: `inset 0 0 0 1px ${praxisVars.borderStrong}`,
+  },
+  tabActions: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '2px',
+    flexShrink: 0,
   },
   previewBox: {
     width: '100%',
@@ -119,6 +193,7 @@ const styles = stylex.create({
     color: praxisVars.textSecondary,
     fontSize: '11px',
     cursor: 'pointer',
+    fontFamily: praxisVars.fontUi,
     ':hover': {
       backgroundColor: 'rgba(255, 255, 255, 0.12)',
       color: praxisVars.textPrimary,
@@ -131,6 +206,20 @@ const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column',
     gap: '7px',
+  },
+  titleRow: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '7px',
+  },
+  titleText: {
+    flex: 1,
+    minWidth: 0,
+    cursor: 'text',
+  },
+  metadataLine: {
+    fontSize: '10px',
+    color: praxisVars.textMuted,
   },
   paletteStrip: {
     display: 'flex',
@@ -149,6 +238,50 @@ const styles = stylex.create({
     ':hover': {
       transform: 'scale(1.08)',
     },
+  },
+  swatchEditWrap: {
+    position: 'relative',
+    display: 'inline-flex',
+  },
+  swatchSelected: {
+    boxShadow: `inset 0 0 0 2px ${praxisVars.surfaceInset}, 0 0 0 2px ${praxisVars.accentPrimary}`,
+  },
+  swatchRemove: {
+    position: 'absolute',
+    top: '-5px',
+    right: '-5px',
+    width: '15px',
+    height: '15px',
+    borderRadius: '999px',
+    border: 'none',
+    backgroundColor: '#ef4444',
+    color: '#fff',
+    fontSize: '10px',
+    lineHeight: 1,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    cursor: 'pointer',
+    padding: 0,
+  },
+  paletteAdd: {
+    width: '24px',
+    height: '24px',
+    borderRadius: '7px',
+    borderWidth: '1px',
+    borderStyle: 'dashed',
+    borderColor: praxisVars.borderStrong,
+    backgroundColor: 'transparent',
+    color: praxisVars.textSecondary,
+    cursor: 'pointer',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 0,
+  },
+  palettePicker: {
+    maxWidth: '100%',
+    overflowX: 'auto',
   },
   noteArea: {
     width: '100%',
@@ -224,19 +357,72 @@ const styles = stylex.create({
     fontWeight: 700,
     boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
   },
+  emptyHint: {
+    fontSize: '10px',
+    color: praxisVars.textMuted,
+  },
+  loading: {
+    fontSize: '12px',
+    color: praxisVars.textSecondary,
+    paddingBlock: '12px',
+  },
 });
 
-function flattenFolders(
-  nodes: FolderTreeNodeDto[],
-  prefix = '',
-): Array<{ id: string; label: string }> {
-  const out: Array<{ id: string; label: string }> = [];
-  for (const n of nodes) {
-    const label = prefix ? `${prefix} / ${n.name}` : n.name;
-    out.push({ id: n.id, label });
-    out.push(...flattenFolders(n.children, label));
+function fieldValueInfo(
+  details: EntryDetailDto[],
+  fieldId: number,
+): { mixed: boolean; value: unknown } {
+  if (details.length === 0) return { mixed: false, value: undefined };
+  const values = details.map(
+    (detail) => detail.custom_fields.find((field) => field.field_id === fieldId)?.value,
+  );
+  const first = values[0];
+  const mixed = values.some(
+    (value) => JSON.stringify(value ?? null) !== JSON.stringify(first ?? null),
+  );
+  return { mixed, value: first };
+}
+
+function tagSummaryList(details: EntryDetailDto[]) {
+  const map = new Map<number, { tag: EntryDetailDto['tags'][number]; count: number }>();
+  for (const detail of details) {
+    for (const tag of detail.tags) {
+      const existing = map.get(tag.id);
+      if (existing) existing.count += 1;
+      else map.set(tag.id, { tag, count: 1 });
+    }
   }
-  return out;
+  return Array.from(map.values()).sort(
+    (a, b) => b.count - a.count || a.tag.name.localeCompare(b.tag.name),
+  );
+}
+
+function inheritedTagSummaryList(details: EntryDetailDto[]) {
+  const map = new Map<number, { tag: EntryDetailDto['inherited_tags'][number]; count: number }>();
+  for (const detail of details) {
+    for (const tag of detail.inherited_tags) {
+      const existing = map.get(tag.id);
+      if (existing) existing.count += 1;
+      else map.set(tag.id, { tag, count: 1 });
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => b.count - a.count || a.tag.name.localeCompare(b.tag.name),
+  );
+}
+
+function folderSummaryList(details: EntryDetailDto[]) {
+  const map = new Map<string, { folder: EntryDetailDto['folders'][number]; count: number }>();
+  for (const detail of details) {
+    for (const folder of detail.folders) {
+      const existing = map.get(folder.id);
+      if (existing) existing.count += 1;
+      else map.set(folder.id, { folder, count: 1 });
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => b.count - a.count || a.folder.name.localeCompare(b.folder.name),
+  );
 }
 
 export const InspectorPanelView: React.FC = () => {
@@ -245,7 +431,6 @@ export const InspectorPanelView: React.FC = () => {
   const selectedDetail = useVaultStore((s) => s.selectedDetail);
   const detailLoading = useVaultStore((s) => s.detailLoading);
   const cardsByIndex = useVaultStore((s) => s.cardsByIndex);
-  const folders = useVaultStore((s) => s.folders);
   const fieldDefs = useVaultStore((s) => s.fieldDefs);
 
   const updateEntryMeta = useVaultStore((s) => s.updateEntryMeta);
@@ -270,13 +455,17 @@ export const InspectorPanelView: React.FC = () => {
   const aiSuggestFolders = useVaultStore((s) => s.aiSuggestFolders);
   const addToast = useVaultStore((s) => s.addToast);
 
+  const [tab, setTab] = useState<InspectorTab>('details');
   const [titleDraft, setTitleDraft] = useState('');
+  const [titleEditing, setTitleEditing] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
+  const [batchNoteDraft, setBatchNoteDraft] = useState('');
   const [filenameDraft, setFilenameDraft] = useState('');
   const [newTagInput, setNewTagInput] = useState('');
   const [newLinkInput, setNewLinkInput] = useState('');
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickedHex, setPickedHex] = useState('#3B82F6');
+  const [paletteEditing, setPaletteEditing] = useState(false);
+  const [editablePalette, setEditablePalette] = useState<string[]>([]);
+  const [paletteSwatchIndex, setPaletteSwatchIndex] = useState(-1);
   const [showNewFieldForm, setShowNewFieldForm] = useState(false);
   const [newFieldKey, setNewFieldKey] = useState('');
   const [newFieldLabel, setNewFieldLabel] = useState('');
@@ -296,238 +485,407 @@ export const InspectorPanelView: React.FC = () => {
       is_new?: boolean;
     }>;
   } | null>(null);
+  const [multiDetails, setMultiDetails] = useState<EntryDetailDto[]>([]);
+  const [multiDetailsLoading, setMultiDetailsLoading] = useState(false);
+  const [multiRefreshTick, setMultiRefreshTick] = useState(0);
 
   useEffect(() => {
-    setTitleDraft(selectedDetail?.title ?? '');
-    setNoteDraft(selectedDetail?.note ?? '');
-    setFilenameDraft(selectedDetail?.filename ?? '');
-    setImgErr(false);
+    setPaletteEditing(false);
+    setPaletteSwatchIndex(-1);
+    setEditablePalette([]);
+    setTitleEditing(false);
     setAiResult(null);
-  }, [selectedDetail?.id, selectedDetail?.title, selectedDetail?.note, selectedDetail?.filename]);
+    setImgErr(false);
+    setBatchNoteDraft('');
+    setShowNewFieldForm(false);
+  }, [selectedIds]);
 
-  const flatFolders = flattenFolders(folders);
+  useEffect(() => {
+    if (selectedIds.length === 1 && selectedDetail) {
+      setTitleDraft(selectedDetail.title);
+      setNoteDraft(selectedDetail.note);
+      setFilenameDraft(selectedDetail.filename);
+    }
+  }, [
+    selectedIds.length,
+    selectedDetail?.id,
+    selectedDetail?.title,
+    selectedDetail?.note,
+    selectedDetail?.filename,
+  ]);
 
-  const stackCards = useMemo(() => {
-    if (selectedIds.length <= 1) return [];
+  useEffect(() => {
+    if (selectedIds.length !== 1 && tab === 'ai') {
+      setTab('details');
+    }
+  }, [selectedIds.length, tab]);
+
+  useEffect(() => {
+    let alive = true;
+    if (selectedIds.length <= 1) {
+      setMultiDetails([]);
+      setMultiDetailsLoading(false);
+      return;
+    }
+    setMultiDetailsLoading(true);
+    const ids = selectedIds.slice(0, MULTI_DETAIL_LIMIT);
+    void Promise.all(
+      ids.map((id) =>
+        vaultTransport
+          .query<EntryDetailDto>('entry.get_detail', { entry_id: id })
+          .catch(() => null),
+      ),
+    ).then((results) => {
+      if (!alive) return;
+      setMultiDetails(results.filter((detail): detail is EntryDetailDto => Boolean(detail)));
+      setMultiDetailsLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [selectedIds, multiRefreshTick]);
+
+  const isMulti = selectedIds.length > 1;
+  const d = !isMulti ? selectedDetail : null;
+  const details = isMulti ? multiDetails : d ? [d] : [];
+  const tags = useMemo(() => tagSummaryList(details), [details]);
+  const inheritedTags = useMemo(() => inheritedTagSummaryList(details), [details]);
+  const folderList = useMemo(() => folderSummaryList(details), [details]);
+  const combinedLinks = useMemo(
+    () => Array.from(new Set(details.flatMap((detail) => detail.links))),
+    [details],
+  );
+  const selectedCards = useMemo(() => {
     const lookup = new Map<number, (typeof cardsByIndex)[number]>();
-    Object.values(cardsByIndex).forEach((c) => lookup.set(c.id, c));
+    Object.values(cardsByIndex).forEach((card) => lookup.set(card.id, card));
     return selectedIds
-      .slice(0, 3)
       .map((id) => lookup.get(id))
-      .filter((c): c is NonNullable<typeof c> => Boolean(c));
-  }, [selectedIds, cardsByIndex]);
+      .filter((card): card is NonNullable<typeof card> => Boolean(card));
+  }, [cardsByIndex, selectedIds]);
+  const stackCards = selectedCards.slice(0, 3);
+  const totalSelectedSize =
+    selectedCards.length === selectedIds.length
+      ? selectedCards.reduce((sum, card) => sum + card.size_bytes, 0)
+      : multiDetails.reduce((sum, detail) => sum + detail.size_bytes, 0);
+  const selectedTypes = Array.from(
+    new Set(
+      [
+        ...selectedCards.map((card) => card.ext),
+        ...multiDetails.map((detail) => detail.ext),
+      ]
+        .map((ext) => ext.toLowerCase())
+        .filter(Boolean),
+    ),
+  ).sort();
+  const missingLinks = selectedCards.filter((card) => card.link_status !== 'ok').length;
+  const selectionKey = selectedIds.join(',');
+  const detailsTruncated = isMulti && selectedIds.length > MULTI_DETAIL_LIMIT;
+  const isLoadingDetails = isMulti && multiDetailsLoading;
+
+  const refreshMulti = () => setMultiRefreshTick((value) => value + 1);
+
+  const setFieldForSelection = async (fieldId: number, value: unknown) => {
+    await Promise.all(selectedIds.map((id) => setFieldValue(id, fieldId, value)));
+    if (isMulti) refreshMulti();
+  };
+
+  const addTagToSelection = async (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    await createAndAssignTag(selectedIds, clean);
+    setNewTagInput('');
+    if (isMulti) refreshMulti();
+  };
+
+  const removeTagFromSelection = async (tagId: number) => {
+    await unassignTags(selectedIds, [tagId]);
+    if (isMulti) refreshMulti();
+  };
+
+  const removeFolderFromSelection = async (folderId: string) => {
+    await unassignEntriesFromFolder(folderId, selectedIds);
+    if (isMulti) refreshMulti();
+  };
+
+  const addLinkToSelection = async (value: string) => {
+    const link = value.trim();
+    if (!link) return;
+    if (isMulti) {
+      await Promise.all(
+        details.map(async (detail) => {
+          if (!detail.links.includes(link)) {
+            await setEntryLinks(detail.id, [...detail.links, link]);
+          }
+        }),
+      );
+      refreshMulti();
+    } else if (d) {
+      await setEntryLinks(d.id, [...d.links, link]);
+    }
+    setNewLinkInput('');
+  };
+
+  const removeLinkFromSelection = async (link: string) => {
+    if (isMulti) {
+      await Promise.all(
+        details.map(async (detail) => {
+          if (detail.links.includes(link)) {
+            await setEntryLinks(
+              detail.id,
+              detail.links.filter((item) => item !== link),
+            );
+          }
+        }),
+      );
+      refreshMulti();
+    } else if (d) {
+      await setEntryLinks(
+        d.id,
+        d.links.filter((item) => item !== link),
+      );
+    }
+  };
+
+  const applyBatchNote = async (mode: 'append' | 'replace') => {
+    const content = batchNoteDraft.trim();
+    if (!content) return;
+    if (
+      mode === 'replace' &&
+      !window.confirm(`Replace the notes on ${details.length} selected item(s)?`)
+    ) {
+      return;
+    }
+    await Promise.all(
+      details.map((detail) => {
+        const next = mode === 'append' && detail.note.trim()
+          ? `${detail.note}\n\n${content}`
+          : content;
+        return updateEntryMeta(detail.id, undefined, next);
+      }),
+    );
+    setBatchNoteDraft('');
+    refreshMulti();
+    addToast(`Updated notes on ${details.length} item(s)`, 'success');
+  };
+
+  const beginPaletteEdit = () => {
+    if (!d) return;
+    setEditablePalette([...d.palette]);
+    setPaletteSwatchIndex(d.palette.length > 0 ? 0 : -1);
+    setPaletteEditing(true);
+  };
+
+  const savePalette = async () => {
+    if (!d) return;
+    await setEntryPalette(d.id, editablePalette);
+    setPaletteEditing(false);
+    addToast('Palette saved', 'success');
+  };
+
+  const paletteLimit = d?.ext.toLowerCase() === 'colour' ? 32 : 7;
+  const tabDefs = isMulti ? TAB_DEFS.filter((item) => item.id !== 'ai') : TAB_DEFS;
 
   if (selectedIds.length === 0) {
     return (
       <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
-        <div {...stylex.props(styles.section)}>
-          <div {...stylex.props(styles.sectionHead)}>
-            <span {...stylex.props(styles.sectionTitle)}>Vault Telemetry</span>
-            <PraxisBadge label={vaultTransport.runtimeKind.toUpperCase()} variant="info" />
-          </div>
-          <div {...stylex.props(styles.recessedInset)}>
-            <div {...stylex.props(styles.propRow)}>
-              <PraxisText size="xs" color="secondary">
-                Active Entries
-              </PraxisText>
-              <PraxisText type="code" size="xs" tabularNums>
-                {stats?.total_entries ?? 0}
-              </PraxisText>
+        <div {...stylex.props(styles.scroll)}>
+          <div {...stylex.props(styles.section)}>
+            <div {...stylex.props(styles.sectionHead)}>
+              <span {...stylex.props(styles.sectionTitle)}>Vault Telemetry</span>
+              <PraxisBadge label={vaultTransport.runtimeKind.toUpperCase()} variant="info" />
             </div>
-            <div {...stylex.props(styles.propRow)}>
-              <PraxisText size="xs" color="secondary">
-                Roots / Tags / Folders
-              </PraxisText>
-              <PraxisText type="code" size="xs" tabularNums>
-                {stats?.total_roots ?? 0} / {stats?.total_tags ?? 0} / {stats?.total_folders ?? 0}
-              </PraxisText>
+            <div {...stylex.props(styles.recessedInset)}>
+              <div {...stylex.props(styles.propRow)}>
+                <PraxisText size="xs" color="secondary">
+                  Active Entries
+                </PraxisText>
+                <PraxisText type="code" size="xs" tabularNums>
+                  {stats?.total_entries ?? 0}
+                </PraxisText>
+              </div>
+              <div {...stylex.props(styles.propRow)}>
+                <PraxisText size="xs" color="secondary">
+                  Roots / Tags / Folders
+                </PraxisText>
+                <PraxisText type="code" size="xs" tabularNums>
+                  {stats?.total_roots ?? 0} / {stats?.total_tags ?? 0} /{' '}
+                  {stats?.total_folders ?? 0}
+                </PraxisText>
+              </div>
             </div>
           </div>
+          <PraxisText type="supporting" size="xs">
+            Select an asset card to inspect metadata, manage tags &amp; folders, extract palettes,
+            or rename files on disk.
+          </PraxisText>
         </div>
-        <PraxisText type="supporting" size="xs">
-          Select an asset card to inspect metadata, manage tags &amp; folders, extract palettes, or rename files on disk.
-        </PraxisText>
       </div>
     );
   }
 
-  if (selectedIds.length > 1) {
-    const rotations = [-7, 5, 0];
-    const offsets = [-20, 18, 0];
+  const renderLoading = (message: string) => (
+    <div {...stylex.props(styles.loading)}>
+      <PraxisText size="sm" color="secondary">
+        {message}
+      </PraxisText>
+    </div>
+  );
+
+  const renderPalette = () => {
+    if (!d) return null;
     return (
-      <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
-        <div {...stylex.props(styles.multiStackWrap)}>
-          {(stackCards.length > 0 ? stackCards : selectedIds.slice(0, 3).map((id) => ({ id, thumb_key: '', title: `#${id}` }))).map(
-            (item, idx, arr) => {
-              const revIdx = arr.length - 1 - idx;
-              const rot = rotations[revIdx % rotations.length];
-              const tx = offsets[revIdx % offsets.length];
-              return (
-                <div
-                  key={item.id}
-                  {...stylex.props(styles.stackCard)}
-                  style={{
-                    transform: `translate(${tx}px, ${revIdx * -4}px) rotate(${rot}deg)`,
-                    zIndex: idx + 1,
-                  }}
-                >
-                  <img
-                    src={vaultTransport.resolveThumbUrl(item.id, item.thumb_key)}
-                    alt={item.title}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  />
-                </div>
-              );
-            },
-          )}
-          <span {...stylex.props(styles.multiBadge)} style={{ zIndex: 10 }}>
-            {selectedIds.length} Selected
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>
+            Palette{d.palette.length > 0 ? ` (${d.palette.length})` : ''}
           </span>
-        </div>
-
-        <div {...stylex.props(styles.hairlineDivider)} />
-
-        <div {...stylex.props(styles.section)}>
-          <div {...stylex.props(styles.sectionHead)}>
-            <span {...stylex.props(styles.sectionTitle)}>Batch Tags</span>
+          {!paletteEditing ? (
             <button
               type="button"
-              onClick={() => setManageTagsModalOpen(true)}
+              onClick={beginPaletteEdit}
               {...stylex.props(styles.miniBtn)}
+              aria-label="Edit palette"
             >
-              <Tag size={11} />
-              <span>Manage Tags</span>
+              <Pencil size={11} />
+              <span>Edit</span>
             </button>
-          </div>
-          <div {...stylex.props(sharedStyles.rowCompact)}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <PraxisTextInput
-                value={newTagInput}
-                onChange={setNewTagInput}
-                onEnter={(val) => {
-                  if (val.trim()) {
-                    void createAndAssignTag(selectedIds, val);
-                    setNewTagInput('');
-                  }
-                }}
-                placeholder="Assign tag to all..."
-                ariaLabel="Batch assign tag"
+          ) : (
+            <div {...stylex.props(sharedStyles.rowCompact)}>
+              <PraxisButton
+                label="Cancel"
+                variant="ghost"
+                onClick={() => setPaletteEditing(false)}
+              />
+              <PraxisButton
+                label="Save"
+                variant="primary"
+                onClick={() => void savePalette()}
               />
             </div>
-            <PraxisIconButton
-              icon={<Plus size={14} />}
-              ariaLabel="Assign batch tag"
-              variant="primary"
-              onClick={() => {
-                if (newTagInput.trim()) {
-                  void createAndAssignTag(selectedIds, newTagInput);
-                  setNewTagInput('');
-                }
-              }}
-            />
-          </div>
-        </div>
-
-        <div {...stylex.props(styles.section)}>
-          <div {...stylex.props(styles.sectionHead)}>
-            <span {...stylex.props(styles.sectionTitle)}>Batch Folder Assignment</span>
-            <div {...stylex.props(sharedStyles.rowCompact)}>
-              <button
-                type="button"
-                onClick={() => setManageFoldersModalOpen(true)}
-                {...stylex.props(styles.miniBtn)}
-              >
-                <FolderOpen size={11} />
-                <span>Manage</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setEmmetModalOpen(true)}
-                {...stylex.props(styles.miniBtn)}
-              >
-                <FolderPlus size={11} />
-                <span>Multi-Create</span>
-              </button>
-            </div>
-          </div>
-          {flatFolders.length > 0 && (
-            <PraxisSelect
-              ariaLabel="Assign selected to folder"
-              value={flatFolders[0].id}
-              options={flatFolders.map((f) => ({ value: f.id, label: `Add to: ${f.label}` }))}
-              onChange={(fid) => void assignEntriesToFolder(fid, selectedIds)}
-              fullWidth
-            />
           )}
         </div>
-
-        <div {...stylex.props(styles.hairlineDivider)} />
-
-        <PraxisButton
-          label={`Move ${selectedIds.length} Items to Trash`}
-          variant="secondary"
-          icon={<Trash2 size={13} />}
-          onClick={() => {
-            const prefs = useAppPreferences.getState().preferences;
-            if (
-              prefs.confirmDeletions &&
-              !window.confirm(`Move ${selectedIds.length} item(s) to Trash?`)
-            ) {
-              return;
-            }
-            void softDeleteEntries(selectedIds, prefs.trashDefaultPolicy);
-          }}
-        />
+        <div {...stylex.props(styles.recessedInset)}>
+          {paletteEditing ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div {...stylex.props(styles.paletteStrip)}>
+                {editablePalette.map((hex, index) => (
+                  <div key={`${hex}-${index}`} {...stylex.props(styles.swatchEditWrap)}>
+                    <button
+                      type="button"
+                      title={hex}
+                      style={{ backgroundColor: hex }}
+                      onClick={() => setPaletteSwatchIndex(index)}
+                      {...stylex.props(
+                        styles.swatchBtn,
+                        index === paletteSwatchIndex && styles.swatchSelected,
+                      )}
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Remove ${hex}`}
+                      style={{ backgroundColor: '#ef4444' }}
+                      {...stylex.props(styles.swatchRemove)}
+                      onClick={() => {
+                        const next = editablePalette.filter((_, i) => i !== index);
+                        setEditablePalette(next);
+                        setPaletteSwatchIndex(next.length > 0 ? Math.min(index, next.length - 1) : -1);
+                      }}
+                    >
+                      <X size={9} />
+                    </button>
+                  </div>
+                ))}
+                {editablePalette.length < paletteLimit && (
+                  <button
+                    type="button"
+                    aria-label="Add palette swatch"
+                    {...stylex.props(styles.paletteAdd)}
+                    onClick={() => {
+                      const next = [...editablePalette, '#FFFFFF'];
+                      setEditablePalette(next);
+                      setPaletteSwatchIndex(next.length - 1);
+                    }}
+                  >
+                    <Plus size={12} />
+                  </button>
+                )}
+              </div>
+              {paletteSwatchIndex >= 0 && editablePalette[paletteSwatchIndex] && (
+                <div {...stylex.props(styles.palettePicker)}>
+                  <ColorPicker
+                    value={editablePalette[paletteSwatchIndex]}
+                    onChange={(hex) =>
+                      setEditablePalette((previous) =>
+                        previous.map((color, index) => (index === paletteSwatchIndex ? hex : color)),
+                      )
+                    }
+                  />
+                </div>
+              )}
+              <PraxisText size="xs" color="secondary">
+                Select a swatch to change it. Click × to remove one.
+              </PraxisText>
+            </div>
+          ) : d.palette.length === 0 ? (
+            <PraxisText size="xs" color="secondary">
+              No extracted colors yet
+            </PraxisText>
+          ) : (
+            <div {...stylex.props(styles.paletteStrip)}>
+              {d.palette.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  title={`Copy ${hex}`}
+                  style={{ backgroundColor: hex }}
+                  {...stylex.props(styles.swatchBtn)}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(hex);
+                    addToast(`Copied ${hex}`, 'info');
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     );
-  }
+  };
 
-  if (!selectedDetail) {
-    return (
-      <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
-        <PraxisText size="sm" color="secondary">
-          {detailLoading ? 'Loading entry details...' : 'Select an entry'}
-        </PraxisText>
-      </div>
-    );
-  }
-
-  const d = selectedDetail;
-
-  return (
-    <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
+  const renderDetailHeader = (detail: EntryDetailDto) => (
+    <>
       <div
         role="button"
         tabIndex={0}
-        onClick={() => openLightbox(d.id)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            openLightbox(d.id);
+        onClick={() => openLightbox(detail.id)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openLightbox(detail.id);
           }
         }}
         title="Open in Full Lightbox"
         {...stylex.props(styles.previewBox)}
       >
-        {d.ext === 'colour' && d.palette.length > 0 ? (
+        {detail.ext === 'colour' && detail.palette.length > 0 ? (
           <div style={{ display: 'flex', width: '100%', height: '100%' }}>
-            {d.palette.map((hex) => (
+            {detail.palette.map((hex) => (
               <div key={hex} style={{ flex: 1, backgroundColor: hex }} title={hex} />
             ))}
           </div>
-        ) : VIDEO_EXTS.has(d.ext.toLowerCase()) ? (
+        ) : VIDEO_EXTS.has(detail.ext.toLowerCase()) ? (
           <video
-            key={d.id}
-            src={`${vaultTransport.resolveAssetUrl(d.id)}#t=0.1`}
+            key={detail.id}
+            src={`${vaultTransport.resolveAssetUrl(detail.id)}#t=0.1`}
             controls
             playsInline
             preload="metadata"
-            onClick={(e) => e.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
             {...stylex.props(styles.previewImg)}
           />
-        ) : AUDIO_EXTS.has(d.ext.toLowerCase()) ? (
+        ) : AUDIO_EXTS.has(detail.ext.toLowerCase()) ? (
           <div
-            onClick={(e) => e.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
             style={{
               width: '100%',
               height: '100%',
@@ -542,151 +900,298 @@ export const InspectorPanelView: React.FC = () => {
           >
             <Music size={28} />
             <PraxisText size="xs" color="secondary" maxLines={1}>
-              {d.filename}
+              {detail.filename}
             </PraxisText>
             <audio
-              key={d.id}
-              src={vaultTransport.resolveAssetUrl(d.id)}
+              key={detail.id}
+              src={vaultTransport.resolveAssetUrl(detail.id)}
               controls
               preload="metadata"
               style={{ width: '92%', height: '34px' }}
             />
           </div>
-        ) : d.ext.toLowerCase() === 'avif' && imgErr ? (
+        ) : detail.ext.toLowerCase() === 'avif' && imgErr ? (
           <img
-            src={vaultTransport.resolveAssetUrl(d.id)}
-            alt={d.title}
+            src={vaultTransport.resolveAssetUrl(detail.id)}
+            alt={detail.title}
             {...stylex.props(styles.previewImg)}
           />
-        ) : THUMBNAILABLE_EXTS.has(d.ext.toLowerCase()) && !imgErr ? (
+        ) : THUMBNAILABLE_EXTS.has(detail.ext.toLowerCase()) && !imgErr ? (
           <img
-            src={vaultTransport.resolveThumbUrl(d.id, `${d.id}-${d.modified_at}`)}
-            alt={d.title}
+            src={vaultTransport.resolveThumbUrl(detail.id, `${detail.id}-${detail.modified_at}`)}
+            alt={detail.title}
             onError={() => setImgErr(true)}
             {...stylex.props(styles.previewImg)}
           />
-        ) : FONT_EXTS.has(d.ext.toLowerCase()) ? (
+        ) : FONT_EXTS.has(detail.ext.toLowerCase()) ? (
           <span style={{ fontSize: 44, fontWeight: 700 }}>Aa</span>
         ) : (
-          <PraxisHeading level={5}>.{d.ext.toUpperCase()}</PraxisHeading>
+          <PraxisText size="lg" weight="semibold">
+            .{detail.ext.toUpperCase()}
+          </PraxisText>
         )}
         <span {...stylex.props(styles.previewExpandHint)}>
           <Maximize2 size={12} />
         </span>
       </div>
 
-      <div {...stylex.props(styles.hairlineDivider)} />
-
       <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.titleRow)}>
+          {titleEditing ? (
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <PraxisTextInput
+                value={titleDraft}
+                onChange={setTitleDraft}
+                autoFocus
+                onEnter={(value) => {
+                  if (value.trim()) {
+                    void updateEntryMeta(detail.id, value.trim(), undefined);
+                  }
+                  setTitleEditing(false);
+                }}
+                onBlur={() => {
+                  if (titleDraft.trim() && titleDraft.trim() !== detail.title) {
+                    void updateEntryMeta(detail.id, titleDraft.trim(), undefined);
+                  } else if (!titleDraft.trim()) {
+                    setTitleDraft(detail.title);
+                  }
+                  setTitleEditing(false);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    setTitleDraft(detail.title);
+                    setTitleEditing(false);
+                  }
+                }}
+                ariaLabel="Entry title"
+              />
+            </div>
+          ) : (
+            <>
+              <div
+                {...stylex.props(styles.titleText)}
+                onClick={() => setTitleEditing(true)}
+                onDoubleClick={() => setTitleEditing(true)}
+                title="Click to rename"
+              >
+                <PraxisText size="md" weight="semibold" maxLines={2}>
+                  {detail.title}
+                </PraxisText>
+              </div>
+              <PraxisIconButton
+                size="sm"
+                variant="ghost"
+                icon={<Pencil size={12} />}
+                ariaLabel="Rename entry"
+                onClick={() => setTitleEditing(true)}
+              />
+            </>
+          )}
+        </div>
+        <span {...stylex.props(styles.metadataLine)}>
+          {detail.ext.toUpperCase()} ·{' '}
+          {detail.width > 0 && detail.height > 0
+            ? `${detail.width} × ${detail.height}`
+            : 'No dimensions'}{' '}
+          · {formatBytes(detail.size_bytes)} · {formatDateShort(detail.modified_at)}
+        </span>
+      </div>
+    </>
+  );
+
+  const renderDetailNote = (detail: EntryDetailDto) => (
+    <div {...stylex.props(styles.section)}>
+      <div {...stylex.props(styles.sectionHead)}>
+        <span {...stylex.props(styles.sectionTitle)}>Note</span>
+        {noteDraft !== detail.note && (
+          <button
+            type="button"
+            onClick={() => void updateEntryMeta(detail.id, undefined, noteDraft)}
+            {...stylex.props(styles.miniBtn)}
+          >
+            <span>Save Note</span>
+          </button>
+        )}
+      </div>
+      <div {...stylex.props(styles.recessedInset)}>
+        <textarea
+          value={noteDraft}
+          onChange={(event) => setNoteDraft(event.target.value)}
+          onBlur={() => {
+            if (noteDraft !== detail.note) {
+              void updateEntryMeta(detail.id, undefined, noteDraft);
+            }
+          }}
+          placeholder="Add notes, prompts, or references..."
+          aria-label="Markdown notes"
+          {...stylex.props(styles.noteArea)}
+        />
+      </div>
+    </div>
+  );
+
+  const renderLinks = (links: string[]) => {
+    const linkActionsDisabled = isMulti && (isLoadingDetails || details.length === 0);
+    return (
+      <div {...stylex.props(styles.section)}>
+        <div {...stylex.props(styles.sectionHead)}>
+          <span {...stylex.props(styles.sectionTitle)}>Links</span>
+        </div>
+        {links.map((url) => (
+          <div key={url} {...stylex.props(styles.linkRow)}>
+            <a href={url} target="_blank" rel="noreferrer" {...stylex.props(styles.anchor)}>
+              <Link2 size={11} /> {url}
+            </a>
+            <PraxisIconButton
+              size="sm"
+              variant="ghost"
+              icon={<Trash2 size={11} />}
+              ariaLabel="Remove link"
+              isDisabled={linkActionsDisabled}
+              onClick={() => void removeLinkFromSelection(url)}
+            />
+          </div>
+        ))}
         <div {...stylex.props(sharedStyles.rowCompact)}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <PraxisTextInput
-              value={titleDraft}
-              onChange={setTitleDraft}
-              onEnter={(val) => void updateEntryMeta(d.id, val, undefined)}
-              clearable={false}
-              ariaLabel="Entry title"
+              value={newLinkInput}
+              onChange={setNewLinkInput}
+              onEnter={(value) => void addLinkToSelection(value)}
+              placeholder={isMulti ? 'Add URL to all selected...' : 'https://...'}
+              ariaLabel="Add external URL"
+              isDisabled={linkActionsDisabled}
             />
           </div>
-          <PraxisButton
-            label="Save"
-            variant="ghost"
-            onClick={() => void updateEntryMeta(d.id, titleDraft, undefined)}
+          <PraxisIconButton
+            size="sm"
+            icon={<Plus size={13} />}
+            ariaLabel="Add URL"
+            variant="secondary"
+            isDisabled={linkActionsDisabled}
+            onClick={() => void addLinkToSelection(newLinkInput)}
           />
         </div>
-        {d.root_id !== null && (
-          <div {...stylex.props(sharedStyles.rowCompact)}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <PraxisTextInput
-                value={filenameDraft}
-                onChange={setFilenameDraft}
-                onEnter={(val) => {
-                  if (val.trim() && val !== d.filename) {
-                    void renameEntryOnDisk(d.id, val.trim());
-                  }
-                }}
-                clearable={false}
-                ariaLabel="Physical filename on disk"
-              />
-            </div>
-            <PraxisButton
-              label="Rename"
-              variant="ghost"
-              onClick={() => {
-                if (filenameDraft.trim() && filenameDraft !== d.filename) {
-                  void renameEntryOnDisk(d.id, filenameDraft.trim());
-                }
-              }}
-            />
-          </div>
-        )}
       </div>
+    );
+  };
 
-      {!FONT_EXTS.has(d.ext.toLowerCase()) && (
-        <div {...stylex.props(styles.section)}>
-          <div {...stylex.props(styles.sectionHead)}>
-            <span {...stylex.props(styles.sectionTitle)}>Palette</span>
-            <button
-              type="button"
-              onClick={() => setPickerOpen((v) => !v)}
-              {...stylex.props(styles.miniBtn)}
-              aria-label="Add palette swatch"
-            >
-              <Palette size={11} />
-              <span>Add</span>
-            </button>
-          </div>
-          <div {...stylex.props(styles.recessedInset)}>
-            {d.palette.length === 0 ? (
-              <PraxisText size="xs" color="secondary">
-                No extracted colors yet
-              </PraxisText>
-            ) : (
-              <div {...stylex.props(styles.paletteStrip)}>
-                {d.palette.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    title={`Copy ${hex} (Right-click to remove)`}
-                    style={{ backgroundColor: hex }}
-                    {...stylex.props(styles.swatchBtn)}
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(hex);
-                      addToast(`Copied ${hex}`, 'info');
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      void setEntryPalette(
-                        d.id,
-                        d.palette.filter((c) => c !== hex),
-                      );
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-            {pickerOpen && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
-                <ColorPalette value={pickedHex} onChange={setPickedHex} />
-                <PraxisButton
-                  label={`Add Swatch ${pickedHex}`}
-                  variant="primary"
-                  onClick={() => {
-                    if (!d.palette.includes(pickedHex)) {
-                      void setEntryPalette(d.id, [...d.palette, pickedHex]);
-                    }
-                    setPickerOpen(false);
+  const renderDetailsTab = () => {
+    if (isMulti) {
+      return (
+        <>
+          <div {...stylex.props(styles.multiStackWrap)}>
+            {(stackCards.length > 0
+              ? stackCards
+              : selectedIds.slice(0, 3).map((id) => ({ id, thumb_key: '', title: `#${id}` }))
+            ).map((item, idx, arr) => {
+              const revIdx = arr.length - 1 - idx;
+              const rotations = [-7, 5, 0];
+              const offsets = [-20, 18, 0];
+              return (
+                <div
+                  key={item.id}
+                  {...stylex.props(styles.stackCard)}
+                  style={{
+                    transform: `translate(${offsets[revIdx % offsets.length]}px, ${revIdx * -4}px) rotate(${rotations[revIdx % rotations.length]}deg)`,
+                    zIndex: idx + 1,
                   }}
-                />
-              </div>
-            )}
+                >
+                  <img
+                    src={vaultTransport.resolveThumbUrl(item.id, item.thumb_key)}
+                    alt={item.title}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                </div>
+              );
+            })}
+            <span {...stylex.props(styles.multiBadge)} style={{ zIndex: 10 }}>
+              {selectedIds.length} Selected
+            </span>
           </div>
-        </div>
-      )}
+          <PraxisText size="xs" color="secondary">
+            Shared controls apply to the selected set.
+            {detailsTruncated
+              ? ` Details are shown for the first ${MULTI_DETAIL_LIMIT} items.`
+              : ''}
+          </PraxisText>
 
+          {isLoadingDetails ? (
+            renderLoading('Loading selected details…')
+          ) : (
+            <div {...stylex.props(styles.section)}>
+              <div {...stylex.props(styles.sectionHead)}>
+                <span {...stylex.props(styles.sectionTitle)}>Shared Note</span>
+              </div>
+              <div {...stylex.props(styles.recessedInset)}>
+                <textarea
+                  value={batchNoteDraft}
+                  onChange={(event) => setBatchNoteDraft(event.target.value)}
+                  placeholder="Append or replace notes across the selected items..."
+                  aria-label="Shared note for selected items"
+                  {...stylex.props(styles.noteArea)}
+                />
+                <div {...stylex.props(sharedStyles.rowCompact)}>
+                  <PraxisButton
+                    label="Append to all"
+                    variant="secondary"
+                    isDisabled={!batchNoteDraft.trim() || details.length === 0}
+                    onClick={() => void applyBatchNote('append')}
+                  />
+                  <PraxisButton
+                    label="Replace all"
+                    variant="ghost"
+                    isDisabled={!batchNoteDraft.trim() || details.length === 0}
+                    onClick={() => void applyBatchNote('replace')}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {renderLinks(combinedLinks)}
+
+          <PraxisButton
+            label={`Move ${selectedIds.length} Items to Trash`}
+            variant="secondary"
+            icon={<Trash2 size={13} />}
+            onClick={() => {
+              const prefs = useAppPreferences.getState().preferences;
+              if (
+                prefs.confirmDeletions &&
+                !window.confirm(`Move ${selectedIds.length} item(s) to Trash?`)
+              ) {
+                return;
+              }
+              void softDeleteEntries(selectedIds, prefs.trashDefaultPolicy);
+            }}
+          />
+        </>
+      );
+    }
+
+    if (!d) return renderLoading('Loading entry details...');
+
+    return (
+      <>
+        {renderDetailHeader(d)}
+        <div {...stylex.props(styles.hairlineDivider)} />
+        {renderPalette()}
+        {renderDetailNote(d)}
+        {renderLinks(d.links)}
+      </>
+    );
+  };
+
+  const renderTagsTab = () => {
+    if (isMulti && isLoadingDetails) return renderLoading('Loading selected details…');
+    return (
       <div {...stylex.props(styles.section)}>
         <div {...stylex.props(styles.sectionHead)}>
-          <span {...stylex.props(styles.sectionTitle)}>Tags ({d.tags.length})</span>
+          <span {...stylex.props(styles.sectionTitle)}>
+            Tags ({tags.length}
+            {inheritedTags.length > 0 ? ` + ${inheritedTags.length} inherited` : ''})
+          </span>
           <button
             type="button"
             onClick={() => setManageTagsModalOpen(true)}
@@ -697,58 +1202,71 @@ export const InspectorPanelView: React.FC = () => {
             <span>Manage</span>
           </button>
         </div>
-        <div {...stylex.props(sharedStyles.rowWrap)}>
-          {d.tags.map((t) => (
-            <PraxisToken
-              key={t.id}
-              label={t.name}
-              color={tagBadgeColor(t.color)}
-              onRemove={() => void unassignTags([d.id], [t.id])}
-            />
-          ))}
-          {d.inherited_tags.map((t) => (
-            <PraxisToken key={`inh-${t.id}`} label={`↑ ${t.name}`} color="purple" />
-          ))}
-        </div>
-        <div {...stylex.props(sharedStyles.rowCompact)}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <PraxisTextInput
-              value={newTagInput}
-              onChange={setNewTagInput}
-              onEnter={(val) => {
-                if (val.trim()) {
-                  void createAndAssignTag([d.id], val);
-                  setNewTagInput('');
-                }
-              }}
-              placeholder="Quick add tag..."
-              ariaLabel="Quick add tag"
-            />
+        {isMulti && detailsTruncated && (
+          <div {...stylex.props(styles.emptyHint)}>
+            Showing tags from the first {MULTI_DETAIL_LIMIT} selected items.
           </div>
-          <PraxisIconButton
-            size="sm"
-            icon={<Plus size={13} />}
-            ariaLabel="Add tag"
-            variant="secondary"
-            onClick={() => {
-              if (newTagInput.trim()) {
-                void createAndAssignTag([d.id], newTagInput);
-                setNewTagInput('');
-              }
-            }}
-          />
-        </div>
+        )}
+        {isMulti && isLoadingDetails ? (
+          renderLoading('Loading tags…')
+        ) : (
+          <>
+            <div {...stylex.props(sharedStyles.rowWrap)}>
+              {tags.map(({ tag, count }) => (
+                <PraxisToken
+                  key={tag.id}
+                  label={isMulti ? `${tag.name} (${count})` : tag.name}
+                  color={tagBadgeColor(tag.color)}
+                  onRemove={() => void removeTagFromSelection(tag.id)}
+                />
+              ))}
+              {inheritedTags.map(({ tag, count }) => (
+                <PraxisToken
+                  key={`inh-${tag.id}`}
+                  label={isMulti ? `↑ ${tag.name} (${count})` : `↑ ${tag.name}`}
+                  color="purple"
+                />
+              ))}
+            </div>
+            <div {...stylex.props(sharedStyles.rowCompact)}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <PraxisTextInput
+                  value={newTagInput}
+                  onChange={setNewTagInput}
+                  onEnter={(value) => void addTagToSelection(value)}
+                  placeholder={isMulti ? 'Assign tag to all...' : 'Quick add tag...'}
+                  ariaLabel="Quick add tag"
+                />
+              </div>
+              <PraxisIconButton
+                size="sm"
+                icon={<Plus size={13} />}
+                ariaLabel="Add tag"
+                variant="secondary"
+                onClick={() => void addTagToSelection(newTagInput)}
+              />
+            </div>
+            {tags.length === 0 && inheritedTags.length === 0 && (
+              <div {...stylex.props(styles.emptyHint)}>No tags assigned.</div>
+            )}
+          </>
+        )}
       </div>
+    );
+  };
 
+  const renderFoldersTab = () => {
+    if (isMulti && isLoadingDetails) return renderLoading('Loading selected details…');
+    return (
       <div {...stylex.props(styles.section)}>
         <div {...stylex.props(styles.sectionHead)}>
-          <span {...stylex.props(styles.sectionTitle)}>Folders ({d.folders.length})</span>
+          <span {...stylex.props(styles.sectionTitle)}>Folders ({folderList.length})</span>
           <div {...stylex.props(sharedStyles.rowCompact)}>
             <button
               type="button"
               onClick={() => setManageFoldersModalOpen(true)}
               {...stylex.props(styles.miniBtn)}
-              aria-label="Manage folders for the selected asset"
+              aria-label="Manage folders for the selected items"
             >
               <FolderOpen size={11} />
               <span>Manage</span>
@@ -759,63 +1277,38 @@ export const InspectorPanelView: React.FC = () => {
               {...stylex.props(styles.miniBtn)}
               aria-label="Open Emmet Multi-Create Folders"
             >
-              <Plus size={11} />
+              <FolderPlus size={11} />
               <span>New</span>
             </button>
           </div>
         </div>
-        {d.folders.length > 0 && (
+        {isMulti && detailsTruncated && (
+          <div {...stylex.props(styles.emptyHint)}>
+            Showing folders from the first {MULTI_DETAIL_LIMIT} selected items.
+          </div>
+        )}
+        {folderList.length > 0 ? (
           <div {...stylex.props(sharedStyles.rowWrap)}>
-            {d.folders.map((f) => (
+            {folderList.map(({ folder, count }) => (
               <PraxisToken
-                key={f.id}
-                label={f.name}
-                onRemove={() => void unassignEntriesFromFolder(f.id, [d.id])}
+                key={folder.id}
+                label={isMulti ? `${folder.name} (${count})` : folder.name}
+                onRemove={() => void removeFolderFromSelection(folder.id)}
               />
             ))}
           </div>
-        )}
-        {flatFolders.length > 0 && (
-          <PraxisSelect
-            size="sm"
-            ariaLabel="Assign folder"
-            value={flatFolders[0].id}
-            options={flatFolders.map((f) => ({ value: f.id, label: `Add to -> ${f.label}` }))}
-            onChange={(fid) => void assignEntriesToFolder(fid, [d.id])}
-            fullWidth
-          />
+        ) : (
+          <div {...stylex.props(styles.emptyHint)}>
+            No folders assigned. Use Manage to choose a grid of folders.
+          </div>
         )}
       </div>
+    );
+  };
 
-      <div {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHead)}>
-          <span {...stylex.props(styles.sectionTitle)}>Notes</span>
-          {noteDraft !== d.note && (
-            <button
-              type="button"
-              onClick={() => void updateEntryMeta(d.id, undefined, noteDraft)}
-              {...stylex.props(styles.miniBtn)}
-            >
-              <span>Save Note</span>
-            </button>
-          )}
-        </div>
-        <div {...stylex.props(styles.recessedInset)}>
-          <textarea
-            value={noteDraft}
-            onChange={(e) => setNoteDraft(e.target.value)}
-            onBlur={() => {
-              if (noteDraft !== d.note) {
-                void updateEntryMeta(d.id, undefined, noteDraft);
-              }
-            }}
-            placeholder="Add notes, prompts, or references..."
-            aria-label="Markdown notes"
-            {...stylex.props(styles.noteArea)}
-          />
-        </div>
-      </div>
-
+  const renderAiTab = () => {
+    if (!d) return renderLoading('Loading entry details...');
+    return (
       <div {...stylex.props(styles.section)}>
         <div {...stylex.props(styles.sectionHead)}>
           <span {...stylex.props(styles.sectionTitle)}>AI Studio</span>
@@ -830,7 +1323,7 @@ export const InspectorPanelView: React.FC = () => {
               setAiBusy(true);
               void aiDescribeEntry(d.id)
                 .then((description) => {
-                  if (description) setAiResult((prev) => ({ ...prev, description }));
+                  if (description) setAiResult((previous) => ({ ...previous, description }));
                 })
                 .finally(() => setAiBusy(false));
             }}
@@ -842,7 +1335,7 @@ export const InspectorPanelView: React.FC = () => {
             onClick={() => {
               setAiBusy(true);
               void aiSuggestTags(d.id)
-                .then((tags) => setAiResult((prev) => ({ ...prev, tags })))
+                .then((suggestedTags) => setAiResult((previous) => ({ ...previous, tags: suggestedTags })))
                 .finally(() => setAiBusy(false));
             }}
           />
@@ -853,7 +1346,7 @@ export const InspectorPanelView: React.FC = () => {
             onClick={() => {
               setAiBusy(true);
               void aiSuggestFolders(d.id)
-                .then((folders) => setAiResult((prev) => ({ ...prev, folders })))
+                .then((folders) => setAiResult((previous) => ({ ...previous, folders })))
                 .finally(() => setAiBusy(false));
             }}
           />
@@ -890,80 +1383,38 @@ export const InspectorPanelView: React.FC = () => {
         )}
         {aiResult?.folders && aiResult.folders.length > 0 && (
           <div {...stylex.props(sharedStyles.rowWrap)}>
-            {aiResult.folders.map((f) => {
-              if (!f.folder_id) return null;
+            {aiResult.folders.map((folder) => {
+              if (!folder.folder_id) return null;
               return (
                 <PraxisButton
-                  key={f.folder_id}
-                  label={`+ ${f.path ?? f.name}`}
+                  key={folder.folder_id}
+                  label={`+ ${folder.path ?? folder.name}`}
                   variant="ghost"
-                  onClick={() => void assignEntriesToFolder(f.folder_id as string, [d.id])}
+                  onClick={() => void assignEntriesToFolder(folder.folder_id as string, [d.id])}
                 />
               );
             })}
           </div>
         )}
-      </div>
-
-      <div {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHead)}>
-          <span {...stylex.props(styles.sectionTitle)}>Links</span>
-        </div>
-        {d.links.map((url) => (
-          <div key={url} {...stylex.props(styles.linkRow)}>
-            <a href={url} target="_blank" rel="noreferrer" {...stylex.props(styles.anchor)}>
-              <Link2 size={11} /> {url}
-            </a>
-            <PraxisIconButton
-              size="sm"
-              variant="ghost"
-              icon={<Trash2 size={11} />}
-              ariaLabel="Remove link"
-              onClick={() =>
-                void setEntryLinks(
-                  d.id,
-                  d.links.filter((l) => l !== url),
-                )
-              }
-            />
+        {!aiResult && (
+          <div {...stylex.props(styles.emptyHint)}>
+            Describe uses the configured vision route when available; otherwise it uses metadata
+            and notes.
           </div>
-        ))}
-        <div {...stylex.props(sharedStyles.rowCompact)}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <PraxisTextInput
-              value={newLinkInput}
-              onChange={setNewLinkInput}
-              onEnter={(val) => {
-                if (val.trim()) {
-                  void setEntryLinks(d.id, [...d.links, val.trim()]);
-                  setNewLinkInput('');
-                }
-              }}
-              placeholder="https://..."
-              ariaLabel="Add external URL"
-            />
-          </div>
-          <PraxisIconButton
-            size="sm"
-            icon={<Plus size={13} />}
-            ariaLabel="Add URL"
-            variant="secondary"
-            onClick={() => {
-              if (newLinkInput.trim()) {
-                void setEntryLinks(d.id, [...d.links, newLinkInput.trim()]);
-                setNewLinkInput('');
-              }
-            }}
-          />
-        </div>
+        )}
       </div>
+    );
+  };
 
+  const renderFieldsTab = () => {
+    if (isMulti && isLoadingDetails) return renderLoading('Loading selected details…');
+    return (
       <div {...stylex.props(styles.section)}>
         <div {...stylex.props(styles.sectionHead)}>
           <span {...stylex.props(styles.sectionTitle)}>Custom Fields</span>
           <button
             type="button"
-            onClick={() => setShowNewFieldForm((v) => !v)}
+            onClick={() => setShowNewFieldForm((value) => !value)}
             {...stylex.props(styles.miniBtn)}
             aria-label="Define custom field"
           >
@@ -971,6 +1422,12 @@ export const InspectorPanelView: React.FC = () => {
             <span>Define</span>
           </button>
         </div>
+        {isMulti && (
+          <div {...stylex.props(styles.emptyHint)}>
+            Values apply to all {selectedIds.length} selected items.
+            {detailsTruncated ? ` Mixed detection uses the first ${MULTI_DETAIL_LIMIT}.` : ''}
+          </div>
+        )}
         {showNewFieldForm && (
           <div {...stylex.props(styles.recessedInset)}>
             <PraxisTextInput
@@ -996,6 +1453,7 @@ export const InspectorPanelView: React.FC = () => {
                 { value: 'date', label: 'Date' },
                 { value: 'url', label: 'URL' },
                 { value: 'boolean', label: 'Boolean' },
+                { value: 'dropdown', label: 'Dropdown' },
               ]}
               onChange={setNewFieldType}
               fullWidth
@@ -1018,30 +1476,42 @@ export const InspectorPanelView: React.FC = () => {
             />
           </div>
         )}
+        {fieldDefs.length === 0 && (
+          <div {...stylex.props(styles.emptyHint)}>
+            No custom fields yet. Define one to store reusable metadata.
+          </div>
+        )}
         {fieldDefs.map((def) => {
-          const existing = d.custom_fields.find((cf) => cf.field_id === def.id);
-          const curVal = existing?.value;
+          const info = fieldValueInfo(details, def.id);
+          const mixedLabel = info.mixed ? `${def.label} · mixed` : def.label;
           if (def.field_type === 'boolean') {
             return (
               <PraxisSwitch
-                key={def.id}
-                label={def.label}
-                checked={Boolean(curVal)}
-                onChange={(next) => void setFieldValue(d.id, def.id, next)}
+                key={`${selectionKey}-${def.id}`}
+                label={mixedLabel}
+                checked={!info.mixed && Boolean(info.value)}
+                onChange={(next) => void setFieldForSelection(def.id, next)}
               />
             );
           }
           if (def.field_type === 'dropdown' && def.options.length > 0) {
             return (
-              <div key={def.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div key={`${selectionKey}-${def.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <PraxisText size="xs" color="secondary">
-                  {def.label}
+                  {mixedLabel}
                 </PraxisText>
                 <PraxisSelect
                   size="sm"
-                  value={typeof curVal === 'string' ? curVal : def.options[0]}
-                  options={def.options.map((o) => ({ value: o, label: o }))}
-                  onChange={(next) => void setFieldValue(d.id, def.id, next)}
+                  value={info.mixed ? '' : typeof info.value === 'string' ? info.value : ''}
+                  options={[
+                    ...(info.mixed
+                      ? [{ value: '', label: 'Mixed — choose to set all' }]
+                      : []),
+                    ...def.options.map((option) => ({ value: option, label: option })),
+                  ]}
+                  onChange={(next) => {
+                    if (next) void setFieldForSelection(def.id, next);
+                  }}
                   fullWidth
                 />
               </div>
@@ -1049,158 +1519,329 @@ export const InspectorPanelView: React.FC = () => {
           }
           return (
             <FieldValueRow
-              key={`${d.id}-${def.id}`}
-              label={def.label}
-              initial={curVal !== undefined && curVal !== null ? String(curVal) : ''}
+              key={`${selectionKey}-${def.id}`}
+              label={mixedLabel}
+              initial={info.mixed ? '' : info.value !== undefined && info.value !== null ? String(info.value) : ''}
+              placeholder={info.mixed ? 'Mixed — type to set all' : undefined}
               isNumber={def.field_type === 'number'}
               onCommit={(raw) => {
-                const val = def.field_type === 'number' ? Number(raw) : raw;
-                void setFieldValue(d.id, def.id, val);
+                const value = def.field_type === 'number' ? Number(raw) : raw;
+                void setFieldForSelection(def.id, value);
               }}
             />
           );
         })}
       </div>
+    );
+  };
 
-      <div {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHead)}>
-          <span {...stylex.props(styles.sectionTitle)}>Typed Relations</span>
+  const renderPropertiesTab = () => {
+    if (isMulti) {
+      const detailsAvailable = !isLoadingDetails && multiDetails.length > 0;
+      return (
+        <>
+          <div {...stylex.props(styles.section)}>
+            <div {...stylex.props(styles.sectionHead)}>
+              <span {...stylex.props(styles.sectionTitle)}>Properties</span>
+            </div>
+            <div {...stylex.props(styles.recessedInset)}>
+              <div {...stylex.props(styles.propRow)}>
+                <PraxisText size="xs" color="secondary">
+                  Selected
+                </PraxisText>
+                <PraxisText type="code" size="xs" tabularNums>
+                  {selectedIds.length}
+                </PraxisText>
+              </div>
+              <div {...stylex.props(styles.propRow)}>
+                <PraxisText size="xs" color="secondary">
+                  Total Size
+                </PraxisText>
+                <PraxisText type="code" size="xs" tabularNums>
+                  {formatBytes(totalSelectedSize)}
+                </PraxisText>
+              </div>
+              <div {...stylex.props(styles.propRow)}>
+                <PraxisText size="xs" color="secondary">
+                  Types
+                </PraxisText>
+                <PraxisText type="code" size="xs">
+                  {selectedTypes.length > 0 ? selectedTypes.join(', ') : '—'}
+                </PraxisText>
+              </div>
+              {missingLinks > 0 && (
+                <div {...stylex.props(styles.propRow)}>
+                  <PraxisText size="xs" color="secondary">
+                    Missing Links
+                  </PraxisText>
+                  <PraxisText type="code" size="xs">
+                    {missingLinks}
+                  </PraxisText>
+                </div>
+              )}
+            </div>
+            {isLoadingDetails && (
+              <PraxisText size="xs" color="secondary">
+                Loading selected details…
+              </PraxisText>
+            )}
+            {detailsAvailable && detailsTruncated && (
+              <PraxisText size="xs" color="secondary">
+                Detailed fields cover the first {MULTI_DETAIL_LIMIT} selected items.
+              </PraxisText>
+            )}
+          </div>
+        </>
+      );
+    }
+
+    if (!d) return renderLoading('Loading entry details...');
+
+    return (
+      <>
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHead)}>
+            <span {...stylex.props(styles.sectionTitle)}>Properties</span>
+          </div>
+          <div {...stylex.props(styles.recessedInset)}>
+            <div {...stylex.props(styles.propRow)}>
+              <PraxisText size="xs" color="secondary">
+                Link Status
+              </PraxisText>
+              <PraxisStatusDot
+                label={d.link_status}
+                status={d.link_status === 'ok' ? 'success' : 'warning'}
+              />
+            </div>
+            <div {...stylex.props(styles.propRow)}>
+              <PraxisText size="xs" color="secondary">
+                Dimensions
+              </PraxisText>
+              <PraxisText type="code" size="xs" tabularNums>
+                {d.width > 0 && d.height > 0 ? `${d.width} × ${d.height}` : '—'}
+              </PraxisText>
+            </div>
+            <div {...stylex.props(styles.propRow)}>
+              <PraxisText size="xs" color="secondary">
+                Size
+              </PraxisText>
+              <PraxisText type="code" size="xs" tabularNums>
+                {formatBytes(d.size_bytes)}
+              </PraxisText>
+            </div>
+            <div {...stylex.props(styles.propRow)}>
+              <PraxisText size="xs" color="secondary">
+                Type / Extension
+              </PraxisText>
+              <PraxisText type="code" size="xs">
+                {d.ext.toUpperCase()}
+              </PraxisText>
+            </div>
+            <div {...stylex.props(styles.propRow)}>
+              <PraxisText size="xs" color="secondary">
+                Created
+              </PraxisText>
+              <PraxisText type="code" size="xs">
+                {formatDateShort(d.created_at)}
+              </PraxisText>
+            </div>
+            <div {...stylex.props(styles.propRow)}>
+              <PraxisText size="xs" color="secondary">
+                Modified
+              </PraxisText>
+              <PraxisText type="code" size="xs">
+                {formatDateShort(d.modified_at)}
+              </PraxisText>
+            </div>
+            <div {...stylex.props(styles.propRow)}>
+              <PraxisText size="xs" color="secondary">
+                Storage
+              </PraxisText>
+              <PraxisText type="code" size="xs">
+                {d.root_id !== null ? 'Local' : 'Virtual'}
+              </PraxisText>
+            </div>
+            {d.rel_path && (
+              <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
+                {d.rel_path}
+              </PraxisText>
+            )}
+          </div>
         </div>
-        {d.relations.map((rel) => (
-          <div key={rel.id} {...stylex.props(styles.linkRow)}>
-            <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
-              <GitBranch size={11} /> {rel.predicate} → {rel.object_kind}:{rel.object_id}
-            </PraxisText>
+
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHead)}>
+            <span {...stylex.props(styles.sectionTitle)}>Filename</span>
+          </div>
+          {d.root_id !== null && (
+            <div {...stylex.props(sharedStyles.rowCompact)}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <PraxisTextInput
+                  value={filenameDraft}
+                  onChange={setFilenameDraft}
+                  onEnter={(value) => {
+                    if (value.trim() && value !== d.filename) {
+                      void renameEntryOnDisk(d.id, value.trim());
+                    }
+                  }}
+                  clearable={false}
+                  ariaLabel="Physical filename on disk"
+                />
+              </div>
+              <PraxisButton
+                label="Rename"
+                variant="ghost"
+                onClick={() => {
+                  if (filenameDraft.trim() && filenameDraft !== d.filename) {
+                    void renameEntryOnDisk(d.id, filenameDraft.trim());
+                  }
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        <div {...stylex.props(styles.section)}>
+          <div {...stylex.props(styles.sectionHead)}>
+            <span {...stylex.props(styles.sectionTitle)}>Typed Relations</span>
+          </div>
+          {d.relations.map((relation) => (
+            <div key={relation.id} {...stylex.props(styles.linkRow)}>
+              <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
+                <GitBranch size={11} /> {relation.predicate} → {relation.object_kind}:
+                {relation.object_id}
+              </PraxisText>
+              <PraxisIconButton
+                size="sm"
+                variant="ghost"
+                icon={<Trash2 size={11} />}
+                ariaLabel="Remove relation"
+                onClick={() => void removeRelation(relation.id)}
+              />
+            </div>
+          ))}
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            <div style={{ width: '42%' }}>
+              <PraxisTextInput
+                value={relPred}
+                onChange={setRelPred}
+                clearable={false}
+                placeholder="predicate"
+                ariaLabel="Relation predicate"
+              />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <PraxisTextInput
+                value={relObjId}
+                onChange={setRelObjId}
+                onEnter={(value) => {
+                  if (relPred.trim() && value.trim()) {
+                    void addRelation({
+                      subject_kind: 'entry',
+                      subject_id: String(d.id),
+                      predicate: relPred.trim(),
+                      object_kind: 'entry',
+                      object_id: value.trim(),
+                    });
+                    setRelObjId('');
+                  }
+                }}
+                clearable={false}
+                placeholder="target ID"
+                ariaLabel="Relation target ID"
+              />
+            </div>
             <PraxisIconButton
               size="sm"
-              variant="ghost"
-              icon={<Trash2 size={11} />}
-              ariaLabel="Remove relation"
-              onClick={() => void removeRelation(rel.id)}
-            />
-          </div>
-        ))}
-        <div {...stylex.props(sharedStyles.rowCompact)}>
-          <div style={{ width: '42%' }}>
-            <PraxisTextInput
-              value={relPred}
-              onChange={setRelPred}
-              clearable={false}
-              placeholder="predicate"
-              ariaLabel="Relation predicate"
-            />
-          </div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <PraxisTextInput
-              value={relObjId}
-              onChange={setRelObjId}
-              onEnter={(val) => {
-                if (relPred.trim() && val.trim()) {
+              icon={<Plus size={13} />}
+              ariaLabel="Add relation"
+              variant="secondary"
+              onClick={() => {
+                if (relPred.trim() && relObjId.trim()) {
                   void addRelation({
                     subject_kind: 'entry',
                     subject_id: String(d.id),
                     predicate: relPred.trim(),
                     object_kind: 'entry',
-                    object_id: val.trim(),
+                    object_id: relObjId.trim(),
                   });
                   setRelObjId('');
                 }
               }}
-              clearable={false}
-              placeholder="target ID"
-              ariaLabel="Relation target ID"
             />
           </div>
-          <PraxisIconButton
-            size="sm"
-            icon={<Plus size={13} />}
-            ariaLabel="Add relation"
-            variant="secondary"
-            onClick={() => {
-              if (relPred.trim() && relObjId.trim()) {
-                void addRelation({
-                  subject_kind: 'entry',
-                  subject_id: String(d.id),
-                  predicate: relPred.trim(),
-                  object_kind: 'entry',
-                  object_id: relObjId.trim(),
-                });
-                setRelObjId('');
-              }
-            }}
-          />
         </div>
-      </div>
+      </>
+    );
+  };
 
-      <div {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHead)}>
-          <span {...stylex.props(styles.sectionTitle)}>Properties</span>
+  const renderTabContent = () => {
+    if (isMulti) {
+      if (tab === 'details') return renderDetailsTab();
+      if (tab === 'tags') return renderTagsTab();
+      if (tab === 'folders') return renderFoldersTab();
+      if (tab === 'fields') return renderFieldsTab();
+      if (tab === 'properties') return renderPropertiesTab();
+      return null;
+    }
+    if (!d) return renderLoading(detailLoading ? 'Loading entry details...' : 'Select an entry');
+    if (tab === 'details') return renderDetailsTab();
+    if (tab === 'tags') return renderTagsTab();
+    if (tab === 'folders') return renderFoldersTab();
+    if (tab === 'ai') return renderAiTab();
+    if (tab === 'fields') return renderFieldsTab();
+    if (tab === 'properties') return renderPropertiesTab();
+    return null;
+  };
+
+  return (
+    <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
+      <div {...stylex.props(styles.tabBar)}>
+        <div {...stylex.props(styles.tabs)}>
+          {tabDefs.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-label={item.label}
+              title={item.label}
+              aria-pressed={tab === item.id}
+              onClick={() => setTab(item.id)}
+              {...stylex.props(styles.tabButton, tab === item.id && styles.tabButtonActive)}
+            >
+              {item.icon}
+            </button>
+          ))}
         </div>
-        <div {...stylex.props(styles.recessedInset)}>
-          <div {...stylex.props(styles.propRow)}>
-            <PraxisText size="xs" color="secondary">
-              Link Status
-            </PraxisText>
-            <PraxisStatusDot
-              label={d.link_status}
-              status={d.link_status === 'ok' ? 'success' : 'warning'}
-            />
-          </div>
-          <div {...stylex.props(styles.propRow)}>
-            <PraxisText size="xs" color="secondary">
-              Dimensions
-            </PraxisText>
-            <PraxisText type="code" size="xs" tabularNums>
-              {d.width > 0 && d.height > 0 ? `${d.width} × ${d.height}` : '—'}
-            </PraxisText>
-          </div>
-          <div {...stylex.props(styles.propRow)}>
-            <PraxisText size="xs" color="secondary">
-              Size
-            </PraxisText>
-            <PraxisText type="code" size="xs" tabularNums>
-              {formatBytes(d.size_bytes)}
-            </PraxisText>
-          </div>
-          <div {...stylex.props(styles.propRow)}>
-            <PraxisText size="xs" color="secondary">
-              Modified
-            </PraxisText>
-            <PraxisText type="code" size="xs">
-              {formatDateShort(d.modified_at)}
-            </PraxisText>
-          </div>
-          {d.rel_path && (
-            <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
-              {d.rel_path}
-            </PraxisText>
-          )}
-        </div>
-        <div {...stylex.props(sharedStyles.rowCompact)}>
-          {vaultTransport.runtimeKind === 'tauri' && (
-            <PraxisButton
-              label="Reveal in OS"
-              variant="secondary"
-              icon={<FolderOpen size={13} />}
+        {!isMulti && d && (
+          <div {...stylex.props(styles.tabActions)}>
+            {vaultTransport.runtimeKind === 'tauri' && (
+              <PraxisIconButton
+                size="sm"
+                variant="ghost"
+                icon={<FolderOpen size={13} />}
+                ariaLabel="Reveal in Explorer"
+                onClick={() =>
+                  void vaultTransport
+                    .revealInOs(d.id)
+                    .catch((error) => addToast(String(error), 'error'))
+                }
+              />
+            )}
+            <PraxisIconButton
+              size="sm"
+              variant="ghost"
+              icon={<ExternalLink size={13} />}
+              ariaLabel="Open Source"
               onClick={() =>
                 void vaultTransport
-                  .revealInOs(d.id)
-                  .catch((e) => addToast(String(e), 'error'))
+                  .openInOs(d.id)
+                  .catch((error) => addToast(String(error), 'error'))
               }
             />
-          )}
-          <PraxisButton
-            label="Open Source"
-            variant="ghost"
-            icon={<ExternalLink size={13} />}
-            onClick={() =>
-              void vaultTransport
-                .openInOs(d.id)
-                .catch((e) => addToast(String(e), 'error'))
-            }
-          />
-        </div>
+          </div>
+        )}
       </div>
+      <div {...stylex.props(styles.scroll)}>{renderTabContent()}</div>
     </div>
   );
 };
@@ -1208,9 +1849,10 @@ export const InspectorPanelView: React.FC = () => {
 const FieldValueRow: React.FC<{
   label: string;
   initial: string;
-  isNumber: boolean;
+  isNumber?: boolean;
+  placeholder?: string;
   onCommit: (raw: string) => void;
-}> = ({ label, initial, isNumber, onCommit }) => {
+}> = ({ label, initial, isNumber = false, placeholder, onCommit }) => {
   const [val, setVal] = useState(initial);
   useEffect(() => setVal(initial), [initial]);
 
@@ -1231,6 +1873,7 @@ const FieldValueRow: React.FC<{
             value={val}
             onChange={setVal}
             onEnter={submit}
+            placeholder={placeholder}
             clearable={false}
             ariaLabel={label}
           />

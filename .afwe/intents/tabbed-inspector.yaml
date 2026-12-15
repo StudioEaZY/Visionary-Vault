@@ -1,0 +1,17 @@
+id: tabbed-inspector
+title: Redesign Inspector with tabbed details, tags, folders, AI, fields, properties, and multi-select editing
+statement: Redesign the right Inspector/Details sidebar with top icon tabs, rich click-to-edit title, palette edit flow, note/link sections, and multi-select shared editing for tags, folders, notes, links, custom fields, and read-only properties.
+status: active
+origin: llm:deepseek-flash
+attaches:
+  files:
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+from_turns:
+- t0022
+history:
+- turn: t0022
+  ts: 2026-12-15T21:53:56Z
+  statement: Redesign the right Inspector/Details sidebar with top icon tabs, rich click-to-edit title, palette edit flow, note/link sections, and multi-select shared editing for tags, folders, notes, links, custom fields, and read-only properties.
+created: 2026-12-15T21:53:56Z
+updated: 2026-12-15T21:53:56Z
+task: task-t0022
