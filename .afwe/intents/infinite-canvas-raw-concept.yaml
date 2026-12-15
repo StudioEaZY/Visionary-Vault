@@ -1,0 +1,17 @@
+id: infinite-canvas-raw-concept
+title: Capture Infinite Canvas Mode raw concept
+statement: Create a roadmap note that preserves the user's Infinite Canvas Mode idea verbatim.
+status: active
+origin: human
+attaches:
+  files:
+  - docs/roadmap/infinite-canvas-mode.md
+from_turns:
+- t0019
+history:
+- turn: t0019
+  ts: 2026-12-15T06:59:22Z
+  statement: Create a roadmap note that preserves the user's Infinite Canvas Mode idea verbatim.
+created: 2026-12-15T06:59:22Z
+updated: 2026-12-15T06:59:22Z
+task: task-t0019

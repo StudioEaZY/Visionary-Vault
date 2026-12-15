@@ -1,0 +1,17 @@
+id: roadmap-infinite-canvas-entry
+title: Add Infinite Canvas Mode to roadmap
+statement: Add an Infinite Canvas Mode entry to the What's Next roadmap and link to the raw concept note.
+status: active
+origin: human
+attaches:
+  files:
+  - FEATURE_TRACKER.md
+from_turns:
+- t0019
+history:
+- turn: t0019
+  ts: 2026-12-15T06:59:22Z
+  statement: Add an Infinite Canvas Mode entry to the What's Next roadmap and link to the raw concept note.
+created: 2026-12-15T06:59:22Z
+updated: 2026-12-15T06:59:22Z
+task: task-t0019

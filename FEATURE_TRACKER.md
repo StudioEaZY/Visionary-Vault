@@ -46,3 +46,4 @@ This tracker documents what is **implemented today** in the Rust/Tauri engine an
 - [ ] **Cross-Platform Builds**: macOS (`.dmg`) and Linux (`.AppImage` / `.deb`) thumbnailers and release bundles alongside Windows (`nsis`).
 - [ ] **Saved Smart Folders / Filter Presets**: Persist reusable hybrid search queries as first-class sidebar views.
 - [ ] **Full Lightbox Annotation & Audio/3D Polish**: Region comments, EXIF/XMP metadata inspector, and richer audio/3D model controls.
+- [ ] **Infinite Canvas Mode**: PureRef-style infinite canvas with only the feedback tool and left sidebar, plus an `Always on top, Always on Top OF X` window behavior; it may become the whole app or a second mode over existing data, while some behaviors (e.g. grouping) remain rigid to follow our rules. Raw concept captured verbatim in [infinite-canvas-mode.md](docs/roadmap/infinite-canvas-mode.md).
