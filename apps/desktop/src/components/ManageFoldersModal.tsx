@@ -22,8 +22,30 @@ interface FlatFolder {
 }
 
 interface EmmetPreview {
-  nodes: unknown[];
+  nodes: Array<{ name: string; children: Array<{ name: string; children: unknown[] }> }>;
   analysis: { new_count: number; existing_count: number; total_count: number };
+}
+
+function renderEmmetTree(nodes: Array<{ name: string; children: unknown[] }>, depth = 0): React.ReactNode {
+  return nodes.map((node, idx) => (
+    <React.Fragment key={`${depth}-${idx}-${node.name}`}>
+      <div
+        style={{
+          paddingLeft: depth * 14,
+          fontSize: 11.5,
+          color: praxisVars.textPrimary,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 5,
+        }}
+      >
+        <FolderIcon name="folder" size={11} color={praxisVars.accentPrimary} />
+        <span>{node.name}</span>
+      </div>
+      {Array.isArray(node.children) && node.children.length > 0 &&
+        renderEmmetTree(node.children as Array<{ name: string; children: unknown[] }>, depth + 1)}
+    </React.Fragment>
+  ));
 }
 
 function flattenFolders(nodes: FolderTreeNodeDto[], prefix = ''): FlatFolder[] {
@@ -166,6 +188,7 @@ function FolderTreeRows({
 export const ManageFoldersModal: React.FC = () => {
   const open = useVaultStore((s) => s.manageFoldersModalOpen);
   const setOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
+  const setEmmetModalOpen = useVaultStore((s) => s.setEmmetModalOpen);
   const folders = useVaultStore((s) => s.folders);
   const selectedIds = useVaultStore((s) => s.selectedIds);
   const applyFolderAssignments = useVaultStore((s) => s.applyFolderAssignments);
@@ -394,6 +417,7 @@ export const ManageFoldersModal: React.FC = () => {
             <PraxisTextInput
               value={query}
               onChange={setQuery}
+              onEnter={() => void handleCreate()}
               placeholder="Search full paths or type a path / Emmet expression (e.g. Projects>2026>Client)"
               ariaLabel="Search folders or create expression"
               leadingIcon={<Search size={13} />}
@@ -414,19 +438,29 @@ export const ManageFoldersModal: React.FC = () => {
           />
         </div>
 
-        <div {...stylex.props(styles.row)}>
-          <PraxisText size="xs" color="secondary">
-            Create under
-          </PraxisText>
+        <div {...stylex.props(styles.between)}>
+          <div {...stylex.props(styles.row)}>
+            <PraxisText size="xs" color="secondary">
+              Create under
+            </PraxisText>
+            <PraxisButton
+              label={
+                createParentId
+                  ? selectedPathMap.get(createParentId) ?? createParentId
+                  : 'Root folder'
+              }
+              variant="secondary"
+              icon={<FolderIcon name="folder" size={12} />}
+              onClick={() => setParentPickerOpen((value) => !value)}
+            />
+          </div>
           <PraxisButton
-            label={
-              createParentId
-                ? selectedPathMap.get(createParentId) ?? createParentId
-                : 'Root folder'
-            }
-            variant="secondary"
-            icon={<FolderIcon name="folder" size={12} />}
-            onClick={() => setParentPickerOpen((value) => !value)}
+            label="Full Emmet Studio..."
+            variant="ghost"
+            onClick={() => {
+              setOpen(false);
+              setEmmetModalOpen(true, createParentId || null);
+            }}
           />
         </div>
         {parentPickerOpen && (
@@ -450,13 +484,16 @@ export const ManageFoldersModal: React.FC = () => {
 
         {emmetPreview && (
           <div {...stylex.props(styles.panel)}>
-            <div {...stylex.props(styles.row)}>
+            <div {...stylex.props(styles.row)} style={{ marginBottom: 6 }}>
               <PraxisText size="xs" weight="semibold">
                 Emmet preview
               </PraxisText>
               <PraxisBadge label={`${emmetPreview.analysis.total_count} total`} variant="neutral" />
               <PraxisBadge label={`${emmetPreview.analysis.new_count} new`} variant="success" />
               <PraxisBadge label={`${emmetPreview.analysis.existing_count} existing`} variant="warning" />
+            </div>
+            <div style={{ maxHeight: 140, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+              {renderEmmetTree(emmetPreview.nodes)}
             </div>
           </div>
         )}

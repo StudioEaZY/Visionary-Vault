@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use crate::db::{hex_to_rgb_oklab, now_iso, refresh_entry_fts, VaultDb};
 use crate::fs_engine::compute_quick_hash_blake3;
 use crate::handlers::HandlerResult;
-use crate::media::{extract_colors_from_text, generate_thumbnail_and_palette};
+use crate::media::extract_colors_from_text;
 use crate::messages::{AiAction, ClipboardAction, InternalAction, StateDelta, VaultMessage};
 use crate::CoreError;
 
@@ -190,25 +190,29 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                     "jpg" | "jpeg" | "webp" | "gif" | "bmp" => ext,
                     _ => "png".to_string(),
                 };
-                let clipboard_dir = vault.vault_dir.join("clipboard");
-                std::fs::create_dir_all(&clipboard_dir)?;
-                let canon_dir = std::fs::canonicalize(&clipboard_dir)
-                    .unwrap_or_else(|_| clipboard_dir.clone());
-                let canon_str = canon_dir.to_string_lossy().to_string();
+                let clipboard_root = crate::storage::clipboard_dir(&vault.vault_dir);
+                std::fs::create_dir_all(&clipboard_root)?;
+                let canon_root = std::fs::canonicalize(&clipboard_root)
+                    .unwrap_or_else(|_| clipboard_root.clone());
+                let canon_str = canon_root.to_string_lossy().to_string();
+
+                let month = crate::storage::current_month_bucket();
+                let month_dir = canon_root.join(&month);
+                std::fs::create_dir_all(&month_dir)?;
 
                 let stamp = chrono::Utc::now().format("%Y%m%d_%H%M%S_%3f").to_string();
                 let filename = format!("pasted_{stamp}.{safe_ext}");
-                let file_path = canon_dir.join(&filename);
+                let rel_path = format!("{month}/{filename}");
+                let file_path = month_dir.join(&filename);
                 std::fs::write(&file_path, &bytes)?;
 
                 let quick_hash = compute_quick_hash_blake3(&file_path)
                     .map(|(h, _)| h)
                     .unwrap_or_else(|_| format!("clip_{stamp}"));
-                let thumbs_dir = vault.vault_dir.join("thumbs");
-                let thumb_res = generate_thumbnail_and_palette(
+                let thumb_res = crate::media::generate_entry_thumbnail_and_palette(
                     &file_path,
                     &safe_ext,
-                    &thumbs_dir,
+                    &vault.vault_dir,
                     &quick_hash,
                     480,
                 )
@@ -233,9 +237,10 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                 let title = format!("Pasted Image {stamp}");
                 tx.execute(
                     "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, width, height, quick_hash_blake3, created_at, modified_at, indexed_at)
-                     VALUES (?1, ?2, ?2, ?3, ?4, '', ?5, ?6, ?7, ?8, ?9, ?9, ?9)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?10, ?10)",
                     params![
                         root_id,
+                        rel_path,
                         filename,
                         safe_ext,
                         title,
@@ -648,6 +653,10 @@ pub fn handle_ai_action(db: &mut Option<VaultDb>, action: AiAction) -> HandlerRe
                 lines.push(format!("- Palette: {}", colors.join(" ")));
             }
             let summary = lines.join("\n");
+            let _ = vault.writer.execute(
+                "UPDATE entries SET ai_description = ?1 WHERE id = ?2",
+                params![summary, entry_id],
+            );
 
             Ok((
                 json!({
@@ -788,23 +797,62 @@ pub fn handle_ai_action(db: &mut Option<VaultDb>, action: AiAction) -> HandlerRe
             ))
         }
         AiAction::SalvageLore { salvage_id } => {
-            let (title, dod, cause, colors_json): (String, String, String, String) = vault
+            let (title, dod, cause, colors_json, source_entry_id, cached_lore): (
+                String,
+                String,
+                String,
+                String,
+                Option<i64>,
+                Option<String>,
+            ) = vault
                 .reader
                 .query_row(
-                    "SELECT title, date_of_death, cause_of_death, colors_json FROM salvage_palettes WHERE id = ?1",
+                    "SELECT title, date_of_death, cause_of_death, colors_json, source_entry_id, lore FROM salvage_palettes WHERE id = ?1",
                     params![salvage_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
                 )
                 .map_err(|_| CoreError::NotFound(format!("salvage palette {salvage_id} not found")))?;
+            if let Some(existing) = cached_lore.filter(|l| !l.trim().is_empty()) {
+                return Ok((
+                    json!({ "salvage_id": salvage_id, "lore": existing, "cached": true }),
+                    StateDelta::default(),
+                    vec![],
+                    None,
+                ));
+            }
+            let src_desc: Option<String> = source_entry_id.and_then(|eid| {
+                vault
+                    .reader
+                    .query_row(
+                        "SELECT COALESCE(NULLIF(TRIM(ai_description), ''), NULLIF(TRIM(note), '')) FROM entries WHERE id = ?1",
+                        params![eid],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .ok()
+                    .flatten()
+            });
             let colors: Vec<String> = serde_json::from_str(&colors_json).unwrap_or_default();
-            let lore = format!(
-                "Recovered from the Salvage Yard: \"{title}\" departed on {} ({cause}), leaving behind {} pigment echoes ({}).",
-                dod.chars().take(10).collect::<String>(),
-                colors.len(),
-                if colors.is_empty() { "monochrome".to_string() } else { colors.join(", ") }
+            let lore = if let Some(desc) = src_desc {
+                let snippet: String = desc.replace('\n', " ").chars().take(160).collect();
+                format!(
+                    "Recovered from the Salvage Yard: \"{title}\" departed on {} ({cause}). Last known description: {snippet}. Pigment echoes: {}.",
+                    dod.chars().take(10).collect::<String>(),
+                    if colors.is_empty() { "monochrome".to_string() } else { colors.join(", ") }
+                )
+            } else {
+                format!(
+                    "Recovered from the Salvage Yard: \"{title}\" departed on {} ({cause}), leaving behind {} pigment echoes ({}).",
+                    dod.chars().take(10).collect::<String>(),
+                    colors.len(),
+                    if colors.is_empty() { "monochrome".to_string() } else { colors.join(", ") }
+                )
+            };
+            let _ = vault.writer.execute(
+                "UPDATE salvage_palettes SET lore = ?1 WHERE id = ?2",
+                params![lore, salvage_id],
             );
             Ok((
-                json!({ "salvage_id": salvage_id, "lore": lore }),
+                json!({ "salvage_id": salvage_id, "lore": lore, "cached": false }),
                 StateDelta::default(),
                 vec![],
                 None,

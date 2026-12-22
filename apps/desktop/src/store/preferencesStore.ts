@@ -1,12 +1,111 @@
 import { create } from 'zustand';
 import type { AnchorPoint } from '@praxis/core';
 import { DEFAULT_SHORTCUTS } from '../keyboard/shortcuts';
+import type { TrashPolicy } from '../transport';
 
 export type PasteBehavior = 'default' | 'uncategorized' | 'ask';
 export type DensityPreference = 'comfortable' | 'compact';
-export type TrashPreference = 'today' | '14d' | 'forever';
+export type TrashPreference = TrashPolicy;
 export type HoverPreviewMode = 'off' | 'near-card' | 'anchored';
 export type HoverPreviewAnchor = AnchorPoint;
+export type InspectorTab = 'details' | 'tags' | 'folders' | 'ai' | 'fields' | 'properties';
+
+export interface CustomThemeTokens {
+  accentPrimary?: string;
+  surfaceCanvas?: string;
+  surfacePanel?: string;
+  surfaceStage?: string;
+  surfaceElevated?: string;
+  surfaceInset?: string;
+  borderSubtle?: string;
+  borderStrong?: string;
+  textPrimary?: string;
+  textSecondary?: string;
+  textMuted?: string;
+  treeLine?: string;
+  popupAlpha?: number;
+  popupBlur?: number;
+  [key: string]: string | number | undefined;
+}
+
+export interface CustomThemeDef {
+  id: string;
+  name: string;
+  colorMode: 'dark' | 'light';
+  isAi?: boolean;
+  tokens: CustomThemeTokens;
+}
+
+export const BUILT_IN_THEMES: CustomThemeDef[] = [
+  {
+    id: 'visionary-dark',
+    name: 'Visionary Dark',
+    colorMode: 'dark',
+    tokens: {
+      accentPrimary: '#479ef5',
+      surfaceCanvas: '#111318',
+      surfacePanel: '#1c1f26',
+      surfaceElevated: '#2a2e38',
+      surfaceInset: '#161920',
+      borderSubtle: 'rgba(255,255,255,0.11)',
+      borderStrong: 'rgba(255,255,255,0.22)',
+      textPrimary: '#f0f3f8',
+      textSecondary: '#9ea8b8',
+      textMuted: '#6f7889',
+      popupAlpha: 0.96,
+      popupBlur: 26,
+    },
+  },
+  {
+    id: 'studio-amber-dark',
+    name: 'Visionary Amber',
+    colorMode: 'dark',
+    tokens: {
+      accentPrimary: '#f8d352',
+      surfaceCanvas: '#121317',
+      surfacePanel: '#1f2024',
+      surfaceElevated: '#2a2d34',
+      surfaceInset: '#18191d',
+      borderSubtle: 'rgba(255,255,255,0.10)',
+      borderStrong: 'rgba(255,255,255,0.20)',
+      textPrimary: '#e2e8f0',
+      textSecondary: '#94a3b8',
+      textMuted: '#64748b',
+      popupAlpha: 0.92,
+      popupBlur: 24,
+    },
+  },
+  {
+    id: 'clean-light',
+    name: 'Clean Light',
+    colorMode: 'light',
+    tokens: {
+      accentPrimary: '#3b82f6',
+      surfaceCanvas: '#f3f4f6',
+      surfacePanel: '#ffffff',
+      surfaceElevated: '#e5e7eb',
+      surfaceInset: '#f9fafb',
+      borderSubtle: '#d1d5db',
+      borderStrong: '#9ca3af',
+      textPrimary: '#111827',
+      textSecondary: '#4b5563',
+      textMuted: '#6b7280',
+      popupAlpha: 0.98,
+      popupBlur: 12,
+    },
+  },
+];
+
+const VALID_INSPECTOR_TABS: InspectorTab[] = [
+  'details',
+  'tags',
+  'folders',
+  'ai',
+  'fields',
+  'properties',
+];
+
+const VALID_TRASH_POLICIES: TrashPreference[] = ['today', '7d', '14d', '30d', '60d', 'forever'];
 
 const HOVER_PREVIEW_ANCHORS: HoverPreviewAnchor[] = [
   'top-left',
@@ -35,6 +134,9 @@ interface AppPreferences {
   atmosphereIntensity: number;
   hoverPreviewMode: HoverPreviewMode;
   hoverPreviewAnchor: HoverPreviewAnchor;
+  inspectorTabs: InspectorTab[];
+  activeThemeId: string | null;
+  customThemes: CustomThemeDef[];
   shortcuts: Record<string, string>;
 }
 
@@ -47,14 +149,17 @@ const DEFAULT_APP_PREFERENCES: AppPreferences = {
   density: 'comfortable',
   popupAlpha: 0.96,
   popupBlur: 26,
-  salvageColumns: 3,
-  salvageMaxWidth: 300,
-  salvageGap: 18,
+  salvageColumns: 0,
+  salvageMaxWidth: 350,
+  salvageGap: 48,
   accentColor: null,
   atmosphereEnabled: true,
   atmosphereIntensity: 0.55,
   hoverPreviewMode: 'off',
   hoverPreviewAnchor: 'bottom-right',
+  inspectorTabs: ['details'],
+  activeThemeId: 'visionary-dark',
+  customThemes: [],
   shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 
@@ -69,21 +174,20 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
         ? value.pasteBehavior
         : 'default',
     confirmDeletions: value.confirmDeletions === true,
-    trashDefaultPolicy:
-      value.trashDefaultPolicy === 'today' || value.trashDefaultPolicy === 'forever'
-        ? value.trashDefaultPolicy
-        : '14d',
+    trashDefaultPolicy: VALID_TRASH_POLICIES.includes(value.trashDefaultPolicy as TrashPreference)
+      ? (value.trashDefaultPolicy as TrashPreference)
+      : '14d',
     density: value.density === 'compact' ? 'compact' : 'comfortable',
     popupAlpha: clamp(Number(value.popupAlpha ?? DEFAULT_APP_PREFERENCES.popupAlpha), 0.35, 1),
     popupBlur: clamp(Number(value.popupBlur ?? DEFAULT_APP_PREFERENCES.popupBlur), 0, 40),
     salvageColumns: Math.round(
-      clamp(Number(value.salvageColumns ?? DEFAULT_APP_PREFERENCES.salvageColumns), 1, 4),
+      clamp(Number(value.salvageColumns ?? DEFAULT_APP_PREFERENCES.salvageColumns), 0, 6),
     ),
     salvageMaxWidth: Math.round(
-      clamp(Number(value.salvageMaxWidth ?? DEFAULT_APP_PREFERENCES.salvageMaxWidth), 220, 520),
+      clamp(Number(value.salvageMaxWidth ?? DEFAULT_APP_PREFERENCES.salvageMaxWidth), 200, 800),
     ),
     salvageGap: Math.round(
-      clamp(Number(value.salvageGap ?? DEFAULT_APP_PREFERENCES.salvageGap), 6, 40),
+      clamp(Number(value.salvageGap ?? DEFAULT_APP_PREFERENCES.salvageGap), 16, 128),
     ),
     accentColor:
       typeof value.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(value.accentColor)
@@ -102,6 +206,26 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
     hoverPreviewAnchor: HOVER_PREVIEW_ANCHORS.includes(value.hoverPreviewAnchor as HoverPreviewAnchor)
       ? (value.hoverPreviewAnchor as HoverPreviewAnchor)
       : 'bottom-right',
+    inspectorTabs: (() => {
+      if (!Array.isArray(value.inspectorTabs)) return ['details'];
+      const cleaned = value.inspectorTabs.filter((t): t is InspectorTab =>
+        VALID_INSPECTOR_TABS.includes(t as InspectorTab),
+      );
+      return cleaned.length > 0 ? Array.from(new Set(cleaned)) : ['details'];
+    })(),
+    activeThemeId: typeof value.activeThemeId === 'string' ? value.activeThemeId : 'visionary-dark',
+    customThemes: Array.isArray(value.customThemes)
+      ? value.customThemes.filter(
+          (t): t is CustomThemeDef =>
+            Boolean(t) &&
+            typeof t === 'object' &&
+            typeof t.id === 'string' &&
+            typeof t.name === 'string' &&
+            (t.colorMode === 'dark' || t.colorMode === 'light') &&
+            Boolean(t.tokens) &&
+            typeof t.tokens === 'object',
+        )
+      : [],
     shortcuts: {
       ...DEFAULT_SHORTCUTS,
       ...Object.fromEntries(

@@ -52,8 +52,9 @@ const ghostStyle: React.CSSProperties = {
 export const DragOverlay: React.FC = () => {
   const drag = useDndStore((s) => s.drag);
   const external = useDndStore((s) => s.external);
+  const outboundEntries = useDndStore((s) => s.outboundEntries);
 
-  if (external?.active) {
+  if (external?.active && !outboundEntries?.length) {
     const count = external.paths.length;
     return (
       <div style={overlayStyle} aria-hidden="true">
@@ -61,7 +62,7 @@ export const DragOverlay: React.FC = () => {
           <Upload size={16} color={praxisVars.accentPrimary} />
           <span>
             Drop to import {count} {count === 1 ? 'item' : 'items'}
-            {external.target?.kind === 'folder' ? ' into this folder' : ''}
+            {external.target?.kind === 'folder' ? ' into this folder' : external.target?.kind === 'gallery' ? ' into current view' : ''}
           </span>
         </div>
       </div>

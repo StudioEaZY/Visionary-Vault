@@ -35,33 +35,51 @@ export const FolderDeleteModal: React.FC = () => {
   const modal = useVaultStore((s) => s.folderDeleteModal);
   const setModal = useVaultStore((s) => s.setFolderDeleteModal);
   const softDeleteFolder = useVaultStore((s) => s.softDeleteFolder);
+  const batchTrashFolders = useVaultStore((s) => s.batchTrashFolders);
 
   const [impact, setImpact] = useState<FolderDeleteImpactDto | null>(null);
   const [loading, setLoading] = useState(false);
   const [policy, setPolicy] = useState<TrashPolicy>('14d');
   const [deleting, setDeleting] = useState(false);
 
+  const targetIds =
+    modal.folderIds && modal.folderIds.length > 0
+      ? modal.folderIds
+      : modal.folderId
+        ? [modal.folderId]
+        : [];
+  const isBatch = targetIds.length > 1;
+
   useEffect(() => {
-    if (!modal.open || !modal.folderId) {
+    if (!modal.open || targetIds.length === 0) {
       setImpact(null);
+      return;
+    }
+    if (isBatch) {
+      setImpact(null);
+      setLoading(false);
       return;
     }
     setLoading(true);
     void vaultTransport
       .query<FolderDeleteImpactDto>('folder.delete_impact_preview', {
-        folder_id: modal.folderId,
+        folder_id: targetIds[0],
       })
       .then((res) => setImpact(res))
       .catch(() => setImpact(null))
       .finally(() => setLoading(false));
-  }, [modal.open, modal.folderId]);
+  }, [modal.open, isBatch, targetIds.join(',')]);
 
   const handleConfirm = async () => {
-    if (!modal.folderId) return;
+    if (targetIds.length === 0) return;
     setDeleting(true);
     try {
-      await softDeleteFolder(modal.folderId, policy);
-      setModal({ open: false, folderId: null, folderName: '' });
+      if (isBatch) {
+        await batchTrashFolders(targetIds, policy);
+      } else {
+        await softDeleteFolder(targetIds[0], policy);
+      }
+      setModal({ open: false, folderId: null, folderIds: [], folderName: '' });
     } finally {
       setDeleting(false);
     }
@@ -71,7 +89,7 @@ export const FolderDeleteModal: React.FC = () => {
     <PraxisAdaptiveDialog
       isOpen={modal.open}
       onOpenChange={(open) => setModal({ ...modal, open })}
-      title={`Trash Folder "${modal.folderName}"`}
+      title={isBatch ? `Trash ${targetIds.length} Folders` : `Trash Folder "${modal.folderName}"`}
     >
       <div {...stylex.props(styles.bodyCol)}>
         <div {...stylex.props(sharedStyles.rowCompact)}>
@@ -110,6 +128,10 @@ export const FolderDeleteModal: React.FC = () => {
                 <PraxisBadge label={`${impact.preserved_count}`} variant="success" />
               </div>
             </div>
+          ) : isBatch ? (
+            <PraxisText size="xs" color="secondary">
+              {targetIds.length} selected folders and their nested subfolders will be moved to Trash. Assets shared with other active folders are preserved.
+            </PraxisText>
           ) : (
             <PraxisText size="xs" color="secondary">
               Impact summary unavailable.
@@ -126,9 +148,12 @@ export const FolderDeleteModal: React.FC = () => {
             value={policy}
             onChange={(v) => setPolicy(v as TrashPolicy)}
             options={[
-              { value: 'today', label: 'End of Today' },
-              { value: '14d', label: '14 Days' },
-              { value: 'forever', label: 'Keep in Trash' },
+              { value: 'today', label: 'Today' },
+              { value: '7d', label: '7d' },
+              { value: '14d', label: '14d' },
+              { value: '30d', label: '30d' },
+              { value: '60d', label: '60d' },
+              { value: 'forever', label: 'Forever' },
             ]}
           />
         </div>
@@ -137,10 +162,10 @@ export const FolderDeleteModal: React.FC = () => {
           <PraxisButton
             label="Cancel"
             variant="ghost"
-            onClick={() => setModal({ open: false, folderId: null, folderName: '' })}
+            onClick={() => setModal({ open: false, folderId: null, folderIds: [], folderName: '' })}
           />
           <PraxisButton
-            label={deleting ? 'Moving...' : 'Move Folder to Trash'}
+            label={deleting ? 'Moving...' : isBatch ? `Move ${targetIds.length} Folders to Trash` : 'Move Folder to Trash'}
             variant="primary"
             icon={<Trash2 size={14} />}
             isDisabled={deleting}

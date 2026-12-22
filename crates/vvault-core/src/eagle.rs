@@ -1118,7 +1118,7 @@ pub fn port_eagle_library(
 
     let excluded_set: HashSet<String> = excluded_folder_ids.iter().cloned().collect();
     let now = now_iso();
-    let thumbs_dir = vault.vault_dir.join("thumbs");
+    let thumbs_dir = crate::storage::thumbs_dir(&vault.vault_dir);
     fs::create_dir_all(&thumbs_dir)?;
 
     // Ensure source `<lib>/images` is tracked as a non-watched root (unless copy_to_vault is independent)
@@ -1592,8 +1592,8 @@ pub fn port_eagle_library(
             updated_ids.push(entry_id);
 
             // Queue thumbnail copy/transcode or lazy generation outside tx
-            let dest_webp = thumbs_dir.join(format!("{quick_hash}.webp"));
-            if !dest_webp.is_file() {
+            if crate::storage::resolve_existing_thumb(&vault.vault_dir, &quick_hash).is_none() {
+                let dest_webp = crate::storage::entry_thumb_path(&vault.vault_dir, &quick_hash);
                 if let Some(src_t) = it.thumb_abs.as_ref().filter(|p| p.is_file()) {
                     eagle_thumb_transcodes.push((src_t.clone(), dest_webp));
                 } else if let Some(src_m) = it.media_abs.as_ref().filter(|p| p.is_file()) {
@@ -1610,12 +1610,17 @@ pub fn port_eagle_library(
             eagle_thumb_transcodes
                 .into_par_iter()
                 .for_each(|(src, dst)| {
-                    let _ = transcode_eagle_thumb_to_webp(&src, &dst);
+                    if let Some(parent) = dst.parent() {
+                        let _ = fs::create_dir_all(parent);
+                    }
+                    if !transcode_eagle_thumb_to_webp(&src, &dst) {
+                        eprintln!("vvault-core eagle thumb transcode failed for {}", src.display());
+                    }
                 });
         });
     }
     if !lazy_thumb_jobs.is_empty() {
-        spawn_background_thumb_worker(thumbs_dir, lazy_thumb_jobs);
+        spawn_background_thumb_worker(vault.vault_dir.clone(), lazy_thumb_jobs);
     }
 
     let report = json!({
@@ -1784,9 +1789,10 @@ pub fn execute_eagle_cleanup(
             continue;
         };
         if fs::remove_dir_all(info_dir).is_ok() {
+            let preserved = crate::storage::strip_windows_verbatim(Path::new(info_dir));
             tx.execute(
-                "UPDATE entries SET root_id = NULL, rel_path = NULL, link_status = 'ok', original_missing_since = NULL WHERE id = ?1",
-                params![eid],
+                "UPDATE entries SET last_known_abs_path = COALESCE(last_known_abs_path, ?1), root_id = NULL, rel_path = NULL, link_status = 'ok', original_missing_since = NULL WHERE id = ?2",
+                params![preserved, eid],
             )?;
             removed += 1;
             updated_ids.push(eid);

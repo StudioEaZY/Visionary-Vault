@@ -337,12 +337,13 @@ export interface VaultStoreState {
   vaultModalOpen: boolean;
   commandPaletteOpen: boolean;
   emmetModalOpen: boolean;
+  emmetParentId: string | null;
   settingsModalOpen: boolean;
   filtersModalOpen: boolean;
   manageTagsModalOpen: boolean;
   manageFoldersModalOpen: boolean;
   customizerFolder: FolderTreeNodeDto | null;
-  folderDeleteModal: { open: boolean; folderId: string | null; folderName: string };
+  folderDeleteModal: { open: boolean; folderId: string | null; folderIds: string[]; folderName: string };
   lightboxEntryId: number | null;
   praxisPlatform: 'desktop' | 'web' | 'mobile';
   colorMode: 'dark' | 'light';
@@ -361,13 +362,18 @@ export interface VaultStoreState {
   dismissToast: (id: string) => void;
   setVaultModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
-  setEmmetModalOpen: (open: boolean) => void;
+  setEmmetModalOpen: (open: boolean, parentId?: string | null) => void;
   setSettingsModalOpen: (open: boolean) => void;
   setFiltersModalOpen: (open: boolean) => void;
   setManageTagsModalOpen: (open: boolean) => void;
   setManageFoldersModalOpen: (open: boolean) => void;
   setCustomizerFolder: (folder: FolderTreeNodeDto | null) => void;
-  setFolderDeleteModal: (state: { open: boolean; folderId: string | null; folderName: string }) => void;
+  setFolderDeleteModal: (state: {
+    open: boolean;
+    folderId: string | null;
+    folderIds?: string[];
+    folderName: string;
+  }) => void;
   setShowName: (show: boolean) => void;
   setExtensionDisplay: (mode: ExtensionDisplayMode) => void;
   setGroupBy: (mode: GroupByMode) => void;
@@ -492,10 +498,11 @@ export interface VaultStoreState {
   ) => Promise<void>;
   purgeFromTrash: (entryIds: number[], folderIds: string[]) => Promise<void>;
   softDeleteFolder: (folderId: string, policy: TrashPolicy) => Promise<void>;
+  batchTrashFolders: (folderIds: string[], policy: TrashPolicy) => Promise<void>;
   loadSalvage: (offset?: number, limit?: number) => Promise<void>;
   restoreSalvage: (salvageId: number) => Promise<void>;
   deleteSalvage: (salvageId: number) => Promise<void>;
-  generateSalvageLore: (salvageId: number) => Promise<string | null>;
+  generateSalvageLore: (salvageId: number, force?: boolean) => Promise<string | null>;
   addComment: (
     entryId: number,
     text: string,
@@ -523,7 +530,7 @@ export interface VaultStoreState {
     imageBase64?: string | null,
     imageExt?: string | null,
   ) => Promise<void>;
-  aiDescribeEntry: (entryId: number) => Promise<string | null>;
+  aiDescribeEntry: (entryId: number, force?: boolean) => Promise<string | null>;
   aiSuggestTags: (entryId: number) => Promise<string[]>;
   aiSuggestFolders: (entryId: number) => Promise<Array<{
     folder_id: string | null;
@@ -735,12 +742,13 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   vaultModalOpen: false,
   commandPaletteOpen: false,
   emmetModalOpen: false,
+  emmetParentId: null,
   settingsModalOpen: false,
   filtersModalOpen: false,
   manageTagsModalOpen: false,
   manageFoldersModalOpen: false,
   customizerFolder: null,
-  folderDeleteModal: { open: false, folderId: null, folderName: '' },
+  folderDeleteModal: { open: false, folderId: null, folderIds: [], folderName: '' },
   lightboxEntryId: null,
   praxisPlatform:
     INITIAL_SESSION.praxisPlatform ??
@@ -782,13 +790,25 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   setVaultModalOpen: (open) => set({ vaultModalOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
-  setEmmetModalOpen: (open) => set({ emmetModalOpen: open }),
+  setEmmetModalOpen: (open, parentId = null) =>
+    set({ emmetModalOpen: open, emmetParentId: open ? parentId : null }),
   setSettingsModalOpen: (open) => set({ settingsModalOpen: open }),
   setFiltersModalOpen: (open) => set({ filtersModalOpen: open }),
   setManageTagsModalOpen: (open) => set({ manageTagsModalOpen: open }),
   setManageFoldersModalOpen: (open) => set({ manageFoldersModalOpen: open }),
   setCustomizerFolder: (customizerFolder) => set({ customizerFolder }),
-  setFolderDeleteModal: (folderDeleteModal) => set({ folderDeleteModal }),
+  setFolderDeleteModal: (folderDeleteModal) =>
+    set({
+      folderDeleteModal: {
+        ...folderDeleteModal,
+        folderIds:
+          folderDeleteModal.folderIds && folderDeleteModal.folderIds.length > 0
+            ? folderDeleteModal.folderIds
+            : folderDeleteModal.folderId
+              ? [folderDeleteModal.folderId]
+              : [],
+      },
+    }),
   setShowName: (showName) => {
     set({ showName });
     persistSessionStateFromStore(get());
@@ -894,10 +914,12 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   bootstrap: async () => {
     try {
-      let [stats, vaultInfo] = await Promise.all([
-        vaultTransport.query<VaultStatsDto>('vault.stats'),
-        vaultTransport.query<VaultInfoDto>('vault.info'),
-      ]);
+      const boot = await vaultTransport.bootstrap();
+      let stats = boot.stats;
+      let vaultInfo = boot.vault_info;
+      let hydratedFromBootstrap = Boolean(
+        stats.vault_open && boot.roots && boot.folders && boot.tags,
+      );
       let discovered: VaultDiscoverDto | null = null;
       let gallery: GalleryVaultInfoDto | undefined;
       let autoGalleryCreated = false;
@@ -905,6 +927,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
       // Auto-reopen the last vault, then fall back to the default Gallery Vault.
       if (!stats.vault_open) {
+        hydratedFromBootstrap = false;
         const lastVaultDir = loadSessionState().lastVaultDir;
         let openedLast = false;
         if (lastVaultDir && !isGhostPath(lastVaultDir, get().ghostVaultDir)) {
@@ -980,7 +1003,49 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       });
 
       if (stats.vault_open) {
-        await Promise.all([get().fetchWindow(0, true), get().refreshSidebarData(true)]);
+        if (hydratedFromBootstrap) {
+          const fw = boot.first_window;
+          const nextCards: Record<number, EntryCardDto> = {};
+          const nextLoaded: Record<number, boolean> = {};
+          if (fw && Array.isArray(fw.window)) {
+            fw.window.forEach((card, i) => {
+              nextCards[(fw.offset ?? 0) + i] = card;
+            });
+            nextLoaded[Math.floor((fw.offset ?? 0) / PAGE_SIZE)] = true;
+          }
+          set({
+            roots: boot.roots ?? [],
+            folders: boot.folders ?? [],
+            tags: boot.tags ?? [],
+            tagGroups: boot.tag_groups ?? [],
+            fieldDefs: boot.field_defs ?? [],
+            facets: boot.facets ?? null,
+            ...(fw && get().activeView === 'all' && !get().searchText.trim()
+              ? {
+                  totalCount: fw.total_count ?? 0,
+                  cardsByIndex: nextCards,
+                  loadedPages: nextLoaded,
+                  loadingPages: {},
+                  querySeq: Math.max(1, get().querySeq),
+                }
+              : {}),
+          });
+          // Re-fetch active view window if user restored a filtered/folder/special view
+          if (
+            get().activeView !== 'all' ||
+            Boolean(get().searchText.trim()) ||
+            get().sortField !== 'modified_at' ||
+            get().sortOrder !== 'desc'
+          ) {
+            await get().fetchWindow(0, true);
+          }
+          void vaultTransport
+            .query<RelinkItemDto[]>('root.relink_queue')
+            .then((rq) => set({ relinkQueue: rq }))
+            .catch(() => {});
+        } else {
+          await Promise.all([get().fetchWindow(0, true), get().refreshSidebarData(true)]);
+        }
         // Validate restored folder selection against the opened vault's folders
         const after = get();
         if (after.activeView === 'folder') {
@@ -1286,6 +1351,12 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     } else if (st.stats?.vault_open) {
       const nextStats = await vaultTransport.query<VaultStatsDto>('vault.stats');
       set({ stats: nextStats });
+    }
+    const curView = get().activeView;
+    if (curView === 'trash') {
+      void get().loadTrash();
+    } else if (curView === 'salvage') {
+      void get().loadSalvage();
     }
   },
 
@@ -1775,14 +1846,13 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   scanRoots: async (rootId) => {
     try {
-      let lastWindowRefresh = 0;
+      let lastSidebarRefresh = 0;
       const finalStatus = await vaultTransport.startScan(rootId, (st) => {
         set({ scanProgress: st });
         const now = Date.now();
-        if (st.running && now - lastWindowRefresh > 750) {
-          lastWindowRefresh = now;
+        if (st.running && now - lastSidebarRefresh > 1500) {
+          lastSidebarRefresh = now;
           void get().refreshSidebarData();
-          void get().fetchWindow(0, true);
         }
       });
       await get().refreshSidebarData();
@@ -2363,11 +2433,42 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         policy,
       });
       if (get().activeView === 'folder' && get().activeFolderId === folderId) {
-        set({ activeView: 'all', activeFolderId: null });
+        set({ activeView: 'all', activeFolderId: null, selectedFolderIds: [] });
       }
       await get().applyDelta(outcome.delta);
       await get().fetchWindow(0, true);
       get().addToast(`Moved folder to Trash (${policy})`, 'info');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  batchTrashFolders: async (folderIds, policy) => {
+    if (folderIds.length === 0) return;
+    try {
+      let lastDelta: StateDelta | null = null;
+      for (const folderId of folderIds) {
+        const outcome = await vaultTransport.dispatch('trash.soft_delete_folder', {
+          folder_id: folderId,
+          policy,
+        });
+        lastDelta = outcome.delta;
+      }
+      const deletedSet = new Set(folderIds);
+      if (
+        get().activeView === 'folder' &&
+        (deletedSet.has(get().activeFolderId ?? '') ||
+          get().selectedFolderIds.some((id) => deletedSet.has(id)))
+      ) {
+        set({ activeView: 'all', activeFolderId: null, selectedFolderIds: [] });
+      }
+      if (lastDelta) {
+        await get().applyDelta(lastDelta);
+      } else {
+        await get().refreshSidebarData();
+      }
+      await get().fetchWindow(0, true);
+      get().addToast(`Moved ${folderIds.length} folder(s) to Trash (${policy})`, 'info');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -2417,11 +2518,22 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  generateSalvageLore: async (salvageId) => {
+  generateSalvageLore: async (salvageId, force = false) => {
     try {
       const res = await vaultTransport.query<{ lore: string }>('ai.salvage_lore', {
         salvage_id: salvageId,
+        ...(force ? { force: true } : {}),
       });
+      if (res.lore) {
+        set((s) => ({
+          salvageData: {
+            ...s.salvageData,
+            window: s.salvageData.window.map((item) =>
+              item.id === salvageId ? { ...item, lore: res.lore } : item,
+            ),
+          },
+        }));
+      }
       return res.lore;
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -2672,11 +2784,19 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  aiDescribeEntry: async (entryId) => {
+  aiDescribeEntry: async (entryId, force = false) => {
     try {
       const res = await vaultTransport.query<{ description: string }>('ai.describe_entry', {
         entry_id: entryId,
+        ...(force ? { force: true } : {}),
       });
+      if (res.description && get().selectedDetail?.id === entryId) {
+        set((s) => ({
+          selectedDetail: s.selectedDetail
+            ? { ...s.selectedDetail, ai_description: res.description }
+            : null,
+        }));
+      }
       return res.description;
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');

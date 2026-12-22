@@ -4,15 +4,19 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{http::Response, Emitter, State};
 use vvault_core::{
-    ai_secret_status, delete_ai_secret, mime_type_for_ext, op_catalog, parse_dot_op,
-    parse_http_range, query_vault_dir, read_file_range, resolve_asset_file_for_dir,
-    resolve_thumb_file_for_dir, scan_roots_with_progress, set_ai_secret, Dispatcher, EntryQuery,
-    OpSpec, ParsedOp, ScanProgressEvent, VaultDb, VaultQuery,
+    ai_secret_status, clipboard_dir, delete_ai_secret, file_hardlink_count, library_dir,
+    mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range, query_vault_dir, query_with_db,
+    read_file_range, resolve_asset_file_for_db, resolve_asset_file_for_dir,
+    resolve_thumb_file_for_db, scan_roots_with_progress, set_ai_secret, strip_windows_verbatim,
+    Dispatcher, EntryQuery, FieldQuery, FolderQuery, OpSpec, ParsedOp, RootQuery,
+    ScanProgressEvent, SearchQuery, SearchWindowParams, TagQuery, VaultDb, VaultMessage,
+    VaultQuery, VaultQueryOp, VaultAction,
 };
 
 const MAX_OPEN_RANGE_CHUNK: u64 = 2 * 1024 * 1024;
@@ -76,6 +80,59 @@ fn write_crash_report(
     }
 }
 
+fn app_state_file() -> PathBuf {
+    let logs = crash_logs_dir();
+    logs.parent()
+        .map(|p| p.join("state.json"))
+        .unwrap_or_else(|| PathBuf::from("state.json"))
+}
+
+fn load_last_vault_dir() -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(app_state_file()).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    let p = val.get("last_vault_dir")?.as_str()?;
+    let pb = PathBuf::from(p);
+    if pb.join("vault.sqlite").is_file() {
+        Some(pb)
+    } else {
+        None
+    }
+}
+
+fn save_last_vault_dir(vdir: Option<&Path>) {
+    let path = app_state_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let dir_str = vdir
+        .filter(|p| !p.to_string_lossy().contains("ghost_eagle_preview"))
+        .map(strip_windows_verbatim);
+    let payload = json!({
+        "last_vault_dir": dir_str,
+        "updated_at": chrono::Utc::now().to_rfc3339(),
+    });
+    if let Ok(raw) = serde_json::to_string_pretty(&payload) {
+        let _ = std::fs::write(path, raw);
+    }
+}
+
+fn log_perf_event(category: &str, detail: &str, elapsed_ms: u128) {
+    let dir = crash_logs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let ts = chrono::Utc::now().to_rfc3339();
+    let log_path = dir.join("perf.log");
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&log_path) {
+        let _ = writeln!(f, "[{ts}] {category} ({elapsed_ms}ms): {detail}");
+    }
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_string()
@@ -123,11 +180,68 @@ struct ScanJobStatus {
     finished_seq: u64,
 }
 
+struct ReadPool {
+    vault_dir: Option<PathBuf>,
+    conns: Vec<VaultDb>,
+}
+
+impl ReadPool {
+    fn new() -> Self {
+        Self {
+            vault_dir: None,
+            conns: Vec::new(),
+        }
+    }
+
+    fn checkout(&mut self, vdir: &Path) -> Result<VaultDb, String> {
+        if self.vault_dir.as_deref() != Some(vdir) {
+            self.conns.clear();
+            self.vault_dir = Some(vdir.to_path_buf());
+        }
+        if let Some(db) = self.conns.pop() {
+            return Ok(db);
+        }
+        VaultDb::open_readonly_fast(vdir).map_err(|e| e.to_string())
+    }
+
+    fn checkin(&mut self, vdir: &Path, db: VaultDb) {
+        if self.vault_dir.as_deref() == Some(vdir) && self.conns.len() < 8 {
+            self.conns.push(db);
+        }
+    }
+
+    fn clear(&mut self, new_vdir: Option<PathBuf>) {
+        self.conns.clear();
+        self.vault_dir = new_vdir;
+    }
+}
+
 struct AppEngineState {
     dispatcher: Arc<Mutex<Dispatcher>>,
     active_vault_dir: Arc<RwLock<Option<PathBuf>>>,
+    read_pool: Arc<Mutex<ReadPool>>,
+    dispatcher_lock_since: Arc<AtomicU64>,
     processed_messages: Arc<AtomicU64>,
     scan_status: Arc<Mutex<ScanJobStatus>>,
+}
+
+fn with_pooled_reader<T, F>(
+    pool: &Arc<Mutex<ReadPool>>,
+    vdir: &Path,
+    f: F,
+) -> Result<T, String>
+where
+    F: FnOnce(&VaultDb) -> Result<T, String>,
+{
+    let db = {
+        let mut g = pool.lock().map_err(|_| "read pool mutex poisoned".to_string())?;
+        g.checkout(vdir)?
+    };
+    let result = f(&db);
+    if let Ok(mut g) = pool.lock() {
+        g.checkin(vdir, db);
+    }
+    result
 }
 
 #[tauri::command]
@@ -138,24 +252,49 @@ async fn vvault_dispatch(
 ) -> Result<Value, String> {
     let dispatcher = Arc::clone(&state.dispatcher);
     let active_vault_dir = Arc::clone(&state.active_vault_dir);
+    let read_pool = Arc::clone(&state.read_pool);
+    let lock_since = Arc::clone(&state.dispatcher_lock_since);
     let processed_messages = Arc::clone(&state.processed_messages);
 
     tauri::async_runtime::spawn_blocking(move || {
+        let t0 = Instant::now();
         let mut guard = dispatcher
             .lock()
             .map_err(|_| "dispatcher mutex poisoned".to_string())?;
-        let parsed = parse_dot_op(&op, params.unwrap_or(Value::Null)).map_err(|e| e.to_string())?;
-        match parsed {
-            ParsedOp::Message(msg) => {
-                let outcome = guard.dispatch(msg).map_err(|e| e.to_string())?;
-                if let Ok(mut vd) = active_vault_dir.write() {
-                    *vd = guard.vault_dir().map(PathBuf::from);
+        lock_since.store(now_epoch_ms(), Ordering::Relaxed);
+        let parsed = parse_dot_op(&op, params.unwrap_or(Value::Null)).map_err(|e| e.to_string());
+        let res = match parsed {
+            Ok(ParsedOp::Message(msg)) => {
+                let prev_dir = guard.vault_dir().map(PathBuf::from);
+                match guard.dispatch(msg) {
+                    Ok(outcome) => {
+                        let next_dir = guard.vault_dir().map(PathBuf::from);
+                        if prev_dir != next_dir {
+                            if let Ok(mut vd) = active_vault_dir.write() {
+                                *vd = next_dir.clone();
+                            }
+                            if let Ok(mut rp) = read_pool.lock() {
+                                rp.clear(next_dir.clone());
+                            }
+                            if matches!(op.as_str(), "vault.open" | "vault.create" | "vvault.vault.open" | "vvault.vault.create") {
+                                save_last_vault_dir(next_dir.as_deref());
+                            }
+                        }
+                        processed_messages.store(guard.processed_messages(), Ordering::Relaxed);
+                        serde_json::to_value(outcome).map_err(|e| e.to_string())
+                    }
+                    Err(e) => Err(e.to_string()),
                 }
-                processed_messages.store(guard.processed_messages(), Ordering::Relaxed);
-                serde_json::to_value(outcome).map_err(|e| e.to_string())
             }
-            ParsedOp::Query(_) => Err(format!("op '{op}' is a read query; call vvault_query")),
+            Ok(ParsedOp::Query(_)) => Err(format!("op '{op}' is a read query; call vvault_query")),
+            Err(e) => Err(e),
+        };
+        lock_since.store(0, Ordering::Relaxed);
+        let elapsed = t0.elapsed().as_millis();
+        if elapsed > 250 {
+            log_perf_event("slow_dispatch", &op, elapsed);
         }
+        res
     })
     .await
     .map_err(|e| format!("task join error: {e}"))?
@@ -172,15 +311,99 @@ async fn vvault_query(
         .read()
         .map_err(|_| "vault dir lock poisoned".to_string())?
         .clone();
+    let pool = Arc::clone(&state.read_pool);
     let seq = state.processed_messages.load(Ordering::Relaxed);
 
     tauri::async_runtime::spawn_blocking(move || {
-        match parse_dot_op(&op, params.unwrap_or(Value::Null)).map_err(|e| e.to_string())? {
-            ParsedOp::Query(q) => query_vault_dir(vdir.as_deref(), seq, q).map_err(|e| e.to_string()),
+        let t0 = Instant::now();
+        let res = match parse_dot_op(&op, params.unwrap_or(Value::Null)).map_err(|e| e.to_string())? {
+            ParsedOp::Query(q) => {
+                if let Some(dir) = vdir.as_deref() {
+                    with_pooled_reader(&pool, dir, |db| {
+                        query_with_db(Some(db), seq, q).map_err(|e| e.to_string())
+                    })
+                } else {
+                    query_with_db(None, seq, q).map_err(|e| e.to_string())
+                }
+            }
             ParsedOp::Message(_) => {
                 Err(format!("op '{op}' is a mutation message; call vvault_dispatch"))
             }
+        };
+        let elapsed = t0.elapsed().as_millis();
+        if elapsed > 250 {
+            log_perf_event("slow_query", &op, elapsed);
         }
+        res
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn vvault_bootstrap(state: State<'_, AppEngineState>) -> Result<Value, String> {
+    let vdir = state
+        .active_vault_dir
+        .read()
+        .map_err(|_| "vault dir lock poisoned".to_string())?
+        .clone();
+    let pool = Arc::clone(&state.read_pool);
+    let seq = state.processed_messages.load(Ordering::Relaxed);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(dir) = vdir.as_deref() else {
+            let stats = query_with_db(None, seq, VaultQuery::Vault(VaultQueryOp::Stats))
+                .map_err(|e| e.to_string())?;
+            let info = query_with_db(None, seq, VaultQuery::Vault(VaultQueryOp::Info))
+                .map_err(|e| e.to_string())?;
+            return Ok(json!({
+                "stats": stats,
+                "vault_info": info,
+            }));
+        };
+        with_pooled_reader(&pool, dir, |db| {
+            let stats = query_with_db(Some(db), seq, VaultQuery::Vault(VaultQueryOp::Stats))
+                .map_err(|e| e.to_string())?;
+            let info = query_with_db(Some(db), seq, VaultQuery::Vault(VaultQueryOp::Info))
+                .map_err(|e| e.to_string())?;
+            let roots = query_with_db(Some(db), seq, VaultQuery::Root(RootQuery::List))
+                .unwrap_or_else(|_| json!([]));
+            let folders =
+                query_with_db(Some(db), seq, VaultQuery::Folder(FolderQuery::TreeWithCounts))
+                    .unwrap_or_else(|_| json!([]));
+            let tags = query_with_db(Some(db), seq, VaultQuery::Tag(TagQuery::ListAll))
+                .unwrap_or_else(|_| json!([]));
+            let tag_groups = query_with_db(Some(db), seq, VaultQuery::Tag(TagQuery::ListGroups))
+                .unwrap_or_else(|_| json!([]));
+            let field_defs = query_with_db(Some(db), seq, VaultQuery::Field(FieldQuery::ListDefs))
+                .unwrap_or_else(|_| json!([]));
+            let facets = query_with_db(Some(db), seq, VaultQuery::Search(SearchQuery::Facets))
+                .unwrap_or(Value::Null);
+            let first_window = query_with_db(
+                Some(db),
+                seq,
+                VaultQuery::Search(SearchQuery::Window(Box::new(SearchWindowParams {
+                    offset: 0,
+                    limit: 100,
+                    query_seq: 1,
+                    sort_field: Some("modified_at".into()),
+                    sort_order: Some("desc".into()),
+                    ..Default::default()
+                }))),
+            )
+            .unwrap_or_else(|_| json!({ "total_count": 0, "offset": 0, "limit": 100, "window": [] }));
+            Ok(json!({
+                "stats": stats,
+                "vault_info": info,
+                "roots": roots,
+                "folders": folders,
+                "tags": tags,
+                "tag_groups": tag_groups,
+                "field_defs": field_defs,
+                "facets": facets,
+                "first_window": first_window,
+            }))
+        })
     })
     .await
     .map_err(|e| format!("task join error: {e}"))?
@@ -189,6 +412,50 @@ async fn vvault_query(
 #[tauri::command]
 fn vvault_ops() -> Vec<OpSpec> {
     op_catalog()
+}
+
+fn reveal_os_path(path_str: &str) -> Result<(), String> {
+    let clean = strip_windows_verbatim(Path::new(path_str));
+    let target = Path::new(&clean);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        if target.is_dir() {
+            Command::new("explorer.exe")
+                .raw_arg(format!("\"{clean}\""))
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        } else {
+            Command::new("explorer.exe")
+                .raw_arg(format!("/select,\"{clean}\""))
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if target.is_dir() {
+            Command::new("open").arg(&clean).spawn().map_err(|e| e.to_string())?;
+        } else {
+            Command::new("open")
+                .args(["-R", &clean])
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let parent = if target.is_dir() {
+            target
+        } else {
+            target.parent().unwrap_or(target)
+        };
+        Command::new("xdg-open")
+            .arg(parent)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -206,35 +473,276 @@ async fn vvault_reveal_in_os(
     let path = tauri::async_runtime::spawn_blocking(move || {
         resolve_asset_file_for_dir(&vdir, entry_id)
             .map_err(|e| e.to_string())?
-            .map(|(p, _)| p)
+            .map(|(p, _)| strip_windows_verbatim(&p))
             .ok_or_else(|| format!("entry {entry_id} has no physical file on disk"))
     })
     .await
     .map_err(|e| format!("task join error: {e}"))??;
 
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        Command::new("explorer.exe")
-            .raw_arg(format!("/select,\"{}\"", path.display()))
-            .spawn()
-            .map_err(|e| e.to_string())?;
+    reveal_os_path(&path)
+}
+
+#[tauri::command]
+async fn vvault_reveal_targets(
+    state: State<'_, AppEngineState>,
+    entry_id: i64,
+) -> Result<Value, String> {
+    let vdir = state
+        .active_vault_dir
+        .read()
+        .map_err(|_| "vault dir lock poisoned".to_string())?
+        .clone()
+        .ok_or_else(|| "no vault is currently open".to_string())?;
+    let pool = Arc::clone(&state.read_pool);
+
+    fn norm_key(p: &Path) -> String {
+        let canon = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        strip_windows_verbatim(&canon)
+            .replace('/', "\\")
+            .to_ascii_lowercase()
     }
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open")
-            .args(["-R", &path.to_string_lossy()])
-            .spawn()
-            .map_err(|e| e.to_string())?;
+
+    tauri::async_runtime::spawn_blocking(move || {
+        with_pooled_reader(&pool, &vdir, |db| {
+            type RevealRow = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+            let row: Option<RevealRow> = db
+                .reader
+                .query_row(
+                    "SELECT r.abs_path, r.label, e.rel_path, e.shadow_rel_path, e.last_known_abs_path
+                     FROM entries e
+                     LEFT JOIN roots r ON r.id = e.root_id
+                     WHERE e.id = ?1",
+                    [entry_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .ok();
+            let Some((root_abs, root_label, rel_path, shadow_rel, last_known)) = row else {
+                return Err(format!("entry {entry_id} not found"));
+            };
+
+            let lib_prefix = norm_key(&library_dir(&vdir));
+            let clip_prefix = norm_key(&clipboard_dir(&vdir));
+
+            let mut seen_keys = std::collections::HashSet::<String>::new();
+            let mut locations: Vec<Value> = Vec::new();
+            let mut original_exists = false;
+            let mut shadow_exists = false;
+            let mut orig_clean_path: Option<String> = None;
+            let mut orig_is_managed = false;
+
+            if let (Some(abs), Some(rel)) = (root_abs, rel_path) {
+                let p = Path::new(&abs).join(rel);
+                let clean = strip_windows_verbatim(&p);
+                let key = norm_key(&p);
+                let exists = p.is_file();
+                let is_clip = key.starts_with(&clip_prefix);
+                let is_lib = key.starts_with(&lib_prefix);
+                orig_is_managed = is_clip || is_lib;
+                let (kind, label) = if is_clip {
+                    ("clipboard", "Vault Clipboard".to_string())
+                } else if is_lib {
+                    ("library", "Vault Library".to_string())
+                } else {
+                    (
+                        "original",
+                        root_label
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| "Original File".to_string()),
+                    )
+                };
+                if !orig_is_managed {
+                    orig_clean_path = Some(clean.clone());
+                    if exists {
+                        original_exists = true;
+                    }
+                }
+                let hlinks = if exists { file_hardlink_count(&p) } else { 0 };
+                if seen_keys.insert(key) {
+                    locations.push(json!({
+                        "kind": kind,
+                        "label": label,
+                        "path": clean,
+                        "exists": exists,
+                        "hardlink_count": hlinks,
+                    }));
+                }
+            }
+
+            if let Some(srel) = shadow_rel {
+                let p = vdir.join("shadow").join(srel);
+                let clean = strip_windows_verbatim(&p);
+                let key = norm_key(&p);
+                let exists = p.is_file();
+                if exists {
+                    shadow_exists = true;
+                }
+                let hlinks = if exists { file_hardlink_count(&p) } else { 0 };
+                if seen_keys.insert(key) {
+                    locations.push(json!({
+                        "kind": "shadow",
+                        "label": "Vault Shadow",
+                        "path": clean,
+                        "exists": exists,
+                        "hardlink_count": hlinks,
+                    }));
+                }
+            }
+
+            let existing_count = locations
+                .iter()
+                .filter(|l| l["exists"].as_bool() == Some(true))
+                .count();
+            let hardlink_count = locations
+                .iter()
+                .filter(|l| l["exists"].as_bool() == Some(true))
+                .filter_map(|l| l["hardlink_count"].as_u64())
+                .max()
+                .unwrap_or(0) as u32;
+
+            let last_known_clean = last_known
+                .as_deref()
+                .map(|p| strip_windows_verbatim(Path::new(p)))
+                .or(orig_clean_path);
+            let can_restore_to_original =
+                !original_exists && !orig_is_managed && shadow_exists && last_known_clean.is_some();
+
+            Ok(json!({
+                "locations": locations,
+                "existing_count": existing_count,
+                "hardlink_count": hardlink_count,
+                "last_known_path": last_known_clean,
+                "can_restore_to_original": can_restore_to_original,
+            }))
+        })
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+fn vvault_reveal_path(path: String) -> Result<(), String> {
+    reveal_os_path(&path)
+}
+
+#[tauri::command]
+async fn vvault_restore_to_last_path(
+    state: State<'_, AppEngineState>,
+    entry_id: i64,
+) -> Result<Value, String> {
+    let vdir = state
+        .active_vault_dir
+        .read()
+        .map_err(|_| "vault dir lock poisoned".to_string())?
+        .clone()
+        .ok_or_else(|| "no vault is currently open".to_string())?;
+    let pool = Arc::clone(&state.read_pool);
+
+    let target_str = tauri::async_runtime::spawn_blocking(move || {
+        with_pooled_reader(&pool, &vdir, |db| {
+            type RestoreRow = (Option<String>, Option<String>, Option<String>, Option<String>);
+            let row: Option<RestoreRow> = db
+                .reader
+                .query_row(
+                    "SELECT r.abs_path, e.rel_path, e.shadow_rel_path, e.last_known_abs_path
+                     FROM entries e
+                     LEFT JOIN roots r ON r.id = e.root_id
+                     WHERE e.id = ?1",
+                    [entry_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .ok();
+            let Some((root_abs, rel_path, shadow_rel, last_known)) = row else {
+                return Err(format!("entry {entry_id} not found"));
+            };
+            let Some(srel) = shadow_rel else {
+                return Err("no shadow/managed copy available to restore".into());
+            };
+            let src = vdir.join("shadow").join(srel);
+            if !src.is_file() {
+                return Err("shadow/managed file missing on disk".into());
+            }
+            let dest_str = last_known
+                .or_else(|| root_abs.zip(rel_path).map(|(a, r)| strip_windows_verbatim(&Path::new(&a).join(r))))
+                .ok_or_else(|| "no last known external path recorded for this entry".to_string())?;
+            let dest = PathBuf::from(strip_windows_verbatim(Path::new(&dest_str)));
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            if !dest.exists() && std::fs::hard_link(&src, &dest).is_err() {
+                std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;
+            }
+            Ok(strip_windows_verbatim(&dest))
+        })
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))??;
+
+    Ok(json!({ "restored": true, "path": target_str }))
+}
+
+#[tauri::command]
+async fn vvault_start_os_drag(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, AppEngineState>,
+    entry_ids: Vec<i64>,
+) -> Result<(), String> {
+    if entry_ids.is_empty() {
+        return Ok(());
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let parent = path.parent().unwrap_or(&path);
-        Command::new("xdg-open")
-            .arg(parent)
-            .spawn()
-            .map_err(|e| e.to_string())?;
+    let vdir = state
+        .active_vault_dir
+        .read()
+        .map_err(|_| "vault dir lock poisoned".to_string())?
+        .clone()
+        .ok_or_else(|| "no vault is currently open".to_string())?;
+    let pool = Arc::clone(&state.read_pool);
+
+    let paths: Vec<PathBuf> = tauri::async_runtime::spawn_blocking(move || {
+        with_pooled_reader(&pool, &vdir, |db| {
+            let mut out = Vec::new();
+            for eid in entry_ids {
+                if let Ok(Some((p, _))) = resolve_asset_file_for_db(db, eid) {
+                    out.push(PathBuf::from(strip_windows_verbatim(&p)));
+                }
+            }
+            Ok(out)
+        })
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))??;
+
+    if paths.is_empty() {
+        return Err("no physical files available to drag".into());
     }
+
+    let first_path = paths[0].clone();
+    let drag_win = window.clone();
+    let app_cb = app.clone();
+    let app_err = app.clone();
+    window
+        .run_on_main_thread(move || {
+            let preview_img = drag::Image::File(first_path);
+            let res = drag::start_drag(
+                &drag_win,
+                drag::DragItem::Files(paths),
+                preview_img,
+                move |drag_res, _cursor| {
+                    let _ = app_cb.emit(
+                        "vvault://os-drag-end",
+                        json!({ "result": format!("{drag_res:?}") }),
+                    );
+                },
+                drag::Options {
+                    skip_animatation_on_cancel_or_failure: false,
+                    mode: drag::DragMode::Copy,
+                },
+            );
+            if res.is_err() {
+                let _ = app_err.emit("vvault://os-drag-end", json!({ "result": "error" }));
+            }
+        })
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -291,7 +799,7 @@ async fn vvault_open_in_os(
     .map_err(|e| format!("task join error: {e}"))??;
 
     let arg = match target {
-        OpenTarget::File(p) => p.to_string_lossy().to_string(),
+        OpenTarget::File(p) => strip_windows_verbatim(&p),
         OpenTarget::Url(u) => u,
     };
 
@@ -576,7 +1084,7 @@ fn vvault_scan_async(
             "vvault://scan-progress",
             json!({ "phase": "started", "running": true, "root_id": root_id }),
         );
-        let outcome = (|| -> Result<Value, String> {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Value, String> {
             let mut bg_db = VaultDb::open(&vdir).map_err(|e| e.to_string())?;
             let mut cb = |ev: ScanProgressEvent| {
                 if let Ok(mut st) = scan_state.lock() {
@@ -596,7 +1104,12 @@ fn vvault_scan_async(
             let (payload, _) =
                 scan_roots_with_progress(&mut bg_db, root_id, Some(&mut cb)).map_err(|e| e.to_string())?;
             Ok(payload)
-        })();
+        }))
+        .unwrap_or_else(|payload| {
+            let msg = format_panic_payload(payload.as_ref());
+            write_crash_report("scan_thread_panic", &msg, None, std::thread::current().name(), "");
+            Err(format!("scan panicked: {msg}"))
+        });
 
         let final_snapshot = if let Ok(mut st) = scan_state.lock() {
             st.running = false;
@@ -718,13 +1231,64 @@ pub fn run() {
 
     let shared_dispatcher = Arc::new(Mutex::new(Dispatcher::new()));
     let active_vault_dir = Arc::new(RwLock::new(None));
+    let read_pool = Arc::new(Mutex::new(ReadPool::new()));
+    let dispatcher_lock_since = Arc::new(AtomicU64::new(0));
     let protocol_vault_dir = Arc::clone(&active_vault_dir);
+    let protocol_read_pool = Arc::clone(&read_pool);
+
+    // Pre-open the last used vault in parallel with WebView2 startup for near-instant first paint.
+    if let Some(last_dir) = load_last_vault_dir() {
+        let disp = Arc::clone(&shared_dispatcher);
+        let avd = Arc::clone(&active_vault_dir);
+        let rp = Arc::clone(&read_pool);
+        let opened_dir = disp.lock().ok().and_then(|mut guard| {
+            guard
+                .dispatch(VaultMessage::Vault(VaultAction::Open {
+                    vault_dir: last_dir.to_string_lossy().to_string(),
+                }))
+                .ok()?;
+            guard.vault_dir().map(PathBuf::from)
+        });
+        if let Some(dir) = opened_dir {
+            if let Ok(mut vd) = avd.write() {
+                *vd = Some(dir.clone());
+            }
+            if let Ok(mut pool) = rp.lock() {
+                pool.clear(Some(dir));
+            }
+        }
+    }
+
+    // Lightweight watchdog: logs to perf.log if Dispatcher mutex stays held > 5s.
+    {
+        let watch_since = Arc::clone(&dispatcher_lock_since);
+        std::thread::spawn(move || {
+            let mut last_logged = 0u64;
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                let since = watch_since.load(Ordering::Relaxed);
+                if since > 0 && since != last_logged {
+                    let held = now_epoch_ms().saturating_sub(since);
+                    if held > 5000 {
+                        log_perf_event(
+                            "dispatcher_stall",
+                            "Mutex<Dispatcher> held longer than 5s",
+                            held as u128,
+                        );
+                        last_logged = since;
+                    }
+                }
+            }
+        });
+    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppEngineState {
             dispatcher: shared_dispatcher,
             active_vault_dir,
+            read_pool,
+            dispatcher_lock_since,
             processed_messages: Arc::new(AtomicU64::new(0)),
             scan_status: Arc::new(Mutex::new(ScanJobStatus::default())),
         })
@@ -736,6 +1300,7 @@ pub fn run() {
             }
 
             let vdir_lock = Arc::clone(&protocol_vault_dir);
+            let pool_lock = Arc::clone(&protocol_read_pool);
             let uri = request.uri().clone();
             let range_hdr = request
                 .headers()
@@ -756,11 +1321,16 @@ pub fn run() {
                 match kind {
                     "thumb" => {
                         let thumb_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            resolve_thumb_file_for_dir(&vdir, entry_id)
+                            with_pooled_reader(&pool_lock, &vdir, |db| {
+                                resolve_thumb_file_for_db(db, entry_id).map_err(|e| e.to_string())
+                            })
                         }));
                         let thumb_path = match thumb_res {
                             Ok(Ok(p)) => p,
-                            Ok(Err(_)) => None,
+                            Ok(Err(err)) => {
+                                log_perf_event("thumb_error", &format!("entry_id={entry_id}: {err}"), 0);
+                                None
+                            }
                             Err(payload) => {
                                 let msg = format_panic_payload(payload.as_ref());
                                 write_crash_report(
@@ -795,9 +1365,11 @@ pub fn run() {
                         responder.respond(resp);
                     }
                     "asset" => {
-                        let asset_info = resolve_asset_file_for_dir(&vdir, entry_id)
-                            .ok()
-                            .flatten();
+                        let asset_info = with_pooled_reader(&pool_lock, &vdir, |db| {
+                            resolve_asset_file_for_db(db, entry_id).map_err(|e| e.to_string())
+                        })
+                        .ok()
+                        .flatten();
                         let Some((path, ext)) = asset_info else {
                             responder.respond(build_empty_response(404));
                             return;
@@ -869,8 +1441,13 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             vvault_dispatch,
             vvault_query,
+            vvault_bootstrap,
             vvault_ops,
             vvault_reveal_in_os,
+            vvault_reveal_targets,
+            vvault_reveal_path,
+            vvault_restore_to_last_path,
+            vvault_start_os_drag,
             vvault_open_in_os,
             vvault_scan_async,
             vvault_scan_status,

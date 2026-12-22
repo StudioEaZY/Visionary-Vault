@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use rusqlite::params;
 use serde_json::{json, Value};
@@ -179,6 +179,185 @@ pub fn query_relation(db: Option<&VaultDb>, q: RelationQuery) -> Result<Value, C
                 .collect();
 
             Ok(json!({ "nodes": nodes, "edges": edges }))
+        }
+        RelationQuery::GraphOverview { limit, max_degree } => {
+            let max_nodes = limit.unwrap_or(280).clamp(10, 800) as usize;
+
+            // Load all relations once and compute undirected entry degree map.
+            let mut rel_stmt = vault.reader.prepare(
+                "SELECT id, subject_kind, subject_id, predicate, object_kind, object_id
+                 FROM relations
+                 ORDER BY id",
+            )?;
+            let all_rels: Vec<(i64, String, String, String, String, String)> = rel_stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let mut degree_by_key: HashMap<String, usize> = HashMap::new();
+            let edge_count = all_rels.len();
+            for (_, sk, sid, _, ok, oid) in &all_rels {
+                *degree_by_key.entry(format!("{sk}:{sid}")).or_insert(0) += 1;
+                *degree_by_key.entry(format!("{ok}:{oid}")).or_insert(0) += 1;
+            }
+
+            // Load active entries with thumbnail key and primary palette color.
+            let mut ent_stmt = vault.reader.prepare(
+                "SELECT e.id, e.title, e.filename, e.ext,
+                        COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
+                        (SELECT ep.hex FROM entry_palettes ep WHERE ep.entry_id = e.id ORDER BY ep.rank ASC LIMIT 1)
+                 FROM entries e
+                 WHERE e.deletion_date IS NULL
+                 ORDER BY e.id DESC",
+            )?;
+            type EntryRow = (i64, String, String, String, String, Option<String>);
+            let entries: Vec<EntryRow> = ent_stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let total_entries = entries.len();
+            let mut orphan_count = 0usize;
+            let mut low_degree_count = 0usize;
+            let mut connected_count = 0usize;
+
+            let mut scored_entries: Vec<(usize, EntryRow)> = Vec::with_capacity(entries.len());
+            for row in entries {
+                let key = format!("entry:{}", row.0);
+                let deg = degree_by_key.get(&key).copied().unwrap_or(0);
+                if deg == 0 {
+                    orphan_count += 1;
+                } else {
+                    connected_count += 1;
+                    if deg <= 2 {
+                        low_degree_count += 1;
+                    }
+                }
+                if let Some(md) = max_degree {
+                    if deg > md as usize {
+                        continue;
+                    }
+                }
+                scored_entries.push((deg, row));
+            }
+
+            // Put connected entries first so clusters always appear even under a node cap.
+            scored_entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.0.cmp(&a.1.0)));
+
+            let mut included_keys: HashSet<String> = HashSet::new();
+            let mut nodes: Vec<Value> = Vec::new();
+            for (deg, (eid, title, filename, ext, thumb_key, color)) in
+                scored_entries.into_iter().take(max_nodes)
+            {
+                let key = format!("entry:{eid}");
+                included_keys.insert(key.clone());
+                let display_label = if !title.trim().is_empty() {
+                    title
+                } else {
+                    filename
+                };
+                nodes.push(json!({
+                    "key": key,
+                    "kind": "entry",
+                    "id": eid.to_string(),
+                    "label": display_label,
+                    "ext": ext,
+                    "thumb_key": thumb_key,
+                    "color": color,
+                    "degree": deg,
+                }));
+            }
+
+            // Include edges touching at least one included entry, pulling in neighbor nodes (tags/folders/entries).
+            let mut edges: Vec<Value> = Vec::new();
+            let mut extra_keys: HashMap<String, (String, String)> = HashMap::new();
+            for (rid, sk, sid, pred, ok, oid) in all_rels {
+                let s_key = format!("{sk}:{sid}");
+                let o_key = format!("{ok}:{oid}");
+                let s_in = included_keys.contains(&s_key);
+                let o_in = included_keys.contains(&o_key);
+                if !s_in && !o_in {
+                    continue;
+                }
+                if !s_in {
+                    extra_keys.entry(s_key.clone()).or_insert((sk, sid));
+                }
+                if !o_in {
+                    extra_keys.entry(o_key.clone()).or_insert((ok, oid));
+                }
+                edges.push(json!({
+                    "id": rid,
+                    "subject": s_key,
+                    "predicate": pred,
+                    "object": o_key,
+                }));
+            }
+
+            for (key, (kind, id)) in extra_keys {
+                let deg = degree_by_key.get(&key).copied().unwrap_or(1);
+                let label: String = match kind.as_str() {
+                    "tag" => id
+                        .parse::<i64>()
+                        .ok()
+                        .and_then(|tid| {
+                            vault
+                                .reader
+                                .query_row("SELECT name FROM tags WHERE id = ?1", params![tid], |r| r.get(0))
+                                .ok()
+                        })
+                        .unwrap_or_else(|| format!("tag:{id}")),
+                    "folder" => vault
+                        .reader
+                        .query_row("SELECT name FROM folders WHERE id = ?1", params![id], |r| r.get(0))
+                        .ok()
+                        .unwrap_or_else(|| format!("folder:{id}")),
+                    "entry" => id
+                        .parse::<i64>()
+                        .ok()
+                        .and_then(|eid| {
+                            vault
+                                .reader
+                                .query_row("SELECT COALESCE(NULLIF(title, ''), filename) FROM entries WHERE id = ?1", params![eid], |r| r.get(0))
+                                .ok()
+                        })
+                        .unwrap_or_else(|| format!("entry:{id}")),
+                    _ => format!("{kind}:{id}"),
+                };
+                nodes.push(json!({
+                    "key": key,
+                    "kind": kind,
+                    "id": id,
+                    "label": label,
+                    "degree": deg,
+                }));
+            }
+
+            Ok(json!({
+                "nodes": nodes,
+                "edges": edges,
+                "total_entries": total_entries,
+                "connected_count": connected_count,
+                "orphan_count": orphan_count,
+                "low_degree_count": low_degree_count,
+                "edge_count": edge_count,
+                "truncated": total_entries > max_nodes && max_degree.is_none(),
+            }))
         }
     }
 }

@@ -6,13 +6,13 @@ use crate::handlers::{HandlerResult, UndoRecord};
 use crate::messages::{SalvageAction, SalvageQuery, StateDelta, TrashAction, TrashQuery, VaultMessage};
 use crate::CoreError;
 
-const VALID_POLICIES: [&str; 3] = ["today", "14d", "forever"];
+const VALID_POLICIES: [&str; 6] = ["today", "7d", "14d", "30d", "60d", "forever"];
 
 fn validate_policy(policy: &str) -> Result<String, CoreError> {
     let clean = policy.trim().to_ascii_lowercase();
     if !VALID_POLICIES.contains(&clean.as_str()) {
         return Err(CoreError::Validation(format!(
-            "invalid deletion policy '{policy}' (expected today, 14d, or forever)"
+            "invalid deletion policy '{policy}' (expected today, 7d, 14d, 30d, 60d, or forever)"
         )));
     }
     Ok(clean)
@@ -281,13 +281,19 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
             folder_ids,
         } => {
             let mut shadow_rels: Vec<String> = Vec::new();
+            let mut thumb_keys: Vec<String> = Vec::new();
             {
                 let mut stmt = vault.reader.prepare(
-                    "SELECT shadow_rel_path FROM entries WHERE id = ?1 AND deletion_date IS NOT NULL AND shadow_rel_path IS NOT NULL",
+                    "SELECT shadow_rel_path, COALESCE(quick_hash_blake3, CAST(id AS TEXT)) FROM entries WHERE id = ?1 AND deletion_date IS NOT NULL",
                 )?;
                 for &eid in &entry_ids {
-                    if let Ok(rel) = stmt.query_row(params![eid], |r| r.get::<_, String>(0)) {
-                        shadow_rels.push(rel);
+                    if let Ok((srel, tkey)) = stmt.query_row(params![eid], |r| {
+                        Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?))
+                    }) {
+                        if let Some(rel) = srel {
+                            shadow_rels.push(rel);
+                        }
+                        thumb_keys.push(tkey);
                     }
                 }
             }
@@ -314,6 +320,9 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                 if p.is_file() {
                     let _ = std::fs::remove_file(&p);
                 }
+            }
+            for tkey in thumb_keys {
+                crate::storage::remove_entry_storage(&vault.vault_dir, &tkey);
             }
             Ok((
                 json!({ "purged_entries": entry_ids.len(), "purged_folders": folder_ids.len() }),
@@ -423,7 +432,10 @@ pub fn handle_salvage_action(db: &mut Option<VaultDb>, action: SalvageAction) ->
                 .execute("DELETE FROM salvage_palettes WHERE id = ?1", params![salvage_id])?;
             Ok((
                 json!({ "deleted_salvage_id": salvage_id }),
-                StateDelta::default(),
+                StateDelta {
+                    facets_dirty: true,
+                    ..Default::default()
+                },
                 vec![],
                 None,
             ))
@@ -437,7 +449,10 @@ pub fn handle_salvage_action(db: &mut Option<VaultDb>, action: SalvageAction) ->
             }
             Ok((
                 json!({ "deleted_salvage_id": salvage_id }),
-                StateDelta::default(),
+                StateDelta {
+                    facets_dirty: true,
+                    ..Default::default()
+                },
                 vec![],
                 None,
             ))
@@ -454,7 +469,7 @@ pub fn query_salvage(db: Option<&VaultDb>, q: SalvageQuery) -> Result<Value, Cor
                 .reader
                 .query_row("SELECT COUNT(*) FROM salvage_palettes", [], |r| r.get(0))?;
             let mut stmt = vault.reader.prepare(
-                "SELECT id, title, date_of_death, cause_of_death, colors_json, source_entry_id
+                "SELECT id, title, date_of_death, cause_of_death, colors_json, source_entry_id, lore
                  FROM salvage_palettes
                  ORDER BY id DESC
                  LIMIT ?1 OFFSET ?2",
@@ -470,6 +485,7 @@ pub fn query_salvage(db: Option<&VaultDb>, q: SalvageQuery) -> Result<Value, Cor
                         "cause_of_death": r.get::<_, String>(3)?,
                         "colors": colors,
                         "source_entry_id": r.get::<_, Option<i64>>(5)?,
+                        "lore": r.get::<_, Option<String>>(6)?,
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

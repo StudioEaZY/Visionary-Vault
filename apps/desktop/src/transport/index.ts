@@ -1,7 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import type { CrashReportDto, DispatchOutcome, OpSpec, ScanJobStatusDto, VaultTransport } from './types';
+import type {
+  BootstrapDto,
+  CrashReportDto,
+  DispatchOutcome,
+  OpSpec,
+  RevealTargetDto,
+  ScanJobStatusDto,
+  VaultInfoDto,
+  VaultStatsDto,
+  VaultTransport,
+} from './types';
 
 function isTauriRuntime(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -23,6 +33,10 @@ class TauriTransport implements VaultTransport {
 
   query<T = unknown>(op: string, params: Record<string, unknown> = {}): Promise<T> {
     return invoke<T>('vvault_query', { op, params });
+  }
+
+  bootstrap(): Promise<BootstrapDto> {
+    return invoke<BootstrapDto>('vvault_bootstrap');
   }
 
   ops(): Promise<OpSpec[]> {
@@ -56,6 +70,22 @@ class TauriTransport implements VaultTransport {
 
   revealInOs(entryId: number): Promise<void> {
     return invoke<void>('vvault_reveal_in_os', { entryId });
+  }
+
+  revealTargets(entryId: number): Promise<RevealTargetDto> {
+    return invoke<RevealTargetDto>('vvault_reveal_targets', { entryId });
+  }
+
+  revealPath(path: string): Promise<void> {
+    return invoke<void>('vvault_reveal_path', { path });
+  }
+
+  restoreToLastPath(entryId: number): Promise<{ restored: boolean; path: string }> {
+    return invoke<{ restored: boolean; path: string }>('vvault_restore_to_last_path', { entryId });
+  }
+
+  startOsDrag(entryIds: number[]): Promise<void> {
+    return invoke<void>('vvault_start_os_drag', { entryIds });
   }
 
   openInOs(entryId: number): Promise<void> {
@@ -211,6 +241,14 @@ class HttpVaultTransport implements VaultTransport {
     return this.postJson<T>('/api/query', op, params);
   }
 
+  async bootstrap(): Promise<BootstrapDto> {
+    const [stats, vault_info] = await Promise.all([
+      this.query<VaultStatsDto>('vault.stats'),
+      this.query<VaultInfoDto>('vault.info'),
+    ]);
+    return { stats, vault_info };
+  }
+
   async ops(): Promise<OpSpec[]> {
     let resp: Response;
     try {
@@ -246,6 +284,22 @@ class HttpVaultTransport implements VaultTransport {
 
   async revealInOs(entryId: number): Promise<void> {
     throw new Error(`Reveal in OS is available in Desktop mode (entry ${entryId})`);
+  }
+
+  async revealTargets(entryId: number): Promise<RevealTargetDto> {
+    throw new Error(`Reveal targets are available in Desktop mode (entry ${entryId})`);
+  }
+
+  async revealPath(path: string): Promise<void> {
+    throw new Error(`Reveal path is available in Desktop mode (${path})`);
+  }
+
+  async restoreToLastPath(entryId: number): Promise<{ restored: boolean; path: string }> {
+    throw new Error(`Restore to last path is available in Desktop mode (entry ${entryId})`);
+  }
+
+  async startOsDrag(): Promise<void> {
+    // no-op in web mode
   }
 
   async openInOs(entryId: number): Promise<void> {

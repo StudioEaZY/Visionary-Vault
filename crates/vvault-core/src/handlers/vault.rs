@@ -206,6 +206,37 @@ fn normalized_rel(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+fn dir_has_unindexed_file(
+    vault: &VaultDb,
+    root_id: i64,
+    root_abs: &Path,
+    dir: &Path,
+) -> Result<bool, CoreError> {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&cur) else {
+            continue;
+        };
+        for item in entries.flatten() {
+            let p = item.path();
+            let name = item.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with('.') {
+                continue;
+            }
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.is_file() {
+                let rel = normalized_rel(root_abs, &p);
+                if !active_entry_exists_for_file(vault, root_id, &rel)? {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn active_entry_exists_for_file(
     vault: &VaultDb,
     root_id: i64,
@@ -218,26 +249,6 @@ fn active_entry_exists_for_file(
         |r| r.get(0),
     )?;
     Ok(exists)
-}
-
-fn has_active_entries_under(
-    vault: &VaultDb,
-    root_id: i64,
-    rel_prefix: &str,
-) -> Result<bool, CoreError> {
-    let mut stmt = vault.reader.prepare(
-        "SELECT rel_path FROM entries
-         WHERE root_id = ?1 AND deletion_date IS NULL AND rel_path IS NOT NULL",
-    )?;
-    let rows = stmt.query_map(rusqlite::params![root_id], |r| r.get::<_, String>(0))?;
-    let child_prefix = format!("{rel_prefix}/");
-    for row in rows {
-        let rel = row?;
-        if rel_prefix.is_empty() || rel == rel_prefix || rel.starts_with(&child_prefix) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn attach_directory_root(
@@ -275,9 +286,9 @@ fn ensure_managed_library_root(
     vault: &mut VaultDb,
     now: &str,
 ) -> Result<(i64, PathBuf, bool), CoreError> {
-    let library_dir = vault.vault_dir.join("library");
-    fs::create_dir_all(&library_dir)?;
-    let canonical = fs::canonicalize(&library_dir).unwrap_or(library_dir);
+    let files_root = crate::storage::library_files_root(&vault.vault_dir);
+    fs::create_dir_all(&files_root)?;
+    let canonical = fs::canonicalize(&files_root).unwrap_or(files_root);
     let abs_path = canonical.to_string_lossy().to_string();
     let existing: Option<i64> = vault
         .reader
@@ -398,7 +409,12 @@ fn import_external_paths(
                         (id, dir)
                     }
                 };
-                match copy_file_into_unique(&library_dir, &canonical) {
+                let month_dir = library_dir.join(crate::storage::current_month_bucket());
+                if let Err(err) = fs::create_dir_all(&month_dir) {
+                    skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                    continue;
+                }
+                match copy_file_into_unique(&month_dir, &canonical) {
                     Ok(destination) => {
                         imported_files += 1;
                         if !roots_to_scan.contains(&root_id) {
@@ -415,8 +431,7 @@ fn import_external_paths(
             }
         } else if canonical.is_dir() {
             if let Some((root_id, root_abs)) = find_containing_root(&roots, &canonical) {
-                let rel = normalized_rel(&root_abs, &canonical);
-                if !has_active_entries_under(vault, root_id, &rel)?
+                if dir_has_unindexed_file(vault, root_id, &root_abs, &canonical)?
                     && !roots_to_scan.contains(&root_id)
                 {
                     roots_to_scan.push(root_id);

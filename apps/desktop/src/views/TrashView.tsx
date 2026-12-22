@@ -198,6 +198,15 @@ const POLICY_COLUMNS: Array<{
   },
 ];
 
+const ALL_POLICY_OPTIONS: Array<{ value: TrashPolicy; label: string }> = [
+  { value: 'today', label: 'Today' },
+  { value: '7d', label: '7 Days' },
+  { value: '14d', label: '14 Days' },
+  { value: '30d', label: '30 Days' },
+  { value: '60d', label: '60 Days' },
+  { value: 'forever', label: 'Forever' },
+];
+
 interface TrashSelectionKey {
   kind: 'entry' | 'folder';
   id: string;
@@ -334,6 +343,8 @@ export const TrashView: React.FC = () => {
   const incineratorPointerHot = useDndStore(
     (s) => s.drag?.target?.kind === 'trash-incinerator',
   );
+  const dragTargetKind = useDndStore((s) => s.drag?.target?.kind ?? null);
+  const dragTargetId = useDndStore((s) => s.drag?.target?.id ?? null);
   const incineratorActive = incineratorHot || incineratorPointerHot;
   const htmlDragEnabled = !isTauriRuntime();
   const [ctxMenu, setCtxMenu] = useState<{
@@ -381,7 +392,7 @@ export const TrashView: React.FC = () => {
     return () => cancelAnimationFrame(raf);
   }, [incineratorActive]);
 
-  const normalizePolicy = (raw?: string | null): TrashPolicy => {
+  const bucketForPolicy = (raw?: string | null): 'today' | '14d' | 'forever' => {
     if (raw === 'today' || raw === 'forever') return raw;
     return '14d';
   };
@@ -404,10 +415,10 @@ export const TrashView: React.FC = () => {
     const out: TrashSelectionKey[] = [];
     for (const col of POLICY_COLUMNS) {
       const folders = trashData.folders.filter(
-        (f) => normalizePolicy(f.deletion_policy) === col.policy,
+        (f) => bucketForPolicy(f.deletion_policy) === col.policy,
       );
       const entries = trashData.entries.filter(
-        (e) => normalizePolicy(e.deletion_policy) === col.policy,
+        (e) => bucketForPolicy(e.deletion_policy) === col.policy,
       );
       const rows = buildTrashRows(folders, entries);
       for (const row of rows) {
@@ -566,23 +577,11 @@ export const TrashView: React.FC = () => {
         id: 'policy',
         label: 'Retention Policy',
         icon: <Clock size={13} />,
-        subitems: [
-          {
-            id: 'p-today',
-            label: 'Clear End of Today',
-            onClick: () => void setTrashPolicy(eIds, fIds, 'today'),
-          },
-          {
-            id: 'p-14d',
-            label: '14-Day Staging',
-            onClick: () => void setTrashPolicy(eIds, fIds, '14d'),
-          },
-          {
-            id: 'p-forever',
-            label: 'Keep in Trash Forever',
-            onClick: () => void setTrashPolicy(eIds, fIds, 'forever'),
-          },
-        ],
+        subitems: ALL_POLICY_OPTIONS.map((opt) => ({
+          id: `p-${opt.value}`,
+          label: opt.label,
+          onClick: () => void setTrashPolicy(eIds, fIds, opt.value),
+        })),
       },
       { kind: 'separator', id: 'sep-t' },
       {
@@ -646,15 +645,52 @@ export const TrashView: React.FC = () => {
       <div {...stylex.props(styles.columns)}>
         {POLICY_COLUMNS.map((col) => {
           const colEntries = trashData.entries.filter(
-            (e) => normalizePolicy(e.deletion_policy) === col.policy,
+            (e) => bucketForPolicy(e.deletion_policy) === col.policy,
           );
           const colFolders = trashData.folders.filter(
-            (f) => normalizePolicy(f.deletion_policy) === col.policy,
+            (f) => bucketForPolicy(f.deletion_policy) === col.policy,
           );
           const colRows = buildTrashRows(colFolders, colEntries);
+          const isPolicyDropHot =
+            dragTargetKind === 'trash-policy' && dragTargetId === col.policy;
 
           return (
-            <div key={col.policy} {...stylex.props(styles.column)}>
+            <div
+              key={col.policy}
+              data-vvault-drop="trash-policy"
+              data-vvault-drop-id={col.policy}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes('application/x-vvault-trash')) {
+                  e.preventDefault();
+                }
+              }}
+              onDrop={(e) => {
+                const raw = e.dataTransfer.getData('application/x-vvault-trash');
+                if (!raw) return;
+                e.preventDefault();
+                try {
+                  const parsed = JSON.parse(raw) as { entryIds?: number[]; folderIds?: string[] };
+                  void setTrashPolicy(
+                    parsed.entryIds ?? [],
+                    parsed.folderIds ?? [],
+                    col.policy,
+                  );
+                  setSelectedEntries([]);
+                  setSelectedFolders([]);
+                } catch {
+                  // ignore invalid drop payload
+                }
+              }}
+              style={
+                isPolicyDropHot
+                  ? {
+                      borderColor: praxisVars.accentPrimary,
+                      backgroundColor: praxisVars.accentSoft,
+                    }
+                  : undefined
+              }
+              {...stylex.props(styles.column)}
+            >
               <div {...stylex.props(sharedStyles.rowBetween)}>
                 <div {...stylex.props(sharedStyles.rowCompact)}>
                   {col.policy === 'forever' ? <ShieldOff size={14} /> : <Clock size={14} />}
@@ -707,9 +743,12 @@ export const TrashView: React.FC = () => {
                         key={`f-${folder.id}`}
                         draggable={htmlDragEnabled}
                         style={{ marginLeft: row.depth * 14 }}
-                        onPointerDown={(e) =>
-                          startPointerDrag(e, buildPointerTrashPayload({ kind: 'folder', id: folder.id }))
-                        }
+                        onPointerDown={(e) => {
+                          if ((e.target as HTMLElement).closest('button,select,input,[role="combobox"],[role="listbox"]')) {
+                            return;
+                          }
+                          startPointerDrag(e, buildPointerTrashPayload({ kind: 'folder', id: folder.id }));
+                        }}
                         onDragStart={(e) =>
                           e.dataTransfer.setData(
                             'application/x-vvault-trash',
@@ -733,12 +772,8 @@ export const TrashView: React.FC = () => {
                           <PraxisSelect
                             size="sm"
                             ariaLabel={`Policy for folder ${folder.name}`}
-                            value={col.policy}
-                            options={[
-                              { value: 'today', label: 'Today' },
-                              { value: '14d', label: '14 Days' },
-                              { value: 'forever', label: 'Forever' },
-                            ]}
+                            value={folder.deletion_policy || col.policy}
+                            options={ALL_POLICY_OPTIONS}
                             onChange={(p) =>
                               void setTrashPolicy([], [folder.id], p as TrashPolicy)
                             }
@@ -759,9 +794,12 @@ export const TrashView: React.FC = () => {
                       key={`e-${entry.id}`}
                       draggable={htmlDragEnabled}
                       style={{ marginLeft: row.depth * 14 }}
-                      onPointerDown={(e) =>
-                        startPointerDrag(e, buildPointerTrashPayload({ kind: 'entry', id: String(entry.id) }))
-                      }
+                      onPointerDown={(e) => {
+                        if ((e.target as HTMLElement).closest('button,select,input,[role="combobox"],[role="listbox"]')) {
+                          return;
+                        }
+                        startPointerDrag(e, buildPointerTrashPayload({ kind: 'entry', id: String(entry.id) }));
+                      }}
                       onDragStart={(e) =>
                         e.dataTransfer.setData(
                           'application/x-vvault-trash',

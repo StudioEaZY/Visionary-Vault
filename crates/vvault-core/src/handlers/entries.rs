@@ -405,7 +405,9 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
                 .query_row(
                     "SELECT e.id, e.root_id, r.abs_path, e.rel_path, e.filename, e.ext, e.title, e.note,
                             e.size_bytes, e.width, e.height, e.duration_ms, e.is_animated, e.link_status,
-                            e.created_at, e.modified_at, e.deletion_date, e.deletion_policy
+                            e.created_at, e.modified_at, e.deletion_date, e.deletion_policy,
+                            e.shadow_rel_path, e.shadow_mode, e.original_missing_since,
+                            e.last_known_abs_path, e.ai_description
                      FROM entries e
                      LEFT JOIN roots r ON r.id = e.root_id
                      WHERE e.id = ?1",
@@ -430,6 +432,11 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
                             "modified_at": r.get::<_, String>(15)?,
                             "deletion_date": r.get::<_, Option<String>>(16)?,
                             "deletion_policy": r.get::<_, Option<String>>(17)?,
+                            "shadow_rel_path": r.get::<_, Option<String>>(18)?,
+                            "shadow_mode": r.get::<_, String>(19)?,
+                            "original_missing_since": r.get::<_, Option<String>>(20)?,
+                            "last_known_abs_path": r.get::<_, Option<String>>(21)?,
+                            "ai_description": r.get::<_, Option<String>>(22)?,
                         }))
                     },
                 )

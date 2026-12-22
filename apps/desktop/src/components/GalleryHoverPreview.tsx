@@ -1,9 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { AnchorPoint } from '@praxis/core';
+import { ExternalLink } from 'lucide-react';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type EntryCardDto, type EntryDetailDto } from '../transport';
-import type { HoverPreviewMode } from '../store/preferencesStore';
 
 const PREVIEW_WIDTH = 520;
 const PREVIEW_HEIGHT = 380;
@@ -16,11 +15,9 @@ function clamp(value: number, min: number, max: number): number {
 export const GalleryHoverPreview: React.FC<{
   card: EntryCardDto;
   anchor: { left: number; top: number; width: number; height: number };
-  placement: Exclude<HoverPreviewMode, 'off'>;
-  anchorPoint: AnchorPoint;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
-}> = ({ card, anchor, placement, anchorPoint, onMouseEnter, onMouseLeave }) => {
+}> = ({ card, anchor, onMouseEnter, onMouseLeave }) => {
   const ext = card.ext.toLowerCase();
   const isUrl = ext === 'url';
   const [url, setUrl] = useState<string | null>(null);
@@ -66,41 +63,17 @@ export const GalleryHoverPreview: React.FC<{
   }, [card.id]);
 
   const viewportMargin = 12;
-  const maxLeft = Math.max(viewportMargin, window.innerWidth - PREVIEW_WIDTH - viewportMargin);
-  const maxTop = Math.max(viewportMargin, window.innerHeight - PREVIEW_HEIGHT - viewportMargin);
-  const horizontal = anchorPoint.endsWith('left')
-    ? 'left'
-    : anchorPoint.endsWith('right')
-      ? 'right'
-      : 'center';
-  const vertical = anchorPoint.startsWith('top')
-    ? 'top'
-    : anchorPoint.startsWith('bottom')
-      ? 'bottom'
-      : 'middle';
-  let left: number;
-  let top: number;
-  if (placement === 'anchored') {
-    left =
-      horizontal === 'left'
-        ? viewportMargin
-        : horizontal === 'right'
-          ? maxLeft
-          : clamp((window.innerWidth - PREVIEW_WIDTH) / 2, viewportMargin, maxLeft);
-    top =
-      vertical === 'top'
-        ? viewportMargin
-        : vertical === 'bottom'
-          ? maxTop
-          : clamp((window.innerHeight - PREVIEW_HEIGHT) / 2, viewportMargin, maxTop);
-  } else {
-    const leftCandidate = anchor.left + anchor.width + PREVIEW_GAP;
-    const fitsRight = leftCandidate + PREVIEW_WIDTH <= window.innerWidth - viewportMargin;
-    left = fitsRight
-      ? leftCandidate
-      : clamp(anchor.left - PREVIEW_WIDTH - PREVIEW_GAP, viewportMargin, maxLeft);
-    top = clamp(anchor.top, viewportMargin, maxTop);
-  }
+  const availRight = window.innerWidth - viewportMargin - (anchor.left + anchor.width + PREVIEW_GAP);
+  const availLeft = anchor.left - PREVIEW_GAP - viewportMargin;
+  const openRight = availRight >= PREVIEW_WIDTH || availRight >= availLeft;
+  const maxWidthAllowed = Math.max(240, Math.min(PREVIEW_WIDTH, openRight ? availRight : availLeft));
+  const width = maxWidthAllowed;
+  const height = Math.min(PREVIEW_HEIGHT, Math.max(220, window.innerHeight - viewportMargin * 2));
+  const maxTop = Math.max(viewportMargin, window.innerHeight - height - viewportMargin);
+  const left = openRight
+    ? anchor.left + anchor.width + PREVIEW_GAP
+    : Math.max(viewportMargin, anchor.left - width - PREVIEW_GAP);
+  const top = clamp(anchor.top, viewportMargin, maxTop);
 
   return createPortal(
     <div
@@ -112,17 +85,16 @@ export const GalleryHoverPreview: React.FC<{
         position: 'fixed',
         left,
         top,
-        width: PREVIEW_WIDTH,
-        height: PREVIEW_HEIGHT,
+        width,
+        height,
         zIndex: 1100,
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
         borderRadius: 12,
         border: `1px solid ${praxisVars.borderStrong}`,
-        backgroundColor: 'rgba(13, 15, 21, 0.97)',
-        boxShadow: '0 24px 70px rgba(0, 0, 0, 0.62)',
-        backdropFilter: 'blur(22px) saturate(150%)',
+        backgroundColor: praxisVars.surfacePanel,
+        boxShadow: '0 24px 70px rgba(0, 0, 0, 0.45)',
         color: praxisVars.textPrimary,
         fontFamily: praxisVars.fontUi,
       }}
@@ -269,13 +241,43 @@ export const GalleryHoverPreview: React.FC<{
 
       <div
         style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
           padding: '6px 12px',
           fontSize: 10,
           color: praxisVars.textMuted,
           borderTop: `1px solid ${praxisVars.borderSubtle}`,
         }}
       >
-        {isUrl ? 'Embedded preview · sandboxed iframe' : 'Wheel to zoom · drag to pan · double-click to reset'}
+        <span>
+          {isUrl
+            ? 'Embedded preview · sites may block framing'
+            : 'Wheel to zoom · drag to pan · double-click to reset'}
+        </span>
+        {isUrl && url && (
+          <button
+            type="button"
+            onClick={() => void vaultTransport.openInOs(card.id)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              border: `1px solid ${praxisVars.borderSubtle}`,
+              background: praxisVars.surfaceInset,
+              color: praxisVars.textPrimary,
+              borderRadius: 5,
+              padding: '2px 7px',
+              fontSize: 10,
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
+          >
+            <ExternalLink size={10} />
+            <span>Open</span>
+          </button>
+        )}
       </div>
     </div>,
     document.body,

@@ -142,6 +142,15 @@ const styles = stylex.create({
     color: praxisVars.textPrimary,
     borderColor: 'rgba(255, 255, 255, 0.08)',
   },
+  navBtnAncestor: {
+    backgroundColor: 'rgba(59, 130, 246, 0.08)',
+    color: praxisVars.textPrimary,
+  },
+  navBtnAncestorCollapsed: {
+    backgroundColor: praxisVars.accentSoft,
+    color: praxisVars.textPrimary,
+    borderColor: 'rgba(59, 130, 246, 0.35)',
+  },
   navBtnDropTarget: {
     borderColor: praxisVars.accentPrimary,
     backgroundColor: praxisVars.accentSoft,
@@ -426,7 +435,9 @@ export const SidebarPanel: React.FC = () => {
   const setLibraryViewOrder = useVaultStore((s) => s.setLibraryViewOrder);
   const setLibraryViewsExpanded = useVaultStore((s) => s.setLibraryViewsExpanded);
   const tagsCount = useVaultStore((s) => s.tags.length);
-  const salvageCount = useVaultStore((s) => s.salvageData.total_count);
+  const salvageCount = useVaultStore(
+    (s) => s.facets?.total_salvage ?? s.salvageData.total_count,
+  );
   const scanRoots = useVaultStore((s) => s.scanRoots);
   const assignEntriesToFolder = useVaultStore((s) => s.assignEntriesToFolder);
   const restoreEntries = useVaultStore((s) => s.restoreEntries);
@@ -562,7 +573,7 @@ export const SidebarPanel: React.FC = () => {
       },
       trash: {
         label: 'Trash',
-        count: facets?.total_trashed ?? 0,
+        count: (facets?.total_trashed ?? 0) + (facets?.total_trashed_folders ?? 0),
         icon: (hot?: boolean) => (
           <span {...stylex.props(styles.trashVortexIdle, hot && styles.trashVortexHot)}>
             <Trash2 size={11} />
@@ -597,6 +608,37 @@ export const SidebarPanel: React.FC = () => {
     () => flattenVisibleFolders(folders, collapsedIds),
     [folders, collapsedIds],
   );
+
+  const { activeAncestorIds, hiddenSelectedAncestorIds } = useMemo(() => {
+    const ancestors = new Set<string>();
+    const hiddenAncestors = new Set<string>();
+    if (activeView !== 'folder') {
+      return { activeAncestorIds: ancestors, hiddenSelectedAncestorIds: hiddenAncestors };
+    }
+    const selectedSet = new Set(selectedFolderIds);
+    if (activeFolderId) selectedSet.add(activeFolderId);
+    if (selectedSet.size === 0) {
+      return { activeAncestorIds: ancestors, hiddenSelectedAncestorIds: hiddenAncestors };
+    }
+    const walk = (nodes: FolderTreeNodeDto[]): boolean => {
+      let anySelected = false;
+      for (const n of nodes) {
+        const childHasSelected = n.children.length > 0 ? walk(n.children) : false;
+        if (childHasSelected) {
+          ancestors.add(n.id);
+          if (collapsedIds[n.id]) {
+            hiddenAncestors.add(n.id);
+          }
+        }
+        if (selectedSet.has(n.id) || childHasSelected) {
+          anySelected = true;
+        }
+      }
+      return anySelected;
+    };
+    walk(folders);
+    return { activeAncestorIds: ancestors, hiddenSelectedAncestorIds: hiddenAncestors };
+  }, [activeView, selectedFolderIds, activeFolderId, folders, collapsedIds]);
 
   const extractDraggedIds = (e: React.DragEvent): number[] => {
     const raw = e.dataTransfer.getData('application/x-vvault-entries');
@@ -714,6 +756,8 @@ export const SidebarPanel: React.FC = () => {
     const isActive =
       activeView === 'folder' &&
       (selectedFolderIds.includes(node.id) || activeFolderId === node.id);
+    const isCollapsedAncestor = !isActive && hiddenSelectedAncestorIds.has(node.id);
+    const isExpandedAncestor = !isActive && !isCollapsedAncestor && activeAncestorIds.has(node.id);
     const resolvedLineColor =
       node.line_color === 'inherit'
         ? parentLineColor ?? node.color ?? 'rgba(255,255,255,0.18)'
@@ -739,7 +783,17 @@ export const SidebarPanel: React.FC = () => {
           draggable={htmlDragEnabled}
           onPointerDown={(e) => {
             if ((e.target as HTMLElement).closest('button')) return;
-            startPointerDrag(e, { kind: 'folder', id: node.id, title: node.name });
+            const currentSelected = useVaultStore.getState().selectedFolderIds;
+            const dragIds =
+              currentSelected.includes(node.id) && currentSelected.length > 0
+                ? currentSelected
+                : [node.id];
+            startPointerDrag(e, {
+              kind: 'folder',
+              id: node.id,
+              ids: dragIds,
+              title: dragIds.length > 1 ? `${dragIds.length} folders` : node.name,
+            });
           }}
           onDragStart={(e) => {
             e.dataTransfer.setData('application/x-vvault-folder', node.id);
@@ -789,6 +843,8 @@ export const SidebarPanel: React.FC = () => {
           {...stylex.props(
             styles.folderRow,
             isActive && styles.navBtnActive,
+            isCollapsedAncestor && styles.navBtnAncestorCollapsed,
+            isExpandedAncestor && styles.navBtnAncestor,
             isDropOn && styles.navBtnDropTarget,
             isDropAbove && styles.folderDropAbove,
             isDropBelow && styles.folderDropBelow,
@@ -817,22 +873,43 @@ export const SidebarPanel: React.FC = () => {
             <FolderIcon
               name={node.icon}
               size={13}
-              color={isActive ? praxisVars.accentPrimary : node.color ?? undefined}
+              color={
+                isActive || isCollapsedAncestor || isExpandedAncestor
+                  ? praxisVars.accentPrimary
+                  : node.color ?? undefined
+              }
             />
             <span
               {...stylex.props(sharedStyles.truncate)}
               style={{
                 flex: 1,
                 fontSize: '12.5px',
-                fontWeight: isActive ? 600 : 400,
+                fontWeight: isActive || isCollapsedAncestor ? 600 : isExpandedAncestor ? 500 : 400,
                 color: node.color ?? undefined,
               }}
             >
               {node.name}
             </span>
+            {isCollapsedAncestor && (
+              <span
+                title="Contains selected nested folder"
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: 999,
+                  backgroundColor: praxisVars.accentPrimary,
+                  flexShrink: 0,
+                }}
+              />
+            )}
             <span {...stylex.props(styles.countText)}>{node.count}</span>
           </div>
-          {isActive && <span {...stylex.props(styles.activeAccentBar)} />}
+          {(isActive || isCollapsedAncestor) && (
+            <span
+              {...stylex.props(styles.activeAccentBar)}
+              style={isCollapsedAncestor ? { opacity: 0.7 } : undefined}
+            />
+          )}
         </div>
 
         {!isCollapsed &&
@@ -849,14 +926,28 @@ export const SidebarPanel: React.FC = () => {
     );
   };
 
+  const activeFolderActionIds = folderCtxMenu.folder
+    ? selectedFolderIds.includes(folderCtxMenu.folder.id) && selectedFolderIds.length > 0
+      ? selectedFolderIds
+      : [folderCtxMenu.folder.id]
+    : [];
+  const isMultiFolderCtx = activeFolderActionIds.length > 1;
+
   const folderContextQuick: VaultQuickAction[] = folderCtxMenu.folder
     ? [
         {
           id: 'copy-id',
-          label: 'Copy Name',
+          label: isMultiFolderCtx ? `Copy ${activeFolderActionIds.length}` : 'Copy Name',
           icon: <Copy size={13} />,
           onClick: () => {
-            if (folderCtxMenu.folder) {
+            if (isMultiFolderCtx) {
+              useClipboardStore.getState().setPayload({
+                kind: 'folders',
+                mode: 'copy',
+                folderIds: activeFolderActionIds,
+              });
+              addToast(`Copied ${activeFolderActionIds.length} folders`, 'info');
+            } else if (folderCtxMenu.folder) {
               void navigator.clipboard?.writeText(folderCtxMenu.folder.name);
             }
           },
@@ -865,8 +956,9 @@ export const SidebarPanel: React.FC = () => {
           id: 'rename',
           label: 'Rename',
           icon: <Pencil size={13} />,
+          disabled: isMultiFolderCtx,
           onClick: () => {
-            if (folderCtxMenu.folder) {
+            if (folderCtxMenu.folder && !isMultiFolderCtx) {
               setFolderDialog({
                 open: true,
                 mode: 'rename',
@@ -878,7 +970,7 @@ export const SidebarPanel: React.FC = () => {
         },
         {
           id: 'delete',
-          label: 'Trash',
+          label: isMultiFolderCtx ? `Trash (${activeFolderActionIds.length})` : 'Trash',
           icon: <Trash2 size={13} />,
           danger: true,
           onClick: () => {
@@ -886,7 +978,10 @@ export const SidebarPanel: React.FC = () => {
               setFolderDeleteModal({
                 open: true,
                 folderId: folderCtxMenu.folder.id,
-                folderName: folderCtxMenu.folder.name,
+                folderIds: activeFolderActionIds,
+                folderName: isMultiFolderCtx
+                  ? `${activeFolderActionIds.length} folders`
+                  : folderCtxMenu.folder.name,
               });
             }
           },
@@ -912,6 +1007,7 @@ export const SidebarPanel: React.FC = () => {
           id: 'new-child',
           label: 'New Subfolder',
           icon: <Plus size={13} />,
+          disabled: isMultiFolderCtx,
           onClick: () =>
             setFolderDialog({
               open: true,
@@ -924,12 +1020,17 @@ export const SidebarPanel: React.FC = () => {
           id: 'emmet-batch',
           label: 'Batch Create (Emmet)...',
           icon: <FolderTree size={13} />,
-          onClick: () => setEmmetModalOpen(true),
+          onClick: () => {
+            const targetId = folderCtxMenu.folder?.id ?? null;
+            setEmmetModalOpen(true, targetId);
+          },
         },
         { kind: 'separator', id: 'sep-1' },
         {
           id: 'customize',
-          label: 'Customize Color & Line...',
+          label: isMultiFolderCtx
+            ? `Customize ${activeFolderActionIds.length} Folders...`
+            : 'Customize Color & Line...',
           icon: <Palette size={13} />,
           onClick: () => {
             if (folderCtxMenu.folder) openCustomizer(folderCtxMenu.folder);
@@ -937,41 +1038,57 @@ export const SidebarPanel: React.FC = () => {
         },
         {
           id: 'duplicate-folder',
-          label: 'Duplicate Folder',
+          label: isMultiFolderCtx
+            ? `Duplicate ${activeFolderActionIds.length} Folders`
+            : 'Duplicate Folder',
           icon: <CopyPlus size={13} />,
           onClick: () => {
             if (folderCtxMenu.folder) {
-              void duplicateFolders([folderCtxMenu.folder.id], folderCtxMenu.folder.parent_id);
+              void duplicateFolders(activeFolderActionIds, folderCtxMenu.folder.parent_id);
             }
           },
         },
         {
           id: 'copy-folder',
-          label: 'Copy Folder',
+          label: isMultiFolderCtx
+            ? `Copy ${activeFolderActionIds.length} Folders`
+            : 'Copy Folder',
           icon: <Copy size={13} />,
           onClick: () => {
             if (folderCtxMenu.folder) {
               useClipboardStore.getState().setPayload({
                 kind: 'folders',
                 mode: 'copy',
-                folderIds: [folderCtxMenu.folder.id],
+                folderIds: activeFolderActionIds,
               });
-              addToast(`Copied folder "${folderCtxMenu.folder.name}"`, 'info');
+              addToast(
+                isMultiFolderCtx
+                  ? `Copied ${activeFolderActionIds.length} folders`
+                  : `Copied folder "${folderCtxMenu.folder.name}"`,
+                'info',
+              );
             }
           },
         },
         {
           id: 'cut-folder',
-          label: 'Cut Folder',
+          label: isMultiFolderCtx
+            ? `Cut ${activeFolderActionIds.length} Folders`
+            : 'Cut Folder',
           icon: <Scissors size={13} />,
           onClick: () => {
             if (folderCtxMenu.folder) {
               useClipboardStore.getState().setPayload({
                 kind: 'folders',
                 mode: 'cut',
-                folderIds: [folderCtxMenu.folder.id],
+                folderIds: activeFolderActionIds,
               });
-              addToast(`Cut folder "${folderCtxMenu.folder.name}"`, 'info');
+              addToast(
+                isMultiFolderCtx
+                  ? `Cut ${activeFolderActionIds.length} folders`
+                  : `Cut folder "${folderCtxMenu.folder.name}"`,
+                'info',
+              );
             }
           },
         },
@@ -1082,12 +1199,14 @@ export const SidebarPanel: React.FC = () => {
           </div>
           {orderedSmartItems.map((item) => {
             const active = activeView === item.id;
-            const isTrashHot =
-              item.id === 'trash' && dragOverTarget === 'smart:trash';
-            const isAllDrop =
-              item.id === 'all' && dragOverTarget === 'smart:all';
             const isPointerDrop =
               dropTargetKind === 'library' && dropTargetId === item.id;
+            const isTrashHot =
+              item.id === 'trash' &&
+              (dragOverTarget === 'smart:trash' || isPointerDrop);
+            const isAllDrop =
+              item.id === 'all' &&
+              (dragOverTarget === 'smart:all' || isPointerDrop);
             return (
               <button
                 key={item.id}
@@ -1185,7 +1304,7 @@ export const SidebarPanel: React.FC = () => {
                 icon={<FolderTree size={12} />}
                 ariaLabel="Emmet batch create folders"
                 isDisabled={!stats?.vault_open}
-                onClick={() => setEmmetModalOpen(true)}
+                onClick={() => setEmmetModalOpen(true, activeFolderId)}
               />
               <PraxisIconButton
                 size="sm"
@@ -1290,7 +1409,11 @@ export const SidebarPanel: React.FC = () => {
         onOpenChange={(open) => {
           if (!open) setCustomizerFolder(null);
         }}
-        title={`Customize "${customizerFolder?.name ?? ''}"`}
+        title={
+          selectedFolderIds.length > 1 && customizerFolder && selectedFolderIds.includes(customizerFolder.id)
+            ? `Customize ${selectedFolderIds.length} Folders`
+            : `Customize "${customizerFolder?.name ?? ''}"`
+        }
         width="min(440px, 92vw)"
         footer={
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -1304,11 +1427,16 @@ export const SidebarPanel: React.FC = () => {
               variant="primary"
               onClick={() => {
                 if (customizerFolder) {
-                  void customizeFolder(customizerFolder.id, {
+                  const targets =
+                    selectedFolderIds.includes(customizerFolder.id) && selectedFolderIds.length > 1
+                      ? selectedFolderIds
+                      : [customizerFolder.id];
+                  const patch = {
                     icon: draftIcon,
                     color: draftIconColor ?? '',
                     line_color: draftLineColor ?? '',
-                  });
+                  };
+                  void Promise.all(targets.map((id) => customizeFolder(id, patch)));
                 }
                 setCustomizerFolder(null);
               }}

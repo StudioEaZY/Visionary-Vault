@@ -325,7 +325,7 @@ fn folder_catalog(vault: &VaultDb) -> Result<Vec<FolderInfo>, CoreError> {
             path: parts.join("/"),
         });
     }
-    out.sort_by(|a, b| a.path.to_lowercase().cmp(&b.path.to_lowercase()));
+    out.sort_by_key(|a| a.path.to_lowercase());
     Ok(out)
 }
 
@@ -399,11 +399,8 @@ fn load_entry_context(vault: &VaultDb, entry_id: i64) -> Result<EntryContext, Co
         .query_map(rusqlite::params![entry_id], |r| r.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
 
-    let thumb_path = vault
-        .vault_dir
-        .join("thumbs")
-        .join(format!("{thumb_key}.webp"));
-    let mut thumbnail = fs::read(&thumb_path).ok();
+    let thumb_path = crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key);
+    let mut thumbnail = thumb_path.as_ref().and_then(|p| fs::read(p).ok());
     let mut thumbnail_ext = "webp".to_string();
     if thumbnail.is_none() {
         let source_ext = ext.to_ascii_lowercase();
@@ -713,7 +710,7 @@ fn list_provider_models(provider: &AiProviderConfig) -> Result<Vec<String>, Core
 
 fn base64_encode(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     let mut i = 0usize;
     while i < data.len() {
         let b0 = data[i];
@@ -836,6 +833,7 @@ fn with_engine(mut payload: Value, target: &ResolvedTarget) -> Value {
     payload
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_remote_or_local(
     vault: &VaultDb,
     config: &AiConfig,
@@ -1063,6 +1061,30 @@ fn normalize_theme_tokens(data: &Value) -> Result<Value, CoreError> {
     Ok(json!({ "name": name, "color_mode": color_mode, "tokens": Value::Object(safe) }))
 }
 
+fn persist_ai_description(vault_dir: &std::path::Path, entry_id: i64, description: &str) {
+    if let Ok(conn) = rusqlite::Connection::open(vault_dir.join("vault.sqlite")) {
+        let _ = conn.busy_timeout(Duration::from_secs(3));
+        if let Err(err) = conn.execute(
+            "UPDATE entries SET ai_description = ?1 WHERE id = ?2",
+            rusqlite::params![description, entry_id],
+        ) {
+            eprintln!("vvault-core failed to persist ai_description for {entry_id}: {err}");
+        }
+    }
+}
+
+fn persist_salvage_lore(vault_dir: &std::path::Path, salvage_id: i64, lore: &str) {
+    if let Ok(conn) = rusqlite::Connection::open(vault_dir.join("vault.sqlite")) {
+        let _ = conn.busy_timeout(Duration::from_secs(3));
+        if let Err(err) = conn.execute(
+            "UPDATE salvage_palettes SET lore = ?1 WHERE id = ?2",
+            rusqlite::params![lore, salvage_id],
+        ) {
+            eprintln!("vvault-core failed to persist salvage lore for {salvage_id}: {err}");
+        }
+    }
+}
+
 pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value, CoreError> {
     let vault = db.ok_or(CoreError::VaultNotOpen)?;
     let config = load_config(vault)?;
@@ -1148,7 +1170,27 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             entry_id,
             provider_id,
             model,
+            force,
         } => {
+            if !force {
+                let cached: Option<String> = vault
+                    .reader
+                    .query_row(
+                        "SELECT ai_description FROM entries WHERE id = ?1",
+                        rusqlite::params![entry_id],
+                        |r| r.get(0),
+                    )
+                    .ok()
+                    .flatten();
+                if let Some(existing) = cached.filter(|d| !d.trim().is_empty()) {
+                    return Ok(json!({
+                        "entry_id": entry_id,
+                        "description": existing,
+                        "cached": true,
+                        "engine": "cached"
+                    }));
+                }
+            }
             let context = load_entry_context(vault, entry_id)?;
             let prompt = handle_entry_task_prompt(&context, config.personalization, "describe");
             let (payload, target) = run_remote_or_local(
@@ -1173,11 +1215,13 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             if description.chars().count() > 5000 {
                 description = description.chars().take(5000).collect();
             }
+            persist_ai_description(&vault.vault_dir, entry_id, &description);
             Ok(with_engine(
                 json!({
                     "entry_id": entry_id,
                     "description": description,
-                    "had_note": !context.note.trim().is_empty()
+                    "had_note": !context.note.trim().is_empty(),
+                    "cached": false
                 }),
                 &target,
             ))
@@ -1270,26 +1314,60 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             salvage_id,
             provider_id,
             model,
+            force,
         } => {
-            let (title, cause, colors_json): (String, String, String) = vault
+            let (title, cause, colors_json, source_entry_id, cached_lore): (
+                String,
+                String,
+                String,
+                Option<i64>,
+                Option<String>,
+            ) = vault
                 .reader
                 .query_row(
-                    "SELECT title, cause_of_death, colors_json FROM salvage_palettes WHERE id = ?1",
+                    "SELECT title, cause_of_death, colors_json, source_entry_id, lore FROM salvage_palettes WHERE id = ?1",
                     rusqlite::params![salvage_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                 )
                 .map_err(|_| CoreError::NotFound(format!("salvage palette {salvage_id} not found")))?;
-            let prompt = format!(
-                "Generate a short, witty epitaph/lore for a deleted asset named \"{title}\". Cause of death: {cause}. Palette: {colors_json}. Keep it under 80 words and do not invent personal data. Return JSON: {{\"lore\":\"...\"}}."
+            if !force {
+                if let Some(existing) = cached_lore.filter(|l| !l.trim().is_empty()) {
+                    return Ok(json!({
+                        "salvage_id": salvage_id,
+                        "lore": existing,
+                        "cached": true,
+                        "engine": "cached"
+                    }));
+                }
+            }
+            let src_desc: Option<String> = source_entry_id.and_then(|eid| {
+                vault
+                    .reader
+                    .query_row(
+                        "SELECT COALESCE(NULLIF(TRIM(ai_description), ''), NULLIF(TRIM(note), '')) FROM entries WHERE id = ?1",
+                        rusqlite::params![eid],
+                        |r| r.get::<_, Option<String>>(0),
+                    )
+                    .ok()
+                    .flatten()
+            });
+            let src_ctx = source_entry_id.and_then(|eid| load_entry_context(vault, eid).ok());
+            let mut prompt = format!(
+                "Generate a short, witty epitaph/lore for a deleted asset named \"{title}\". Cause of death: {cause}. Palette: {colors_json}."
             );
+            if let Some(desc) = src_desc {
+                let snippet: String = desc.replace('\n', " ").chars().take(400).collect();
+                prompt.push_str(&format!(" Visual description of the original asset: {snippet}."));
+            }
+            prompt.push_str(" Keep it under 80 words and do not invent personal data. Return JSON: {\"lore\":\"...\"}.");
             let (payload, target) = run_remote_or_local(
                 vault,
                 &config,
-                false,
+                src_ctx.is_some(),
                 provider_id.as_deref(),
                 model.as_deref(),
                 prompt,
-                None,
+                src_ctx.as_ref(),
                 AiAction::SalvageLore { salvage_id },
             )?;
             let lore = payload
@@ -1302,8 +1380,9 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             if lore.is_empty() {
                 return Err(CoreError::Validation("AI provider returned empty lore".into()));
             }
+            persist_salvage_lore(&vault.vault_dir, salvage_id, &lore);
             Ok(with_engine(
-                json!({ "salvage_id": salvage_id, "lore": lore }),
+                json!({ "salvage_id": salvage_id, "lore": lore, "cached": false }),
                 &target,
             ))
         }

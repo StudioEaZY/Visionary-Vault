@@ -183,6 +183,11 @@ export interface EntryDetailDto {
   root_id: number | null;
   root_abs_path: string | null;
   rel_path: string | null;
+  shadow_rel_path?: string | null;
+  shadow_mode?: string | null;
+  original_missing_since?: string | null;
+  last_known_abs_path?: string | null;
+  ai_description?: string | null;
   filename: string;
   ext: string;
   title: string;
@@ -246,6 +251,8 @@ export interface SearchWindowResult {
 export interface SearchFacetsDto {
   total_active: number;
   total_trashed: number;
+  total_trashed_folders?: number;
+  total_salvage?: number;
   uncategorized_count: number;
   untagged_count: number;
   file_types: Array<{ ext: string; count: number }>;
@@ -302,15 +309,48 @@ export interface CrashReportDto {
   log_path: string;
 }
 
+export interface RevealLocationDto {
+  kind: 'original' | 'library' | 'clipboard' | 'shadow' | string;
+  label: string;
+  path: string;
+  exists: boolean;
+  hardlink_count: number;
+}
+
+export interface RevealTargetDto {
+  locations: RevealLocationDto[];
+  existing_count: number;
+  hardlink_count: number;
+  last_known_path: string | null;
+  can_restore_to_original: boolean;
+}
+
+export interface BootstrapDto {
+  stats: VaultStatsDto;
+  vault_info: VaultInfoDto;
+  roots?: RootDto[];
+  folders?: FolderTreeNodeDto[];
+  tags?: TagDetailDto[];
+  tag_groups?: TagGroupDto[];
+  field_defs?: CustomFieldDefDto[];
+  facets?: SearchFacetsDto | null;
+  first_window?: SearchWindowResult;
+}
+
 export interface VaultTransport {
   readonly runtimeKind: 'tauri' | 'web';
   dispatch<T = unknown>(op: string, params?: Record<string, unknown>): Promise<DispatchOutcome<T>>;
   query<T = unknown>(op: string, params?: Record<string, unknown>): Promise<T>;
+  bootstrap(): Promise<BootstrapDto>;
   ops(): Promise<OpSpec[]>;
   resolveThumbUrl(entryId: number, cacheKey?: string): string;
   resolveAssetUrl(entryId: number): string;
   pickDirectory(title?: string): Promise<string | null>;
   revealInOs(entryId: number): Promise<void>;
+  revealTargets(entryId: number): Promise<RevealTargetDto>;
+  revealPath(path: string): Promise<void>;
+  restoreToLastPath(entryId: number): Promise<{ restored: boolean; path: string }>;
+  startOsDrag(entryIds: number[]): Promise<void>;
   openInOs(entryId: number): Promise<void>;
   startScan(
     rootId?: number,
@@ -323,7 +363,7 @@ export interface VaultTransport {
   openCrashLog(): Promise<string | null>;
 }
 
-export type TrashPolicy = 'today' | '14d' | 'forever';
+export type TrashPolicy = 'today' | '7d' | '14d' | '30d' | '60d' | 'forever';
 
 export interface TrashEntryDto {
   id: number;
@@ -357,6 +397,7 @@ export interface SalvagePaletteDto {
   cause_of_death: string;
   colors: string[];
   source_entry_id: number | null;
+  lore?: string | null;
 }
 
 export interface SalvageWindowDto {
@@ -401,6 +442,28 @@ export interface GraphEdgeDto {
 export interface GraphNeighborhoodDto {
   nodes: GraphNodeDto[];
   edges: GraphEdgeDto[];
+}
+
+export interface GraphOverviewNodeDto {
+  key: string;
+  kind: string;
+  id: string;
+  label?: string;
+  ext?: string;
+  thumb_key?: string;
+  color?: string | null;
+  degree: number;
+}
+
+export interface GraphOverviewDto {
+  nodes: GraphOverviewNodeDto[];
+  edges: GraphEdgeDto[];
+  total_entries: number;
+  connected_count: number;
+  orphan_count: number;
+  low_degree_count: number;
+  edge_count: number;
+  truncated: boolean;
 }
 
 export interface SnapshotDiffDto {

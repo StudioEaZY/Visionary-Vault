@@ -51,7 +51,7 @@ const styles = stylex.create({
     borderRightWidth: '1px',
     borderRightStyle: 'solid',
     borderRightColor: praxisVars.borderSubtle,
-    backgroundColor: 'rgba(16, 18, 24, 0.45)',
+    backgroundColor: praxisVars.surfacePanel,
     overflowY: 'auto',
   },
   railHeader: {
@@ -84,13 +84,13 @@ const styles = stylex.create({
     cursor: 'pointer',
     textAlign: 'left',
     ':hover': {
-      backgroundColor: 'rgba(255, 255, 255, 0.06)',
+      backgroundColor: praxisVars.surfaceElevated,
       color: praxisVars.textPrimary,
     },
   },
   colRowActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: praxisVars.accentSoft,
+    borderColor: praxisVars.accentPrimary,
     color: praxisVars.textPrimary,
     fontWeight: 600,
   },
@@ -145,8 +145,7 @@ const styles = stylex.create({
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
     borderBottomColor: praxisVars.borderSubtle,
-    backgroundColor: 'rgba(17, 19, 24, 0.92)',
-    backdropFilter: 'blur(8px)',
+    backgroundColor: praxisVars.surfaceCanvas,
   },
   alphaLetter: {
     fontSize: '14px',
@@ -176,14 +175,14 @@ const styles = stylex.create({
     borderRadius: '999px',
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderColor: praxisVars.borderSubtle,
+    backgroundColor: praxisVars.surfaceInset,
     color: praxisVars.textPrimary,
     fontSize: '12.5px',
     cursor: 'pointer',
     userSelect: 'none',
     ':hover': {
-      backgroundColor: 'rgba(255, 255, 255, 0.1)',
+      backgroundColor: praxisVars.surfaceElevated,
     },
   },
   tagPillSelected: {

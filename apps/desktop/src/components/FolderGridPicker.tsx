@@ -100,9 +100,16 @@ export const FolderGridPicker: React.FC<{
   const flat = useMemo(() => flattenFolders(folders), [folders]);
   const list = useMemo(() => {
     const lower = query.trim().toLowerCase();
-    if (!lower) return flat;
-    return flat.filter((folder) => folder.path.toLowerCase().includes(lower));
-  }, [flat, query]);
+    const filtered = lower
+      ? flat.filter((folder) => folder.path.toLowerCase().includes(lower))
+      : flat;
+    if (selectedIds.length === 0) return filtered;
+    const selectedSet = new Set(selectedIds);
+    // Always pin selected folder pill(s) to the top so nested selections stay unmistakably visible.
+    const pinned = flat.filter((f) => selectedSet.has(f.id));
+    const rest = filtered.filter((f) => !selectedSet.has(f.id));
+    return [...pinned, ...rest];
+  }, [flat, query, selectedIds]);
 
   const toggle = (id: string) => {
     if (!multiple) {

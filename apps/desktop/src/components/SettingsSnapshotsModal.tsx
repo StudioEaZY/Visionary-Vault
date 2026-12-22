@@ -1,13 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
+  Cpu,
   Download,
   FileWarning,
   GitCompare,
+  Keyboard,
   LayoutGrid,
   Palette,
+  Pencil,
   RotateCcw,
   Save,
+  Settings,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -36,6 +40,8 @@ import {
 } from '../awe/controllerBridge';
 import { type TreeLineStyle, useVaultStore } from '../store/vaultStore';
 import {
+  BUILT_IN_THEMES,
+  type CustomThemeDef,
   type DensityPreference,
   type HoverPreviewAnchor,
   type HoverPreviewMode,
@@ -48,38 +54,130 @@ import { vaultTransport, type SnapshotDiffDto } from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
 import { ShortcutSettings } from './ShortcutSettings';
 import { StudioDialog } from './StudioDialog';
+import { ThemeEditorPanel } from './ThemeEditorPanel';
 
 type PraxisPlatform = 'desktop' | 'web' | 'mobile';
 type ColorMode = 'dark' | 'light';
 type SettingsTab = 'general' | 'appearance' | 'ai' | 'shortcuts' | 'workspace' | 'about';
 
+const NAV_ITEMS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
+  { id: 'general', label: 'General', icon: <Settings size={14} /> },
+  { id: 'appearance', label: 'Appearance', icon: <Palette size={14} /> },
+  { id: 'ai', label: 'AI Studio', icon: <Cpu size={14} /> },
+  { id: 'shortcuts', label: 'Shortcuts', icon: <Keyboard size={14} /> },
+  { id: 'workspace', label: 'Workspace', icon: <LayoutGrid size={14} /> },
+  { id: 'about', label: 'About & Logs', icon: <FileWarning size={14} /> },
+];
+
 const styles = stylex.create({
-  bodyCol: {
+  shell: {
+    display: 'grid',
+    gridTemplateColumns: '176px minmax(0, 1fr)',
+    gap: '16px',
+    minHeight: '460px',
+    maxHeight: '68vh',
+  },
+  sidebar: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+    paddingRight: '12px',
+    borderRightWidth: '1px',
+    borderRightStyle: 'solid',
+    borderRightColor: praxisVars.borderSubtle,
+  },
+  navBtn: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '9px',
+    width: '100%',
+    padding: '8px 10px',
+    borderRadius: '8px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'transparent',
+    backgroundColor: 'transparent',
+    color: praxisVars.textSecondary,
+    fontSize: '12.5px',
+    fontWeight: 500,
+    fontFamily: praxisVars.fontUi,
+    cursor: 'pointer',
+    textAlign: 'left',
+    ':hover': {
+      backgroundColor: praxisVars.surfaceElevated,
+      color: praxisVars.textPrimary,
+    },
+  },
+  navBtnActive: {
+    backgroundColor: praxisVars.accentSoft,
+    borderColor: praxisVars.borderStrong,
+    color: praxisVars.textPrimary,
+    fontWeight: 600,
+  },
+  content: {
     display: 'flex',
     flexDirection: 'column',
     gap: '12px',
+    overflowY: 'auto',
+    paddingRight: '4px',
+    minHeight: 0,
   },
-  sectionCol: {
+  card: {
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    borderRadius: '9px',
+    backgroundColor: praxisVars.surfaceInset,
+    padding: '12px 14px',
     display: 'flex',
     flexDirection: 'column',
-    gap: '8px',
+    gap: '10px',
   },
-  inputRow: {
+  rowItem: {
     display: 'flex',
     alignItems: 'center',
-    gap: '6px',
+    justifyContent: 'space-between',
+    gap: '12px',
+    flexWrap: 'wrap',
+  },
+  themeRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    padding: '7px 10px',
+    borderRadius: '8px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    backgroundColor: praxisVars.surfacePanel,
+  },
+  themeRowActive: {
+    borderColor: praxisVars.accentPrimary,
+    backgroundColor: praxisVars.accentSoft,
   },
   savedRow: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '8px',
-    padding: '6px 9px',
-    borderRadius: '7px',
-    backgroundColor: 'rgba(255, 255, 255, 0.035)',
+    padding: '7px 10px',
+    borderRadius: '8px',
+    backgroundColor: praxisVars.surfacePanel,
     borderWidth: '1px',
     borderStyle: 'solid',
     borderColor: praxisVars.borderSubtle,
+  },
+  resetBanner: {
+    padding: '12px',
+    borderRadius: '9px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'rgba(239, 68, 68, 0.45)',
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
   },
 });
 
@@ -102,43 +200,134 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const preferences = useAppPreferences((s) => s.preferences);
   const updatePreferences = useAppPreferences((s) => s.update);
   const resetPreferences = useAppPreferences((s) => s.reset);
-  const [tab, setTab] = useState<SettingsTab>('general');
 
+  const [tab, setTab] = useState<SettingsTab>('general');
+  const [editingTheme, setEditingTheme] = useState<CustomThemeDef | null>(null);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [themePrompt, setThemePrompt] = useState('Cyber Neon Studio');
-  const [themePreview, setThemePreview] = useState<{
-    name: string;
-    color_mode: ColorMode;
-    tokens: Record<string, string>;
-  } | null>(null);
+  const [aiThemeBusy, setAiThemeBusy] = useState(false);
   const [importPath, setImportPath] = useState('');
   const [importFormat, setImportFormat] = useState<'jsonl' | 'turtle'>('jsonl');
   const [diff, setDiff] = useState<SnapshotDiffDto | null>(null);
-
   const [layoutName, setLayoutName] = useState('');
   const [savedLayouts, setSavedLayouts] = useState<SavedWorkspaceLayout[]>([]);
+  const themeFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setSavedLayouts(listSavedLayouts());
+    setResetConfirmOpen(false);
   }, [open]);
+
+  const allThemes = [...BUILT_IN_THEMES, ...(preferences.customThemes ?? [])];
+
+  const applyTheme = (theme: CustomThemeDef) => {
+    setColorMode(theme.colorMode);
+    updatePreferences({
+      activeThemeId: theme.id,
+      accentColor: null,
+      ...(typeof theme.tokens.popupAlpha === 'number'
+        ? { popupAlpha: theme.tokens.popupAlpha }
+        : {}),
+      ...(typeof theme.tokens.popupBlur === 'number'
+        ? { popupBlur: theme.tokens.popupBlur }
+        : {}),
+    });
+  };
+
+  const handleSaveTheme = (updated: CustomThemeDef) => {
+    const existingIdx = preferences.customThemes.findIndex((t) => t.id === updated.id);
+    const nextList =
+      existingIdx >= 0
+        ? preferences.customThemes.map((t, i) => (i === existingIdx ? updated : t))
+        : [...preferences.customThemes, updated];
+    updatePreferences({ customThemes: nextList, activeThemeId: updated.id, accentColor: null });
+    setColorMode(updated.colorMode);
+    setEditingTheme(null);
+    addToast(`Saved theme "${updated.name}"`, 'success');
+  };
+
+  const handleDeleteTheme = (themeId: string) => {
+    const nextList = preferences.customThemes.filter((t) => t.id !== themeId);
+    const nextActive =
+      preferences.activeThemeId === themeId ? BUILT_IN_THEMES[0].id : preferences.activeThemeId;
+    updatePreferences({ customThemes: nextList, activeThemeId: nextActive });
+    if (preferences.activeThemeId === themeId) {
+      setColorMode(BUILT_IN_THEMES[0].colorMode);
+    }
+    addToast('Deleted custom theme', 'info');
+  };
+
+  const handleExportTheme = (theme: CustomThemeDef) => {
+    const blob = new Blob([JSON.stringify(theme, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${theme.name.replace(/[^a-z0-9]/gi, '-').toLowerCase()}.theme.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportTheme = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as Partial<CustomThemeDef>;
+        if (!parsed.tokens || typeof parsed.tokens !== 'object') {
+          throw new Error('Missing tokens object');
+        }
+        const imported: CustomThemeDef = {
+          id: `imported-${Date.now()}`,
+          name: parsed.name?.trim() || file.name.replace(/\.json$/i, ''),
+          colorMode: parsed.colorMode === 'light' ? 'light' : 'dark',
+          tokens: parsed.tokens,
+        };
+        updatePreferences({
+          customThemes: [...preferences.customThemes, imported],
+          activeThemeId: imported.id,
+          accentColor: null,
+        });
+        setColorMode(imported.colorMode);
+        addToast(`Imported theme "${imported.name}"`, 'success');
+      } catch (err) {
+        addToast(`Invalid theme JSON: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   const handleGenerateTheme = async () => {
     if (!themePrompt.trim()) return;
+    setAiThemeBusy(true);
     try {
       const res = await vaultTransport.query<{
         name: string;
         color_mode: 'light' | 'dark';
         tokens: Record<string, string>;
       }>('ai.generate_theme', { prompt: themePrompt.trim() });
-      setThemePreview(res);
-      setColorMode(res.color_mode);
-      const accent = res.tokens.accentPrimary;
-      if (typeof accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(accent)) {
-        updatePreferences({ accentColor: accent });
-      }
-      addToast(`Applied theme preset "${res.name}" (${res.color_mode})`, 'success');
+      const aiTheme: CustomThemeDef = {
+        id: `ai-${Date.now()}`,
+        name: res.name || `AI: ${themePrompt.trim()}`,
+        colorMode: res.color_mode === 'light' ? 'light' : 'dark',
+        isAi: true,
+        tokens: res.tokens ?? {},
+      };
+      updatePreferences({
+        customThemes: [...preferences.customThemes, aiTheme],
+        activeThemeId: aiTheme.id,
+        accentColor: null,
+      });
+      setColorMode(aiTheme.colorMode);
+      addToast(`Saved & applied AI theme "${aiTheme.name}"`, 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setAiThemeBusy(false);
     }
   };
 
@@ -162,36 +351,37 @@ export const SettingsSnapshotsModal: React.FC = () => {
     <StudioDialog
       isOpen={open}
       onOpenChange={setOpen}
-      title="Settings, Layouts & Snapshots"
-      subtitle="Configure Praxis adaptive appearance, AWE docking layouts, tree guides, and Git snapshots."
-      width="min(680px, 92vw)"
+      title="Settings"
+      subtitle="Studio preferences, custom themes, AI providers, shortcuts, storage, and diagnostics."
+      width="min(880px, 94vw)"
       footer={<PraxisButton label="Close" variant="ghost" onClick={() => setOpen(false)} />}
     >
-      <div {...stylex.props(styles.bodyCol)}>
-        <div style={{ display: 'flex', justifyContent: 'center' }}>
-          <PraxisSegmented<SettingsTab>
-            ariaLabel="Settings section"
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'general', label: 'General' },
-              { value: 'appearance', label: 'Appearance' },
-              { value: 'ai', label: 'AI' },
-              { value: 'shortcuts', label: 'Shortcuts' },
-              { value: 'workspace', label: 'Workspace' },
-              { value: 'about', label: 'About' },
-            ]}
-          />
-        </div>
+      <div {...stylex.props(styles.shell)}>
+        <nav {...stylex.props(styles.sidebar)} aria-label="Settings categories">
+          {NAV_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setTab(item.id);
+                setEditingTheme(null);
+              }}
+              {...stylex.props(styles.navBtn, tab === item.id && styles.navBtnActive)}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </nav>
 
-        {tab === 'general' && (
-          <>
-            <PraxisSurface variant="inset" padding="sm" noise={false}>
-              <div {...stylex.props(styles.sectionCol)}>
+        <div {...stylex.props(styles.content)}>
+          {tab === 'general' && (
+            <>
+              <div {...stylex.props(styles.card)}>
                 <PraxisText size="xs" weight="semibold">
                   Workspace Behavior
                 </PraxisText>
-                <div {...stylex.props(sharedStyles.rowBetween)}>
+                <div {...stylex.props(styles.rowItem)}>
                   <PraxisText size="xs" color="secondary">
                     Clipboard paste behavior when no folder is selected
                   </PraxisText>
@@ -206,7 +396,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     ]}
                   />
                 </div>
-                <div {...stylex.props(sharedStyles.rowBetween)}>
+                <div {...stylex.props(styles.rowItem)}>
                   <PraxisText size="xs" color="secondary">
                     Confirm before moving items to Trash
                   </PraxisText>
@@ -216,352 +406,492 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     onChange={(value) => updatePreferences({ confirmDeletions: value })}
                   />
                 </div>
-                <div {...stylex.props(sharedStyles.rowBetween)}>
+                <div {...stylex.props(styles.rowItem)}>
                   <PraxisText size="xs" color="secondary">
-                    Default Trash retention for Delete and context-menu actions
+                    Default Trash retention policy
                   </PraxisText>
-                  <PraxisSegmented<TrashPreference>
-                    ariaLabel="Default Trash retention"
-                    value={preferences.trashDefaultPolicy}
-                    onChange={(value) => updatePreferences({ trashDefaultPolicy: value })}
-                    options={[
-                      { value: 'today', label: 'Today' },
-                      { value: '14d', label: '14 days' },
-                      { value: 'forever', label: 'Forever' },
-                    ]}
-                  />
+                  <div style={{ width: 150 }}>
+                    <PraxisSelect<TrashPreference>
+                      size="sm"
+                      ariaLabel="Default Trash retention"
+                      value={preferences.trashDefaultPolicy}
+                      onChange={(value) => updatePreferences({ trashDefaultPolicy: value })}
+                      options={[
+                        { value: 'today', label: 'End of Today' },
+                        { value: '7d', label: '7 Days' },
+                        { value: '14d', label: '14 Days' },
+                        { value: '30d', label: '30 Days' },
+                        { value: '60d', label: '60 Days' },
+                        { value: 'forever', label: 'Forever' },
+                      ]}
+                      fullWidth
+                    />
+                  </div>
                 </div>
               </div>
-            </PraxisSurface>
 
-            <PraxisSurface variant="inset" padding="sm" noise={false}>
-              <div {...stylex.props(styles.sectionCol)}>
+              <div {...stylex.props(styles.card)}>
                 <PraxisText size="xs" weight="semibold">
                   Salvage Yard Layout
                 </PraxisText>
-                <div style={{ width: 220 }}>
-                  <PraxisSlider
-                    label="Columns"
-                    min={1}
-                    max={4}
-                    step={1}
-                    value={preferences.salvageColumns}
-                    onChange={(value) => updatePreferences({ salvageColumns: Math.round(value) })}
-                  />
+                <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}>
+                  <div style={{ width: 200 }}>
+                    <PraxisSlider
+                      label={
+                        preferences.salvageColumns === 0
+                          ? 'Columns (Auto)'
+                          : `Columns (${preferences.salvageColumns})`
+                      }
+                      min={0}
+                      max={6}
+                      step={1}
+                      value={preferences.salvageColumns}
+                      onChange={(value) => updatePreferences({ salvageColumns: Math.round(value) })}
+                    />
+                  </div>
+                  {preferences.salvageColumns === 0 && (
+                    <div style={{ width: 200 }}>
+                      <PraxisSlider
+                        label="Max Card Width"
+                        min={200}
+                        max={800}
+                        step={10}
+                        unit="px"
+                        value={preferences.salvageMaxWidth}
+                        onChange={(value) =>
+                          updatePreferences({ salvageMaxWidth: Math.round(value) })
+                        }
+                      />
+                    </div>
+                  )}
+                  <div style={{ width: 200 }}>
+                    <PraxisSlider
+                      label="Vertical Spacing"
+                      min={16}
+                      max={128}
+                      step={8}
+                      unit="px"
+                      value={preferences.salvageGap}
+                      onChange={(value) => updatePreferences({ salvageGap: Math.round(value) })}
+                    />
+                  </div>
                 </div>
-                <div style={{ width: 220 }}>
-                  <PraxisSlider
-                    label="Max card width"
-                    min={220}
-                    max={520}
-                    step={10}
-                    unit="px"
-                    value={preferences.salvageMaxWidth}
-                    onChange={(value) =>
-                      updatePreferences({ salvageMaxWidth: Math.round(value) })
-                    }
-                  />
-                </div>
-                <div style={{ width: 220 }}>
-                  <PraxisSlider
-                    label="Card gap"
-                    min={6}
-                    max={40}
-                    step={2}
-                    unit="px"
-                    value={preferences.salvageGap}
-                    onChange={(value) => updatePreferences({ salvageGap: Math.round(value) })}
-                  />
-                </div>
-                <div {...stylex.props(sharedStyles.rowBetween)}>
+              </div>
+
+              {resetConfirmOpen ? (
+                <div {...stylex.props(styles.resetBanner)}>
+                  <PraxisText size="xs" weight="semibold">
+                    Reset all UI preferences to defaults?
+                  </PraxisText>
                   <PraxisText size="xs" color="secondary">
-                    Reset all UI preferences. Vaults, files, AI credentials, and media are untouched.
+                    Vaults, physical files, SQLite metadata, AI credentials, and media are completely untouched.
+                  </PraxisText>
+                  <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                    <PraxisButton
+                      label="Cancel"
+                      variant="ghost"
+                      onClick={() => setResetConfirmOpen(false)}
+                    />
+                    <PraxisButton
+                      label="Confirm Reset"
+                      variant="primary"
+                      onClick={() => {
+                        resetPreferences();
+                        setResetConfirmOpen(false);
+                        addToast('Reset UI preferences', 'info');
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div {...stylex.props(styles.card)}>
+                  <div {...stylex.props(styles.rowItem)}>
+                    <PraxisText size="xs" color="secondary">
+                      Reset all UI preferences. Vaults, files, and AI keys are untouched.
+                    </PraxisText>
+                    <PraxisButton
+                      label="Reset UI Preferences"
+                      variant="ghost"
+                      onClick={() => setResetConfirmOpen(true)}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {tab === 'appearance' && editingTheme && (
+            <div {...stylex.props(styles.card)}>
+              <ThemeEditorPanel
+                theme={editingTheme}
+                onSave={handleSaveTheme}
+                onCancel={() => setEditingTheme(null)}
+              />
+            </div>
+          )}
+
+          {tab === 'appearance' && !editingTheme && (
+            <>
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" weight="semibold">
+                    Themes
+                  </PraxisText>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <input
+                      ref={themeFileInputRef}
+                      type="file"
+                      accept=".json"
+                      style={{ display: 'none' }}
+                      onChange={handleImportTheme}
+                    />
+                    <PraxisButton
+                      label="Import JSON"
+                      variant="ghost"
+                      icon={<Upload size={12} />}
+                      onClick={() => themeFileInputRef.current?.click()}
+                    />
+                    <PraxisButton
+                      label="+ New Theme"
+                      variant="secondary"
+                      onClick={() => {
+                        const base =
+                          allThemes.find((t) => t.id === preferences.activeThemeId) ??
+                          BUILT_IN_THEMES[0];
+                        setEditingTheme({
+                          id: `custom-${Date.now()}`,
+                          name: `${base.name} (Copy)`,
+                          colorMode: base.colorMode,
+                          tokens: { ...base.tokens },
+                        });
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {allThemes.map((theme) => {
+                    const isActive = preferences.activeThemeId === theme.id;
+                    const isCustom = !BUILT_IN_THEMES.some((b) => b.id === theme.id);
+                    return (
+                      <div
+                        key={theme.id}
+                        {...stylex.props(styles.themeRow, isActive && styles.themeRowActive)}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => applyTheme(theme)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            flex: 1,
+                            minWidth: 0,
+                            border: 'none',
+                            background: 'transparent',
+                            color: praxisVars.textPrimary,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            padding: 0,
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: 18,
+                              height: 18,
+                              borderRadius: '999px',
+                              backgroundColor: String(theme.tokens.surfaceCanvas ?? '#111318'),
+                              border: `2px solid ${String(theme.tokens.accentPrimary ?? '#479ef5')}`,
+                              flexShrink: 0,
+                            }}
+                          />
+                          <PraxisText size="xs" weight="semibold" maxLines={1}>
+                            {theme.name}
+                          </PraxisText>
+                          <PraxisBadge label={theme.colorMode.toUpperCase()} variant="neutral" />
+                          {theme.isAi && <PraxisBadge label="AI" variant="info" />}
+                          {isCustom && !theme.isAi && (
+                            <PraxisBadge label="CUSTOM" variant="neutral" />
+                          )}
+                        </button>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          {isCustom && (
+                            <PraxisIconButton
+                              size="sm"
+                              variant="ghost"
+                              icon={<Pencil size={12} />}
+                              ariaLabel={`Edit theme ${theme.name}`}
+                              onClick={() => setEditingTheme(theme)}
+                            />
+                          )}
+                          <PraxisIconButton
+                            size="sm"
+                            variant="ghost"
+                            icon={<Download size={12} />}
+                            ariaLabel={`Export theme ${theme.name}`}
+                            onClick={() => handleExportTheme(theme)}
+                          />
+                          {isCustom && (
+                            <PraxisIconButton
+                              size="sm"
+                              variant="ghost"
+                              icon={<Trash2 size={12} />}
+                              ariaLabel={`Delete theme ${theme.name}`}
+                              onClick={() => handleDeleteTheme(theme.id)}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ flex: 1 }}>
+                    <PraxisTextInput
+                      value={themePrompt}
+                      onChange={setThemePrompt}
+                      onEnter={() => void handleGenerateTheme()}
+                      placeholder="Describe an AI theme mood (saved to your custom themes)..."
+                      ariaLabel="AI theme prompt"
+                    />
+                  </div>
+                  <PraxisButton
+                    label={aiThemeBusy ? 'Generating...' : 'Generate AI Theme'}
+                    variant="secondary"
+                    icon={<Palette size={13} />}
+                    isDisabled={!stats?.vault_open || aiThemeBusy}
+                    onClick={() => void handleGenerateTheme()}
+                  />
+                </div>
+              </div>
+
+              <div {...stylex.props(styles.card)}>
+                <PraxisText size="xs" weight="semibold">
+                  Interface &amp; Visual Options
+                </PraxisText>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Platform Ergonomics
+                  </PraxisText>
+                  <PraxisSegmented<PraxisPlatform>
+                    ariaLabel="Praxis Platform"
+                    value={praxisPlatform}
+                    onChange={setPraxisPlatform}
+                    options={[
+                      { value: 'desktop', label: 'Desktop' },
+                      { value: 'web', label: 'Web' },
+                      { value: 'mobile', label: 'Mobile' },
+                    ]}
+                  />
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Color Mode
+                  </PraxisText>
+                  <PraxisSegmented<ColorMode>
+                    ariaLabel="Color Mode"
+                    value={colorMode}
+                    onChange={setColorMode}
+                    options={[
+                      { value: 'dark', label: 'Dark' },
+                      { value: 'light', label: 'Light' },
+                    ]}
+                  />
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Custom Accent Override
+                  </PraxisText>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="color"
+                      aria-label="Custom accent color"
+                      value={preferences.accentColor ?? '#479ef5'}
+                      onChange={(e) => updatePreferences({ accentColor: e.target.value })}
+                      style={{ width: 26, height: 22, padding: 0, border: 'none', background: 'none' }}
+                    />
+                    <PraxisButton
+                      label="Use Theme Accent"
+                      variant="ghost"
+                      onClick={() => updatePreferences({ accentColor: null })}
+                    />
+                  </div>
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Interface Density
+                  </PraxisText>
+                  <PraxisSegmented<DensityPreference>
+                    ariaLabel="Interface density"
+                    value={preferences.density}
+                    onChange={(value) => updatePreferences({ density: value })}
+                    options={[
+                      { value: 'comfortable', label: 'Comfortable' },
+                      { value: 'compact', label: 'Compact' },
+                    ]}
+                  />
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Sidebar Tree Connector Lines
+                  </PraxisText>
+                  <PraxisSegmented<TreeLineStyle>
+                    ariaLabel="Sidebar Tree Connector Style"
+                    value={treeLineStyle}
+                    onChange={setTreeLineStyle}
+                    options={[
+                      { value: 'classic', label: 'Classic' },
+                      { value: 'clean', label: 'Clean' },
+                      { value: 'none', label: 'None' },
+                    ]}
+                  />
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    WebGL Atmosphere (dark mode)
+                  </PraxisText>
+                  <PraxisSwitch
+                    label="WebGL Atmosphere"
+                    checked={preferences.atmosphereEnabled}
+                    onChange={(value) => updatePreferences({ atmosphereEnabled: value })}
+                  />
+                </div>
+                <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}>
+                  <div style={{ width: 185 }}>
+                    <PraxisSlider
+                      label="Popup opacity"
+                      min={35}
+                      max={100}
+                      step={1}
+                      unit="%"
+                      value={Math.round(preferences.popupAlpha * 100)}
+                      onChange={(value) => updatePreferences({ popupAlpha: value / 100 })}
+                    />
+                  </div>
+                  <div style={{ width: 185 }}>
+                    <PraxisSlider
+                      label="Popup blur"
+                      min={0}
+                      max={40}
+                      step={1}
+                      unit="px"
+                      value={preferences.popupBlur}
+                      onChange={(value) => updatePreferences({ popupBlur: value })}
+                    />
+                  </div>
+                  {preferences.atmosphereEnabled && (
+                    <div style={{ width: 185 }}>
+                      <PraxisSlider
+                        label="Atmosphere intensity"
+                        min={0}
+                        max={100}
+                        step={1}
+                        unit="%"
+                        value={Math.round(preferences.atmosphereIntensity * 100)}
+                        onChange={(value) => updatePreferences({ atmosphereIntensity: value / 100 })}
+                      />
+                    </div>
+                  )}
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Image / URL hover previews
+                  </PraxisText>
+                  <PraxisSegmented<HoverPreviewMode>
+                    ariaLabel="Hover preview mode"
+                    value={preferences.hoverPreviewMode}
+                    onChange={(value) => updatePreferences({ hoverPreviewMode: value })}
+                    options={[
+                      { value: 'off', label: 'Off' },
+                      { value: 'near-card', label: 'Whole card' },
+                      { value: 'anchored', label: 'Hotspot cell' },
+                    ]}
+                  />
+                </div>
+                {preferences.hoverPreviewMode === 'anchored' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <PraxisText size="xs" color="secondary">
+                      Choose which thumbnail region triggers the side preview popup:
+                    </PraxisText>
+                    <div style={{ maxWidth: 220 }}>
+                      <AnchorGrid
+                        label="Hover preview trigger cell"
+                        value={preferences.hoverPreviewAnchor}
+                        onChange={(value: HoverPreviewAnchor) =>
+                          updatePreferences({ hoverPreviewAnchor: value })
+                        }
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {tab === 'ai' && (
+            <PraxisSurface variant="inset" padding="sm" noise={false}>
+              <AiSettingsPanel active={open} />
+            </PraxisSurface>
+          )}
+
+          {tab === 'shortcuts' && (
+            <PraxisSurface variant="inset" padding="sm" noise={false}>
+              <ShortcutSettings />
+            </PraxisSurface>
+          )}
+
+          {tab === 'workspace' && (
+            <>
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" weight="semibold">
+                    AWE Docking Layouts
                   </PraxisText>
                   <PraxisButton
-                    label="Reset UI Preferences"
+                    label="Reset Default Layout"
                     variant="ghost"
+                    icon={<RotateCcw size={12} />}
                     onClick={() => {
-                      if (
-                        window.confirm(
-                          'Reset all UI preferences? Vaults, files, AI credentials, and media are untouched.',
-                        )
-                      ) {
-                        resetPreferences();
-                        addToast('Reset UI preferences', 'info');
-                      }
+                      resetWorkspaceLayout();
+                      addToast('Reset workspace to default 3-pane layout', 'info');
                     }}
                   />
                 </div>
-              </div>
-            </PraxisSurface>
-          </>
-        )}
-
-        {tab === 'appearance' && (
-        <PraxisSurface variant="inset" padding="sm" noise={false}>
-          <div {...stylex.props(styles.sectionCol)}>
-            <PraxisText size="xs" weight="semibold">
-              Praxis Adaptive Appearance &amp; Tree Guides
-            </PraxisText>
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <PraxisText size="xs" color="secondary">
-                Platform Ergonomics
-              </PraxisText>
-              <PraxisSegmented<PraxisPlatform>
-                ariaLabel="Praxis Platform"
-                value={praxisPlatform}
-                onChange={setPraxisPlatform}
-                options={[
-                  { value: 'desktop', label: 'Desktop' },
-                  { value: 'web', label: 'Web' },
-                  { value: 'mobile', label: 'Mobile' },
-                ]}
-              />
-            </div>
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <PraxisText size="xs" color="secondary">
-                Color Mode
-              </PraxisText>
-              <PraxisSegmented<ColorMode>
-                ariaLabel="Color Mode"
-                value={colorMode}
-                onChange={setColorMode}
-                options={[
-                  { value: 'dark', label: 'Dark' },
-                  { value: 'light', label: 'Light' },
-                ]}
-              />
-            </div>
-
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <PraxisText size="xs" color="secondary">
-                Custom Accent
-              </PraxisText>
-              <div {...stylex.props(sharedStyles.rowCompact)}>
-                <input
-                  type="color"
-                  aria-label="Custom accent color"
-                  value={preferences.accentColor ?? '#0c8ce9'}
-                  onChange={(event) => updatePreferences({ accentColor: event.target.value })}
-                  style={{ width: 28, height: 24, padding: 0, border: 'none', background: 'none' }}
-                />
-                <PraxisButton
-                  label="Theme Default"
-                  variant="ghost"
-                  onClick={() => updatePreferences({ accentColor: null })}
-                />
-              </div>
-            </div>
-
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <PraxisText size="xs" color="secondary">
-                Interface Density
-              </PraxisText>
-              <PraxisSegmented<DensityPreference>
-                ariaLabel="Interface density"
-                value={preferences.density}
-                onChange={(value) => updatePreferences({ density: value })}
-                options={[
-                  { value: 'comfortable', label: 'Comfortable' },
-                  { value: 'compact', label: 'Compact' },
-                ]}
-              />
-            </div>
-
-            <div style={{ width: 220 }}>
-              <PraxisSlider
-                label="Popup opacity"
-                min={35}
-                max={100}
-                step={1}
-                unit="%"
-                value={Math.round(preferences.popupAlpha * 100)}
-                onChange={(value) => updatePreferences({ popupAlpha: value / 100 })}
-              />
-            </div>
-            <div style={{ width: 220 }}>
-              <PraxisSlider
-                label="Popup blur"
-                min={0}
-                max={40}
-                step={1}
-                unit="px"
-                value={preferences.popupBlur}
-                onChange={(value) => updatePreferences({ popupBlur: value })}
-              />
-            </div>
-
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <PraxisText size="xs" color="secondary">
-                WebGL Atmosphere (dark mode)
-              </PraxisText>
-              <PraxisSwitch
-                label="WebGL Atmosphere"
-                checked={preferences.atmosphereEnabled}
-                onChange={(value) => updatePreferences({ atmosphereEnabled: value })}
-              />
-            </div>
-            {preferences.atmosphereEnabled && (
-              <div style={{ width: 220 }}>
-                <PraxisSlider
-                  label="Atmosphere intensity"
-                  min={0}
-                  max={100}
-                  step={1}
-                  unit="%"
-                  value={Math.round(preferences.atmosphereIntensity * 100)}
-                  onChange={(value) => updatePreferences({ atmosphereIntensity: value / 100 })}
-                />
-              </div>
-            )}
-
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <PraxisText size="xs" color="secondary">
-                Image / URL hover previews
-              </PraxisText>
-              <PraxisSegmented<HoverPreviewMode>
-                ariaLabel="Hover preview mode"
-                value={preferences.hoverPreviewMode}
-                onChange={(value) => updatePreferences({ hoverPreviewMode: value })}
-                options={[
-                  { value: 'off', label: 'Off' },
-                  { value: 'near-card', label: 'Beside card' },
-                  { value: 'anchored', label: 'Anchored' },
-                ]}
-              />
-            </div>
-            {preferences.hoverPreviewMode === 'anchored' && (
-              <>
-                <PraxisText size="xs" color="secondary">
-                  Anchored preview position — default is bottom-right.
-                </PraxisText>
-                <div style={{ maxWidth: 240 }}>
-                  <AnchorGrid
-                    label="Hover preview anchor"
-                    value={preferences.hoverPreviewAnchor}
-                    onChange={(value: HoverPreviewAnchor) =>
-                      updatePreferences({ hoverPreviewAnchor: value })
-                    }
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    AWE Dock Visualizer
+                  </PraxisText>
+                  <PraxisSelect<DomVisualizerId>
+                    size="sm"
+                    ariaLabel="AWE Dock Visualizer"
+                    value={aweVisualizer}
+                    onChange={setAweVisualizer}
+                    options={[
+                      { value: 'awe.viz.edge-line', label: 'Edge Line' },
+                      { value: 'awe.viz.seam-bands', label: 'Seam Bands' },
+                      { value: 'awe.viz.compass-dock', label: 'Compass Dock' },
+                      { value: 'awe.viz.flex-split', label: 'Flex Split' },
+                    ]}
                   />
                 </div>
-              </>
-            )}
-
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <PraxisText size="xs" color="secondary">
-                Sidebar Tree Connector Lines
-              </PraxisText>
-              <PraxisSegmented<TreeLineStyle>
-                ariaLabel="Sidebar Tree Connector Style"
-                value={treeLineStyle}
-                onChange={setTreeLineStyle}
-                options={[
-                  { value: 'classic', label: 'Classic' },
-                  { value: 'clean', label: 'Clean' },
-                  { value: 'none', label: 'None' },
-                ]}
-              />
-            </div>
-
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <PraxisText size="xs" color="secondary">
-                AWE Dock Visualizer
-              </PraxisText>
-              <PraxisSelect<DomVisualizerId>
-                size="sm"
-                ariaLabel="AWE Dock Visualizer"
-                value={aweVisualizer}
-                onChange={setAweVisualizer}
-                options={[
-                  { value: 'awe.viz.edge-line', label: 'Edge Line' },
-                  { value: 'awe.viz.seam-bands', label: 'Seam Bands' },
-                  { value: 'awe.viz.compass-dock', label: 'Compass Dock' },
-                  { value: 'awe.viz.flex-split', label: 'Flex Split' },
-                ]}
-              />
-            </div>
-
-            <div {...stylex.props(styles.inputRow)}>
-              <div style={{ flex: 1 }}>
-                <PraxisTextInput
-                  value={themePrompt}
-                  onChange={setThemePrompt}
-                  onEnter={() => void handleGenerateTheme()}
-                  placeholder="Describe theme mood (e.g. Paper Light, Cyber Neon, Emerald Forest)..."
-                  ariaLabel="AI theme prompt"
-                />
-              </div>
-              <PraxisButton
-                label="Generate Theme"
-                variant="secondary"
-                icon={<Palette size={13} />}
-                isDisabled={!stats?.vault_open}
-                onClick={() => void handleGenerateTheme()}
-              />
-            </div>
-            {themePreview && (
-              <div {...stylex.props(sharedStyles.rowCompact)}>
-                <PraxisBadge label={themePreview.name} variant="info" />
-                {Object.values(themePreview.tokens).map((c, idx) => (
-                  <span
-                    key={idx}
-                    title={c}
-                    style={{
-                      width: 16,
-                      height: 16,
-                      borderRadius: 4,
-                      backgroundColor: c,
-                      border: '1px solid rgba(255,255,255,0.2)',
-                    }}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <div style={{ flex: 1 }}>
+                    <PraxisTextInput
+                      value={layoutName}
+                      onChange={setLayoutName}
+                      onEnter={handleSaveLayout}
+                      placeholder="Layout preset name..."
+                      ariaLabel="Workspace layout name"
+                    />
+                  </div>
+                  <PraxisButton
+                    label="Save Layout"
+                    variant="primary"
+                    icon={<Save size={13} />}
+                    onClick={handleSaveLayout}
                   />
-                ))}
-              </div>
-            )}
-          </div>
-        </PraxisSurface>
-        )}
-
-        {tab === 'workspace' && (
-        <PraxisSurface variant="inset" padding="sm" noise={false}>
-          <div {...stylex.props(styles.sectionCol)}>
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <div {...stylex.props(sharedStyles.rowCompact)}>
-                <LayoutGrid size={13} />
-                <PraxisText size="xs" weight="semibold">
-                  Workspace Layouts (AWE Serialization)
-                </PraxisText>
-              </div>
-              <PraxisButton
-                label="Reset Default Layout"
-                variant="ghost"
-                icon={<RotateCcw size={12} />}
-                onClick={() => {
-                  resetWorkspaceLayout();
-                  addToast('Reset workspace to default 3-pane layout', 'info');
-                }}
-              />
-            </div>
-
-            <div {...stylex.props(styles.inputRow)}>
-              <div style={{ flex: 1 }}>
-                <PraxisTextInput
-                  value={layoutName}
-                  onChange={setLayoutName}
-                  onEnter={handleSaveLayout}
-                  placeholder="Layout preset name (e.g. Curation Focus, Triage Mode)..."
-                  ariaLabel="Workspace layout name"
-                />
-              </div>
-              <PraxisButton
-                label="Save Layout"
-                variant="primary"
-                icon={<Save size={13} />}
-                onClick={handleSaveLayout}
-              />
-            </div>
-
-            {savedLayouts.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                </div>
                 {savedLayouts.map((item) => (
                   <div key={item.id} {...stylex.props(styles.savedRow)}>
                     <div style={{ minWidth: 0 }}>
@@ -593,130 +923,107 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   </div>
                 ))}
               </div>
-            )}
-          </div>
-        </PraxisSurface>
-        )}
 
-        {tab === 'ai' && (
-        <PraxisSurface variant="inset" padding="sm" noise={false}>
-          <AiSettingsPanel active={open} />
-        </PraxisSurface>
-        )}
-
-        {tab === 'shortcuts' && (
-        <PraxisSurface variant="inset" padding="sm" noise={false}>
-          <ShortcutSettings />
-        </PraxisSurface>
-        )}
-
-        {tab === 'workspace' && (
-        <PraxisSurface variant="inset" padding="sm" noise={false}>
-          <div {...stylex.props(styles.sectionCol)}>
-            <PraxisText size="xs" weight="semibold">
-              Git-Friendly Text Snapshots (JSONL &amp; RDF/Turtle)
-            </PraxisText>
-            <PraxisText size="xs" color="secondary">
-              Export deterministic sorted vault metadata for version control without binary SQLite diffs.
-            </PraxisText>
-            <div {...stylex.props(sharedStyles.rowWrap)}>
-              <PraxisButton
-                label="Export JSONL"
-                variant="primary"
-                icon={<Download size={13} />}
-                isDisabled={!stats?.vault_open}
-                onClick={() => void exportSnapshot('jsonl')}
-              />
-              <PraxisButton
-                label="Export Turtle (.ttl)"
-                variant="secondary"
-                icon={<Download size={13} />}
-                isDisabled={!stats?.vault_open}
-                onClick={() => void exportSnapshot('turtle')}
-              />
-              <PraxisButton
-                label="Check Snapshot Diff"
-                variant="ghost"
-                icon={<GitCompare size={13} />}
-                isDisabled={!stats?.vault_open}
-                onClick={() => void handleCheckDiff()}
-              />
-            </div>
-
-            {diff && (
-              <div {...stylex.props(sharedStyles.rowWrap)}>
-                <PraxisBadge
-                  label={diff.snapshot_exists ? 'Snapshot Found' : 'No Snapshot Yet'}
-                  variant={diff.snapshot_exists ? 'info' : 'neutral'}
-                />
-                {diff.snapshot_exists && (
-                  <>
-                    <PraxisBadge label={`+${diff.added} Added`} variant="success" />
-                    <PraxisBadge label={`-${diff.removed} Removed`} variant="warning" />
-                    <PraxisBadge label={`${diff.unchanged} Unchanged`} variant="neutral" />
-                  </>
-                )}
-              </div>
-            )}
-
-            <div {...stylex.props(styles.inputRow)}>
-              <PraxisSegmented<'jsonl' | 'turtle'>
-                ariaLabel="Snapshot import format"
-                value={importFormat}
-                onChange={setImportFormat}
-                options={[
-                  { value: 'jsonl', label: 'JSONL' },
-                  { value: 'turtle', label: 'TTL' },
-                ]}
-              />
-              <div style={{ flex: 1 }}>
-                <PraxisTextInput
-                  value={importPath}
-                  onChange={setImportPath}
-                  placeholder="Path to vault.jsonl or vault.ttl..."
-                  ariaLabel="Snapshot file path"
-                />
-              </div>
-              <PraxisButton
-                label="Import"
-                variant="secondary"
-                icon={<Upload size={13} />}
-                isDisabled={!stats?.vault_open || !importPath.trim()}
-                onClick={() => void importSnapshot(importFormat, importPath.trim())}
-              />
-            </div>
-          </div>
-        </PraxisSurface>
-        )}
-
-        {tab === 'about' && (
-        <PraxisSurface variant="inset" padding="sm" noise={false}>
-          <div {...stylex.props(styles.sectionCol)}>
-            <div {...stylex.props(sharedStyles.rowBetween)}>
-              <div {...stylex.props(sharedStyles.rowCompact)}>
-                <FileWarning size={13} />
+              <div {...stylex.props(styles.card)}>
                 <PraxisText size="xs" weight="semibold">
-                  Diagnostics &amp; Crash Logs
+                  Git-Friendly Snapshots (JSONL &amp; RDF/Turtle)
                 </PraxisText>
+                <div {...stylex.props(sharedStyles.rowWrap)}>
+                  <PraxisButton
+                    label="Export JSONL"
+                    variant="primary"
+                    icon={<Download size={13} />}
+                    isDisabled={!stats?.vault_open}
+                    onClick={() => void exportSnapshot('jsonl')}
+                  />
+                  <PraxisButton
+                    label="Export Turtle (.ttl)"
+                    variant="secondary"
+                    icon={<Download size={13} />}
+                    isDisabled={!stats?.vault_open}
+                    onClick={() => void exportSnapshot('turtle')}
+                  />
+                  <PraxisButton
+                    label="Check Diff"
+                    variant="ghost"
+                    icon={<GitCompare size={13} />}
+                    isDisabled={!stats?.vault_open}
+                    onClick={() => void handleCheckDiff()}
+                  />
+                </div>
+                {diff && (
+                  <div {...stylex.props(sharedStyles.rowWrap)}>
+                    <PraxisBadge
+                      label={diff.snapshot_exists ? 'Snapshot Found' : 'No Snapshot Yet'}
+                      variant={diff.snapshot_exists ? 'info' : 'neutral'}
+                    />
+                    {diff.snapshot_exists && (
+                      <>
+                        <PraxisBadge label={`+${diff.added} Added`} variant="success" />
+                        <PraxisBadge label={`-${diff.removed} Removed`} variant="warning" />
+                        <PraxisBadge label={`${diff.unchanged} Unchanged`} variant="neutral" />
+                      </>
+                    )}
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <PraxisSegmented<'jsonl' | 'turtle'>
+                    ariaLabel="Snapshot import format"
+                    value={importFormat}
+                    onChange={setImportFormat}
+                    options={[
+                      { value: 'jsonl', label: 'JSONL' },
+                      { value: 'turtle', label: 'TTL' },
+                    ]}
+                  />
+                  <div style={{ flex: 1 }}>
+                    <PraxisTextInput
+                      value={importPath}
+                      onChange={setImportPath}
+                      placeholder="Path to vault.jsonl or vault.ttl..."
+                      ariaLabel="Snapshot file path"
+                    />
+                  </div>
+                  <PraxisButton
+                    label="Import"
+                    variant="secondary"
+                    icon={<Upload size={13} />}
+                    isDisabled={!stats?.vault_open || !importPath.trim()}
+                    onClick={() => void importSnapshot(importFormat, importPath.trim())}
+                  />
+                </div>
               </div>
-              <PraxisButton
-                label="Open Crash Logs Folder"
-                variant="secondary"
-                isDisabled={vaultTransport.runtimeKind !== 'tauri'}
-                onClick={() => void vaultTransport.openCrashLog()}
-              />
+            </>
+          )}
+
+          {tab === 'about' && (
+            <div {...stylex.props(styles.card)}>
+              <div {...stylex.props(styles.rowItem)}>
+                <div {...stylex.props(sharedStyles.rowCompact)}>
+                  <FileWarning size={14} />
+                  <PraxisText size="xs" weight="semibold">
+                    Diagnostics, Crashes &amp; Performance Logs
+                  </PraxisText>
+                </div>
+                <PraxisButton
+                  label="Open Logs Folder"
+                  variant="secondary"
+                  isDisabled={vaultTransport.runtimeKind !== 'tauri'}
+                  onClick={() => void vaultTransport.openCrashLog()}
+                />
+              </div>
+              <PraxisText size="xs" color="secondary">
+                Panics &amp; frontend errors log to <code>%LOCALAPPDATA%\vVault\logs\crash.log</code>.
+                Slow operations (&gt;250ms) and dispatcher stalls (&gt;5s) log to{' '}
+                <code>perf.log</code> in the same folder.
+              </PraxisText>
+              <PraxisText size="xs" color="secondary">
+                Visionary Vault {vaultTransport.runtimeKind} runtime · engine{' '}
+                {stats?.engine_version ?? '—'} · {preferences.density} density
+              </PraxisText>
             </div>
-            <PraxisText size="xs" color="secondary">
-              Rust panics, thumbnail worker errors, and frontend exceptions are written to{' '}
-              <code>%LOCALAPPDATA%\vVault\logs\crash.log</code>.
-            </PraxisText>
-            <PraxisText size="xs" color="secondary">
-              Visionary Vault {vaultTransport.runtimeKind} runtime · engine{' '}
-              {stats?.engine_version ?? '—'} · {preferences.density} density
-            </PraxisText>
-          </div>
-        </PraxisSurface>
-        )}
+          )}
+        </div>
       </div>
     </StudioDialog>
   );

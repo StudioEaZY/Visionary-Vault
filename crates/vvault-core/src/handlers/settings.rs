@@ -5,7 +5,6 @@ use crate::db::{hex_to_rgb_oklab, normalize_hex, VaultDb};
 use crate::fs_engine::resolve_entry_disk_path;
 use crate::handlers::entries::ensure_entry_exists;
 use crate::handlers::HandlerResult;
-use crate::media::generate_thumbnail_and_palette;
 use crate::messages::{PaletteAction, SettingsAction, StateDelta};
 use crate::CoreError;
 
@@ -44,8 +43,13 @@ pub fn handle_palette_action(db: &mut Option<VaultDb>, action: PaletteAction) ->
         }
         PaletteAction::Extract { entry_id } => {
             let (disk_path, ext, thumb_key) = resolve_entry_disk_path(vault, entry_id)?;
-            let thumbs_dir = vault.vault_dir.join("thumbs");
-            let res = generate_thumbnail_and_palette(&disk_path, &ext, &thumbs_dir, &thumb_key, 320)?;
+            let res = crate::media::generate_entry_thumbnail_and_palette(
+                &disk_path,
+                &ext,
+                &vault.vault_dir,
+                &thumb_key,
+                320,
+            )?;
             let tx = vault.writer.transaction()?;
             tx.execute(
                 "DELETE FROM entry_palettes WHERE entry_id = ?1",

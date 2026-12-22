@@ -1,6 +1,6 @@
 import { useVaultStore } from '../store/vaultStore';
 import type { DropPayload, DropTarget } from './dragDrop';
-import type { FolderTreeNodeDto } from '../transport';
+import type { FolderTreeNodeDto, TrashPolicy } from '../transport';
 
 function findFolderContext(
   nodes: FolderTreeNodeDto[],
@@ -45,11 +45,32 @@ export function applyDrop(payload: DropPayload, target: DropTarget): void {
   const store = useVaultStore.getState();
 
   if (payload.kind === 'trash') {
-    if (
-      target.kind === 'trash-incinerator' &&
-      (payload.entryIds.length > 0 || payload.folderIds.length > 0)
-    ) {
+    const hasItems = payload.entryIds.length > 0 || payload.folderIds.length > 0;
+    if (!hasItems) return;
+    if (target.kind === 'trash-incinerator') {
       void store.purgeFromTrash(payload.entryIds, payload.folderIds);
+      return;
+    }
+    if (target.kind === 'trash-policy') {
+      void store.setTrashPolicy(
+        payload.entryIds,
+        payload.folderIds,
+        target.id as TrashPolicy,
+      );
+      return;
+    }
+    if (target.kind === 'library' && target.id === 'all') {
+      void store.restoreFromTrash(payload.entryIds, payload.folderIds, true);
+      return;
+    }
+    if (target.kind === 'folder') {
+      void (async () => {
+        await store.restoreFromTrash(payload.entryIds, payload.folderIds, true);
+        if (payload.entryIds.length > 0) {
+          await store.assignEntriesToFolder(target.id, payload.entryIds);
+        }
+      })();
+      return;
     }
     return;
   }
@@ -89,15 +110,33 @@ export function applyDrop(payload: DropPayload, target: DropTarget): void {
   }
 
   if (payload.kind === 'folder') {
+    const movedIds = payload.ids && payload.ids.length > 0 ? payload.ids : [payload.id];
     if (target.kind === 'folder-root') {
-      void store.moveFolder(payload.id, null);
+      void (async () => {
+        for (const fid of movedIds) {
+          await store.moveFolder(fid, null);
+        }
+      })();
       return;
     }
     if (target.kind === 'folder') {
+      const filtered = movedIds.filter((fid) => fid !== target.id);
+      if (filtered.length === 0) return;
       if (target.position === 'on' || !target.position) {
-        void store.moveFolder(payload.id, target.id);
+        void (async () => {
+          for (const fid of filtered) {
+            await store.moveFolder(fid, target.id);
+          }
+        })();
+      } else if (filtered.length === 1) {
+        void moveFolderRelative(filtered[0], target.id, target.position);
       } else {
-        void moveFolderRelative(payload.id, target.id, target.position);
+        const pos = target.position;
+        void (async () => {
+          for (const fid of filtered) {
+            await moveFolderRelative(fid, target.id, pos);
+          }
+        })();
       }
     }
     return;

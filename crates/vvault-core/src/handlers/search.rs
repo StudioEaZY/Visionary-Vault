@@ -621,6 +621,16 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 [],
                 |r| r.get(0),
             )?;
+            let total_trashed_folders: i64 = vault.reader.query_row(
+                "SELECT COUNT(*) FROM folders WHERE deletion_date IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )?;
+            let total_salvage: i64 = vault.reader.query_row(
+                "SELECT COUNT(*) FROM salvage_palettes",
+                [],
+                |r| r.get(0),
+            )?;
             let uncategorized_count: i64 = vault.reader.query_row(
                 "SELECT COUNT(*) FROM entries e
                  WHERE e.deletion_date IS NULL
@@ -678,6 +688,8 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             Ok(json!({
                 "total_active": total_active,
                 "total_trashed": total_trashed,
+                "total_trashed_folders": total_trashed_folders,
+                "total_salvage": total_salvage,
                 "uncategorized_count": uncategorized_count,
                 "untagged_count": untagged_count,
                 "file_types": file_types,

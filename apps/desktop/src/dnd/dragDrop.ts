@@ -1,10 +1,11 @@
 import { create } from 'zustand';
 import type { ActiveViewKind } from '../store/vaultStore';
+import { vaultTransport } from '../transport';
 import { applyDrop } from './dropActions';
 
 export type DropPayload =
   | { kind: 'entries'; ids: number[]; thumbUrl?: string; title?: string }
-  | { kind: 'folder'; id: string; title: string }
+  | { kind: 'folder'; id: string; ids?: string[]; title: string }
   | { kind: 'library'; id: ActiveViewKind; title: string }
   | { kind: 'tags'; ids: number[]; title: string }
   | { kind: 'trash'; entryIds: number[]; folderIds: string[]; title: string };
@@ -15,7 +16,8 @@ type DropTargetKind =
   | 'library'
   | 'gallery'
   | 'tag-group'
-  | 'trash-incinerator';
+  | 'trash-incinerator'
+  | 'trash-policy';
 
 export interface DropTarget {
   kind: DropTargetKind;
@@ -36,17 +38,20 @@ interface ExternalDragState {
 interface DndState {
   drag: { payload: DropPayload; x: number; y: number; target: DropTarget | null } | null;
   external: ExternalDragState | null;
+  outboundEntries: number[] | null;
   beginDrag: (payload: DropPayload, x: number, y: number, target: DropTarget | null) => void;
   moveDrag: (x: number, y: number, target: DropTarget | null) => void;
   endDrag: () => void;
   beginExternal: (paths: string[], x: number, y: number, target: DropTarget | null) => void;
   moveExternal: (x: number, y: number, target: DropTarget | null) => void;
   endExternal: () => void;
+  setOutboundEntries: (ids: number[] | null) => void;
 }
 
 export const useDndStore = create<DndState>((set) => ({
   drag: null,
   external: null,
+  outboundEntries: null,
   beginDrag: (payload, x, y, target) => set({ drag: { payload, x, y, target } }),
   moveDrag: (x, y, target) =>
     set((state) => (state.drag ? { drag: { ...state.drag, x, y, target } } : state)),
@@ -56,6 +61,7 @@ export const useDndStore = create<DndState>((set) => ({
   moveExternal: (x, y, target) =>
     set((state) => (state.external ? { external: { ...state.external, x, y, target } } : state)),
   endExternal: () => set({ external: null }),
+  setOutboundEntries: (ids) => set({ outboundEntries: ids }),
 }));
 
 export function isTauriRuntime(): boolean {
@@ -63,8 +69,13 @@ export function isTauriRuntime(): boolean {
 }
 
 function isCompatible(payload: DropPayload, target: DropTarget): boolean {
-  if (payload.kind === 'trash') return target.kind === 'trash-incinerator';
-  if (target.kind === 'trash-incinerator') return false;
+  if (payload.kind === 'trash') {
+    if (target.kind === 'trash-incinerator' || target.kind === 'trash-policy' || target.kind === 'folder') {
+      return true;
+    }
+    return target.kind === 'library' && target.id === 'all';
+  }
+  if (target.kind === 'trash-incinerator' || target.kind === 'trash-policy') return false;
   if (payload.kind === 'entries') {
     if (target.kind === 'folder') return true;
     if (target.kind === 'library') {
@@ -141,6 +152,7 @@ export function startPointerDrag(
   const startY = event.clientY;
   let active = false;
   let cleaned = false;
+  let osDragStarted = false;
 
   const cleanup = () => {
     if (cleaned) return;
@@ -165,6 +177,23 @@ export function startPointerDrag(
         ev.clientY,
         resolveDropTargetAt(ev.clientX, ev.clientY, payload),
       );
+      return;
+    }
+    // Hand off to native OS drag when dragging vault entries past the window edge
+    if (
+      !osDragStarted &&
+      payload.kind === 'entries' &&
+      payload.ids.length > 0 &&
+      (ev.clientX <= 2 ||
+        ev.clientY <= 2 ||
+        ev.clientX >= window.innerWidth - 2 ||
+        ev.clientY >= window.innerHeight - 2)
+    ) {
+      osDragStarted = true;
+      cleanup();
+      useDndStore.getState().endDrag();
+      lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      void vaultTransport.startOsDrag(payload.ids).catch(() => {});
       return;
     }
     useDndStore.getState().moveDrag(

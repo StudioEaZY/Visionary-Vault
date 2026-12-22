@@ -15,8 +15,10 @@ use serde_json::{json, Value};
 use crate::db::{hex_to_rgb_oklab, now_iso, refresh_entry_fts, VaultDb};
 use crate::handlers::UndoRecord;
 use crate::media::{
-    extract_colors_from_text, generate_thumbnail_and_palette, is_animated_file, probe_dimensions,
+    extract_colors_from_text, generate_entry_thumbnail_and_palette, is_animated_file,
+    probe_dimensions,
 };
+use crate::storage::{resolve_existing_thumb, strip_windows_verbatim};
 use crate::messages::{EntryAction, InternalAction, StateDelta, VaultMessage};
 use crate::shadow;
 use crate::CoreError;
@@ -259,7 +261,6 @@ pub fn scan_roots_with_progress(
         }
     }
 
-    let thumbs_dir = vault.vault_dir.join("thumbs");
     let mut total_scanned = 0usize;
     let mut total_inserted = 0usize;
     let mut total_updated = 0usize;
@@ -396,6 +397,24 @@ pub fn scan_roots_with_progress(
                     }
                 }
 
+                // Skip byte-reading on unhydrated cloud placeholders (OneDrive/iCloud/Google Drive)
+                // so Gallery Vault scanning never stalls triggering network downloads.
+                if is_cloud_placeholder(&meta) {
+                    return Some(ScannedFile {
+                        rel_path,
+                        filename,
+                        ext,
+                        title,
+                        size_bytes,
+                        mtime_ms,
+                        quick_hash: format!("cloud_{size_bytes}_{mtime_ms}"),
+                        width: 0,
+                        height: 0,
+                        is_animated: false,
+                        palette: vec![],
+                    });
+                }
+
                 let (quick_hash, _) = compute_quick_hash_blake3(p).ok()?;
                 let is_animated = is_animated_file(p, &ext);
                 let (width, height) = probe_dimensions(p, &ext).unwrap_or((0, 0));
@@ -489,12 +508,15 @@ pub fn scan_roots_with_progress(
                     continue;
                 }
                 if let Some((eid, _, _, _)) = existing_by_rel.get(&sf.rel_path) {
+                    let abs_file = root_path.join(&sf.rel_path);
+                    let last_known = strip_windows_verbatim(&abs_file);
                     tx.execute(
                         "UPDATE entries
                          SET filename = ?1, ext = ?2, size_bytes = ?3, width = ?4, height = ?5,
                              file_mtime_ms = ?6, quick_hash_blake3 = ?7, is_animated = ?8,
-                             link_status = 'ok', original_missing_since = NULL, indexed_at = ?9
-                         WHERE id = ?10",
+                             link_status = 'ok', original_missing_since = NULL,
+                             last_known_abs_path = ?9, indexed_at = ?10
+                         WHERE id = ?11",
                         params![
                             sf.filename,
                             sf.ext,
@@ -504,6 +526,7 @@ pub fn scan_roots_with_progress(
                             sf.mtime_ms,
                             sf.quick_hash,
                             i64::from(sf.is_animated),
+                            last_known,
                             now,
                             eid
                         ],
@@ -512,7 +535,6 @@ pub fn scan_roots_with_progress(
                         write_palette(&tx, *eid, &sf.palette)?;
                     }
                     refresh_entry_fts(&tx, *eid)?;
-                    let abs_file = root_path.join(&sf.rel_path);
                     if can_shadow {
                         if let Ok(srel) = shadow::ensure_shadow_hardlink(
                             &vault.vault_dir,
@@ -527,7 +549,7 @@ pub fn scan_roots_with_progress(
                             );
                         }
                     }
-                    if needs_thumb_queue(&sf.ext, &thumbs_dir, &sf.quick_hash) {
+                    if needs_thumb_queue(&sf.ext, &vault.vault_dir, &sf.quick_hash) {
                         thumb_jobs.push((*eid, abs_file, sf.ext.clone(), sf.quick_hash.clone()));
                     }
                     updated_ids.push(*eid);
@@ -575,9 +597,11 @@ pub fn scan_roots_with_progress(
                     continue;
                 }
 
+                let abs_file = root_path.join(&sf.rel_path);
+                let last_known = strip_windows_verbatim(&abs_file);
                 tx.execute(
-                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, width, height, file_mtime_ms, quick_hash_blake3, is_animated, link_status, created_at, modified_at, indexed_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11, 'ok', ?12, ?12, ?12)",
+                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, width, height, file_mtime_ms, quick_hash_blake3, is_animated, link_status, last_known_abs_path, created_at, modified_at, indexed_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11, 'ok', ?12, ?13, ?13, ?13)",
                     params![
                         root_id,
                         sf.rel_path,
@@ -590,6 +614,7 @@ pub fn scan_roots_with_progress(
                         sf.mtime_ms,
                         sf.quick_hash,
                         i64::from(sf.is_animated),
+                        last_known,
                         now
                     ],
                 )?;
@@ -598,7 +623,6 @@ pub fn scan_roots_with_progress(
                     write_palette(&tx, new_eid, &sf.palette)?;
                 }
                 refresh_entry_fts(&tx, new_eid)?;
-                let abs_file = root_path.join(&sf.rel_path);
                 if can_shadow {
                     if let Ok(srel) = shadow::ensure_shadow_hardlink(
                         &vault.vault_dir,
@@ -613,7 +637,7 @@ pub fn scan_roots_with_progress(
                         );
                     }
                 }
-                if needs_thumb_queue(&sf.ext, &thumbs_dir, &sf.quick_hash) {
+                if needs_thumb_queue(&sf.ext, &vault.vault_dir, &sf.quick_hash) {
                     thumb_jobs.push((new_eid, abs_file, sf.ext.clone(), sf.quick_hash.clone()));
                 }
                 updated_ids.push(new_eid);
@@ -646,7 +670,7 @@ pub fn scan_roots_with_progress(
         let sync_small_batch = on_progress.is_none() && thumb_jobs.len() <= 24;
         let handle = spawn_background_thumb_worker_with_palettes(
             vault.vault_dir.clone(),
-            thumbs_dir,
+            vault.vault_dir.clone(),
             thumb_jobs,
         );
         if sync_small_batch {
@@ -673,15 +697,36 @@ pub fn scan_roots_with_progress(
     ))
 }
 
-fn needs_thumb_queue(ext: &str, thumbs_dir: &Path, quick_hash: &str) -> bool {
-    if quick_hash.is_empty() {
+fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+        const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+        const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+        let attrs = meta.file_attributes();
+        (attrs
+            & (FILE_ATTRIBUTE_OFFLINE
+                | FILE_ATTRIBUTE_RECALL_ON_OPEN
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS))
+            != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+fn needs_thumb_queue(ext: &str, vault_dir: &Path, quick_hash: &str) -> bool {
+    if quick_hash.is_empty() || quick_hash.starts_with("cloud_") {
         return false;
     }
     let supported = matches!(
         ext,
         "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" | "psd" | "psb"
     );
-    supported && !thumbs_dir.join(format!("{quick_hash}.webp")).is_file()
+    supported && resolve_existing_thumb(vault_dir, quick_hash).is_none()
 }
 
 static BG_THUMB_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
@@ -704,14 +749,13 @@ fn is_heavy_thumb_ext(ext: &str) -> bool {
     )
 }
 
-/// Decoupled background thumbnail generator: renders missing WebP thumbnails onto `<vault_dir>/thumbs/`
-/// cleanly without holding `Mutex<Dispatcher>` or blocking SQLite queries.
-pub fn spawn_background_thumb_worker(thumbs_dir: PathBuf, jobs: Vec<(PathBuf, String, String)>) {
+/// Decoupled background thumbnail generator: renders missing WebP thumbnails into
+/// `<vault_dir>/library/items/<key>.info/thumb.webp` without blocking SQLite queries.
+pub fn spawn_background_thumb_worker(vault_dir: PathBuf, jobs: Vec<(PathBuf, String, String)>) {
     std::thread::spawn(move || {
         bg_thumb_pool().install(|| {
             jobs.into_par_iter().for_each(|(path, ext, thumb_key)| {
-                let target = thumbs_dir.join(format!("{thumb_key}.webp"));
-                if target.is_file() || !path.is_file() {
+                if resolve_existing_thumb(&vault_dir, &thumb_key).is_some() || !path.is_file() {
                     return;
                 }
                 let _heavy_guard = if is_heavy_thumb_ext(&ext) {
@@ -719,7 +763,11 @@ pub fn spawn_background_thumb_worker(thumbs_dir: PathBuf, jobs: Vec<(PathBuf, St
                 } else {
                     None
                 };
-                let _ = generate_thumbnail_and_palette(&path, &ext, &thumbs_dir, &thumb_key, 320);
+                if let Err(err) =
+                    generate_entry_thumbnail_and_palette(&path, &ext, &vault_dir, &thumb_key, 320)
+                {
+                    eprintln!("vvault-core bg thumb failed for {}: {err}", path.display());
+                }
             });
         });
     });
@@ -729,7 +777,7 @@ pub fn spawn_background_thumb_worker(thumbs_dir: PathBuf, jobs: Vec<(PathBuf, St
 /// OKLab color palettes into SQLite in short WAL batches without blocking concurrent queries.
 pub fn spawn_background_thumb_worker_with_palettes(
     vault_dir: PathBuf,
-    thumbs_dir: PathBuf,
+    _thumbs_dir: PathBuf,
     jobs: Vec<(i64, PathBuf, String, String)>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
@@ -744,9 +792,15 @@ pub fn spawn_background_thumb_worker_with_palettes(
                     } else {
                         None
                     };
-                    let res =
-                        generate_thumbnail_and_palette(&path, &ext, &thumbs_dir, &thumb_key, 320)
-                            .ok()?;
+                    let res = match generate_entry_thumbnail_and_palette(
+                        &path, &ext, &vault_dir, &thumb_key, 320,
+                    ) {
+                        Ok(r) => r,
+                        Err(err) => {
+                            eprintln!("vvault-core bg thumb failed for {}: {err}", path.display());
+                            return None;
+                        }
+                    };
                     if res.palette.is_empty() {
                         None
                     } else {
@@ -837,12 +891,14 @@ pub fn relink_apply(
     let full_hash = compute_full_hash_blake3(&full_path)?;
     let now = now_iso();
 
+    let last_known = strip_windows_verbatim(&full_path);
     let affected = vault.writer.execute(
         "UPDATE entries
          SET root_id = ?1, rel_path = ?2, filename = ?3, ext = ?4,
              size_bytes = ?5, quick_hash_blake3 = ?6, full_hash_blake3 = ?7,
-             link_status = 'ok', modified_at = ?8
-         WHERE id = ?9",
+             link_status = 'ok', original_missing_since = NULL,
+             last_known_abs_path = ?8, modified_at = ?9
+         WHERE id = ?10",
         params![
             new_root_id,
             clean_rel,
@@ -851,6 +907,7 @@ pub fn relink_apply(
             size_bytes as i64,
             quick_hash,
             full_hash,
+            last_known,
             now,
             entry_id
         ],
@@ -956,9 +1013,10 @@ pub fn rename_entry_on_disk(
     };
     let now = now_iso();
 
+    let last_known = strip_windows_verbatim(&new_abs);
     vault.writer.execute(
-        "UPDATE entries SET rel_path = ?1, filename = ?2, ext = ?3, title = ?4, modified_at = ?5 WHERE id = ?6",
-        params![new_rel, trimmed, new_ext, next_title, now, entry_id],
+        "UPDATE entries SET rel_path = ?1, filename = ?2, ext = ?3, title = ?4, last_known_abs_path = ?5, modified_at = ?6 WHERE id = ?7",
+        params![new_rel, trimmed, new_ext, next_title, last_known, now, entry_id],
     )?;
 
     let undo = UndoRecord {

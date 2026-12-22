@@ -138,8 +138,19 @@ fn scan_psd_apng_colour_relink_and_rename_on_disk() {
     assert_eq!(fs::read_dir(&root_a.0).unwrap().count(), 2);
     assert_eq!(fs::read_dir(&root_b.0).unwrap().count(), 3);
 
-    // Verify WebP thumbnails exist in <vault_dir>/thumbs/ for PNG + APNG + PSD
-    let thumb_count = fs::read_dir(vault_dir.0.join("thumbs")).unwrap().count();
+    // Verify WebP thumbnails exist in <vault_dir>/library/thumbs/<2-char>/<key>.webp for PNG + APNG + PSD
+    let thumb_count: usize = fs::read_dir(vault_dir.0.join("library").join("thumbs"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|bucket| bucket.path().is_dir())
+        .map(|bucket| {
+            fs::read_dir(bucket.path())
+                .unwrap()
+                .filter_map(Result::ok)
+                .filter(|f| f.path().extension().and_then(|e| e.to_str()) == Some("webp"))
+                .count()
+        })
+        .sum();
     assert_eq!(thumb_count, 3);
 
     // Check APNG animated flag + PSD dimensions & palette

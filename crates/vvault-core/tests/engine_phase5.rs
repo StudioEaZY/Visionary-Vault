@@ -217,11 +217,24 @@ fn shadow_guard_hardlink_reconcile_restore_keep_and_purge() {
     let scan = call_op(&mut d, "root.scan", json!({ "root_id": root_id }));
     assert_eq!(scan["inserted"], json!(9));
 
-    // Verify 9 shadow hardlink files exist under <vault_dir>/shadow/
+    // Verify 9 shadow hardlink files exist under <vault_dir>/shadow/YYYY-MM/
     let shadow_files: Vec<_> = fs::read_dir(vault_tmp.0.join("shadow"))
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
-        .unwrap();
+        .unwrap()
+        .into_iter()
+        .flat_map(|bucket| {
+            let p = bucket.path();
+            if p.is_dir() {
+                fs::read_dir(&p)
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap()
+            } else {
+                vec![bucket]
+            }
+        })
+        .collect();
     assert_eq!(shadow_files.len(), 9);
 
     // Delete all 9 originals on disk externally!
@@ -814,7 +827,14 @@ fn import_paths_stages_async_scans_and_reuses_attached_roots() {
     assert_eq!(imported["roots_to_scan"].as_array().unwrap().len(), 1);
     let library_root_id = imported["roots_to_scan"][0].as_i64().unwrap();
     assert!(dropped_png.is_file(), "external source must remain untouched");
-    assert!(vault_tmp.0.join("library").join("dropped-shot.png").is_file());
+    let month = vvault_core::current_month_bucket();
+    assert!(vault_tmp
+        .0
+        .join("library")
+        .join("files")
+        .join(&month)
+        .join("dropped-shot.png")
+        .is_file());
     let staged_paths = imported["vault_paths"].clone();
     let before_scan = call_op(&mut d, "vault.resolve_paths", json!({ "paths": staged_paths }));
     assert!(before_scan["entry_ids"].as_array().unwrap().is_empty());

@@ -393,7 +393,7 @@ pub fn query_vault_dir(
     processed_messages: u64,
     q: VaultQuery,
 ) -> Result<Value, CoreError> {
-    let ro = vault_dir.map(VaultDb::open_readonly).transpose()?;
+    let ro = vault_dir.map(VaultDb::open_readonly_fast).transpose()?;
     query_with_db(ro.as_ref(), processed_messages, q)
 }
 
@@ -437,7 +437,7 @@ pub fn resolve_asset_file_for_dir(
     vault_dir: &Path,
     entry_id: i64,
 ) -> Result<Option<(PathBuf, String)>, CoreError> {
-    let vault = VaultDb::open_readonly(vault_dir)?;
+    let vault = VaultDb::open_readonly_fast(vault_dir)?;
     resolve_asset_file_for_db(&vault, entry_id)
 }
 
@@ -459,10 +459,8 @@ pub fn resolve_thumb_file_for_db(
     let Some((root_abs, rel_path, shadow_rel, ext, thumb_key)) = row else {
         return Ok(None);
     };
-    let thumbs_dir = vault.vault_dir.join("thumbs");
-    let thumb_path = thumbs_dir.join(format!("{thumb_key}.webp"));
-    if thumb_path.is_file() {
-        return Ok(Some(thumb_path));
+    if let Some(existing) = crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key) {
+        return Ok(Some(existing));
     }
 
     let disk_candidate = root_abs
@@ -476,10 +474,11 @@ pub fn resolve_thumb_file_for_db(
         });
 
     if let Some(disk_path) = disk_candidate {
-        let res = crate::media::generate_thumbnail_and_palette(
+        let thumb_path = crate::storage::entry_thumb_path(&vault.vault_dir, &thumb_key);
+        let res = crate::media::generate_entry_thumbnail_and_palette(
             &disk_path,
             &ext,
-            &thumbs_dir,
+            &vault.vault_dir,
             &thumb_key,
             480,
         )?;
@@ -494,7 +493,7 @@ pub fn resolve_thumb_file_for_dir(
     vault_dir: &Path,
     entry_id: i64,
 ) -> Result<Option<PathBuf>, CoreError> {
-    let vault = VaultDb::open_readonly(vault_dir)?;
+    let vault = VaultDb::open_readonly_fast(vault_dir)?;
     resolve_thumb_file_for_db(&vault, entry_id)
 }
 

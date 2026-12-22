@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { listen } from '@tauri-apps/api/event';
 import {
   BUILT_IN_PLATFORMS,
   definePraxisPlatform,
@@ -19,11 +20,13 @@ import {
 } from './awe/controllerBridge';
 import { registerVaultCommands } from './commands/registerCommands';
 import { DragOverlay } from './components/DragOverlay';
+import { applyDrop } from './dnd/dropActions';
 import {
   consumeDragClickSuppression,
   isTauriRuntime,
   resolveDropTargetAt,
   useDndStore,
+  type DropPayload,
   type DropTarget,
 } from './dnd/dragDrop';
 import {
@@ -34,7 +37,7 @@ import { GalleryPanel } from './panels/GalleryPanel';
 import { InspectorPanelView } from './panels/InspectorPanelView';
 import { SidebarPanel } from './panels/SidebarPanel';
 import { useVaultStore } from './store/vaultStore';
-import { useAppPreferences } from './store/preferencesStore';
+import { BUILT_IN_THEMES, useAppPreferences } from './store/preferencesStore';
 import { resolveShortcut, type ShortcutCommandId } from './keyboard/shortcuts';
 import { AtmosphereCanvas } from './components/AtmosphereCanvas';
 import { copySelection, duplicateSelection, pasteClipboard } from './clipboard/clipboardActions';
@@ -282,6 +285,13 @@ export default function App() {
 
     if (target?.kind === 'folder' && result.entry_ids.length > 0) {
       await store.assignEntriesToFolder(target.id, result.entry_ids);
+    } else if (
+      target?.kind === 'gallery' &&
+      store.activeView === 'folder' &&
+      store.activeFolderId &&
+      result.entry_ids.length > 0
+    ) {
+      await store.assignEntriesToFolder(store.activeFolderId, result.entry_ids);
     } else if (target?.kind === 'library' && target.id === 'trash' && result.entry_ids.length > 0) {
       await store.softDeleteEntries(result.entry_ids);
     } else if (
@@ -296,29 +306,80 @@ export default function App() {
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let unlisten: (() => void) | null = null;
+    let unlistenDrop: (() => void) | null = null;
+    let unlistenDragEnd: (() => void) | null = null;
     let disposed = false;
+
+    void listen('vvault://os-drag-end', () => {
+      externalPathsRef.current = [];
+      const dnd = useDndStore.getState();
+      dnd.setOutboundEntries(null);
+      dnd.endDrag();
+      dnd.endExternal();
+      document.body.classList.remove('vvault-internal-dragging');
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlistenDragEnd = fn;
+      })
+      .catch(() => {});
 
     void getCurrentWebview()
       .onDragDropEvent((event) => {
         const payload = event.payload;
         const scale = window.devicePixelRatio || 1;
+        const dnd = useDndStore.getState();
+        const outbound = dnd.outboundEntries;
+
+        if (outbound && outbound.length > 0) {
+          const entryPayload: DropPayload = { kind: 'entries', ids: outbound };
+          if (payload.type === 'enter' || payload.type === 'over') {
+            const x = payload.position.x / scale;
+            const y = payload.position.y / scale;
+            const target = resolveDropTargetAt(x, y, entryPayload);
+            if (dnd.drag) {
+              dnd.moveDrag(x, y, target);
+            } else {
+              dnd.beginDrag(entryPayload, x, y, target);
+            }
+            return;
+          }
+          if (payload.type === 'drop') {
+            const x = payload.position.x / scale;
+            const y = payload.position.y / scale;
+            const target = resolveDropTargetAt(x, y, entryPayload);
+            externalPathsRef.current = [];
+            dnd.setOutboundEntries(null);
+            dnd.endDrag();
+            dnd.endExternal();
+            document.body.classList.remove('vvault-internal-dragging');
+            if (target) {
+              applyDrop(entryPayload, target);
+            }
+            return;
+          }
+          // On 'leave', hide the in-window ghost while keeping outboundEntries active
+          // so re-entering the window or dropping back in still acts as an internal drag.
+          dnd.endDrag();
+          dnd.endExternal();
+          return;
+        }
+
         if (payload.type === 'enter') {
           externalPathsRef.current = payload.paths;
           const x = payload.position.x / scale;
           const y = payload.position.y / scale;
-          useDndStore
-            .getState()
-            .beginExternal(payload.paths, x, y, resolveDropTargetAt(x, y, 'external'));
+          dnd.beginExternal(payload.paths, x, y, resolveDropTargetAt(x, y, 'external'));
           return;
         }
         if (payload.type === 'over') {
           if (externalPathsRef.current.length === 0) return;
           const x = payload.position.x / scale;
           const y = payload.position.y / scale;
-          useDndStore
-            .getState()
-            .moveExternal(x, y, resolveDropTargetAt(x, y, 'external'));
+          dnd.moveExternal(x, y, resolveDropTargetAt(x, y, 'external'));
           return;
         }
         if (payload.type === 'drop') {
@@ -326,19 +387,19 @@ export default function App() {
           const y = payload.position.y / scale;
           const target = resolveDropTargetAt(x, y, 'external');
           externalPathsRef.current = [];
-          useDndStore.getState().endExternal();
+          dnd.endExternal();
           void handleExternalDrop(payload.paths, target);
           return;
         }
         externalPathsRef.current = [];
-        useDndStore.getState().endExternal();
+        dnd.endExternal();
       })
       .then((fn) => {
         if (disposed) {
           fn();
           return;
         }
-        unlisten = fn;
+        unlistenDrop = fn;
       })
       .catch(() => {
         // Browser previews and non-Tauri hosts do not provide native drop events.
@@ -346,8 +407,10 @@ export default function App() {
 
     return () => {
       disposed = true;
-      unlisten?.();
+      unlistenDrop?.();
+      unlistenDragEnd?.();
       useDndStore.getState().endExternal();
+      useDndStore.getState().setOutboundEntries(null);
     };
   }, []);
 
@@ -464,6 +527,28 @@ export default function App() {
           st.selectAllInGallery();
           return true;
         case 'delete': {
+          const focusZone = useClipboardStore.getState().focusZone;
+          if (focusZone === 'sidebar' && st.selectedFolderIds.length > 0) {
+            const firstFolderId = st.selectedFolderIds[0];
+            const findName = (nodes: typeof st.folders): string => {
+              for (const n of nodes) {
+                if (n.id === firstFolderId) return n.name;
+                const nested = findName(n.children);
+                if (nested) return nested;
+              }
+              return '';
+            };
+            st.setFolderDeleteModal({
+              open: true,
+              folderId: firstFolderId,
+              folderIds: st.selectedFolderIds,
+              folderName:
+                st.selectedFolderIds.length > 1
+                  ? `${st.selectedFolderIds.length} folders`
+                  : findName(st.folders) || 'Folder',
+            });
+            return true;
+          }
           const ids = st.selectedIds;
           if (ids.length === 0) return false;
           const prefs = useAppPreferences.getState().preferences;
@@ -508,12 +593,37 @@ export default function App() {
 
       if (isInput) return;
 
+      const st = useVaultStore.getState();
+      const modalOpen =
+        st.vaultModalOpen ||
+        st.commandPaletteOpen ||
+        st.emmetModalOpen ||
+        st.settingsModalOpen ||
+        st.filtersModalOpen ||
+        st.manageTagsModalOpen ||
+        st.manageFoldersModalOpen ||
+        st.folderDeleteModal.open ||
+        st.shadowGuardOpen ||
+        st.eagleModalOpen ||
+        st.lightboxEntryId !== null;
+
       const command = resolveShortcut(
         e,
         shortcuts,
         (candidate) => candidate.allowInInput !== true,
       );
-      if (command && runShortcutCommand(command.id)) {
+      if (!command) return;
+
+      // Never hijack Ctrl+C / Ctrl+X / Ctrl+A when the user has native text selected or a modal is open
+      const hasTextSelection = Boolean(window.getSelection()?.toString().trim());
+      if (modalOpen && ['copy', 'cut', 'paste', 'select-all', 'delete', 'lightbox'].includes(command.id)) {
+        return;
+      }
+      if ((command.id === 'copy' || command.id === 'cut') && hasTextSelection) {
+        return;
+      }
+
+      if (runShortcutCommand(command.id)) {
         e.preventDefault();
       }
     };
@@ -581,6 +691,25 @@ export default function App() {
       const name = tokenVarName(token);
       if (name) style[name] = value;
     };
+    const allThemes = [...BUILT_IN_THEMES, ...(preferences.customThemes ?? [])];
+    const activeTheme = allThemes.find((t) => t.id === preferences.activeThemeId);
+    if (activeTheme?.tokens) {
+      const t = activeTheme.tokens;
+      if (typeof t.surfaceCanvas === 'string') setVar(praxisVars.surfaceCanvas, t.surfaceCanvas);
+      if (typeof t.surfacePanel === 'string') setVar(praxisVars.surfacePanel, t.surfacePanel);
+      if (typeof t.surfaceElevated === 'string') setVar(praxisVars.surfaceElevated, t.surfaceElevated);
+      if (typeof t.surfaceInset === 'string') setVar(praxisVars.surfaceInset, t.surfaceInset);
+      if (typeof t.borderSubtle === 'string') setVar(praxisVars.borderSubtle, t.borderSubtle);
+      if (typeof t.borderStrong === 'string') setVar(praxisVars.borderStrong, t.borderStrong);
+      if (typeof t.textPrimary === 'string') setVar(praxisVars.textPrimary, t.textPrimary);
+      if (typeof t.textSecondary === 'string') setVar(praxisVars.textSecondary, t.textSecondary);
+      if (typeof t.textMuted === 'string') setVar(praxisVars.textMuted, t.textMuted);
+      if (typeof t.accentPrimary === 'string' && /^#[0-9a-fA-F]{6}$/.test(t.accentPrimary)) {
+        setVar(praxisVars.accentPrimary, t.accentPrimary);
+        setVar(praxisVars.accentSoft, colorWithAlpha(t.accentPrimary, 0.16));
+        setVar(praxisVars.buttonPrimaryBg, t.accentPrimary);
+      }
+    }
     if (preferences.accentColor) {
       setVar(praxisVars.accentPrimary, preferences.accentColor);
       setVar(praxisVars.accentSoft, colorWithAlpha(preferences.accentColor, 0.16));
@@ -592,7 +721,7 @@ export default function App() {
       setVar(praxisVars.controlHeight, '28px');
     }
     return style as React.CSSProperties;
-  }, [preferences.accentColor, preferences.density]);
+  }, [preferences.accentColor, preferences.activeThemeId, preferences.customThemes, preferences.density]);
 
   const appliedStyleVarsRef = useRef<Set<string>>(new Set());
   useEffect(() => {

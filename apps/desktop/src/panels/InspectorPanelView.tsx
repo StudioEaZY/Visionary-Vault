@@ -38,16 +38,15 @@ import {
   type EntryDetailDto,
 } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
-import { useAppPreferences } from '../store/preferencesStore';
+import { type InspectorTab, useAppPreferences } from '../store/preferencesStore';
 import { formatBytes, formatDateShort, sharedStyles, tagBadgeColor } from '../styles/shared';
 import { THUMBNAILABLE_EXTS } from '../components/GalleryCard';
+import { RevealTargetsModal, smartRevealEntry } from '../components/RevealTargetsModal';
 
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
 const MULTI_DETAIL_LIMIT = 200;
-
-type InspectorTab = 'details' | 'tags' | 'folders' | 'ai' | 'fields' | 'properties';
 
 const TAB_DEFS: Array<{ id: InspectorTab; label: string; icon: React.ReactNode }> = [
   { id: 'details', label: 'Details', icon: <Info size={14} /> },
@@ -130,7 +129,7 @@ const styles = stylex.create({
     height: '196px',
     flexShrink: 0,
     borderRadius: '10px',
-    backgroundColor: '#111318',
+    backgroundColor: praxisVars.surfaceInset,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -201,7 +200,10 @@ const styles = stylex.create({
   },
   recessedInset: {
     borderRadius: '9px',
-    backgroundColor: '#26292F',
+    backgroundColor: praxisVars.surfaceInset,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
     padding: '9px 10px',
     display: 'flex',
     flexDirection: 'column',
@@ -335,7 +337,7 @@ const styles = stylex.create({
     width: '116px',
     height: '132px',
     borderRadius: '10px',
-    backgroundColor: '#26292F',
+    backgroundColor: praxisVars.surfaceElevated,
     overflow: 'hidden',
     borderWidth: '1px',
     borderStyle: 'solid',
@@ -455,7 +457,14 @@ export const InspectorPanelView: React.FC = () => {
   const aiSuggestFolders = useVaultStore((s) => s.aiSuggestFolders);
   const addToast = useVaultStore((s) => s.addToast);
 
-  const [tab, setTab] = useState<InspectorTab>('details');
+  const activeTabs = useAppPreferences((s) => s.preferences.inspectorTabs);
+  const updatePreferences = useAppPreferences((s) => s.update);
+  const [lastTabAnchor, setLastTabAnchor] = useState<InspectorTab>('details');
+  const [revealEntryId, setRevealEntryId] = useState<number | null>(null);
+  const [revealInfo, setRevealInfo] = useState<{
+    existing_count: number;
+    hardlink_count: number;
+  } | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
   const [titleEditing, setTitleEditing] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
@@ -501,6 +510,30 @@ export const InspectorPanelView: React.FC = () => {
   }, [selectedIds]);
 
   useEffect(() => {
+    if (selectedIds.length !== 1 || !selectedDetail || vaultTransport.runtimeKind !== 'tauri') {
+      setRevealInfo(null);
+      return;
+    }
+    let alive = true;
+    void vaultTransport
+      .revealTargets(selectedDetail.id)
+      .then((info) => {
+        if (alive) {
+          setRevealInfo({
+            existing_count: info.existing_count,
+            hardlink_count: info.hardlink_count,
+          });
+        }
+      })
+      .catch(() => {
+        if (alive) setRevealInfo(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedIds.length, selectedDetail?.id]);
+
+  useEffect(() => {
     if (selectedIds.length === 1 && selectedDetail) {
       setTitleDraft(selectedDetail.title);
       setNoteDraft(selectedDetail.note);
@@ -514,11 +547,40 @@ export const InspectorPanelView: React.FC = () => {
     selectedDetail?.filename,
   ]);
 
-  useEffect(() => {
-    if (selectedIds.length !== 1 && tab === 'ai') {
-      setTab('details');
+  const visibleTabs = useMemo<InspectorTab[]>(() => {
+    const allowed = selectedIds.length === 1
+      ? activeTabs
+      : activeTabs.filter((id) => id !== 'ai');
+    return allowed.length > 0 ? allowed : ['details'];
+  }, [activeTabs, selectedIds.length]);
+
+  const handleTabClick = (id: InspectorTab, e: React.MouseEvent) => {
+    const allIds = tabDefs.map((t) => t.id);
+    if (e.shiftKey && allIds.includes(lastTabAnchor)) {
+      const a = allIds.indexOf(lastTabAnchor);
+      const b = allIds.indexOf(id);
+      const [lo, hi] = a <= b ? [a, b] : [b, a];
+      const range = allIds.slice(lo, hi + 1);
+      const next = e.ctrlKey || e.metaKey
+        ? Array.from(new Set([...activeTabs, ...range]))
+        : range;
+      updatePreferences({ inspectorTabs: next });
+      return;
     }
-  }, [selectedIds.length, tab]);
+    if (e.ctrlKey || e.metaKey) {
+      const exists = activeTabs.includes(id);
+      const next = exists
+        ? activeTabs.filter((item) => item !== id)
+        : [...activeTabs, id];
+      if (next.length > 0) {
+        updatePreferences({ inspectorTabs: next });
+      }
+      setLastTabAnchor(id);
+      return;
+    }
+    updatePreferences({ inspectorTabs: [id] });
+    setLastTabAnchor(id);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -1308,6 +1370,7 @@ export const InspectorPanelView: React.FC = () => {
 
   const renderAiTab = () => {
     if (!d) return renderLoading('Loading entry details...');
+    const activeDescription = aiResult?.description ?? d.ai_description ?? null;
     return (
       <div {...stylex.props(styles.section)}>
         <div {...stylex.props(styles.sectionHead)}>
@@ -1315,13 +1378,13 @@ export const InspectorPanelView: React.FC = () => {
         </div>
         <div {...stylex.props(sharedStyles.rowWrap)}>
           <PraxisButton
-            label="Describe"
+            label={activeDescription ? 'Regenerate Description' : 'Describe'}
             variant="ghost"
             icon={<Cpu size={12} />}
             isDisabled={aiBusy}
             onClick={() => {
               setAiBusy(true);
-              void aiDescribeEntry(d.id)
+              void aiDescribeEntry(d.id, Boolean(activeDescription))
                 .then((description) => {
                   if (description) setAiResult((previous) => ({ ...previous, description }));
                 })
@@ -1351,18 +1414,18 @@ export const InspectorPanelView: React.FC = () => {
             }}
           />
         </div>
-        {aiResult?.description && (
+        {activeDescription && (
           <div {...stylex.props(styles.recessedInset)}>
             <PraxisText size="xs" color="secondary">
-              {aiResult.description}
+              {activeDescription}
             </PraxisText>
             <PraxisButton
               label="Append to Note"
               variant="ghost"
               onClick={() => {
                 const next = d.note
-                  ? `${d.note}\n\n${aiResult.description}`
-                  : aiResult.description!;
+                  ? `${d.note}\n\n${activeDescription}`
+                  : activeDescription;
                 setNoteDraft(next);
                 void updateEntryMeta(d.id, undefined, next);
               }}
@@ -1658,12 +1721,20 @@ export const InspectorPanelView: React.FC = () => {
                 Storage
               </PraxisText>
               <PraxisText type="code" size="xs">
-                {d.root_id !== null ? 'Local' : 'Virtual'}
+                {d.shadow_mode === 'keep_managed'
+                  ? 'Vault Managed (Shadow)'
+                  : d.shadow_rel_path
+                    ? d.root_id !== null
+                      ? 'Local + Shadow'
+                      : 'Vault Managed (Shadow)'
+                    : d.root_id !== null
+                      ? 'Local'
+                      : 'Virtual'}
               </PraxisText>
             </div>
-            {d.rel_path && (
-              <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
-                {d.rel_path}
+            {(d.rel_path || d.last_known_abs_path) && (
+              <PraxisText type="code" size="xs" color="secondary" maxLines={2}>
+                {d.rel_path ?? d.last_known_abs_path}
               </PraxisText>
             )}
           </div>
@@ -1775,57 +1846,105 @@ export const InspectorPanelView: React.FC = () => {
     );
   };
 
-  const renderTabContent = () => {
-    if (isMulti) {
-      if (tab === 'details') return renderDetailsTab();
-      if (tab === 'tags') return renderTagsTab();
-      if (tab === 'folders') return renderFoldersTab();
-      if (tab === 'fields') return renderFieldsTab();
-      if (tab === 'properties') return renderPropertiesTab();
-      return null;
-    }
-    if (!d) return renderLoading(detailLoading ? 'Loading entry details...' : 'Select an entry');
-    if (tab === 'details') return renderDetailsTab();
-    if (tab === 'tags') return renderTagsTab();
-    if (tab === 'folders') return renderFoldersTab();
-    if (tab === 'ai') return renderAiTab();
-    if (tab === 'fields') return renderFieldsTab();
-    if (tab === 'properties') return renderPropertiesTab();
+  const renderSingleTab = (id: InspectorTab) => {
+    if (id === 'details') return renderDetailsTab();
+    if (id === 'tags') return renderTagsTab();
+    if (id === 'folders') return renderFoldersTab();
+    if (id === 'ai') return renderAiTab();
+    if (id === 'fields') return renderFieldsTab();
+    if (id === 'properties') return renderPropertiesTab();
     return null;
+  };
+
+  const renderTabContent = () => {
+    if (!isMulti && !d) {
+      return renderLoading(detailLoading ? 'Loading entry details...' : 'Select an entry');
+    }
+    const ordered = tabDefs.map((t) => t.id).filter((id) => visibleTabs.includes(id));
+    if (ordered.length <= 1) {
+      return renderSingleTab(ordered[0] ?? 'details');
+    }
+    return (
+      <>
+        {ordered.map((id, idx) => (
+          <React.Fragment key={id}>
+            {idx > 0 && <div {...stylex.props(styles.hairlineDivider)} />}
+            {renderSingleTab(id)}
+          </React.Fragment>
+        ))}
+      </>
+    );
   };
 
   return (
     <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
       <div {...stylex.props(styles.tabBar)}>
         <div {...stylex.props(styles.tabs)}>
-          {tabDefs.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-label={item.label}
-              title={item.label}
-              aria-pressed={tab === item.id}
-              onClick={() => setTab(item.id)}
-              {...stylex.props(styles.tabButton, tab === item.id && styles.tabButtonActive)}
-            >
-              {item.icon}
-            </button>
-          ))}
+          {tabDefs.map((item) => {
+            const isSelected = visibleTabs.includes(item.id);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={item.label}
+                title={`${item.label} (Ctrl+Click to stack · Shift+Click for range)`}
+                aria-pressed={isSelected}
+                onClick={(e) => handleTabClick(item.id, e)}
+                {...stylex.props(styles.tabButton, isSelected && styles.tabButtonActive)}
+              >
+                {item.icon}
+              </button>
+            );
+          })}
         </div>
         {!isMulti && d && (
           <div {...stylex.props(styles.tabActions)}>
             {vaultTransport.runtimeKind === 'tauri' && (
-              <PraxisIconButton
-                size="sm"
-                variant="ghost"
-                icon={<FolderOpen size={13} />}
-                ariaLabel="Reveal in Explorer"
-                onClick={() =>
-                  void vaultTransport
-                    .revealInOs(d.id)
-                    .catch((error) => addToast(String(error), 'error'))
-                }
-              />
+              <>
+                {revealInfo && (
+                  <span
+                    title={
+                      revealInfo.hardlink_count > 1 || revealInfo.existing_count > 1
+                        ? `${revealInfo.existing_count} file location(s), ${revealInfo.hardlink_count} OS hardlink(s)`
+                        : 'Normal single file'
+                    }
+                    style={{
+                      fontSize: 10,
+                      fontWeight: 600,
+                      padding: '1px 5px',
+                      borderRadius: 999,
+                      border: `1px solid ${praxisVars.borderSubtle}`,
+                      color:
+                        revealInfo.hardlink_count > 1 || revealInfo.existing_count > 1
+                          ? praxisVars.accentPrimary
+                          : praxisVars.textMuted,
+                      background:
+                        revealInfo.hardlink_count > 1 || revealInfo.existing_count > 1
+                          ? praxisVars.accentSoft
+                          : 'transparent',
+                      whiteSpace: 'nowrap',
+                      userSelect: 'none',
+                    }}
+                  >
+                    {revealInfo.hardlink_count > 1
+                      ? `${revealInfo.hardlink_count} links`
+                      : revealInfo.existing_count > 1
+                        ? `${revealInfo.existing_count} copies`
+                        : 'Normal'}
+                  </span>
+                )}
+                <PraxisIconButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<FolderOpen size={13} />}
+                  ariaLabel="Reveal in Explorer"
+                  onClick={() =>
+                    void smartRevealEntry(d.id, setRevealEntryId, (msg) =>
+                      addToast(msg, 'error'),
+                    )
+                  }
+                />
+              </>
             )}
             <PraxisIconButton
               size="sm"
@@ -1842,6 +1961,7 @@ export const InspectorPanelView: React.FC = () => {
         )}
       </div>
       <div {...stylex.props(styles.scroll)}>{renderTabContent()}</div>
+      <RevealTargetsModal entryId={revealEntryId} onClose={() => setRevealEntryId(null)} />
     </div>
   );
 };

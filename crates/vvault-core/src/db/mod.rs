@@ -7,7 +7,8 @@ use rusqlite::{params, Connection, OpenFlags};
 use crate::CoreError;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "1";
+pub const SCHEMA_VERSION: &str = "2";
+const USER_VERSION: i64 = 2;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -22,7 +23,9 @@ impl VaultDb {
             return Err(CoreError::Validation("vault name cannot be empty".into()));
         }
         fs::create_dir_all(vault_dir)?;
-        fs::create_dir_all(vault_dir.join("thumbs"))?;
+        fs::create_dir_all(vault_dir.join("library").join("files"))?;
+        fs::create_dir_all(vault_dir.join("library").join("clipboard"))?;
+        fs::create_dir_all(vault_dir.join("library").join("thumbs"))?;
         fs::create_dir_all(vault_dir.join("snapshots"))?;
         fs::create_dir_all(vault_dir.join("backups"))?;
         fs::create_dir_all(vault_dir.join("shadow"))?;
@@ -39,10 +42,15 @@ impl VaultDb {
         let writer = open_writer(&db_path)?;
         writer.execute_batch(SCHEMA_SQL)?;
         apply_migrations(&writer)?;
+        let _ = writer.execute_batch(&format!("PRAGMA user_version = {USER_VERSION};"));
         let now = now_iso();
         writer.execute(
             "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('schema_version', ?1)",
             params![SCHEMA_VERSION],
+        )?;
+        writer.execute(
+            "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('storage_layout_version', '3')",
+            [],
         )?;
         writer.execute(
             "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('vault_name', ?1)",
@@ -71,15 +79,27 @@ impl VaultDb {
             )));
         }
 
-        fs::create_dir_all(vault_dir.join("thumbs"))?;
+        fs::create_dir_all(vault_dir.join("library").join("files"))?;
+        fs::create_dir_all(vault_dir.join("library").join("clipboard"))?;
+        fs::create_dir_all(vault_dir.join("library").join("thumbs"))?;
         fs::create_dir_all(vault_dir.join("snapshots"))?;
         fs::create_dir_all(vault_dir.join("backups"))?;
         fs::create_dir_all(vault_dir.join("shadow"))?;
         fs::create_dir_all(vault_dir.join("logs"))?;
 
         let writer = open_writer(&db_path)?;
-        writer.execute_batch(SCHEMA_SQL)?;
-        apply_migrations(&writer)?;
+        let cur_uv: i64 = writer
+            .query_row("PRAGMA user_version;", [], |r| r.get(0))
+            .unwrap_or(0);
+        if cur_uv < USER_VERSION {
+            writer.execute_batch(SCHEMA_SQL)?;
+            apply_migrations(&writer)?;
+            let _ = writer.execute_batch(&format!("PRAGMA user_version = {USER_VERSION};"));
+            let _ = writer.execute(
+                "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('schema_version', ?1)",
+                params![SCHEMA_VERSION],
+            );
+        }
         let reader = open_reader(&db_path)?;
 
         Ok(Self {
@@ -101,6 +121,39 @@ impl VaultDb {
         }
         let reader = open_reader(&db_path)?;
         let writer = open_reader(&db_path)?;
+        Ok(Self {
+            vault_dir: vault_dir.to_path_buf(),
+            db_path,
+            writer,
+            reader,
+        })
+    }
+
+    /// Opens a single lightweight read-only SQLite connection (used by the Tauri read pool
+    /// so read queries do not pay for 2 connections + 10 PRAGMAs per request).
+    pub fn open_single_reader(vault_dir: &Path) -> Result<Connection, CoreError> {
+        let db_path = vault_dir.join("vault.sqlite");
+        if !db_path.exists() {
+            return Err(CoreError::NotFound(format!(
+                "vault.sqlite not found in {}",
+                vault_dir.display()
+            )));
+        }
+        open_reader(&db_path)
+    }
+
+    /// Wraps a read-only `VaultDb` using a single connection opened via `open_readonly_fast`.
+    /// Callers must only use `self.reader` (never `self.writer`) on this handle.
+    pub fn open_readonly_fast(vault_dir: &Path) -> Result<Self, CoreError> {
+        let db_path = vault_dir.join("vault.sqlite");
+        if !db_path.exists() {
+            return Err(CoreError::NotFound(format!(
+                "vault.sqlite not found in {}",
+                vault_dir.display()
+            )));
+        }
+        let reader = open_reader(&db_path)?;
+        let writer = Connection::open_in_memory()?;
         Ok(Self {
             vault_dir: vault_dir.to_path_buf(),
             db_path,
@@ -195,6 +248,15 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
     }
     if !table_has_column(conn, "entries", "source_external_id")? {
         conn.execute_batch("ALTER TABLE entries ADD COLUMN source_external_id TEXT;")?;
+    }
+    if !table_has_column(conn, "entries", "last_known_abs_path")? {
+        conn.execute_batch("ALTER TABLE entries ADD COLUMN last_known_abs_path TEXT;")?;
+    }
+    if !table_has_column(conn, "entries", "ai_description")? {
+        conn.execute_batch("ALTER TABLE entries ADD COLUMN ai_description TEXT;")?;
+    }
+    if !table_has_column(conn, "salvage_palettes", "lore")? {
+        conn.execute_batch("ALTER TABLE salvage_palettes ADD COLUMN lore TEXT;")?;
     }
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_entries_source_external_id ON entries(source_external_id);

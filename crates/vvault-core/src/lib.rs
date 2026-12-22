@@ -9,6 +9,7 @@ pub mod media;
 pub mod messages;
 pub mod shadow;
 pub mod snapshot;
+pub mod storage;
 
 pub use ai::{ai_secret_status, delete_ai_secret, set_ai_secret};
 pub use db::{hex_to_rgb_oklab, normalize_hex, refresh_entry_fts, slugify_tag, VaultDb};
@@ -27,6 +28,12 @@ pub use fs_engine::{
 pub use shadow::{
     check_same_volume, ensure_shadow_copy, ensure_shadow_hardlink, query_shadow_reconcile_queue,
     reconcile_shadow_entries, resolve_shadow_batch, set_root_shadow_enabled, VolumeCheckInfo,
+};
+pub use storage::{
+    clipboard_dir, clipboard_month_dir, current_month_bucket, entry_thumb_path,
+    file_hardlink_count, library_dir, library_files_dir, library_files_root, remove_entry_storage,
+    resolve_existing_thumb, shadow_dir, shadow_month_dir, strip_windows_verbatim, thumb_bucket_dir,
+    thumb_bucket_name, thumbs_dir, STORAGE_LAYOUT_VERSION,
 };
 pub use media::{
     extract_colors_from_text, extract_palette_from_rgba, generate_thumbnail_and_palette,

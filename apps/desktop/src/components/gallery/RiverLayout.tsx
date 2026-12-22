@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { EntryCardDto } from '../../transport';
 import type { ExtensionDisplayMode } from '../../store/vaultStore';
 import { GalleryCard } from '../GalleryCard';
@@ -11,7 +11,6 @@ interface RiverLayoutProps {
   targetHeight: number;
   scrollElement: HTMLDivElement | null;
   selectedSet: Set<number>;
-  selectedIds: number[];
   showName: boolean;
   extensionDisplay: ExtensionDisplayMode;
   ensureRangeLoaded: (start: number, end: number) => void;
@@ -57,7 +56,6 @@ export const RiverLayout: React.FC<RiverLayoutProps> = ({
   targetHeight,
   scrollElement,
   selectedSet,
-  selectedIds,
   showName,
   extensionDisplay,
   ensureRangeLoaded,
@@ -70,7 +68,6 @@ export const RiverLayout: React.FC<RiverLayoutProps> = ({
     height: 760,
   });
   const rafRef = useRef<number | null>(null);
-  const previousLayoutRef = useRef<{ rows: RiverRow[]; placed: PlacedItem[] } | null>(null);
 
   useEffect(() => {
     if (!scrollElement) return;
@@ -175,39 +172,6 @@ export const RiverLayout: React.FC<RiverLayoutProps> = ({
     };
   }, [totalCount, cardsByIndex, viewportWidth, targetHeight, footerOverhead]);
 
-  // Lazy pages replace UNKNOWN_ASPECT with real dimensions, which can reflow rows
-  // above the fold. Keep the first visible row anchored so the viewport does not
-  // jump while the user is reading the gallery.
-  useLayoutEffect(() => {
-    const element = scrollElement;
-    const previous = previousLayoutRef.current;
-    if (element && previous && previous.rows.length > 0) {
-      const scrollTop = element.scrollTop;
-      const anchorRow =
-        previous.rows.find((row) => row.top + row.height > scrollTop + 1) ??
-        previous.rows[previous.rows.length - 1];
-      const anchor = anchorRow.items[0];
-      if (anchor) {
-        const offset = anchor.top - scrollTop;
-        const next = layout.placed[anchor.index];
-        if (next) {
-          const desiredTop = Math.max(0, next.top - offset);
-          if (Math.abs(desiredTop - scrollTop) > 0.5) {
-            const previousBehavior = element.style.scrollBehavior;
-            element.style.scrollBehavior = 'auto';
-            element.scrollTop = desiredTop;
-            element.style.scrollBehavior = previousBehavior;
-            setScrollState({
-              top: element.scrollTop,
-              height: element.clientHeight || 760,
-            });
-          }
-        }
-      }
-    }
-    previousLayoutRef.current = { rows: layout.rows, placed: layout.placed };
-  }, [layout, scrollElement]);
-
   const visibleItems = useMemo(() => {
     const overscan = 560;
     const minY = Math.max(0, scrollState.top - overscan);
@@ -240,6 +204,8 @@ export const RiverLayout: React.FC<RiverLayoutProps> = ({
             left: 0,
             width: item.width,
             transform: `translate3d(${Math.round(item.left)}px, ${Math.round(item.top)}px, 0)`,
+            willChange: 'transform',
+            contain: 'layout style paint',
           }}
         >
           {item.card ? (
@@ -251,7 +217,6 @@ export const RiverLayout: React.FC<RiverLayoutProps> = ({
               boxHeight={item.mediaHeight}
               showName={showName}
               extensionDisplay={extensionDisplay}
-              selectedIds={selectedIds}
               onSelect={onSelect}
               onDoubleClick={onDoubleClick}
               onContextMenu={onContextMenu}

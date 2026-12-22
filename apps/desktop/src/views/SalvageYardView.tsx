@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { Copy, Cpu, Ghost, LayoutGrid, RotateCcw, Trash2, X } from 'lucide-react';
+import { Copy, Cpu, Ghost, HelpCircle, LayoutGrid, RotateCcw, Trash2, X } from 'lucide-react';
 import { PraxisButton, PraxisText } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import {
@@ -14,6 +14,7 @@ import { formatDateShort } from '../styles/shared';
 import type { SalvagePaletteDto } from '../transport';
 
 type VisualizerMode = 'stripe' | 'bubble' | 'grid';
+const COPY_GUIDE_KEY = 'vvault.salvageCopyGuideDismissed';
 
 const styles = stylex.create({
   root: {
@@ -22,19 +23,42 @@ const styles = stylex.create({
     height: '100%',
     display: 'flex',
     flexDirection: 'column',
-    backgroundColor: '#050505',
+    backgroundColor: praxisVars.surfaceCanvas,
     backgroundImage:
-      'radial-gradient(circle at 20% 15%, rgba(220, 38, 38, 0.08), transparent 44%), radial-gradient(circle at 80% 85%, rgba(16, 185, 129, 0.06), transparent 46%)',
-    color: '#f3f4f6',
+      'radial-gradient(circle at 20% 15%, rgba(220, 38, 38, 0.06), transparent 44%), radial-gradient(circle at 80% 85%, rgba(16, 185, 129, 0.05), transparent 46%)',
+    color: praxisVars.textPrimary,
     fontFamily: praxisVars.fontUi,
     overflowY: 'auto',
     padding: '22px 24px 72px',
   },
-  escapePill: {
+  topActions: {
     position: 'absolute',
     top: '16px',
     right: '20px',
     zIndex: 25,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '8px',
+  },
+  helpPill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '28px',
+    height: '28px',
+    borderRadius: '999px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    backgroundColor: praxisVars.surfacePanel,
+    color: praxisVars.textSecondary,
+    cursor: 'pointer',
+    ':hover': {
+      color: praxisVars.textPrimary,
+      borderColor: praxisVars.borderStrong,
+    },
+  },
+  escapePill: {
     display: 'inline-flex',
     alignItems: 'center',
     gap: '6px',
@@ -44,18 +68,33 @@ const styles = stylex.create({
     borderWidth: '1px',
     borderStyle: 'solid',
     borderColor: 'rgba(239, 68, 68, 0.45)',
-    backgroundColor: 'rgba(127, 29, 29, 0.35)',
-    color: '#fecaca',
+    backgroundColor: 'rgba(239, 68, 68, 0.14)',
+    color: '#dc2626',
     fontSize: '10.5px',
     fontWeight: 700,
     letterSpacing: '0.1em',
     textTransform: 'uppercase',
     cursor: 'pointer',
-    backdropFilter: 'blur(10px)',
     ':hover': {
-      backgroundColor: 'rgba(185, 28, 28, 0.5)',
-      color: '#ffffff',
+      backgroundColor: 'rgba(239, 68, 68, 0.28)',
+      color: praxisVars.textPrimary,
     },
+  },
+  guideBanner: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '12px',
+    padding: '10px 14px',
+    marginBottom: '16px',
+    borderRadius: '10px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderStrong,
+    backgroundColor: praxisVars.surfacePanel,
+    color: praxisVars.textSecondary,
+    fontSize: '12px',
+    lineHeight: 1.45,
   },
   emptyCenter: {
     flex: 1,
@@ -71,14 +110,14 @@ const styles = stylex.create({
     width: '56px',
     height: '56px',
     borderRadius: '999px',
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: praxisVars.surfaceElevated,
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: praxisVars.borderSubtle,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    color: '#9ca3af',
+    color: praxisVars.textMuted,
   },
   heroTitle: {
     margin: 0,
@@ -86,22 +125,24 @@ const styles = stylex.create({
     fontWeight: 900,
     letterSpacing: '0.06em',
     textTransform: 'uppercase',
+    color: praxisVars.textPrimary,
   },
   heroMuted: {
-    color: '#6b7280',
+    color: praxisVars.textMuted,
   },
   heroSub: {
     maxWidth: '340px',
     fontSize: '11.5px',
     lineHeight: '1.5',
-    color: '#6b7280',
+    color: praxisVars.textSecondary,
   },
   heroRow: {
     display: 'flex',
     alignItems: 'baseline',
     gap: '12px',
     marginBottom: '18px',
-    paddingRight: '110px',
+    paddingRight: '150px',
+    flexWrap: 'wrap',
   },
   grid: {
     display: 'grid',
@@ -111,10 +152,10 @@ const styles = stylex.create({
   card: {
     position: 'relative',
     borderRadius: '12px',
-    backgroundColor: '#101116',
+    backgroundColor: praxisVars.surfacePanel,
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: praxisVars.borderSubtle,
     padding: '14px',
     display: 'flex',
     flexDirection: 'column',
@@ -125,7 +166,7 @@ const styles = stylex.create({
     cursor: 'pointer',
     ':hover': {
       transform: 'rotate(0deg) translateY(-2px)',
-      borderColor: 'rgba(255, 255, 255, 0.2)',
+      borderColor: praxisVars.borderStrong,
     },
   },
   cardSelected: {
@@ -140,9 +181,9 @@ const styles = stylex.create({
     width: '72px',
     textAlign: 'center',
     transform: 'rotate(-38deg)',
-    backgroundColor: 'rgba(239, 68, 68, 0.24)',
-    borderBlock: '1px solid rgba(239, 68, 68, 0.45)',
-    color: '#fca5a5',
+    backgroundColor: 'rgba(239, 68, 68, 0.18)',
+    borderBlock: '1px solid rgba(239, 68, 68, 0.4)',
+    color: '#ef4444',
     fontSize: '9px',
     fontWeight: 800,
     letterSpacing: '0.12em',
@@ -154,6 +195,8 @@ const styles = stylex.create({
     height: '52px',
     borderRadius: '8px',
     overflow: 'hidden',
+    userSelect: 'none',
+    touchAction: 'none',
   },
   bubbleViz: {
     display: 'flex',
@@ -163,13 +206,15 @@ const styles = stylex.create({
     height: '52px',
     paddingInline: '8px',
     borderRadius: '8px',
-    backgroundColor: 'rgba(255,255,255,0.03)',
+    backgroundColor: praxisVars.surfaceInset,
+    userSelect: 'none',
+    touchAction: 'none',
   },
   bubbleDot: {
     width: '30px',
     height: '30px',
     borderRadius: '999px',
-    border: '1.5px solid rgba(255,255,255,0.22)',
+    border: '1.5px solid rgba(128,128,128,0.35)',
     cursor: 'pointer',
     padding: 0,
   },
@@ -178,6 +223,19 @@ const styles = stylex.create({
     gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
     gap: '4px',
     height: '52px',
+    userSelect: 'none',
+    touchAction: 'none',
+  },
+  loreBox: {
+    padding: '7px 9px',
+    borderRadius: '8px',
+    backgroundColor: praxisVars.surfaceInset,
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    fontSize: '11.5px',
+    lineHeight: 1.45,
+    color: praxisVars.textSecondary,
   },
   scrubber: {
     position: 'sticky',
@@ -188,25 +246,25 @@ const styles = stylex.create({
     gap: '6px',
     padding: '6px 12px',
     borderRadius: '999px',
-    backgroundColor: 'rgba(15, 16, 22, 0.9)',
+    backgroundColor: praxisVars.surfacePanel,
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    backdropFilter: 'blur(12px)',
+    borderColor: praxisVars.borderStrong,
     marginTop: '24px',
     zIndex: 20,
+    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.2)',
   },
   scrubPill: {
     border: 'none',
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    color: '#9ca3af',
+    backgroundColor: praxisVars.surfaceInset,
+    color: praxisVars.textSecondary,
     borderRadius: '999px',
     padding: '4px 10px',
     fontSize: '11px',
     cursor: 'pointer',
     ':hover': {
-      color: '#ffffff',
-      backgroundColor: 'rgba(255, 255, 255, 0.14)',
+      color: praxisVars.textPrimary,
+      backgroundColor: praxisVars.surfaceElevated,
     },
   },
 });
@@ -224,16 +282,48 @@ export const SalvageYardView: React.FC = () => {
   const [loreById, setLoreById] = useState<Record<number, string>>({});
   const [vizById, setVizById] = useState<Record<number, VisualizerMode>>({});
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [showCopyGuide, setShowCopyGuide] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(COPY_GUIDE_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [swatchDrag, setSwatchDrag] = useState<{
+    itemId: number;
+    anchor: number;
+    current: number;
+  } | null>(null);
+  const [selectedSwatches, setSelectedSwatches] = useState<{
+    itemId: number;
+    indices: number[];
+    anchor: number;
+  } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
     y: number;
     item: SalvagePaletteDto;
   } | null>(null);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const swatchDragRef = useRef<{
+    itemId: number;
+    anchor: number;
+    current: number;
+    colors: string[];
+  } | null>(null);
 
   useEffect(() => {
     void loadSalvage();
   }, [loadSalvage]);
+
+  const dismissCopyGuide = () => {
+    setShowCopyGuide(false);
+    try {
+      localStorage.setItem(COPY_GUIDE_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const cohorts = useMemo(() => {
     const map = new Map<string, number>();
@@ -254,11 +344,96 @@ export const SalvageYardView: React.FC = () => {
     });
   };
 
-  const handleLore = async (id: number) => {
-    const lore = await generateSalvageLore(id);
+  const handleLore = async (item: SalvagePaletteDto, force = false) => {
+    const lore = await generateSalvageLore(item.id, force);
     if (lore) {
-      setLoreById((prev) => ({ ...prev, [id]: lore }));
+      setLoreById((prev) => ({ ...prev, [item.id]: lore }));
     }
+  };
+
+  const copyColorsList = (hexes: string[]) => {
+    if (hexes.length === 0) return;
+    const text = hexes.join(', ');
+    void navigator.clipboard?.writeText(text);
+    addToast(hexes.length === 1 ? `Copied ${text}` : `Copied ${hexes.length} colors: ${text}`, 'info');
+  };
+
+  const beginSwatchPointer = (item: SalvagePaletteDto, idx: number, e: React.PointerEvent) => {
+    e.stopPropagation();
+    if (e.button !== 0) return;
+    // Let Ctrl/Shift click selection run in onClick
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    swatchDragRef.current = { itemId: item.id, anchor: idx, current: idx, colors: item.colors };
+    setSwatchDrag({ itemId: item.id, anchor: idx, current: idx });
+
+    const onUp = () => {
+      window.removeEventListener('pointerup', onUp, true);
+      const drag = swatchDragRef.current;
+      swatchDragRef.current = null;
+      setSwatchDrag(null);
+      if (!drag) return;
+      const [lo, hi] = drag.anchor <= drag.current ? [drag.anchor, drag.current] : [drag.current, drag.anchor];
+      if (hi > lo) {
+        copyColorsList(drag.colors.slice(lo, hi + 1));
+        setSelectedSwatches({
+          itemId: drag.itemId,
+          indices: Array.from({ length: hi - lo + 1 }, (_, i) => lo + i),
+          anchor: drag.anchor,
+        });
+      }
+    };
+    window.addEventListener('pointerup', onUp, true);
+  };
+
+  const enterSwatchPointer = (itemId: number, idx: number) => {
+    if (!swatchDragRef.current || swatchDragRef.current.itemId !== itemId) return;
+    swatchDragRef.current.current = idx;
+    setSwatchDrag({ itemId, anchor: swatchDragRef.current.anchor, current: idx });
+  };
+
+  const clickSwatch = (item: SalvagePaletteDto, idx: number, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (e.shiftKey && selectedSwatches && selectedSwatches.itemId === item.id) {
+      const [lo, hi] =
+        selectedSwatches.anchor <= idx
+          ? [selectedSwatches.anchor, idx]
+          : [idx, selectedSwatches.anchor];
+      const range = Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+      setSelectedSwatches({ itemId: item.id, indices: range, anchor: selectedSwatches.anchor });
+      copyColorsList(range.map((i) => item.colors[i]).filter(Boolean));
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      const base =
+        selectedSwatches && selectedSwatches.itemId === item.id ? selectedSwatches.indices : [];
+      const next = base.includes(idx)
+        ? base.filter((i) => i !== idx)
+        : [...base, idx].sort((a, b) => a - b);
+      setSelectedSwatches({ itemId: item.id, indices: next, anchor: idx });
+      if (next.length > 0) {
+        copyColorsList(next.map((i) => item.colors[i]).filter(Boolean));
+      }
+      return;
+    }
+    // Plain click copies the single color (drag copy handled in pointerup when hi > lo)
+    if (!swatchDrag) {
+      setSelectedSwatches({ itemId: item.id, indices: [idx], anchor: idx });
+      copyColorsList([item.colors[idx]]);
+    }
+  };
+
+  const isSwatchHighlighted = (itemId: number, idx: number) => {
+    if (swatchDrag && swatchDrag.itemId === itemId) {
+      const [lo, hi] =
+        swatchDrag.anchor <= swatchDrag.current
+          ? [swatchDrag.anchor, swatchDrag.current]
+          : [swatchDrag.current, swatchDrag.anchor];
+      return idx >= lo && idx <= hi;
+    }
+    if (selectedSwatches && selectedSwatches.itemId === itemId) {
+      return selectedSwatches.indices.includes(idx);
+    }
+    return false;
   };
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -270,10 +445,7 @@ export const SalvageYardView: React.FC = () => {
         id: 'copy-all',
         label: 'Copy Hexes',
         icon: <Copy size={14} />,
-        onClick: () => {
-          void navigator.clipboard.writeText(ctxMenu.item.colors.join(', '));
-          addToast('Copied palette hexes', 'info');
-        },
+        onClick: () => copyColorsList(ctxMenu.item.colors),
       },
       {
         id: 'restore',
@@ -289,16 +461,17 @@ export const SalvageYardView: React.FC = () => {
         onClick: () => void deleteSalvage(ctxMenu.item.id),
       },
     ];
-  }, [ctxMenu, addToast, restoreSalvage, deleteSalvage]);
+  }, [ctxMenu, restoreSalvage, deleteSalvage]);
 
   const ctxItems = useMemo<VaultMenuItem[]>(() => {
     if (!ctxMenu) return [];
+    const hasLore = Boolean(loreById[ctxMenu.item.id] ?? ctxMenu.item.lore);
     return [
       {
         id: 'lore',
-        label: 'Generate AI Epitaph',
+        label: hasLore ? 'Regenerate AI Epitaph' : 'Generate AI Epitaph',
         icon: <Cpu size={13} />,
-        onClick: () => void handleLore(ctxMenu.item.id),
+        onClick: () => void handleLore(ctxMenu.item, hasLore),
       },
       {
         id: 'restore',
@@ -315,18 +488,52 @@ export const SalvageYardView: React.FC = () => {
         onClick: () => void deleteSalvage(ctxMenu.item.id),
       },
     ];
-  }, [ctxMenu, restoreSalvage, deleteSalvage]);
+  }, [ctxMenu, loreById, restoreSalvage, deleteSalvage]);
+
+  const gridStyle: React.CSSProperties =
+    salvagePreferences.salvageColumns === 0
+      ? {
+          gridTemplateColumns: `repeat(auto-fill, minmax(${Math.min(salvagePreferences.salvageMaxWidth, 280)}px, ${salvagePreferences.salvageMaxWidth}px))`,
+          gap: salvagePreferences.salvageGap,
+        }
+      : {
+          gridTemplateColumns: `repeat(${salvagePreferences.salvageColumns}, minmax(0, 1fr))`,
+          gap: salvagePreferences.salvageGap,
+        };
 
   return (
     <div {...stylex.props(styles.root)}>
-      <button
-        type="button"
-        onClick={() => void setView('all')}
-        {...stylex.props(styles.escapePill)}
-      >
-        <X size={11} />
-        <span>Escape</span>
-      </button>
+      <div {...stylex.props(styles.topActions)}>
+        <button
+          type="button"
+          title="Swatch multi-copy guide"
+          aria-label="Toggle multi-color copy guide"
+          onClick={() => setShowCopyGuide((v) => !v)}
+          {...stylex.props(styles.helpPill)}
+        >
+          <HelpCircle size={13} />
+        </button>
+        <button
+          type="button"
+          onClick={() => void setView('all')}
+          {...stylex.props(styles.escapePill)}
+        >
+          <X size={11} />
+          <span>Escape</span>
+        </button>
+      </div>
+
+      {showCopyGuide && (
+        <div {...stylex.props(styles.guideBanner)}>
+          <div>
+            <strong>Copy colors fast:</strong> Click any swatch to copy a single hex. Click and
+            drag across swatches to copy a range at once, or use <strong>Ctrl+Click</strong> /{' '}
+            <strong>Shift+Click</strong> to pick multiple colors. Click <strong>?</strong> anytime
+            to show this tip again.
+          </div>
+          <PraxisButton label="Got it" variant="secondary" onClick={dismissCopyGuide} />
+        </div>
+      )}
 
       {salvageData.window.length === 0 ? (
         <div {...stylex.props(styles.emptyCenter)}>
@@ -352,17 +559,12 @@ export const SalvageYardView: React.FC = () => {
             </PraxisText>
           </div>
 
-          <div
-            {...stylex.props(styles.grid)}
-            style={{
-              gridTemplateColumns: `repeat(${salvagePreferences.salvageColumns}, minmax(0, ${salvagePreferences.salvageMaxWidth}px))`,
-              gap: salvagePreferences.salvageGap,
-            }}
-          >
+          <div {...stylex.props(styles.grid)} style={gridStyle}>
             {salvageData.window.map((item, idx) => {
               const mode = vizById[item.id] ?? 'stripe';
               const tilt = idx % 2 === 0 ? '-0.8deg' : '0.8deg';
               const isSelected = selectedSet.has(item.id);
+              const loreText = loreById[item.id] ?? item.lore ?? null;
               const monthKey = formatDateShort(item.date_of_death).slice(0, 7) || 'Archive';
               return (
                 <div
@@ -392,10 +594,19 @@ export const SalvageYardView: React.FC = () => {
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', paddingLeft: 26 }}>
                     <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div
+                        style={{
+                          fontSize: 13.5,
+                          fontWeight: 700,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          color: praxisVars.textPrimary,
+                        }}
+                      >
                         {item.title}
                       </div>
-                      <div style={{ fontSize: 11, color: '#9ca3af' }}>
+                      <div style={{ fontSize: 11, color: praxisVars.textMuted }}>
                         {item.cause_of_death} · {formatDateShort(item.date_of_death)}
                       </div>
                     </div>
@@ -410,9 +621,9 @@ export const SalvageYardView: React.FC = () => {
                         height: 24,
                         paddingInline: 8,
                         borderRadius: 999,
-                        border: '1px solid rgba(255,255,255,0.12)',
-                        backgroundColor: 'rgba(255,255,255,0.06)',
-                        color: '#d1d5db',
+                        border: `1px solid ${praxisVars.borderSubtle}`,
+                        backgroundColor: praxisVars.surfaceInset,
+                        color: praxisVars.textSecondary,
                         fontSize: 10.5,
                         cursor: 'pointer',
                       }}
@@ -424,84 +635,87 @@ export const SalvageYardView: React.FC = () => {
 
                   {mode === 'stripe' && (
                     <div {...stylex.props(styles.stripeViz)}>
-                      {item.colors.map((hex) => (
-                        <button
-                          key={hex}
-                          type="button"
-                          title={`Copy ${hex}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void navigator.clipboard.writeText(hex);
-                            addToast(`Copied ${hex}`, 'info');
-                          }}
-                          style={{ flex: 1, border: 'none', cursor: 'pointer', backgroundColor: hex }}
-                        />
-                      ))}
+                      {item.colors.map((hex, sIdx) => {
+                        const hot = isSwatchHighlighted(item.id, sIdx);
+                        return (
+                          <button
+                            key={`${hex}-${sIdx}`}
+                            type="button"
+                            title={`${hex} (click to copy · drag or Ctrl/Shift for range)`}
+                            onPointerDown={(e) => beginSwatchPointer(item, sIdx, e)}
+                            onPointerEnter={() => enterSwatchPointer(item.id, sIdx)}
+                            onClick={(e) => clickSwatch(item, sIdx, e)}
+                            style={{
+                              flex: 1,
+                              border: hot ? '2px solid #ffffff' : 'none',
+                              boxShadow: hot ? 'inset 0 0 0 1px rgba(0,0,0,0.55)' : 'none',
+                              cursor: 'pointer',
+                              backgroundColor: hex,
+                            }}
+                          />
+                        );
+                      })}
                     </div>
                   )}
 
                   {mode === 'bubble' && (
                     <div {...stylex.props(styles.bubbleViz)}>
-                      {item.colors.map((hex) => (
-                        <button
-                          key={hex}
-                          type="button"
-                          title={`Copy ${hex}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void navigator.clipboard.writeText(hex);
-                            addToast(`Copied ${hex}`, 'info');
-                          }}
-                          {...stylex.props(styles.bubbleDot)}
-                          style={{ backgroundColor: hex }}
-                        />
-                      ))}
+                      {item.colors.map((hex, sIdx) => {
+                        const hot = isSwatchHighlighted(item.id, sIdx);
+                        return (
+                          <button
+                            key={`${hex}-${sIdx}`}
+                            type="button"
+                            title={`${hex} (click to copy · drag or Ctrl/Shift for range)`}
+                            onPointerDown={(e) => beginSwatchPointer(item, sIdx, e)}
+                            onPointerEnter={() => enterSwatchPointer(item.id, sIdx)}
+                            onClick={(e) => clickSwatch(item, sIdx, e)}
+                            {...stylex.props(styles.bubbleDot)}
+                            style={{
+                              backgroundColor: hex,
+                              transform: hot ? 'scale(1.18)' : undefined,
+                              boxShadow: hot ? `0 0 0 2px ${praxisVars.accentPrimary}` : undefined,
+                            }}
+                          />
+                        );
+                      })}
                     </div>
                   )}
 
                   {mode === 'grid' && (
                     <div {...stylex.props(styles.gridViz)}>
-                      {item.colors.map((hex) => (
-                        <button
-                          key={hex}
-                          type="button"
-                          title={`Copy ${hex}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void navigator.clipboard.writeText(hex);
-                            addToast(`Copied ${hex}`, 'info');
-                          }}
-                          style={{
-                            borderRadius: 6,
-                            border: '1px solid rgba(255,255,255,0.14)',
-                            cursor: 'pointer',
-                            backgroundColor: hex,
-                          }}
-                        />
-                      ))}
+                      {item.colors.map((hex, sIdx) => {
+                        const hot = isSwatchHighlighted(item.id, sIdx);
+                        return (
+                          <button
+                            key={`${hex}-${sIdx}`}
+                            type="button"
+                            title={`${hex} (click to copy · drag or Ctrl/Shift for range)`}
+                            onPointerDown={(e) => beginSwatchPointer(item, sIdx, e)}
+                            onPointerEnter={() => enterSwatchPointer(item.id, sIdx)}
+                            onClick={(e) => clickSwatch(item, sIdx, e)}
+                            style={{
+                              borderRadius: 6,
+                              border: hot
+                                ? `2px solid ${praxisVars.accentPrimary}`
+                                : `1px solid ${praxisVars.borderSubtle}`,
+                              cursor: 'pointer',
+                              backgroundColor: hex,
+                            }}
+                          />
+                        );
+                      })}
                     </div>
                   )}
 
-                  {loreById[item.id] && (
-                    <div
-                      style={{
-                        padding: '7px 9px',
-                        borderRadius: 8,
-                        backgroundColor: 'rgba(255,255,255,0.04)',
-                        fontSize: 11.5,
-                        color: '#d1d5db',
-                      }}
-                    >
-                      {loreById[item.id]}
-                    </div>
-                  )}
+                  {loreText && <div {...stylex.props(styles.loreBox)}>{loreText}</div>}
 
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <PraxisButton
-                      label="Lore"
+                      label={loreText ? 'Regenerate Lore' : 'Lore'}
                       variant="ghost"
                       icon={<Cpu size={11} />}
-                      onClick={() => void handleLore(item.id)}
+                      onClick={() => void handleLore(item, Boolean(loreText))}
                     />
                     <PraxisButton
                       label="Restore"

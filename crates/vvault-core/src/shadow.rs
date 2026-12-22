@@ -84,7 +84,8 @@ pub fn check_same_volume(src: &Path, dst_dir: &Path) -> VolumeCheckInfo {
     }
 }
 
-/// Creates a zero-KB OS hardlink inside `<vault_dir>/shadow/` pointing to `src_path`.
+/// Creates a zero-KB OS hardlink inside `<vault_dir>/shadow/YYYY-MM/` pointing to `src_path`.
+/// Returns the relative shadow path (`YYYY-MM/<hash>_<id>.<ext>`).
 pub fn ensure_shadow_hardlink(
     vault_dir: &Path,
     entry_id: i64,
@@ -98,8 +99,9 @@ pub fn ensure_shadow_hardlink(
             src_path.display()
         )));
     }
-    let shadow_dir = vault_dir.join("shadow");
-    fs::create_dir_all(&shadow_dir)?;
+    let month = crate::storage::current_month_bucket();
+    let month_dir = crate::storage::shadow_month_dir(vault_dir, &month);
+    fs::create_dir_all(&month_dir)?;
 
     let hash_prefix: String = quick_hash
         .chars()
@@ -117,7 +119,7 @@ pub fn ensure_shadow_hardlink(
     } else {
         format!("{prefix}_{entry_id}.{clean_ext}")
     };
-    let shadow_path = shadow_dir.join(&filename);
+    let shadow_path = month_dir.join(&filename);
     if !shadow_path.exists() {
         if let Err(err) = fs::hard_link(src_path, &shadow_path) {
             return Err(CoreError::Validation(format!(
@@ -127,10 +129,11 @@ pub fn ensure_shadow_hardlink(
             )));
         }
     }
-    Ok(filename)
+    Ok(format!("{month}/{filename}"))
 }
 
-/// Copies `src_path` into `<vault_dir>/shadow/` when cross-volume physical safety copy is explicitly selected.
+/// Copies `src_path` into `<vault_dir>/shadow/YYYY-MM/` when cross-volume physical safety copy is explicitly selected.
+/// Returns the relative shadow path (`YYYY-MM/<hash>_<id>.<ext>`).
 pub fn ensure_shadow_copy(
     vault_dir: &Path,
     entry_id: i64,
@@ -144,8 +147,9 @@ pub fn ensure_shadow_copy(
             src_path.display()
         )));
     }
-    let shadow_dir = vault_dir.join("shadow");
-    fs::create_dir_all(&shadow_dir)?;
+    let month = crate::storage::current_month_bucket();
+    let month_dir = crate::storage::shadow_month_dir(vault_dir, &month);
+    fs::create_dir_all(&month_dir)?;
     let hash_prefix: String = quick_hash
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
@@ -162,13 +166,13 @@ pub fn ensure_shadow_copy(
     } else {
         format!("{prefix}_{entry_id}.{clean_ext}")
     };
-    let shadow_path = shadow_dir.join(&filename);
+    let shadow_path = month_dir.join(&filename);
     if !shadow_path.exists() {
-        let tmp_path = shadow_dir.join(format!("{filename}.tmp"));
+        let tmp_path = month_dir.join(format!("{filename}.tmp"));
         fs::copy(src_path, &tmp_path)?;
         fs::rename(&tmp_path, &shadow_path)?;
     }
-    Ok(filename)
+    Ok(format!("{month}/{filename}"))
 }
 
 /// Sweeps entries with an active shadow link and marks vanished originals cleanly (`nlink >= 1` kept in shadow).
@@ -476,9 +480,18 @@ pub fn resolve_shadow_batch(
                     )?;
                     updated_ids.push(eid);
                 } else {
+                    let preserved_last = root_abs
+                        .zip(rel_path)
+                        .map(|(abs, rel)| {
+                            crate::storage::strip_windows_verbatim(&Path::new(&abs).join(&rel))
+                        });
                     tx.execute(
-                        "UPDATE entries SET root_id = NULL, rel_path = NULL, link_status = 'ok', original_missing_since = NULL, modified_at = ?1 WHERE id = ?2",
-                        params![now, eid],
+                        "UPDATE entries
+                         SET last_known_abs_path = COALESCE(?1, last_known_abs_path),
+                             root_id = NULL, rel_path = NULL, link_status = 'ok',
+                             original_missing_since = NULL, modified_at = ?2
+                         WHERE id = ?3",
+                        params![preserved_last, now, eid],
                     )?;
                     kept_managed += 1;
                     updated_ids.push(eid);

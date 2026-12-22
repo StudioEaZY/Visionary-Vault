@@ -10,7 +10,6 @@ export interface WaterfallLayoutProps {
   cols: number;
   scrollElement: HTMLDivElement | null;
   selectedSet: Set<number>;
-  selectedIds: number[];
   showName: boolean;
   extensionDisplay: ExtensionDisplayMode;
   ensureRangeLoaded: (start: number, end: number) => void;
@@ -48,7 +47,6 @@ export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
   cols,
   scrollElement,
   selectedSet,
-  selectedIds,
   showName,
   extensionDisplay,
   ensureRangeLoaded,
@@ -174,6 +172,8 @@ export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
             left: 0,
             width: item.width,
             transform: `translate3d(${Math.round(item.left)}px, ${Math.round(item.top)}px, 0)`,
+            willChange: 'transform',
+            contain: 'layout style paint',
           }}
         >
           {item.card ? (
@@ -185,7 +185,6 @@ export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
               boxHeight={item.mediaHeight}
               showName={showName}
               extensionDisplay={extensionDisplay}
-              selectedIds={selectedIds}
               onSelect={onSelect}
               onDoubleClick={onDoubleClick}
               onContextMenu={onContextMenu}

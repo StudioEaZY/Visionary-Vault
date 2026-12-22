@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS entries (
     shadow_rel_path TEXT,
     shadow_mode TEXT NOT NULL DEFAULT 'none',
     original_missing_since TEXT,
+    last_known_abs_path TEXT,
+    ai_description TEXT,
     source_external_id TEXT,
     created_at TEXT NOT NULL,
     modified_at TEXT NOT NULL,
@@ -200,7 +202,8 @@ CREATE TABLE IF NOT EXISTS salvage_palettes (
     date_of_death TEXT NOT NULL,
     cause_of_death TEXT NOT NULL,
     colors_json TEXT NOT NULL,
-    source_entry_id INTEGER UNIQUE
+    source_entry_id INTEGER UNIQUE,
+    lore TEXT
 );
 
 CREATE TABLE IF NOT EXISTS settings (

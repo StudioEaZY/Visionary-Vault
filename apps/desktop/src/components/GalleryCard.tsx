@@ -14,13 +14,13 @@ import {
   Play,
   Search,
 } from 'lucide-react';
-import { mergeSx, PraxisBadge } from '@praxis/core';
+import { PraxisBadge } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { isTauriRuntime, startPointerDrag } from '../dnd/dragDrop';
-import type { ExtensionDisplayMode } from '../store/vaultStore';
+import { type ExtensionDisplayMode, useVaultStore } from '../store/vaultStore';
 import { formatBytes } from '../styles/shared';
 import { vaultTransport, type EntryCardDto } from '../transport';
-import { useAppPreferences } from '../store/preferencesStore';
+import { type HoverPreviewAnchor, useAppPreferences } from '../store/preferencesStore';
 import { GalleryHoverPreview } from './GalleryHoverPreview';
 
 const styles = stylex.create({
@@ -176,11 +176,10 @@ const styles = stylex.create({
     paddingInline: '6px',
     paddingBlock: '3px',
     borderRadius: '5px',
-    backgroundColor: 'rgba(5, 8, 12, 0.64)',
+    backgroundColor: 'rgba(5, 8, 12, 0.72)',
     color: '#ffffff',
     fontSize: '10px',
     fontFamily: praxisVars.fontMono,
-    backdropFilter: 'blur(8px)',
     pointerEvents: 'none',
   },
   colorCopyBtn: {
@@ -193,13 +192,12 @@ const styles = stylex.create({
     borderWidth: '1px',
     borderStyle: 'solid',
     borderColor: 'rgba(255, 255, 255, 0.22)',
-    backgroundColor: 'rgba(5, 8, 12, 0.64)',
+    backgroundColor: 'rgba(5, 8, 12, 0.72)',
     color: '#ffffff',
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
     cursor: 'pointer',
-    backdropFilter: 'blur(8px)',
   },
   swatchStrip: {
     display: 'flex',
@@ -229,8 +227,7 @@ const styles = stylex.create({
     width: '26px',
     height: '26px',
     borderRadius: '999px',
-    backgroundColor: 'rgba(10, 12, 16, 0.72)',
-    backdropFilter: 'blur(6px)',
+    backgroundColor: 'rgba(10, 12, 16, 0.78)',
     border: '1px solid rgba(255, 255, 255, 0.16)',
     display: 'flex',
     alignItems: 'center',
@@ -245,8 +242,7 @@ const styles = stylex.create({
     width: '26px',
     height: '26px',
     borderRadius: '7px',
-    backgroundColor: 'rgba(10, 12, 16, 0.76)',
-    backdropFilter: 'blur(6px)',
+    backgroundColor: 'rgba(10, 12, 16, 0.82)',
     border: '1px solid rgba(255, 255, 255, 0.18)',
     display: 'flex',
     alignItems: 'center',
@@ -417,10 +413,25 @@ export interface GalleryCardProps {
   boxHeight?: number;
   showName: boolean;
   extensionDisplay: ExtensionDisplayMode;
-  selectedIds: number[];
   onSelect: (entryId: number, index: number, e: React.MouseEvent) => void;
   onDoubleClick?: (entryId: number) => void;
   onContextMenu: (entryId: number, e: React.MouseEvent) => void;
+}
+
+function isPointInAnchorCell(
+  clientX: number,
+  clientY: number,
+  rect: DOMRect,
+  anchor: HoverPreviewAnchor,
+): boolean {
+  const rx = (clientX - rect.left) / Math.max(1, rect.width);
+  const ry = (clientY - rect.top) / Math.max(1, rect.height);
+  if (rx < 0 || rx > 1 || ry < 0 || ry > 1) return false;
+  const col = rx < 1 / 3 ? 'left' : rx > 2 / 3 ? 'right' : 'center';
+  const row = ry < 1 / 3 ? 'top' : ry > 2 / 3 ? 'bottom' : 'middle';
+  const expectedCol = anchor.endsWith('left') ? 'left' : anchor.endsWith('right') ? 'right' : 'center';
+  const expectedRow = anchor.startsWith('top') ? 'top' : anchor.startsWith('bottom') ? 'bottom' : 'middle';
+  return col === expectedCol && row === expectedRow;
 }
 
 export const GalleryCard = React.memo<GalleryCardProps>(
@@ -432,7 +443,6 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     boxHeight,
     showName,
     extensionDisplay,
-    selectedIds,
     onSelect,
     onDoubleClick,
     onContextMenu,
@@ -538,7 +548,10 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const assetUrl = vaultTransport.resolveAssetUrl(card.id);
     const isSingleColor = isColour && card.top_colors.length === 1;
 
-    const draggedIds = selected && selectedIds.length > 0 ? selectedIds : [card.id];
+    const getDraggedIds = () => {
+      const currentSelected = useVaultStore.getState().selectedIds;
+      return selected && currentSelected.length > 0 ? currentSelected : [card.id];
+    };
     const htmlDragEnabled = !isTauriRuntime();
     const imageSx =
       mode === 'river'
@@ -546,7 +559,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
         : stylex.props(styles.img);
 
     const handleDragStart = (e: React.DragEvent) => {
-      e.dataTransfer.setData('application/x-vvault-entries', JSON.stringify(draggedIds));
+      e.dataTransfer.setData('application/x-vvault-entries', JSON.stringify(getDraggedIds()));
       e.dataTransfer.effectAllowed = 'copyMove';
     };
 
@@ -554,7 +567,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       if (e.button !== 0) return;
       startPointerDrag(e, {
         kind: 'entries',
-        ids: draggedIds,
+        ids: getDraggedIds(),
         thumbUrl,
         title: card.title,
       });
@@ -601,17 +614,12 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       }
     };
 
-    const handlePreviewEnter = (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!canHoverPreview) return;
-      setHoverActive(true);
-      if (hoverPreviewMode === 'off') return;
+    const schedulePreviewOpen = (rect: DOMRect) => {
       if (previewHideTimerRef.current !== null) {
         window.clearTimeout(previewHideTimerRef.current);
         previewHideTimerRef.current = null;
       }
-      if (previewAnchor) return;
-      if (previewTimerRef.current !== null) window.clearTimeout(previewTimerRef.current);
-      const rect = e.currentTarget.getBoundingClientRect();
+      if (previewAnchor || previewTimerRef.current !== null) return;
       previewTimerRef.current = window.setTimeout(() => {
         previewTimerRef.current = null;
         setPreviewAnchor({
@@ -620,15 +628,50 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           width: rect.width,
           height: rect.height,
         });
-      }, 420);
+      }, 260);
     };
 
-    const handlePreviewLeave = () => {
-      setHoverActive(false);
+    const cancelPreviewOpen = () => {
       if (previewTimerRef.current !== null) {
         window.clearTimeout(previewTimerRef.current);
         previewTimerRef.current = null;
       }
+    };
+
+    const handlePreviewEnter = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!canHoverPreview) return;
+      setHoverActive(true);
+      if (hoverPreviewMode === 'off') return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (
+        hoverPreviewMode === 'anchored' &&
+        !isPointInAnchorCell(e.clientX, e.clientY, rect, hoverPreviewAnchor)
+      ) {
+        return;
+      }
+      schedulePreviewOpen(rect);
+    };
+
+    const handlePreviewMove = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!canHoverPreview || hoverPreviewMode !== 'anchored') return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const insideHotspot = isPointInAnchorCell(e.clientX, e.clientY, rect, hoverPreviewAnchor);
+      if (insideHotspot) {
+        schedulePreviewOpen(rect);
+      } else {
+        cancelPreviewOpen();
+        if (previewAnchor && previewHideTimerRef.current === null) {
+          previewHideTimerRef.current = window.setTimeout(() => {
+            previewHideTimerRef.current = null;
+            setPreviewAnchor(null);
+          }, 180);
+        }
+      }
+    };
+
+    const handlePreviewLeave = () => {
+      setHoverActive(false);
+      cancelPreviewOpen();
       if (previewHideTimerRef.current !== null) {
         window.clearTimeout(previewHideTimerRef.current);
       }
@@ -655,13 +698,18 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       }, 160);
     };
 
+    useEffect(() => {
+      if (!previewAnchor) return;
+      const closeOnScroll = () => setPreviewAnchor(null);
+      window.addEventListener('scroll', closeOnScroll, true);
+      return () => window.removeEventListener('scroll', closeOnScroll, true);
+    }, [previewAnchor]);
+
     const previewPortal =
       previewAnchor && canHoverPreview && hoverPreviewMode !== 'off' ? (
         <GalleryHoverPreview
           card={card}
           anchor={previewAnchor}
-          placement={hoverPreviewMode}
-          anchorPoint={hoverPreviewAnchor}
           onMouseEnter={handleOverlayEnter}
           onMouseLeave={handleOverlayLeave}
         />
@@ -675,14 +723,12 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           onDragStart={handleDragStart}
           onPointerDown={handlePointerDown}
           onMouseEnter={handlePreviewEnter}
+          onMouseMove={handlePreviewMove}
           onMouseLeave={handlePreviewLeave}
           onClick={(e) => onSelect(card.id, index, e)}
           onDoubleClick={() => onDoubleClick?.(card.id)}
           onContextMenu={(e) => onContextMenu(card.id, e)}
-          {...mergeSx(
-            stylex.props(styles.listRow, selected && styles.cardSelected),
-            'praxis-noise-subtle',
-          )}
+          {...stylex.props(styles.listRow, selected && styles.cardSelected)}
         >
           <div {...stylex.props(styles.listThumb)}>
             {isColour && card.top_colors.length > 0 ? (
@@ -762,24 +808,20 @@ export const GalleryCard = React.memo<GalleryCardProps>(
         draggable={htmlDragEnabled}
         onDragStart={handleDragStart}
         onPointerDown={handlePointerDown}
-        onMouseEnter={handlePreviewEnter}
-        onMouseLeave={handlePreviewLeave}
         onClick={(e) => onSelect(card.id, index, e)}
         onDoubleClick={() => onDoubleClick?.(card.id)}
         onContextMenu={(e) => onContextMenu(card.id, e)}
-        {...mergeSx(
-          stylex.props(styles.card, selected && styles.cardSelected),
-          'praxis-noise-subtle',
-        )}
+        {...stylex.props(styles.card, selected && styles.cardSelected)}
       >
         <div
           {...stylex.props(styles.mediaBox)}
           style={mediaStyle}
-          onMouseEnter={() => {
+          onMouseEnter={(e) => {
             if (isVideo) setVideoHover(true);
             if (isAudio) setAudioHover(true);
             if (isAnimatedRaster) setAnimatedHover(true);
             if (isModel) setModelHover(true);
+            handlePreviewEnter(e);
           }}
           onMouseLeave={() => {
             setVideoHover(false);
@@ -787,8 +829,12 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             setAnimatedHover(false);
             setModelHover(false);
             setMediaProgress(0);
+            handlePreviewLeave();
           }}
-          onMouseMove={handleMediaMove}
+          onMouseMove={(e) => {
+            handleMediaMove(e);
+            handlePreviewMove(e);
+          }}
         >
           {isColour && card.top_colors.length > 0 ? (
             <div

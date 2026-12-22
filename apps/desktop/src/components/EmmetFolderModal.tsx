@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { Cpu, FolderPlus, FolderTree } from 'lucide-react';
+import { ChevronDown, ChevronRight, Cpu, FolderPlus, FolderTree } from 'lucide-react';
 import {
-  PraxisAdaptiveDialog,
   PraxisBadge,
   PraxisButton,
   PraxisSurface,
@@ -18,14 +17,34 @@ import {
   type EmmetPreviewDto,
 } from '../transport';
 import { FolderGridPicker } from './FolderGridPicker';
+import { StudioDialog } from './StudioDialog';
 
 const styles = stylex.create({
   bodyCol: {
     display: 'flex',
     flexDirection: 'column',
     gap: '12px',
-    maxHeight: '72vh',
-    overflowY: 'auto',
+  },
+  exprInput: {
+    width: '100%',
+    minHeight: '88px',
+    flexShrink: 0,
+    boxSizing: 'border-box',
+    resize: 'vertical',
+    borderRadius: '8px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    backgroundColor: praxisVars.surfaceInset,
+    color: praxisVars.textPrimary,
+    fontFamily: praxisVars.fontMono,
+    fontSize: '12.5px',
+    lineHeight: 1.5,
+    padding: '10px 12px',
+    outline: 'none',
+    ':focus': {
+      borderColor: praxisVars.accentPrimary,
+    },
   },
   treeBox: {
     display: 'flex',
@@ -47,6 +66,22 @@ const styles = stylex.create({
     flexWrap: 'wrap',
     gap: '6px',
   },
+  aiToggle: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    border: 'none',
+    background: 'transparent',
+    padding: 0,
+    color: praxisVars.textSecondary,
+    fontSize: '12px',
+    fontWeight: 600,
+    cursor: 'pointer',
+    fontFamily: praxisVars.fontUi,
+    ':hover': {
+      color: praxisVars.textPrimary,
+    },
+  },
 });
 
 const EMMET_PRESETS = [
@@ -57,6 +92,7 @@ const EMMET_PRESETS = [
 
 export const EmmetFolderModal: React.FC = () => {
   const open = useVaultStore((s) => s.emmetModalOpen);
+  const emmetParentId = useVaultStore((s) => s.emmetParentId);
   const setOpen = useVaultStore((s) => s.setEmmetModalOpen);
   const folders = useVaultStore((s) => s.folders);
   const selectedIds = useVaultStore((s) => s.selectedIds);
@@ -64,14 +100,30 @@ export const EmmetFolderModal: React.FC = () => {
   const fetchWindow = useVaultStore((s) => s.fetchWindow);
   const addToast = useVaultStore((s) => s.addToast);
 
-  const [expr, setExpr] = useState('Worlds>(SciFi+Fantasy)*2');
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [expr, setExpr] = useState('');
   const [parentId, setParentId] = useState<string>('');
   const [assignSelected, setAssignSelected] = useState(false);
   const [preview, setPreview] = useState<EmmetPreviewDto | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
+  const [aiExpanded, setAiExpanded] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setParentId(emmetParentId ?? '');
+    setExpr('');
+    setPreview(null);
+    setError(null);
+    setAiExpanded(false);
+    setAssignSelected(false);
+    const id = window.setTimeout(() => {
+      inputRef.current?.focus();
+    }, 30);
+    return () => window.clearTimeout(id);
+  }, [open, emmetParentId]);
 
   useEffect(() => {
     if (!open) return;
@@ -142,6 +194,21 @@ export const EmmetFolderModal: React.FC = () => {
     }
   };
 
+  const resolveFolderPath = (targetId: string): string => {
+    if (!targetId) return 'Root';
+    const walk = (nodes: typeof folders, prefix: string): string | null => {
+      for (const n of nodes) {
+        const cur = prefix ? `${prefix} / ${n.name}` : n.name;
+        if (n.id === targetId) return cur;
+        const found = walk(n.children, cur);
+        if (found) return found;
+      }
+      return null;
+    };
+    return walk(folders, '') ?? targetId;
+  };
+  const targetParentPath = resolveFolderPath(parentId);
+
   const renderNodes = (nodes: EmmetNodeDto[], depth = 0): React.ReactNode =>
     nodes.map((node, i) => (
       <React.Fragment key={`${depth}-${i}-${node.name}`}>
@@ -154,23 +221,49 @@ export const EmmetFolderModal: React.FC = () => {
     ));
 
   return (
-    <PraxisAdaptiveDialog
+    <StudioDialog
       isOpen={open}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => setOpen(next)}
       title="Emmet Batch Virtual Folders"
+      subtitle="Type nested folder hierarchies directly, or optionally expand the AI helper."
+      width="min(620px, 92vw)"
+      footer={
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+          <PraxisText size="xs" color="secondary">
+            Ctrl+Enter to create
+          </PraxisText>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <PraxisButton label="Cancel" variant="ghost" onClick={() => setOpen(false)} />
+            <PraxisButton
+              label={applying ? 'Applying...' : 'Create Hierarchy'}
+              variant="primary"
+              icon={<FolderPlus size={14} />}
+              isDisabled={applying || !preview || !!error || preview.nodes.length === 0}
+              onClick={() => void handleApply()}
+            />
+          </div>
+        </div>
+      }
     >
       <div {...stylex.props(styles.bodyCol)}>
         <PraxisText size="xs" color="secondary">
-          Create nested hierarchies cleanly using <code>&gt;</code> (child), <code>+</code> (sibling),{' '}
+          Syntax: <code>&gt;</code> (child), <code>+</code> (sibling),{' '}
           <code>*N</code> (repeat), <code>$</code>/<code>$$</code> (index), and <code>(...)</code> grouping.
         </PraxisText>
 
-        <PraxisTextArea
+        <textarea
+          ref={inputRef}
           value={expr}
-          onChange={setExpr}
-          placeholder="Worlds>(SciFi+Fantasy)*2"
-          rows={3}
-          ariaLabel="Emmet folder expression"
+          onChange={(e) => setExpr(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+              e.preventDefault();
+              void handleApply();
+            }
+          }}
+          placeholder="Example: Projects>Client_A>(Refs+Renders+Exports)"
+          aria-label="Emmet folder expression"
+          {...stylex.props(styles.exprInput)}
         />
 
         <div {...stylex.props(styles.hintGrid)}>
@@ -179,38 +272,82 @@ export const EmmetFolderModal: React.FC = () => {
               key={p.label}
               label={p.label}
               variant="ghost"
-              onClick={() => setExpr(p.expr)}
+              onClick={() => {
+                setExpr(p.expr);
+                inputRef.current?.focus();
+              }}
             />
           ))}
         </div>
 
         <PraxisSurface variant="inset" padding="sm" noise={false}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <PraxisText size="xs" weight="semibold">
-              Describe folders with AI
-            </PraxisText>
-            <PraxisTextArea
-              value={aiPrompt}
-              onChange={setAiPrompt}
-              placeholder="e.g. Six scene folders, each with refs, renders, comps, and selects"
-              rows={2}
-              ariaLabel="Describe folder structure for AI"
-            />
-            <PraxisButton
-              label={aiBusy ? 'Generating...' : 'Generate Emmet with AI'}
-              variant="secondary"
-              icon={<Cpu size={12} />}
-              isDisabled={aiBusy || !aiPrompt.trim()}
-              onClick={() => void handleAiEmmet()}
-            />
-            <PraxisText size="2xs" color="secondary">
-              The AI must return only an Emmet expression. The live preview validates it before
-              anything is created.
-            </PraxisText>
+            <button
+              type="button"
+              onClick={() => setAiExpanded((v) => !v)}
+              {...stylex.props(styles.aiToggle)}
+            >
+              {aiExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <Cpu size={13} />
+              <span>Optional: Generate expression with AI</span>
+            </button>
+            {aiExpanded && (
+              <>
+                <div style={{ flexShrink: 0, minHeight: 68 }}>
+                  <PraxisTextArea
+                    value={aiPrompt}
+                    onChange={setAiPrompt}
+                    placeholder="e.g. Six scene folders, each with refs, renders, comps, and selects"
+                    rows={2}
+                    ariaLabel="Describe folder structure for AI"
+                  />
+                </div>
+                <PraxisButton
+                  label={aiBusy ? 'Generating...' : 'Generate Emmet with AI'}
+                  variant="secondary"
+                  icon={<Cpu size={12} />}
+                  isDisabled={aiBusy || !aiPrompt.trim()}
+                  onClick={() => void handleAiEmmet()}
+                />
+              </>
+            )}
           </div>
         </PraxisSurface>
 
         <div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              padding: '7px 10px',
+              marginBottom: 8,
+              borderRadius: 8,
+              border: `1px solid ${parentId ? praxisVars.accentPrimary : praxisVars.borderSubtle}`,
+              background: parentId ? praxisVars.accentSoft : praxisVars.surfaceInset,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <FolderTree
+                size={13}
+                color={parentId ? praxisVars.accentPrimary : praxisVars.textMuted}
+              />
+              <PraxisText size="xs" weight="semibold">
+                Target Parent:
+              </PraxisText>
+              <PraxisText size="xs" color={parentId ? 'primary' : 'secondary'} maxLines={1}>
+                {targetParentPath}
+              </PraxisText>
+            </div>
+            {parentId && (
+              <PraxisButton
+                label="Reset to Root"
+                variant="ghost"
+                onClick={() => setParentId('')}
+              />
+            )}
+          </div>
           <PraxisText size="xs" color="secondary">
             Parent folder (searchable grid)
           </PraxisText>
@@ -222,7 +359,7 @@ export const EmmetFolderModal: React.FC = () => {
             rootSelected={!parentId}
             onSelectRoot={() => setParentId('')}
             searchPlaceholder="Search parent folders..."
-            maxHeight={170}
+            maxHeight={160}
           />
         </div>
 
@@ -263,23 +400,12 @@ export const EmmetFolderModal: React.FC = () => {
               renderNodes(preview.nodes)
             ) : (
               <PraxisText size="xs" color="secondary">
-                Enter an expression to preview nodes.
+                Type an Emmet expression above to preview nodes.
               </PraxisText>
             )}
           </div>
         </PraxisSurface>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <PraxisButton label="Cancel" variant="ghost" onClick={() => setOpen(false)} />
-          <PraxisButton
-            label={applying ? 'Applying...' : 'Create Hierarchy'}
-            variant="primary"
-            icon={<FolderPlus size={14} />}
-            isDisabled={applying || !preview || !!error || preview.nodes.length === 0}
-            onClick={() => void handleApply()}
-          />
-        </div>
       </div>
-    </PraxisAdaptiveDialog>
+    </StudioDialog>
   );
 };

@@ -31,6 +31,7 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { FilterBar } from '../components/FilterBar';
 import { GalleryCard } from '../components/GalleryCard';
+import { RevealTargetsModal, smartRevealEntry } from '../components/RevealTargetsModal';
 import { StudioDialog } from '../components/StudioDialog';
 import {
   VaultContextMenu,
@@ -239,9 +240,15 @@ export const GalleryPanel: React.FC = () => {
   const runDotOp = useVaultStore((s) => s.runDotOp);
   const addToast = useVaultStore((s) => s.addToast);
 
-  const viewportRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
+  const setViewportNode = useCallback((node: HTMLDivElement | null) => {
+    viewportRef.current = node;
+    setScrollElement(node);
+  }, []);
   const [viewportWidth, setViewportWidth] = useState(800);
   const [dismissedEagleBanner, setDismissedEagleBanner] = useState(false);
+  const [revealEntryId, setRevealEntryId] = useState<number | null>(null);
 
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
@@ -267,14 +274,13 @@ export const GalleryPanel: React.FC = () => {
   const suppressClickClearRef = useRef(false);
 
   useEffect(() => {
-    const el = viewportRef.current;
-    if (!el) return;
-    const measure = () => setViewportWidth(Math.max(240, el.clientWidth - 24));
+    if (!scrollElement) return;
+    const measure = () => setViewportWidth(Math.max(240, scrollElement.clientWidth - 24));
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(el);
+    ro.observe(scrollElement);
     return () => ro.disconnect();
-  }, []);
+  }, [scrollElement]);
 
   useEffect(() => {
     setExpandedGroups({});
@@ -366,9 +372,12 @@ export const GalleryPanel: React.FC = () => {
     return Math.round(colWidth) + 58;
   }, [cols, displayMode, thumbSize, viewportWidth]);
 
+  const useGridVirtualizer =
+    displayMode !== 'waterfall' && displayMode !== 'river' && groupBy === 'none';
+
   const rowVirtualizer = useVirtualizer({
-    count: rowCount,
-    getScrollElement: () => viewportRef.current,
+    count: useGridVirtualizer ? rowCount : 0,
+    getScrollElement: () => scrollElement,
     estimateSize: () => estimatedRowHeight,
     overscan: 3,
   });
@@ -376,14 +385,14 @@ export const GalleryPanel: React.FC = () => {
   const virtualRows = rowVirtualizer.getVirtualItems();
 
   useEffect(() => {
-    if (displayMode === 'waterfall' || displayMode === 'river' || groupBy !== 'none') return;
+    if (!useGridVirtualizer) return;
     if (virtualRows.length === 0) return;
     const firstRow = virtualRows[0].index;
     const lastRow = virtualRows[virtualRows.length - 1].index;
     const startIdx = firstRow * cols;
     const endIdx = (lastRow + 1) * cols + cols * 2;
     ensureRangeLoaded(startIdx, endIdx);
-  }, [displayMode, groupBy, virtualRows, cols, ensureRangeLoaded, totalCount]);
+  }, [useGridVirtualizer, virtualRows, cols, ensureRangeLoaded, totalCount]);
 
   const handleCardSelect = useCallback(
     (entryId: number, index: number, e: React.MouseEvent) => {
@@ -469,11 +478,10 @@ export const GalleryPanel: React.FC = () => {
         id: 'reveal',
         label: 'Reveal in Explorer',
         icon: <FolderOpen size={14} />,
-        onClick: () => {
-          void vaultTransport
-            .revealInOs(ctxMenu.entryId)
-            .catch((err) => addToast(String(err), 'error'));
-        },
+        onClick: () =>
+          void smartRevealEntry(ctxMenu.entryId, setRevealEntryId, (msg) =>
+            addToast(msg, 'error'),
+          ),
       });
     }
     out.push({
@@ -504,7 +512,10 @@ export const GalleryPanel: React.FC = () => {
     const trashPolicySubitems: VaultMenuItem[] = (
       [
         { policy: 'today', label: 'Keep Until End of Today' },
+        { policy: '7d', label: 'Keep 7 Days' },
         { policy: '14d', label: 'Keep 14 Days' },
+        { policy: '30d', label: 'Keep 30 Days' },
+        { policy: '60d', label: 'Keep 60 Days' },
         { policy: 'forever', label: 'Keep Forever in Trash' },
       ] as ReadonlyArray<{ policy: TrashPolicy; label: string }>
     ).map((opt) => ({
@@ -669,11 +680,10 @@ export const GalleryPanel: React.FC = () => {
               id: 'reveal-os',
               label: 'Reveal in Explorer',
               icon: <ExternalLink size={13} />,
-              onClick: () => {
-                void vaultTransport
-                  .revealInOs(ctxMenu.entryId)
-                  .catch((err: unknown) => addToast(String(err), 'error'));
-              },
+              onClick: () =>
+                void smartRevealEntry(ctxMenu.entryId, setRevealEntryId, (msg) =>
+                  addToast(msg, 'error'),
+                ),
             } as VaultMenuItem,
           ]
         : []),
@@ -730,7 +740,6 @@ export const GalleryPanel: React.FC = () => {
                   boxHeight={targetH}
                   showName={showName}
                   extensionDisplay={extensionDisplay}
-                  selectedIds={selectedIds}
                   onSelect={handleCardSelect}
                   onDoubleClick={openLightbox}
                   onContextMenu={handleCardContextMenu}
@@ -757,7 +766,6 @@ export const GalleryPanel: React.FC = () => {
               mode={displayMode}
               showName={showName}
               extensionDisplay={extensionDisplay}
-              selectedIds={selectedIds}
               onSelect={handleCardSelect}
               onDoubleClick={openLightbox}
               onContextMenu={handleCardContextMenu}
@@ -998,7 +1006,7 @@ export const GalleryPanel: React.FC = () => {
       )}
 
       <div
-        ref={viewportRef}
+        ref={setViewportNode}
         data-vvault-drop="gallery"
         data-vvault-drop-id="gallery"
         {...stylex.props(styles.viewport, activeView === 'salvage' && styles.viewportBleed)}
@@ -1150,7 +1158,6 @@ export const GalleryPanel: React.FC = () => {
                         mode={displayMode}
                         showName={showName}
                         extensionDisplay={extensionDisplay}
-                        selectedIds={selectedIds}
                         onSelect={handleCardSelect}
                         onDoubleClick={openLightbox}
                         onContextMenu={handleCardContextMenu}
@@ -1185,9 +1192,8 @@ export const GalleryPanel: React.FC = () => {
             cardsByIndex={cardsByIndex}
             viewportWidth={viewportWidth}
             targetHeight={Math.round(thumbSize * 1.45)}
-            scrollElement={viewportRef.current}
+            scrollElement={scrollElement}
             selectedSet={selectedSet}
-            selectedIds={selectedIds}
             showName={showName}
             extensionDisplay={extensionDisplay}
             ensureRangeLoaded={ensureRangeLoaded}
@@ -1201,9 +1207,8 @@ export const GalleryPanel: React.FC = () => {
             cardsByIndex={cardsByIndex}
             viewportWidth={viewportWidth}
             cols={cols}
-            scrollElement={viewportRef.current}
+            scrollElement={scrollElement}
             selectedSet={selectedSet}
-            selectedIds={selectedIds}
             showName={showName}
             extensionDisplay={extensionDisplay}
             ensureRangeLoaded={ensureRangeLoaded}
@@ -1335,6 +1340,8 @@ export const GalleryPanel: React.FC = () => {
           ariaLabel="New filename on disk"
         />
       </StudioDialog>
+
+      <RevealTargetsModal entryId={revealEntryId} onClose={() => setRevealEntryId(null)} />
     </div>
   );
 };

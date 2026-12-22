@@ -472,7 +472,7 @@ fn extract_psd_embedded_thumbnail(path: &Path) -> Option<DynamicImage> {
 
     f.read_exact(&mut len_buf).ok()?;
     let res_len = u32::from_be_bytes(len_buf) as usize;
-    if res_len < 12 || res_len > 16 * 1024 * 1024 {
+    if !(12..=16 * 1024 * 1024).contains(&res_len) {
         return None;
     }
 
@@ -547,6 +547,59 @@ fn extract_embedded_png_thumbnail(path: &Path) -> Option<DynamicImage> {
         }
     }
     None
+}
+
+/// Decodes media and saves directly into `<vault_dir>/library/thumbs/<2-char>/<safe_key>.webp`.
+pub fn generate_entry_thumbnail_and_palette(
+    path: &Path,
+    ext: &str,
+    vault_dir: &Path,
+    thumb_key: &str,
+    max_dim: u32,
+) -> Result<MediaThumbResult, CoreError> {
+    let target = crate::storage::entry_thumb_path(vault_dir, thumb_key);
+    if target.is_file() {
+        return Ok(MediaThumbResult {
+            width: 0,
+            height: 0,
+            thumb_written: true,
+            palette: vec![],
+        });
+    }
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        generate_thumbnail_to_path(path, ext, &target, max_dim)
+    }));
+    match outcome {
+        Ok(res) => res,
+        Err(_) => {
+            eprintln!(
+                "vvault-core: recovered from panic while generating thumbnail for {}",
+                path.display()
+            );
+            Ok(MediaThumbResult::default())
+        }
+    }
+}
+
+fn generate_thumbnail_to_path(
+    path: &Path,
+    ext: &str,
+    thumb_path: &Path,
+    max_dim: u32,
+) -> Result<MediaThumbResult, CoreError> {
+    let parent = thumb_path
+        .parent()
+        .ok_or_else(|| CoreError::Validation("invalid thumbnail path".into()))?;
+    let stem = thumb_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CoreError::Validation("invalid thumbnail filename".into()))?;
+    let res = generate_thumbnail_and_palette_inner(path, ext, parent, stem, max_dim)?;
+    Ok(MediaThumbResult {
+        thumb_written: thumb_path.is_file(),
+        ..res
+    })
 }
 
 /// Decodes raster images, PSDs, Affinity/video/vector Windows shell previews, writes a WebP thumbnail,
@@ -662,7 +715,7 @@ fn generate_thumbnail_and_palette_inner(
             extract_windows_shell_thumbnail(path, max_dim)
         }
         "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" => {
-            let safe_dims = probe_dimensions(path, &ext_lc).map_or(true, |(w, h)| {
+            let safe_dims = probe_dimensions(path, &ext_lc).is_none_or(|(w, h)| {
                 w <= 16_384 && h <= 16_384 && (w as u64 * h as u64) <= 120_000_000
             });
             if safe_dims {

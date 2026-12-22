@@ -245,6 +245,8 @@ pub enum AiQuery {
         provider_id: Option<String>,
         #[serde(default)]
         model: Option<String>,
+        #[serde(default)]
+        force: bool,
     },
     SuggestTags {
         entry_id: i64,
@@ -266,6 +268,8 @@ pub enum AiQuery {
         provider_id: Option<String>,
         #[serde(default)]
         model: Option<String>,
+        #[serde(default)]
+        force: bool,
     },
     GenerateTheme {
         prompt: String,
@@ -479,6 +483,12 @@ pub enum TagQuery {
 pub enum RelationQuery {
     ListForSubject { subject_kind: String, subject_id: String },
     GraphNeighborhood { center_kind: String, center_id: String, #[serde(default = "default_depth")] depth: u8 },
+    GraphOverview {
+        #[serde(default)]
+        limit: Option<u32>,
+        #[serde(default)]
+        max_degree: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -695,6 +705,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("relation.remove", OpKind::Message, "Delete a typed relation", serde_json::json!({"type":"object","required":["relation_id"]})),
         spec("relation.list_for_subject", OpKind::Query, "List typed relations for a subject", serde_json::json!({"type":"object","required":["subject_kind","subject_id"]})),
         spec("relation.graph_neighborhood", OpKind::Query, "Query knowledge graph neighborhood", serde_json::json!({"type":"object","required":["center_kind","center_id","depth"]})),
+        spec("relation.graph_overview", OpKind::Query, "Query full-vault relationship graph overview with degrees and orphan counts", serde_json::json!({"type":"object"})),
         // Custom Fields
         spec("field.define", OpKind::Message, "Define a user-customizable metadata field schema", serde_json::json!({"type":"object","required":["key","label","field_type"]})),
         spec("field.update", OpKind::Message, "Update a custom field definition", serde_json::json!({"type":"object","required":["field_id"]})),
@@ -764,7 +775,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("entry", "get_detail" | "get_batch_cards" | "get_comments")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
         | ("tag", "list_all" | "list_groups")
-        | ("relation", "list_for_subject" | "graph_neighborhood")
+        | ("relation", "list_for_subject" | "graph_neighborhood" | "graph_overview")
         | ("field", "list_defs")
         | ("trash", "list_by_policy")
         | ("salvage", "list_window")

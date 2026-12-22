@@ -63,6 +63,8 @@ const styles = stylex.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+    touchAction: 'none',
+    userSelect: 'none',
   },
   zoomStage: {
     position: 'relative',
@@ -72,6 +74,7 @@ const styles = stylex.create({
     alignItems: 'center',
     justifyContent: 'center',
     transformOrigin: 'center center',
+    willChange: 'transform',
   },
   commentBox: {
     position: 'absolute',
@@ -170,6 +173,13 @@ export const LightboxModal: React.FC = () => {
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const isPanningRef = useRef(false);
+  const zoomRef = useRef(1);
+  const panRef = useRef({ x: 0, y: 0 });
+  const viewportRef = useRef<HTMLDivElement>(null);
+  zoomRef.current = zoom;
+  panRef.current = pan;
   const [annotateMode, setAnnotateMode] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectionDraft, setSelectionDraft] = useState<{
@@ -251,6 +261,36 @@ export const LightboxModal: React.FC = () => {
     return () => URL.revokeObjectURL(croppedPreview.url);
   }, [croppedPreview]);
 
+  const applyZoomAt = useCallback((targetZoom: number, clientX?: number, clientY?: number) => {
+    const clamped = Math.max(0.1, Math.min(12, targetZoom));
+    const curZoom = zoomRef.current;
+    const curPan = panRef.current;
+    const rect = viewportRef.current?.getBoundingClientRect();
+    if (!rect || clientX === undefined || clientY === undefined || curZoom === 0) {
+      zoomRef.current = clamped;
+      setZoom(clamped);
+      return;
+    }
+    const mx = clientX - (rect.left + rect.width / 2);
+    const my = clientY - (rect.top + rect.height / 2);
+    const ratio = clamped / curZoom;
+    const nextPan = {
+      x: mx - (mx - curPan.x) * ratio,
+      y: my - (my - curPan.y) * ratio,
+    };
+    zoomRef.current = clamped;
+    panRef.current = nextPan;
+    setZoom(clamped);
+    setPan(nextPan);
+  }, []);
+
+  const resetZoom = useCallback(() => {
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
+
   useEffect(() => {
     if (lightboxEntryId === null) return;
     const onKey = (e: KeyboardEvent) => {
@@ -274,10 +314,29 @@ export const LightboxModal: React.FC = () => {
       }
       if (e.key === 'ArrowRight') stepAdjacent(1);
       if (e.key === 'ArrowLeft') stepAdjacent(-1);
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        applyZoomAt(zoomRef.current * 1.25);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        applyZoomAt(zoomRef.current / 1.25);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        resetZoom();
+      } else if (e.key === '1') {
+        e.preventDefault();
+        const img = stageRef.current?.querySelector('img') as HTMLImageElement | null;
+        if (img && img.naturalWidth > 0 && img.clientWidth > 0) {
+          const fitScale = img.clientWidth / img.naturalWidth;
+          applyZoomAt(fitScale > 0 ? 1 / fitScale : 1);
+        } else {
+          resetZoom();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [lightboxEntryId, closeLightbox, stepAdjacent]);
+  }, [lightboxEntryId, closeLightbox, stepAdjacent, applyZoomAt, resetZoom]);
 
   if (lightboxEntryId === null) return null;
   const detail = selectedDetail && selectedDetail.id === lightboxEntryId ? selectedDetail : null;
@@ -296,17 +355,45 @@ export const LightboxModal: React.FC = () => {
     };
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, textarea, video, audio')) return;
+    const isMiddle = e.button === 1;
+    const canPan = isMiddle || (e.button === 0 && !selectionMode && !annotateMode);
+    if (canPan) {
+      e.preventDefault();
+      dragStartRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        panX: panRef.current.x,
+        panY: panRef.current.y,
+        normX: 0.5,
+        normY: 0.5,
+      };
+      isPanningRef.current = true;
+      setIsPanning(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic events.
+      }
+      return;
+    }
     if (e.button !== 0) return;
     const norm = toNormalizedStage(e.clientX, e.clientY);
     dragStartRef.current = {
       x: e.clientX,
       y: e.clientY,
-      panX: pan.x,
-      panY: pan.y,
+      panX: panRef.current.x,
+      panY: panRef.current.y,
       normX: norm.x,
       normY: norm.y,
     };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events.
+    }
     if (selectionMode) {
       setSelectionDraft({ x: norm.x, y: norm.y, w: 0, h: 0 });
       return;
@@ -316,9 +403,9 @@ export const LightboxModal: React.FC = () => {
     }
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStartRef.current) return;
-    if (selectionMode) {
+    if (selectionMode && !isPanningRef.current) {
       const cur = toNormalizedStage(e.clientX, e.clientY);
       const sx = dragStartRef.current.normX;
       const sy = dragStartRef.current.normY;
@@ -330,7 +417,7 @@ export const LightboxModal: React.FC = () => {
       });
       return;
     }
-    if (annotateMode) {
+    if (annotateMode && !isPanningRef.current) {
       const cur = toNormalizedStage(e.clientX, e.clientY);
       const sx = dragStartRef.current.normX;
       const sy = dragStartRef.current.normY;
@@ -340,16 +427,28 @@ export const LightboxModal: React.FC = () => {
         w: Math.abs(cur.x - sx),
         h: Math.abs(cur.y - sy),
       });
-    } else if (zoom > 1) {
-      setPan({
-        x: dragStartRef.current.panX + (e.clientX - dragStartRef.current.x),
-        y: dragStartRef.current.panY + (e.clientY - dragStartRef.current.y),
-      });
+      return;
     }
+    const nextPan = {
+      x: dragStartRef.current.panX + (e.clientX - dragStartRef.current.x),
+      y: dragStartRef.current.panY + (e.clientY - dragStartRef.current.y),
+    };
+    panRef.current = nextPan;
+    setPan(nextPan);
   };
 
-  const handlePointerUp = () => {
-    if (selectionMode) {
+  const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const wasPanning = isPanningRef.current;
+    if (wasPanning) {
+      isPanningRef.current = false;
+      setIsPanning(false);
+    }
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if not captured.
+    }
+    if (selectionMode && !wasPanning) {
       if (selectionDraft && selectionDraft.w > 0.01 && selectionDraft.h > 0.01) {
         setSelectionRect(selectionDraft);
       }
@@ -357,7 +456,7 @@ export const LightboxModal: React.FC = () => {
       setSelectionDraft(null);
       return;
     }
-    if (annotateMode && draftRect && draftRect.w > 0.02 && draftRect.h > 0.02) {
+    if (annotateMode && !wasPanning && draftRect && draftRect.w > 0.02 && draftRect.h > 0.02) {
       setPendingCommentRect(draftRect);
       setShowComments(true);
     }
@@ -484,7 +583,7 @@ export const LightboxModal: React.FC = () => {
               icon={<ZoomOut size={14} />}
               ariaLabel="Zoom out"
               isDisabled={selectionMode}
-              onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))))}
+              onClick={() => applyZoomAt(zoomRef.current / 1.25)}
             />
             <PraxisText type="code" size="xs" tabularNums>
               {Math.round(zoom * 100)}%
@@ -494,17 +593,14 @@ export const LightboxModal: React.FC = () => {
               icon={<ZoomIn size={14} />}
               ariaLabel="Zoom in"
               isDisabled={selectionMode}
-              onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
+              onClick={() => applyZoomAt(zoomRef.current * 1.25)}
             />
             <PraxisIconButton
               size="sm"
               icon={<RotateCcw size={13} />}
               ariaLabel="Reset zoom"
               isDisabled={selectionMode}
-              onClick={() => {
-                setZoom(1);
-                setPan({ x: 0, y: 0 });
-              }}
+              onClick={resetZoom}
             />
             <PraxisToggleButton
               label="Annotate Region"
@@ -556,18 +652,35 @@ export const LightboxModal: React.FC = () => {
 
       <div {...stylex.props(styles.mainRow)}>
         <div
+          ref={viewportRef}
           {...stylex.props(styles.viewport)}
           style={{
-            cursor: selectionMode || annotateMode ? 'crosshair' : zoom > 1 ? 'grab' : 'default',
+            cursor:
+              selectionMode || annotateMode
+                ? 'crosshair'
+                : isPanning
+                  ? 'grabbing'
+                  : 'grab',
+          }}
+          onDragStart={(e) => e.preventDefault()}
+          onPointerDown={handleViewportPointerDown}
+          onPointerMove={handleViewportPointerMove}
+          onPointerUp={handleViewportPointerUp}
+          onPointerCancel={handleViewportPointerUp}
+          onDoubleClick={(e) => {
+            if (selectionMode || annotateMode) return;
+            if ((e.target as HTMLElement).closest('button, video, audio')) return;
+            if (Math.abs(zoomRef.current - 1) > 0.05) {
+              resetZoom();
+            } else {
+              applyZoomAt(2.5, e.clientX, e.clientY);
+            }
           }}
           onWheel={(e) => {
             if (selectionMode) return;
-            if (e.ctrlKey || zoom > 1) {
-              e.preventDefault();
-              setZoom((z) =>
-                Math.max(0.25, Math.min(4, Number((z + (e.deltaY < 0 ? 0.15 : -0.15)).toFixed(2)))),
-              );
-            }
+            e.preventDefault();
+            const factor = Math.exp(-e.deltaY * 0.0018);
+            applyZoomAt(zoomRef.current * factor, e.clientX, e.clientY);
           }}
         >
           <div {...stylex.props(styles.navBtnLeft)}>
@@ -580,12 +693,9 @@ export const LightboxModal: React.FC = () => {
 
           <div
             ref={stageRef}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUp}
             {...stylex.props(styles.zoomStage)}
             style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
             }}
           >
             {detail ? (
