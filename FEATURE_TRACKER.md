@@ -37,9 +37,17 @@ This tracker documents what is **implemented today** in the Rust/Tauri engine an
 
 ---
 
+## Known Bugs
+
+- [ ] **Inspector Properties Dates / Thumbnail Metadata Bug**: Properties panel appears to report wrong metadata or thumbnail file data instead of the source file's own timestamps, causing entries to show a single repeated date. *(Documented only, not yet investigated or fixed.)*
+
+---
+
 ## What's Next (Roadmap)
 
 - [ ] **Scale Multi-Root Tracking to Hundreds of Folders**: Support attaching, scanning, and watching hundreds of folders per vault cleanly without watcher or UI bottlenecks.
+- [ ] **Better 3D Support**: Automatically detect and link companion textures, materials, and `.mtl` / texture folders for 3D assets so models preview cleanly offline. See [better-3d-support.md](docs/roadmap/better-3d-support.md).
+- [ ] **Compact Semantic Search & Image Understanding**: Prepare for thousands of semantic searches across tens of thousands of images in one compact index, using batch processing with either a local on-device model or an online model. Hard rule: every on-device model **must run on CPU within 8 GB to 16 GB RAM**. See [semantic-search-small-brain.md](docs/roadmap/semantic-search-small-brain.md).
 - [ ] **Pure-Rust Creative Format Decoders**: Read-only layer/composite decoders for `.afphoto`, `.afdesign`, `.afpub` (and standalone MIT crates adapted from [`storytold/photocraft`](https://github.com/storytold/photocraft); see [future-photocraft-decoders.md](docs/roadmap/future-photocraft-decoders.md)).
 - [ ] **Startup & Bundle Optimization**: Single-call Rust bootstrapper and lazy-loading heavy Lightbox viewers (`model-viewer`, `pdfjs-dist`, `opentype.js`).
 - [ ] **Live Filesystem Sync**: Automatic incremental re-indexing wired directly to `VaultWatcher` (`notify`) events.
