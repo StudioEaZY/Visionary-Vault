@@ -2,7 +2,7 @@
 
 # Visionary Vault
 
-**A fast, visual file organizer that doesn't move your files — built for designers, artists, and anyone drowning in reference folders.**
+**A fast, visual file organizer that doesn't move your files, built for designers, artists, and anyone drowning in reference folders.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Status: Alpha](https://img.shields.io/badge/Status-Alpha%200.1.0-orange.svg)](FEATURE_TRACKER.md)
@@ -31,7 +31,7 @@
 </details>
 
 > [!NOTE]
-> **Alpha Release (`0.1.0-alpha`)** — Visionary Vault is usable today on Windows and tested at 10,000+ file scale, with rapid iteration still underway. Some rough edges remain while we refine everyday workflows, add native creative file decoders, and bring builds to macOS and Linux. See [FEATURE_TRACKER.md](FEATURE_TRACKER.md) for what ships today and what is next.
+> **Alpha Release (`0.1.0-alpha`):** Visionary Vault is usable today on Windows and tested at 10,000+ file scale, with rapid iteration still underway. Some rough edges remain while we refine everyday workflows, add native creative file decoders, and bring builds to macOS and Linux. See [FEATURE_TRACKER.md](FEATURE_TRACKER.md) for what ships today and what is next.
 
 ---
 
@@ -39,7 +39,7 @@
 
 Eagle is what proved how good it feels to have a visual organizer working alongside File Explorer. The catch was living with it day to day: juggling licenses across multiple computers and locking gigabytes of images inside a proprietary `.library` folder eventually turned into a headache. Open tools like TagStudio and TagSpaces had the right philosophy, just not the visual polish or everyday feel I wanted to live in.
 
-Visionary Vault grew out of months of refining an earlier web prototype ([`old_Prototype`](../../tree/old_Prototype)) into a fast native desktop app built for daily use—not a flashy one-weekend demo, just a calm, dependable tool shaped by actually organizing real folders in it.
+Visionary Vault grew out of months of refining an earlier web prototype ([`old_Prototype`](../../tree/old_Prototype)) into a fast native desktop app built for daily use. Not a flashy one-weekend demo, just a calm, dependable tool shaped by actually organizing real folders in it.
 
 ---
 
@@ -49,8 +49,8 @@ It works the same way **Windows moves a file on the same drive, but copies it to
 
 | What you add | What Visionary Vault does | Why |
 | :--- | :--- | :--- |
-| **Folders you already organize**<br /><sub>(`Pictures`, project folders, ShareX, cloud-synced folders)</sub> | **Leaves them in place** — zero duplication and zero hidden sidecar clutter. Optional zero-KB hardlink Shadow Guard catches accidental deletes in File Explorer. | These files already have a home. Your folder tree stays clean and untouched. |
-| **Loose or ephemeral drops**<br /><sub>(clipboard pastes, browser drags, stray one-off files)</sub> | **Copies them into your Vault by default** (Eagle-style). | Screenshots and dragged web images don't have a permanent home—copying them in keeps them safe when `Downloads` or `Temp` gets cleared. |
+| **Folders you already organize**<br /><sub>(`Pictures`, project folders, ShareX, cloud-synced folders)</sub> | **Leaves them in place** with zero duplication and zero hidden sidecar clutter. Optional zero-KB hardlink Shadow Guard catches accidental deletes in File Explorer. | These files already have a home. Your folder tree stays clean and untouched. |
+| **Loose or ephemeral drops**<br /><sub>(clipboard pastes, browser drags, stray one-off files)</sub> | **Copies them into your Vault by default** (Eagle-style). | Screenshots and dragged web images don't have a permanent home, so copying them in keeps them safe when `Downloads` or `Temp` gets cleared. |
 
 If you rename or move an indexed file outside the app, fast content fingerprinting automatically finds it again so your tags, notes, and colors stay attached.
 
@@ -61,7 +61,7 @@ If you rename or move an indexed file outside the app, fast content fingerprinti
 Right now on Windows, Visionary Vault already works great as your own **private, offline Mobbin** (and general creative reference library):
 
 - **Mixed-aspect "River" & Waterfall galleries**: Browse tall mobile screenshots right next to wide desktop frames without awkward cropping, smoothly virtualized for 10,000+ files.
-- **Find references by color**: Search and filter UI inspiration or artwork by perceptual color similarity—and keep palettes from deleted images alive in the **Salvage Yard**.
+- **Find references by color**: Search and filter UI inspiration or artwork by perceptual color similarity, and keep palettes from deleted images alive in the **Salvage Yard**.
 - **Deep tagging & instant filtering**: Combine tags, folders, dimensions, file types, notes, and instant text search to pull up exact references in milliseconds.
 - **Zero-clutter screenshot & folder tracking**: Point a vault directly at ShareX, design reference, or project folders without duplicating gigabytes of PNGs.
 - **Safe Eagle `.library` preview & porting**: Inspect an existing Eagle library in read-only **Ghost Mode** to preview its folders and diagnostics before choosing how to bring it over.
@@ -71,7 +71,7 @@ Right now on Windows, Visionary Vault already works great as your own **private,
 
 - **Windows installer today**: Pre-built releases currently target Windows x86_64. macOS and Linux builds are planned.
 - **Native Affinity decoders are on the roadmap**: Pure-Rust composite/layer decoders for `.afphoto`, `.afdesign`, and `.afpub` files are planned rather than shipped today (embedded/OS thumbnails are used where available). See [docs/roadmap/future-photocraft-decoders.md](docs/roadmap/future-photocraft-decoders.md).
-- **Infinite Canvas Mode (future PureRef-style mode)**: A planned `Always on Top` reference canvas sharing your existing vault data—see [docs/roadmap/infinite-canvas-mode.md](docs/roadmap/infinite-canvas-mode.md).
+- **Infinite Canvas Mode (future PureRef-style mode)**: A planned `Always on Top` reference canvas sharing your existing vault data. See [docs/roadmap/infinite-canvas-mode.md](docs/roadmap/infinite-canvas-mode.md).
 - **Early alpha polish**: You may still spot occasional layout quirks while complex filtering and multi-root scaling to hundreds of folders are actively refined.
 
 ---
@@ -83,9 +83,9 @@ Targeting **under 20 MB** in everyday use. These measurements were taken on the 
 | State | Visionary Vault | For comparison |
 | :--- | :--- | :--- |
 | **Idle (background)** | **~2.0–2.4 MB** RAM · `0%` CPU / GPU | Microsoft Notepad: `~3.7 MB` (+ `0.1%` CPU spikes)<br />Windows Photos/Gallery: `~100 MB` idle |
-| **Idle (foreground)** | **~10–23 MB** RAM · `0.1%` CPU (`~3%` peak on scroll) | — |
+| **Idle (foreground)** | **~10–23 MB** RAM · `0.1%` CPU (`~3%` peak on scroll) | N/A |
 | **Active foreground** | **~15–30 MB** RAM *(starts near 30 MB and settles down toward ~15 MB with continued use)* | Windows Photos/Gallery: spikes to **`~700 MB`** while scrolling |
-| **Cold startup** | **~900 ms** *(actively being tuned even lower)* | — |
+| **Cold startup** | **~900 ms** *(actively being tuned even lower)* | N/A |
 
 ---
 
@@ -105,7 +105,7 @@ Targeting **under 20 MB** in everyday use. These measurements were taken on the 
 - **Headless Rust core (`crates/vvault-core`)**: Sequential `Dispatcher` with concurrent SQLite WAL reads, FTS5 full-text search, partial BLAKE3 hash relinking, opt-in zero-KB hardlink Shadow Guard, bounded WebP thumbnailer, and OKLab 7-color palette extraction.
 - **Version-control friendly metadata**: Deterministic, sorted JSONL and RDF/Turtle (`.ttl`) snapshot exports so your library's tags, notes, and palettes can live in Git without binary SQLite diffs.
 - **Unified headless interfaces (`crates/vvault-cli`)**: Every core operation is exposed 1:1 through the `vvault` CLI, local HTTP API & Range-streaming server (`vvault serve`), and stdio Model Context Protocol server (`vvault mcp`).
-- **Custom UI foundation**: Built without Tailwind on our own studio libraries—**AWE** (`@awe/core`, `@awe/dom`, `@awe/react`) for the docked multi-pane workspace and **Praxis** (`@praxis/core`, `@praxis/themes`) for adaptive StyleX controls. Real-world wins and friction logs live in [`docs/dogfooding/`](docs/dogfooding).
+- **Custom UI foundation**: Built without Tailwind on our own studio libraries: **AWE** (`@awe/core`, `@awe/dom`, `@awe/react`) for the docked multi-pane workspace and **Praxis** (`@praxis/core`, `@praxis/themes`) for adaptive StyleX controls. Real-world wins and friction logs live in [`docs/dogfooding/`](docs/dogfooding).
 
 ### Repository Structure
 
