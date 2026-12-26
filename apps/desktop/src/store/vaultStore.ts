@@ -25,6 +25,7 @@ import {
   type SearchWindowParams,
   type SearchWindowResult,
   type ShadowReconcileItemDto,
+  type SmartFolderDto,
   type SnapshotDiffDto,
   type StateDelta,
   type TagDetailDto,
@@ -418,6 +419,7 @@ export interface VaultStoreState {
   stats: VaultStatsDto | null;
   vaultInfo: VaultInfoDto | null;
   roots: RootDto[];
+  smartFolders: SmartFolderDto[];
   relinkQueue: RelinkItemDto[];
   folders: FolderTreeNodeDto[];
   tags: TagDetailDto[];
@@ -548,6 +550,10 @@ export interface VaultStoreState {
     policy?: TrashPolicy,
   ) => Promise<void>;
   setRootShadowEnabled: (rootId: number, enabled: boolean) => Promise<void>;
+  setRootMirrorFolders: (rootId: number, enabled: boolean) => Promise<void>;
+  createSmartFolder: (name: string) => Promise<void>;
+  deleteSmartFolder: (id: string) => Promise<void>;
+  applySmartFolder: (sf: SmartFolderDto) => Promise<void>;
   inspectEagleLibrary: (libraryPath: string) => Promise<EagleInspectionReportDto>;
   portEagleLibrary: (params: {
     libraryPath: string;
@@ -806,6 +812,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   stats: null,
   vaultInfo: null,
   roots: [],
+  smartFolders: [],
   relinkQueue: [],
   folders: [],
   tags: [],
@@ -1356,7 +1363,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     const { stats, vaultInfo } = get();
     if (!stats?.vault_open) return;
     try {
-      const [nextStats, info, roots, folders, tags, tagGroups, fieldDefs, facets, relinkQueue] =
+      const [nextStats, info, roots, folders, smartFolders, tags, tagGroups, fieldDefs, facets, relinkQueue] =
         await Promise.all([
           skipStatsInfo ? Promise.resolve(stats) : vaultTransport.query<VaultStatsDto>('vault.stats'),
           skipStatsInfo && vaultInfo
@@ -1364,6 +1371,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
             : vaultTransport.query<VaultInfoDto>('vault.info'),
           vaultTransport.query<RootDto[]>('root.list'),
           vaultTransport.query<FolderTreeNodeDto[]>('folder.tree_with_counts'),
+          vaultTransport.query<SmartFolderDto[]>('smart_folder.list').catch(() => [] as SmartFolderDto[]),
           vaultTransport.query<TagDetailDto[]>('tag.list_all'),
           vaultTransport.query<TagGroupDto[]>('tag.list_groups'),
           vaultTransport.query<CustomFieldDefDto[]>('field.list_defs'),
@@ -1375,6 +1383,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         vaultInfo: info,
         roots,
         folders,
+        smartFolders,
         tags,
         tagGroups,
         fieldDefs,
@@ -2082,6 +2091,72 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
+  },
+
+  setRootMirrorFolders: async (rootId, enabled) => {
+    try {
+      await vaultTransport.dispatch('root.update', {
+        root_id: rootId,
+        mirror_folders: enabled,
+      });
+      await get().refreshSidebarData();
+      get().addToast(
+        enabled
+          ? 'Source folder mirroring enabled (applies on next scan)'
+          : 'Source folder mirroring disabled for root',
+        'info',
+      );
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  createSmartFolder: async (name) => {
+    const clean = name.trim();
+    if (!clean) return;
+    const s = get();
+    try {
+      await vaultTransport.dispatch('smart_folder.create', {
+        name: clean,
+        filter_json: {
+          searchText: s.searchText,
+          filters: s.filters,
+        },
+      });
+      await get().refreshSidebarData();
+      get().addToast(`Saved smart folder "${clean}"`, 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  deleteSmartFolder: async (id) => {
+    try {
+      await vaultTransport.dispatch('smart_folder.delete', { id });
+      await get().refreshSidebarData();
+      get().addToast('Deleted smart folder', 'info');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  applySmartFolder: async (sf) => {
+    const raw = (sf.filter_json ?? {}) as {
+      searchText?: string;
+      filters?: Partial<ActiveFiltersState>;
+    };
+    const nextFilters: ActiveFiltersState = {
+      ...DEFAULT_FILTERS,
+      ...(raw.filters ?? {}),
+    };
+    set({
+      activeView: 'all',
+      activeFolderId: null,
+      selectedFolderIds: [],
+      searchText: typeof raw.searchText === 'string' ? raw.searchText : '',
+      filters: nextFilters,
+    });
+    await get().fetchWindow(0, true);
   },
 
   inspectEagleLibrary: async (libraryPath) => {

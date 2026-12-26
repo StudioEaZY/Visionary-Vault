@@ -12,6 +12,7 @@ pub enum VaultMessage {
     Root(RootAction),
     Entry(EntryAction),
     Folder(FolderAction),
+    SmartFolder(SmartFolderAction),
     Tag(TagAction),
     Relation(RelationAction),
     Field(FieldAction),
@@ -24,6 +25,7 @@ pub enum VaultMessage {
     History(HistoryAction),
     Shadow(ShadowAction),
     Eagle(EagleAction),
+    Semantic(SemanticAction),
     #[serde(skip)]
     Internal(InternalAction),
 }
@@ -64,6 +66,8 @@ pub enum RootAction {
         watch_enabled: bool,
         #[serde(default)]
         shadow_enabled: bool,
+        #[serde(default = "default_true")]
+        mirror_folders: bool,
     },
     Update {
         root_id: i64,
@@ -71,6 +75,8 @@ pub enum RootAction {
         watch_enabled: Option<bool>,
         #[serde(default)]
         shadow_enabled: Option<bool>,
+        #[serde(default)]
+        mirror_folders: Option<bool>,
     },
     Remove { root_id: i64 },
     Scan { root_id: Option<i64> },
@@ -352,6 +358,61 @@ pub enum ShadowAction {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum SmartFolderAction {
+    Create {
+        name: String,
+        #[serde(default)]
+        icon: Option<String>,
+        #[serde(default)]
+        color: Option<String>,
+        filter_json: Value,
+    },
+    Update {
+        id: String,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        icon: Option<String>,
+        #[serde(default)]
+        color: Option<String>,
+        #[serde(default)]
+        filter_json: Option<Value>,
+    },
+    Delete {
+        id: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SemanticAckItem {
+    pub entry_id: i64,
+    pub status: String,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum SemanticAction {
+    EnqueueDirty {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        force: bool,
+        #[serde(default)]
+        model_id: Option<String>,
+    },
+    AckBatch {
+        items: Vec<SemanticAckItem>,
+        #[serde(default)]
+        model_id: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum EagleAction {
     Port {
         library_path: String,
@@ -386,6 +447,7 @@ pub enum VaultQuery {
     Search(SearchQuery),
     Entry(EntryQuery),
     Folder(FolderQuery),
+    SmartFolder(SmartFolderQuery),
     Tag(TagQuery),
     Relation(RelationQuery),
     Field(FieldQuery),
@@ -396,6 +458,25 @@ pub enum VaultQuery {
     Snapshot(SnapshotQuery),
     Shadow(ShadowQuery),
     Eagle(EagleQuery),
+    Semantic(SemanticQuery),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum SmartFolderQuery {
+    List,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum SemanticQuery {
+    QueueStatus,
+    NextBatch {
+        #[serde(default)]
+        batch_size: Option<u32>,
+        #[serde(default)]
+        model_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -506,12 +587,21 @@ pub enum TagQuery {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum RelationQuery {
     ListForSubject { subject_kind: String, subject_id: String },
-    GraphNeighborhood { center_kind: String, center_id: String, #[serde(default = "default_depth")] depth: u8 },
+    GraphNeighborhood {
+        center_kind: String,
+        center_id: String,
+        #[serde(default = "default_depth")]
+        depth: u8,
+        #[serde(default)]
+        layers: Vec<String>,
+    },
     GraphOverview {
         #[serde(default)]
         limit: Option<u32>,
         #[serde(default)]
         max_degree: Option<u32>,
+        #[serde(default)]
+        layers: Vec<String>,
     },
 }
 
@@ -781,6 +871,16 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("eagle.port", OpKind::Message, "Non-destructively port an Eagle .library into vVault", serde_json::json!({"type":"object","required":["library_path"]})),
         spec("eagle.cleanup_audit", OpKind::Query, "Audit ported Eagle entries against shadow/copy hashes before optional cleanup", serde_json::json!({"type":"object","required":["library_path"]})),
         spec("eagle.cleanup_execute", OpKind::Message, "Delete verified source Eagle .info folders after explicit confirmation", serde_json::json!({"type":"object","required":["library_path","confirm_token"]})),
+        // Smart Folders
+        spec("smart_folder.list", OpKind::Query, "List saved smart folders with filter criteria", serde_json::json!({"type":"object"})),
+        spec("smart_folder.create", OpKind::Message, "Save current search and filters as a smart folder", serde_json::json!({"type":"object","required":["name","filter_json"]})),
+        spec("smart_folder.update", OpKind::Message, "Update a saved smart folder name, style, or filters", serde_json::json!({"type":"object","required":["id"]})),
+        spec("smart_folder.delete", OpKind::Message, "Delete a saved smart folder", serde_json::json!({"type":"object","required":["id"]})),
+        // Semantic Search Batch Queue
+        spec("semantic.queue_status", OpKind::Query, "Return semantic indexing queue counts by status and models", serde_json::json!({"type":"object"})),
+        spec("semantic.enqueue_dirty", OpKind::Message, "Queue new or modified entries for batch semantic indexing", serde_json::json!({"type":"object"})),
+        spec("semantic.next_batch", OpKind::Query, "Fetch the next read-only batch (default 32) of pending entries for semantic indexing", serde_json::json!({"type":"object"})),
+        spec("semantic.ack_batch", OpKind::Message, "Acknowledge indexed or failed items in the semantic queue", serde_json::json!({"type":"object","required":["items"]})),
     ]
 }
 
@@ -811,7 +911,9 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("root", "list" | "relink_queue")
         | ("snapshot", "diff")
         | ("shadow", "check_volume" | "reconcile_queue")
-        | ("eagle", "inspect" | "cleanup_audit") => Some(serde_json::json!({
+        | ("eagle", "inspect" | "cleanup_audit")
+        | ("smart_folder", "list")
+        | ("semantic", "queue_status" | "next_batch") => Some(serde_json::json!({
             "domain": domain,
             "query": { "op": action, "params": params_obj }
         })),
@@ -823,6 +925,8 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths")
             | ("search", "facets")
             | ("folder", "tree_with_counts")
+            | ("smart_folder", "list")
+            | ("semantic", "queue_status")
             | ("tag", "list_all" | "list_groups")
             | ("field", "list_defs")
             | ("trash", "list_by_policy")

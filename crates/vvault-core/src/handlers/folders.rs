@@ -4,10 +4,12 @@ use rusqlite::params;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::db::VaultDb;
+use crate::db::{now_iso, VaultDb};
 use crate::emmet::{analyze_emmet_tree, normalize_folder_path, parse_folder_emmet, EmmetNode};
 use crate::handlers::{HandlerResult, UndoRecord};
-use crate::messages::{FolderAction, FolderQuery, StateDelta, VaultMessage};
+use crate::messages::{
+    FolderAction, FolderQuery, SmartFolderAction, SmartFolderQuery, StateDelta, VaultMessage,
+};
 use crate::CoreError;
 
 pub fn handle_folder_action(db: &mut Option<VaultDb>, action: FolderAction) -> HandlerResult {
@@ -762,4 +764,140 @@ fn collect_all_folder_paths(conn: &rusqlite::Connection) -> Result<Vec<String>, 
         .query_map([], |r| r.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(list)
+}
+
+pub fn handle_smart_folder_action(
+    db: &mut Option<VaultDb>,
+    action: SmartFolderAction,
+) -> HandlerResult {
+    let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+    let now = now_iso();
+    match action {
+        SmartFolderAction::Create {
+            name,
+            icon,
+            color,
+            filter_json,
+        } => {
+            if name.trim().is_empty() {
+                return Err(CoreError::Validation(
+                    "smart folder name cannot be empty".into(),
+                ));
+            }
+            let id = Uuid::new_v4().to_string();
+            let fj = serde_json::to_string(&filter_json)?;
+            let eff_icon = icon.unwrap_or_else(|| "filter".into());
+            vault.writer.execute(
+                "INSERT INTO smart_folders (id, name, icon, color, filter_json, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                params![id, name.trim(), eff_icon, color, fj, now],
+            )?;
+            Ok((
+                json!({
+                    "id": id,
+                    "name": name.trim(),
+                    "icon": eff_icon,
+                    "color": color,
+                    "filter_json": filter_json,
+                    "created_at": now,
+                    "updated_at": now
+                }),
+                StateDelta {
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        SmartFolderAction::Update {
+            id,
+            name,
+            icon,
+            color,
+            filter_json,
+        } => {
+            let existing: (String, String, Option<String>, String) = vault
+                .reader
+                .query_row(
+                    "SELECT name, icon, color, filter_json FROM smart_folders WHERE id = ?1",
+                    params![id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .map_err(|_| CoreError::NotFound(format!("smart folder {id} not found")))?;
+            let new_name = name.unwrap_or(existing.0);
+            let new_icon = icon.unwrap_or(existing.1);
+            let new_color = color.or(existing.2);
+            let new_fj = match filter_json {
+                Some(v) => serde_json::to_string(&v)?,
+                None => existing.3,
+            };
+            vault.writer.execute(
+                "UPDATE smart_folders SET name = ?1, icon = ?2, color = ?3, filter_json = ?4, updated_at = ?5 WHERE id = ?6",
+                params![new_name.trim(), new_icon, new_color, new_fj, now, id],
+            )?;
+            Ok((
+                json!({
+                    "id": id,
+                    "name": new_name.trim(),
+                    "icon": new_icon,
+                    "color": new_color,
+                    "updated_at": now
+                }),
+                StateDelta {
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        SmartFolderAction::Delete { id } => {
+            let affected = vault
+                .writer
+                .execute("DELETE FROM smart_folders WHERE id = ?1", params![id])?;
+            if affected == 0 {
+                return Err(CoreError::NotFound(format!("smart folder {id} not found")));
+            }
+            Ok((
+                json!({ "deleted_id": id }),
+                StateDelta {
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+    }
+}
+
+pub fn query_smart_folder(db: Option<&VaultDb>, q: SmartFolderQuery) -> Result<Value, CoreError> {
+    let vault = db.ok_or(CoreError::VaultNotOpen)?;
+    match q {
+        SmartFolderQuery::List => {
+            let mut stmt = vault.reader.prepare(
+                "SELECT id, name, icon, color, filter_json, sort_order, created_at, updated_at
+                 FROM smart_folders
+                 ORDER BY sort_order ASC, name COLLATE NOCASE ASC",
+            )?;
+            let rows: Vec<Value> = stmt
+                .query_map([], |r| {
+                    let raw_json: String = r.get(4)?;
+                    let parsed: Value = serde_json::from_str(&raw_json).unwrap_or(json!({}));
+                    Ok(json!({
+                        "id": r.get::<_, String>(0)?,
+                        "name": r.get::<_, String>(1)?,
+                        "icon": r.get::<_, String>(2)?,
+                        "color": r.get::<_, Option<String>>(3)?,
+                        "filter_json": parsed,
+                        "sort_order": r.get::<_, i64>(5)?,
+                        "created_at": r.get::<_, String>(6)?,
+                        "updated_at": r.get::<_, String>(7)?,
+                    }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::Array(rows))
+        }
+    }
 }

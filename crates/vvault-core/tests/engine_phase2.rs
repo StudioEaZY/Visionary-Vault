@@ -110,6 +110,7 @@ fn scan_psd_apng_colour_relink_and_rename_on_disk() {
             abs_path: root_a.0.to_string_lossy().to_string(),
             watch_enabled: false,
             shadow_enabled: false,
+            mirror_folders: false,
         }))
         .unwrap()
         .payload["root_id"]
@@ -122,6 +123,7 @@ fn scan_psd_apng_colour_relink_and_rename_on_disk() {
             abs_path: root_b.0.to_string_lossy().to_string(),
             watch_enabled: false,
             shadow_enabled: false,
+            mirror_folders: false,
         }))
         .unwrap()
         .payload["root_id"]
@@ -258,6 +260,7 @@ fn hybrid_search_color_shape_regex_qualifiers_and_emmet() {
         abs_path: root.0.to_string_lossy().to_string(),
         watch_enabled: false,
         shadow_enabled: false,
+        mirror_folders: false,
     }))
     .unwrap();
     d.dispatch(VaultMessage::Root(RootAction::Scan { root_id: None }))

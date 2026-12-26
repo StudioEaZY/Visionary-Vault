@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
+  BookmarkPlus,
   ChevronDown,
   FileType,
   Folder,
@@ -15,7 +16,8 @@ import {
   ToggleLeft,
   Weight,
 } from 'lucide-react';
-import { Popover, PraxisSegmented } from '@praxis/core';
+import { Popover, PraxisButton, PraxisSegmented, PraxisTextInput } from '@praxis/core';
+import { StudioDialog } from './StudioDialog';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import {
   DEFAULT_FILTERS,
@@ -143,6 +145,9 @@ export const FilterBar: React.FC = () => {
   const selectFolders = useVaultStore((s) => s.selectFolders);
   const updateFilters = useVaultStore((s) => s.updateFilters);
   const clearFilters = useVaultStore((s) => s.clearFilters);
+  const createSmartFolder = useVaultStore((s) => s.createSmartFolder);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [smartName, setSmartName] = useState('');
   const setFiltersModalOpen = useVaultStore((s) => s.setFiltersModalOpen);
 
   const [openPop, setOpenPop] = useState<string | null>(null);
@@ -388,6 +393,19 @@ export const FilterBar: React.FC = () => {
 
         <button
           type="button"
+          title="Save current search and filters as a Smart Folder"
+          onClick={() => {
+            setSmartName('');
+            setSaveOpen(true);
+          }}
+          {...stylex.props(styles.pill)}
+        >
+          <BookmarkPlus size={12} />
+          <span>Save</span>
+        </button>
+
+        <button
+          type="button"
           title="Open Full Filters Dialog (Ctrl+Shift+F)"
           onClick={() => setFiltersModalOpen(true)}
           {...stylex.props(styles.pill)}
@@ -395,6 +413,48 @@ export const FilterBar: React.FC = () => {
           <SlidersHorizontal size={12} />
           <span>Modal</span>
         </button>
+
+        {saveOpen && (
+          <StudioDialog
+            isOpen={true}
+            onOpenChange={(open) => {
+              if (!open) setSaveOpen(false);
+            }}
+            title="Save Smart Folder"
+            subtitle="Re-run this search and filter set with one click from the sidebar."
+            width="min(400px, 92vw)"
+            footer={
+              <>
+                <PraxisButton label="Cancel" variant="ghost" onClick={() => setSaveOpen(false)} />
+                <PraxisButton
+                  label="Save Smart Folder"
+                  variant="primary"
+                  isDisabled={!smartName.trim()}
+                  onClick={() => {
+                    void createSmartFolder(smartName.trim()).then(() => {
+                      setSaveOpen(false);
+                      setSmartName('');
+                    });
+                  }}
+                />
+              </>
+            }
+          >
+            <PraxisTextInput
+              placeholder="e.g. Dark UI References"
+              value={smartName}
+              onChange={setSmartName}
+              onEnter={() => {
+                if (smartName.trim()) {
+                  void createSmartFolder(smartName.trim()).then(() => {
+                    setSaveOpen(false);
+                    setSmartName('');
+                  });
+                }
+              }}
+            />
+          </StudioDialog>
+        )}
 
         {hasAnyActive && (
           <button

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   AlertTriangle,
+  Bookmark,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
@@ -438,6 +439,9 @@ export const SidebarPanel: React.FC = () => {
   const salvageCount = useVaultStore(
     (s) => s.facets?.total_salvage ?? s.salvageData.total_count,
   );
+  const smartFolders = useVaultStore((s) => s.smartFolders);
+  const applySmartFolder = useVaultStore((s) => s.applySmartFolder);
+  const deleteSmartFolder = useVaultStore((s) => s.deleteSmartFolder);
   const scanRoots = useVaultStore((s) => s.scanRoots);
   const assignEntriesToFolder = useVaultStore((s) => s.assignEntriesToFolder);
   const restoreEntries = useVaultStore((s) => s.restoreEntries);
@@ -1277,6 +1281,42 @@ export const SidebarPanel: React.FC = () => {
         </div>
 
         <div {...stylex.props(sharedStyles.divider)} />
+
+        {smartFolders.length > 0 && (
+          <>
+            <div {...stylex.props(styles.treeGroup)}>
+              <div {...stylex.props(sharedStyles.sectionHeader)}>
+                <span>Smart Folders ({smartFolders.length})</span>
+              </div>
+              {smartFolders.map((sf) => (
+                <div
+                  key={sf.id}
+                  style={{ display: 'flex', alignItems: 'center', gap: 2 }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => void applySmartFolder(sf)}
+                    {...stylex.props(styles.navBtn)}
+                    style={{ flex: 1, minWidth: 0 }}
+                  >
+                    <span {...stylex.props(styles.navLabelLeft)}>
+                      <Bookmark size={12} />
+                      <span {...stylex.props(sharedStyles.truncate)}>{sf.name}</span>
+                    </span>
+                  </button>
+                  <PraxisIconButton
+                    size="sm"
+                    variant="ghost"
+                    icon={<Trash2 size={11} />}
+                    ariaLabel={`Delete smart folder ${sf.name}`}
+                    onClick={() => void deleteSmartFolder(sf.id)}
+                  />
+                </div>
+              ))}
+            </div>
+            <div {...stylex.props(sharedStyles.divider)} />
+          </>
+        )}
 
         <div
           {...stylex.props(styles.treeGroup)}

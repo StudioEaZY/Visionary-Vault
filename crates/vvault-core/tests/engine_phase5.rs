@@ -90,6 +90,7 @@ fn concurrent_wal_reads_during_chunked_scan_and_eagle_junk_filter() {
         abs_path: root_tmp.0.to_string_lossy().to_string(),
         watch_enabled: false,
         shadow_enabled: false,
+        mirror_folders: false,
     }))
     .unwrap();
     drop(d);
@@ -207,6 +208,7 @@ fn shadow_guard_hardlink_reconcile_restore_keep_and_purge() {
             abs_path: root_tmp.0.to_string_lossy().to_string(),
             watch_enabled: false,
             shadow_enabled: true,
+            mirror_folders: false,
         }))
         .unwrap();
     let root_id = add_res.payload["root_id"].as_i64().unwrap();
@@ -1640,4 +1642,97 @@ fn relink_workbench_batch_manual_prefix_remap_and_purge() {
     assert_eq!(purged["affected_count"].as_u64(), Some(1));
     let q_after = call_op(&mut d, "root.relink_queue", json!({}));
     assert_eq!(q_after.as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn m3_mirror_folders_smart_folders_multilayer_graph_and_semantic_queue() {
+    let tmp = TempDir::new("vvault_m3_intel");
+    let vault_dir = tmp.0.join("vault");
+    let root_dir = tmp.0.join("root");
+    fs::create_dir_all(root_dir.join("UI").join("Onboarding")).unwrap();
+    fs::create_dir_all(root_dir.join("UI").join("Checkout")).unwrap();
+    fs::write(root_dir.join("UI").join("Onboarding").join("step1.txt"), "onboard-1").unwrap();
+    fs::write(root_dir.join("UI").join("Checkout").join("pay.txt"), "checkout-pay").unwrap();
+
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_dir.to_string_lossy(), "name": "M3 Test" }),
+    );
+    let added = call_op(
+        &mut d,
+        "root.add",
+        json!({ "label": "DesignRefs", "abs_path": root_dir.to_string_lossy() }),
+    );
+    assert_eq!(added["mirror_folders"], true);
+    call_op(&mut d, "root.scan", json!({}));
+
+    // 1. Source-derived mirrored folders created automatically
+    let tree = call_op(&mut d, "folder.tree_with_counts", json!({}));
+    let tree_str = serde_json::to_string(&tree).unwrap();
+    assert!(tree_str.contains("DesignRefs"), "expected root mirrored folder DesignRefs");
+    assert!(tree_str.contains("Onboarding"), "expected mirrored subfolder Onboarding");
+    assert!(tree_str.contains("Checkout"), "expected mirrored subfolder Checkout");
+
+    // 2. Smart folder CRUD
+    let created_sf = call_op(
+        &mut d,
+        "smart_folder.create",
+        json!({
+            "name": "Blue PNGs",
+            "filter_json": { "fileTypes": ["png"], "colorHex": "#3b82f6" }
+        }),
+    );
+    let sf_id = created_sf["id"].as_str().unwrap().to_string();
+    let list_sf = call_op(&mut d, "smart_folder.list", json!({}));
+    assert_eq!(list_sf.as_array().unwrap().len(), 1);
+    call_op(
+        &mut d,
+        "smart_folder.update",
+        json!({ "id": sf_id, "name": "Azure PNGs" }),
+    );
+    call_op(&mut d, "smart_folder.delete", json!({ "id": sf_id }));
+    let list_sf2 = call_op(&mut d, "smart_folder.list", json!({}));
+    assert_eq!(list_sf2.as_array().unwrap().len(), 0);
+
+    // 3. Multi-layer relations graph (implicit folders/tags/domains work with 0 explicit relations)
+    let win = call_op(&mut d, "search.window", json!({ "offset": 0, "limit": 10, "query_seq": 1 }));
+    let e1 = win["window"][0]["id"].as_i64().unwrap();
+    call_op(
+        &mut d,
+        "entry.set_links",
+        json!({ "entry_id": e1, "links": ["https://mobbin.com/screens/1"] }),
+    );
+    let t = call_op(&mut d, "tag.create", json!({ "name": "iOS" }));
+    let tid = t["tag_id"].as_i64().unwrap();
+    call_op(&mut d, "tag.assign", json!({ "entry_ids": [e1], "tag_ids": [tid] }));
+
+    let graph = call_op(&mut d, "relation.graph_overview", json!({}));
+    let edges = graph["edges"].as_array().unwrap();
+    assert!(edges.iter().any(|e| e["layer"] == "folders"), "expected implicit folder edges");
+    assert!(edges.iter().any(|e| e["layer"] == "tags"), "expected implicit tag edges");
+    assert!(edges.iter().any(|e| e["layer"] == "domains"), "expected implicit domain edges");
+
+    // 4. Semantic search batch queue (read-only next_batch + ack_batch)
+    let enq = call_op(&mut d, "semantic.enqueue_dirty", json!({ "model_id": "clip-local-cpu" }));
+    assert_eq!(enq["enqueued_count"].as_u64(), Some(2));
+    let st = call_op(&mut d, "semantic.queue_status", json!({}));
+    assert_eq!(st["pending"].as_u64(), Some(2));
+    let batch = call_op(&mut d, "semantic.next_batch", json!({ "batch_size": 32 }));
+    assert_eq!(batch["batch_size"].as_u64(), Some(2));
+    let batch_items = batch["items"].as_array().unwrap();
+    let ack_items: Vec<Value> = batch_items
+        .iter()
+        .map(|it| json!({ "entry_id": it["entry_id"], "status": "done" }))
+        .collect();
+    let ack = call_op(
+        &mut d,
+        "semantic.ack_batch",
+        json!({ "items": ack_items, "model_id": "clip-local-cpu" }),
+    );
+    assert_eq!(ack["acked_count"].as_u64(), Some(2));
+    let st2 = call_op(&mut d, "semantic.queue_status", json!({}));
+    assert_eq!(st2["done"].as_u64(), Some(2));
+    assert_eq!(st2["pending"].as_u64(), Some(0));
 }

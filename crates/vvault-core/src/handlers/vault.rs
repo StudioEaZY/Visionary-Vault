@@ -305,8 +305,8 @@ fn ensure_managed_library_root(
         return Ok((id, canonical, false));
     }
     vault.writer.execute(
-        "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at)
-         VALUES ('Library', ?1, 0, 0, ?2)",
+        "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, mirror_folders, created_at)
+         VALUES ('Library', ?1, 0, 0, 0, ?2)",
         rusqlite::params![abs_path, now],
     )?;
     Ok((vault.writer.last_insert_rowid(), canonical, true))
@@ -575,6 +575,7 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
             abs_path,
             watch_enabled,
             shadow_enabled,
+            mirror_folders,
         } => {
             if label.trim().is_empty() {
                 return Err(CoreError::Validation("root label cannot be empty".into()));
@@ -595,8 +596,8 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
             }
             let now = now_iso();
             vault.writer.execute(
-                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                rusqlite::params![label.trim(), canonical, i64::from(watch_enabled), i64::from(shadow_enabled), now],
+                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, mirror_folders, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![label.trim(), canonical, i64::from(watch_enabled), i64::from(shadow_enabled), i64::from(mirror_folders), now],
             )?;
             let root_id = vault.writer.last_insert_rowid();
             Ok((
@@ -606,10 +607,12 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                     "abs_path": canonical,
                     "watch_enabled": watch_enabled,
                     "shadow_enabled": shadow_enabled,
+                    "mirror_folders": mirror_folders,
                     "same_volume_shadow": vol.hardlink_supported
                 }),
                 StateDelta {
                     facets_dirty: true,
+                    folders_dirty: mirror_folders,
                     ..Default::default()
                 },
                 vec![],
@@ -621,20 +624,22 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
             label,
             watch_enabled,
             shadow_enabled,
+            mirror_folders,
         } => {
-            let existing: Option<(String, i64, i64, String)> = vault
+            let existing: Option<(String, i64, i64, i64, String)> = vault
                 .reader
                 .query_row(
-                    "SELECT label, watch_enabled, shadow_enabled, abs_path FROM roots WHERE id = ?1",
+                    "SELECT label, watch_enabled, shadow_enabled, mirror_folders, abs_path FROM roots WHERE id = ?1",
                     rusqlite::params![root_id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                 )
                 .ok();
-            let (cur_label, cur_watch, cur_shadow, abs_path) =
+            let (cur_label, cur_watch, cur_shadow, cur_mirror, abs_path) =
                 existing.ok_or_else(|| CoreError::NotFound(format!("root {root_id} not found")))?;
             let new_label = label.unwrap_or(cur_label);
             let new_watch = watch_enabled.map(i64::from).unwrap_or(cur_watch);
             let new_shadow = shadow_enabled.map(i64::from).unwrap_or(cur_shadow);
+            let new_mirror = mirror_folders.map(i64::from).unwrap_or(cur_mirror);
             if new_shadow != 0 {
                 let vol = shadow::check_same_volume(
                     Path::new(&abs_path),
@@ -645,17 +650,21 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                 }
             }
             vault.writer.execute(
-                "UPDATE roots SET label = ?1, watch_enabled = ?2, shadow_enabled = ?3 WHERE id = ?4",
-                rusqlite::params![new_label.trim(), new_watch, new_shadow, root_id],
+                "UPDATE roots SET label = ?1, watch_enabled = ?2, shadow_enabled = ?3, mirror_folders = ?4 WHERE id = ?5",
+                rusqlite::params![new_label.trim(), new_watch, new_shadow, new_mirror, root_id],
             )?;
             Ok((
                 json!({
                     "root_id": root_id,
                     "label": new_label.trim(),
                     "watch_enabled": new_watch != 0,
-                    "shadow_enabled": new_shadow != 0
+                    "shadow_enabled": new_shadow != 0,
+                    "mirror_folders": new_mirror != 0
                 }),
-                StateDelta::default(),
+                StateDelta {
+                    folders_dirty: new_mirror != cur_mirror,
+                    ..Default::default()
+                },
                 vec![],
                 None,
             ))
@@ -1232,7 +1241,7 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
         RootQuery::List => {
             let shadow_dir = vault.vault_dir.join("shadow");
             let mut stmt = vault.reader.prepare(
-                "SELECT r.id, r.label, r.abs_path, r.watch_enabled, r.shadow_enabled, r.status, r.created_at,
+                "SELECT r.id, r.label, r.abs_path, r.watch_enabled, r.shadow_enabled, r.mirror_folders, r.status, r.created_at,
                         (SELECT COUNT(*) FROM entries e WHERE e.root_id = r.id AND e.deletion_date IS NULL)
                  FROM roots r
                  ORDER BY r.id",
@@ -1247,11 +1256,12 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
                         "abs_path": abs_path,
                         "watch_enabled": r.get::<_, i64>(3)? != 0,
                         "shadow_enabled": r.get::<_, i64>(4)? != 0,
+                        "mirror_folders": r.get::<_, i64>(5)? != 0,
                         "same_volume_shadow": vol.hardlink_supported,
                         "volume_reason": vol.reason,
-                        "status": r.get::<_, String>(5)?,
-                        "created_at": r.get::<_, String>(6)?,
-                        "entry_count": r.get::<_, i64>(7)?,
+                        "status": r.get::<_, String>(6)?,
+                        "created_at": r.get::<_, String>(7)?,
+                        "entry_count": r.get::<_, i64>(8)?,
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

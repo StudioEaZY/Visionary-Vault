@@ -7,8 +7,8 @@ use rusqlite::{params, Connection, OpenFlags};
 use crate::CoreError;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "2";
-const USER_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: &str = "3";
+const USER_VERSION: i64 = 3;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -234,6 +234,9 @@ fn table_has_column(conn: &Connection, table: &str, col: &str) -> Result<bool, C
 fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
     if !table_has_column(conn, "roots", "shadow_enabled")? {
         conn.execute_batch("ALTER TABLE roots ADD COLUMN shadow_enabled INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    if !table_has_column(conn, "roots", "mirror_folders")? {
+        conn.execute_batch("ALTER TABLE roots ADD COLUMN mirror_folders INTEGER NOT NULL DEFAULT 1;")?;
     }
     if !table_has_column(conn, "entries", "shadow_rel_path")? {
         conn.execute_batch("ALTER TABLE entries ADD COLUMN shadow_rel_path TEXT;")?;

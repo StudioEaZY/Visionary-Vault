@@ -3,6 +3,7 @@ pub mod entries;
 pub mod folders;
 pub mod relations_fields;
 pub mod search;
+pub mod semantic;
 pub mod settings;
 pub mod tags;
 pub mod trash_salvage;

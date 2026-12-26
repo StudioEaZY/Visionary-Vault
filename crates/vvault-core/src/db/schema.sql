@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS roots (
     abs_path TEXT NOT NULL UNIQUE,
     watch_enabled INTEGER NOT NULL DEFAULT 1,
     shadow_enabled INTEGER NOT NULL DEFAULT 0,
+    mirror_folders INTEGER NOT NULL DEFAULT 1,
     ignore_globs TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'ok',
     created_at TEXT NOT NULL
@@ -216,3 +217,27 @@ CREATE TABLE IF NOT EXISTS themes (
     name TEXT NOT NULL,
     tokens_json TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS smart_folders (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT 'filter',
+    color TEXT,
+    filter_json TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS semantic_index_queue (
+    entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending',
+    model_id TEXT,
+    thumb_path TEXT,
+    payload_hash TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_semantic_queue_status ON semantic_index_queue(status, updated_at);

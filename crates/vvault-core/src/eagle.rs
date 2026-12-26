@@ -1145,8 +1145,8 @@ pub fn port_eagle_library(
                     .unwrap_or("Library")
             );
             vault.writer.execute(
-                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at)
-                 VALUES (?1, ?2, 0, ?3, ?4)",
+                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, mirror_folders, created_at)
+                 VALUES (?1, ?2, 0, ?3, 0, ?4)",
                 params![
                     label,
                     abs_str,

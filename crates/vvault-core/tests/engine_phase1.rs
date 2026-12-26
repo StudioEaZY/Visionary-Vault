@@ -55,6 +55,7 @@ fn zero_sidecars_and_multi_root_attachment() {
         abs_path: root_a.0.to_string_lossy().to_string(),
         watch_enabled: true,
         shadow_enabled: false,
+        mirror_folders: false,
     }))
     .unwrap();
 
@@ -63,6 +64,7 @@ fn zero_sidecars_and_multi_root_attachment() {
         abs_path: root_b.0.to_string_lossy().to_string(),
         watch_enabled: true,
         shadow_enabled: false,
+        mirror_folders: false,
     }))
     .unwrap();
 
@@ -244,6 +246,7 @@ fn full_relational_lifecycle_fields_tags_trash_salvage_and_undo() {
             center_kind: "entry".into(),
             center_id: entry_id.to_string(),
             depth: 2,
+            layers: vec!["explicit".into()],
         }))
         .unwrap();
     assert_eq!(graph["edges"].as_array().unwrap().len(), 1);

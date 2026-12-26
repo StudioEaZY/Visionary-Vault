@@ -97,6 +97,7 @@ export const VaultManagerModal: React.FC = () => {
   const removeRoot = useVaultStore((s) => s.removeRoot);
   const scanRoots = useVaultStore((s) => s.scanRoots);
   const setRootShadowEnabled = useVaultStore((s) => s.setRootShadowEnabled);
+  const setRootMirrorFolders = useVaultStore((s) => s.setRootMirrorFolders);
   const setEagleModalOpen = useVaultStore((s) => s.setEagleModalOpen);
 
   const [preset, setPreset] = useState<PresetId>('documents');
@@ -438,6 +439,17 @@ export const VaultManagerModal: React.FC = () => {
                     </PraxisText>
                   </div>
                   <div {...stylex.props(sharedStyles.rowCompact)}>
+                    <div title="Automatically mirror source directory hierarchy as virtual folders on scan">
+                      <PraxisSwitch
+                        label="Mirror Folders"
+                        checked={r.mirror_folders !== false}
+                        onChange={(next) => {
+                          if (!busy) {
+                            void setRootMirrorFolders(r.id, next);
+                          }
+                        }}
+                      />
+                    </div>
                     <div
                       style={
                         !r.same_volume_shadow || busy

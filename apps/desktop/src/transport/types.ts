@@ -110,11 +110,23 @@ export interface RootDto {
   abs_path: string;
   watch_enabled: boolean;
   shadow_enabled: boolean;
+  mirror_folders?: boolean;
   same_volume_shadow: boolean;
   volume_reason?: string;
   status: string;
   created_at: string;
   entry_count: number;
+}
+
+export interface SmartFolderDto {
+  id: string;
+  name: string;
+  icon: string;
+  color?: string | null;
+  filter_json: Record<string, unknown>;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
 }
 
 export type RelinkConfidence = 'exact_blake3' | 'hash_size' | 'name_size';
@@ -451,6 +463,8 @@ export interface GraphEdgeDto {
   subject: string;
   predicate: string;
   object: string;
+  layer?: string;
+  implicit?: boolean;
 }
 
 export interface GraphNeighborhoodDto {

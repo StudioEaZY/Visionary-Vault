@@ -242,22 +242,38 @@ pub fn scan_roots_with_progress(
     target_root_id: Option<i64>,
     mut on_progress: Option<ScanProgressCallback<'_>>,
 ) -> Result<(Value, StateDelta), CoreError> {
-    let roots: Vec<(i64, String, bool)> = {
+    let roots: Vec<(i64, String, String, bool, bool)> = {
         let mut stmt = if target_root_id.is_some() {
-            vault
-                .reader
-                .prepare("SELECT id, abs_path, shadow_enabled FROM roots WHERE id = ?1")?
+            vault.reader.prepare(
+                "SELECT id, label, abs_path, shadow_enabled, mirror_folders FROM roots WHERE id = ?1",
+            )?
         } else {
-            vault
-                .reader
-                .prepare("SELECT id, abs_path, shadow_enabled FROM roots ORDER BY id")?
+            vault.reader.prepare(
+                "SELECT id, label, abs_path, shadow_enabled, mirror_folders FROM roots ORDER BY id",
+            )?
         };
         let rows = if let Some(rid) = target_root_id {
-            stmt.query_map(params![rid], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?
-                .collect::<Result<Vec<_>, _>>()?
+            stmt.query_map(params![rid], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get::<_, i64>(3)? != 0,
+                    r.get::<_, i64>(4)? != 0,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
         } else {
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0)))?
-                .collect::<Result<Vec<_>, _>>()?
+            stmt.query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get::<_, i64>(3)? != 0,
+                    r.get::<_, i64>(4)? != 0,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
         };
         rows
     };
@@ -274,6 +290,7 @@ pub fn scan_roots_with_progress(
     let mut total_relinked = 0usize;
     let mut total_missing = 0usize;
     let mut total_ignored_junk = 0usize;
+    let mut folders_dirty = false;
     let mut eagle_libs_found: Vec<String> = Vec::new();
     let mut updated_ids = Vec::new();
     let mut thumb_jobs: Vec<(i64, PathBuf, String, String)> = Vec::new();
@@ -281,7 +298,7 @@ pub fn scan_roots_with_progress(
         .checked_sub(Duration::from_millis(200))
         .unwrap_or_else(Instant::now);
 
-    for (root_id, abs_root, shadow_enabled) in roots {
+    for (root_id, root_label, abs_root, shadow_enabled, mirror_folders) in roots {
         let root_path = PathBuf::from(&abs_root);
         if !root_path.exists() || !root_path.is_dir() {
             vault.writer.execute(
@@ -543,6 +560,23 @@ pub fn scan_roots_with_progress(
         let mut processed_files = 0usize;
         let can_shadow = shadow_enabled
             && shadow::check_same_volume(&root_path, &vault.vault_dir.join("shadow")).hardlink_supported;
+        let mut ensured_dirs: HashMap<String, String> = HashMap::new();
+        let root_folder_id = format!("srcroot_{root_id}");
+        if mirror_folders && !scanned_files.is_empty() {
+            let clean_label = if root_label.trim().is_empty() {
+                "Source Root"
+            } else {
+                root_label.trim()
+            };
+            let inserted = vault.writer.execute(
+                "INSERT OR IGNORE INTO folders (id, name, parent_id, icon) VALUES (?1, ?2, NULL, 'folder')",
+                params![root_folder_id, clean_label],
+            )?;
+            if inserted > 0 {
+                folders_dirty = true;
+            }
+            ensured_dirs.insert(String::new(), root_folder_id.clone());
+        }
 
         for chunk in scanned_files.chunks(500) {
             let tx = vault.writer.transaction()?;
@@ -701,6 +735,18 @@ pub fn scan_roots_with_progress(
                 if needs_thumb_queue(&sf.ext, &vault.vault_dir, &sf.quick_hash) {
                     thumb_jobs.push((new_eid, abs_file, sf.ext.clone(), sf.quick_hash.clone()));
                 }
+                if mirror_folders
+                    && ensure_and_assign_mirrored_folder(
+                        &tx,
+                        root_id,
+                        &root_folder_id,
+                        &sf.rel_path,
+                        new_eid,
+                        &mut ensured_dirs,
+                    )?
+                {
+                    folders_dirty = true;
+                }
                 updated_ids.push(new_eid);
                 total_inserted += 1;
             }
@@ -752,10 +798,62 @@ pub fn scan_roots_with_progress(
         StateDelta {
             updated_entry_ids: updated_ids,
             facets_dirty: true,
-            folders_dirty: false,
+            folders_dirty,
             ..Default::default()
         },
     ))
+}
+
+fn ensure_and_assign_mirrored_folder(
+    tx: &rusqlite::Transaction<'_>,
+    root_id: i64,
+    root_folder_id: &str,
+    rel_path: &str,
+    entry_id: i64,
+    cache: &mut HashMap<String, String>,
+) -> Result<bool, CoreError> {
+    let norm = rel_path.replace('\\', "/");
+    let parts: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return Ok(false);
+    }
+    // Skip Eagle .info/.library internal paths so we never pollute virtual folders
+    if parts
+        .iter()
+        .any(|p| p.ends_with(".library") || p.ends_with(".info"))
+    {
+        return Ok(false);
+    }
+    let dir_parts = &parts[..parts.len().saturating_sub(1)];
+    let mut created_any = false;
+    let mut parent_id = root_folder_id.to_string();
+    let mut accum = String::new();
+    for seg in dir_parts {
+        if !accum.is_empty() {
+            accum.push('/');
+        }
+        accum.push_str(seg);
+        if let Some(existing_id) = cache.get(&accum) {
+            parent_id = existing_id.clone();
+            continue;
+        }
+        let h = blake3::hash(format!("{root_id}:{accum}").as_bytes());
+        let fid = format!("src_{root_id}_{}", &h.to_hex()[..12]);
+        let ins = tx.execute(
+            "INSERT OR IGNORE INTO folders (id, name, parent_id, icon) VALUES (?1, ?2, ?3, 'folder')",
+            params![fid, seg, parent_id],
+        )?;
+        if ins > 0 {
+            created_any = true;
+        }
+        cache.insert(accum.clone(), fid.clone());
+        parent_id = fid;
+    }
+    let link_ins = tx.execute(
+        "INSERT OR IGNORE INTO entry_folders (entry_id, folder_id) VALUES (?1, ?2)",
+        params![entry_id, parent_id],
+    )?;
+    Ok(created_any || link_ins > 0)
 }
 
 pub fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {

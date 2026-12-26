@@ -133,6 +133,18 @@ const KIND_COLOR: Record<string, string> = {
   entry: '#38bdf8',
   tag: '#a855f7',
   folder: '#f59e0b',
+  color: '#ec4899',
+  domain: '#22c55e',
+};
+
+const ALL_GRAPH_LAYERS = ['explicit', 'tags', 'folders', 'colors', 'domains'] as const;
+type GraphLayer = (typeof ALL_GRAPH_LAYERS)[number];
+const LAYER_LABELS: Record<GraphLayer, string> = {
+  explicit: 'Explicit',
+  tags: 'Tags',
+  folders: 'Folders',
+  colors: 'Colors',
+  domains: 'Domains',
 };
 
 export const RelationsGraphView: React.FC = () => {
@@ -153,7 +165,26 @@ export const RelationsGraphView: React.FC = () => {
 
   const [mode, setMode] = useState<GraphMode>('overview');
   const [degreeFilter, setDegreeFilter] = useState<DegreeFilter>('all');
+  const [activeLayers, setActiveLayers] = useState<GraphLayer[]>([
+    'explicit',
+    'tags',
+    'folders',
+    'colors',
+    'domains',
+  ]);
   const [search, setSearch] = useState('');
+  const [targetFilter, setTargetFilter] = useState('');
+  const [nodeOffsets, setNodeOffsets] = useState<Record<string, { dx: number; dy: number }>>({});
+  const nodeDragRef = useRef<{
+    key: string;
+    startX: number;
+    startY: number;
+    origDx: number;
+    origDy: number;
+    moved: boolean;
+  } | null>(null);
+  const allTags = useVaultStore((s) => s.tags);
+  const allFolders = useVaultStore((s) => s.folders);
 
   const [centerKind, setCenterKind] = useState('entry');
   const [centerId, setCenterId] = useState(initialCenterId);
@@ -189,6 +220,7 @@ export const RelationsGraphView: React.FC = () => {
       const res = await vaultTransport.query<GraphOverviewDto>('relation.graph_overview', {
         limit: 280,
         max_degree: maxDegree,
+        layers: activeLayers,
       });
       setOverview(res);
     } catch {
@@ -196,7 +228,7 @@ export const RelationsGraphView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [degreeFilter]);
+  }, [degreeFilter, activeLayers]);
 
   const loadNeighborhood = useCallback(async () => {
     if (!centerId.trim()) return;
@@ -206,6 +238,7 @@ export const RelationsGraphView: React.FC = () => {
         center_kind: centerKind,
         center_id: centerId.trim(),
         depth: Number(depth),
+        layers: activeLayers,
       });
       setNeighborhood(res);
     } catch {
@@ -213,7 +246,7 @@ export const RelationsGraphView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [centerKind, centerId, depth]);
+  }, [centerKind, centerId, depth, activeLayers]);
 
   useEffect(() => {
     if (mode === 'overview') {
@@ -439,6 +472,22 @@ export const RelationsGraphView: React.FC = () => {
       const rect = canvasRef.current.getBoundingClientRect();
       setTooltipPos({ x: e.clientX - rect.left + 14, y: e.clientY - rect.top + 14 });
     }
+    if (nodeDragRef.current) {
+      const nd = nodeDragRef.current;
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const svgScaleX = rect && rect.width > 0 ? 920 / rect.width : 1;
+      const svgScaleY = rect && rect.height > 0 ? 600 / rect.height : 1;
+      const rawDx = (e.clientX - nd.startX) * svgScaleX / cam.k;
+      const rawDy = (e.clientY - nd.startY) * svgScaleY / cam.k;
+      if (Math.hypot(e.clientX - nd.startX, e.clientY - nd.startY) > 3) {
+        nd.moved = true;
+      }
+      setNodeOffsets((prev) => ({
+        ...prev,
+        [nd.key]: { dx: nd.origDx + rawDx, dy: nd.origDy + rawDy },
+      }));
+      return;
+    }
     if (!panRef.current) return;
     setCam((prev) => ({
       ...prev,
@@ -448,6 +497,15 @@ export const RelationsGraphView: React.FC = () => {
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (nodeDragRef.current) {
+      nodeDragRef.current = null;
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if not captured.
+      }
+      return;
+    }
     if (!panRef.current) return;
     panRef.current = null;
     setIsPanning(false);
@@ -525,6 +583,38 @@ export const RelationsGraphView: React.FC = () => {
         </div>
       </div>
 
+      <div {...stylex.props(styles.filterRow)}>
+        {ALL_GRAPH_LAYERS.map((layer) => {
+          const on = activeLayers.includes(layer);
+          return (
+            <button
+              key={layer}
+              type="button"
+              onClick={() => {
+                setActiveLayers((prev) => {
+                  if (prev.includes(layer)) {
+                    return prev.length > 1 ? prev.filter((l) => l !== layer) : prev;
+                  }
+                  return [...prev, layer];
+                });
+              }}
+              {...stylex.props(styles.chip, on && styles.chipActive)}
+            >
+              {LAYER_LABELS[layer]}
+            </button>
+          );
+        })}
+        {Object.keys(nodeOffsets).length > 0 && (
+          <button
+            type="button"
+            onClick={() => setNodeOffsets({})}
+            {...stylex.props(styles.chip)}
+          >
+            Reset Pins
+          </button>
+        )}
+      </div>
+
       {mode === 'overview' && (
         <div {...stylex.props(styles.filterRow)}>
           {(
@@ -587,22 +677,27 @@ export const RelationsGraphView: React.FC = () => {
               <svg viewBox="-460 -300 920 600" style={{ width: '100%', height: '100%', display: 'block' }}>
                 <g transform={`translate(${cam.x}, ${cam.y}) scale(${cam.k})`}>
                   {activeGraph.edges.map((e) => {
-                    const from = layout.get(e.subject);
-                    const to = layout.get(e.object);
-                    if (!from || !to) return null;
+                    const baseFrom = layout.get(e.subject);
+                    const baseTo = layout.get(e.object);
+                    if (!baseFrom || !baseTo) return null;
+                    const fo = nodeOffsets[e.subject];
+                    const toOff = nodeOffsets[e.object];
+                    const from = fo ? { x: baseFrom.x + fo.dx, y: baseFrom.y + fo.dy } : baseFrom;
+                    const to = toOff ? { x: baseTo.x + toOff.dx, y: baseTo.y + toOff.dy } : baseTo;
                     const isHot = hoveredKey === e.subject || hoveredKey === e.object;
                     const dimmed = hoveredKey !== null && !isHot;
                     const mx = (from.x + to.x) / 2;
                     const my = (from.y + to.y) / 2;
                     return (
-                      <g key={e.id} opacity={dimmed ? 0.12 : isHot ? 1 : 0.55}>
+                      <g key={e.id} opacity={dimmed ? 0.12 : isHot ? 1 : e.implicit ? 0.42 : 0.65}>
                         <line
                           x1={from.x}
                           y1={from.y}
                           x2={to.x}
                           y2={to.y}
                           stroke={isHot ? praxisVars.accentPrimary : praxisVars.borderStrong}
-                          strokeWidth={isHot ? 2.2 : 1.2}
+                          strokeWidth={isHot ? 2.2 : e.implicit ? 1.0 : 1.4}
+                          strokeDasharray={e.implicit ? '4 3' : undefined}
                         />
                         {(isHot || mode === 'focus') && (
                           <text
@@ -620,8 +715,10 @@ export const RelationsGraphView: React.FC = () => {
                   })}
 
                   {activeGraph.nodes.map((n) => {
-                    const pt = layout.get(n.key);
-                    if (!pt) return null;
+                    const basePt = layout.get(n.key);
+                    if (!basePt) return null;
+                    const nOff = nodeOffsets[n.key];
+                    const pt = nOff ? { x: basePt.x + nOff.dx, y: basePt.y + nOff.dy } : basePt;
                     const isSelected = n.key === `${centerKind}:${centerId}`;
                     const isHovered = hoveredKey === n.key;
                     const inNeighborhood = hoveredKey === null || neighborSet.has(n.key);
@@ -656,6 +753,24 @@ export const RelationsGraphView: React.FC = () => {
                         style={{ cursor: 'pointer' }}
                         onPointerEnter={() => setHoveredKey(n.key)}
                         onPointerLeave={() => setHoveredKey(null)}
+                        onPointerDown={(ev) => {
+                          if (ev.button !== 0) return;
+                          ev.stopPropagation();
+                          const existing = nodeOffsets[n.key] ?? { dx: 0, dy: 0 };
+                          nodeDragRef.current = {
+                            key: n.key,
+                            startX: ev.clientX,
+                            startY: ev.clientY,
+                            origDx: existing.dx,
+                            origDy: existing.dy,
+                            moved: false,
+                          };
+                          try {
+                            canvasRef.current?.setPointerCapture(ev.pointerId);
+                          } catch {
+                            // Ignore synthetic events.
+                          }
+                        }}
                         onClick={() => {
                           setCenterKind(n.kind);
                           setCenterId(n.id);
@@ -774,6 +889,12 @@ export const RelationsGraphView: React.FC = () => {
                 onChange={setTargetKind}
                 fullWidth
               />
+              <PraxisTextInput
+                value={targetFilter}
+                onChange={setTargetFilter}
+                placeholder={`Filter ${targetKind} targets...`}
+                ariaLabel="Filter target entities"
+              />
               {targetKind === 'entry' && loadedCards.length > 0 ? (
                 <PraxisSelect
                   size="sm"
@@ -781,10 +902,56 @@ export const RelationsGraphView: React.FC = () => {
                   value={targetId}
                   options={[
                     { value: '', label: 'Pick target entry...' },
-                    ...loadedCards.slice(0, 80).map((c) => ({
-                      value: String(c.id),
-                      label: `#${c.id} ${c.title}`,
-                    })),
+                    ...loadedCards
+                      .filter(
+                        (c) =>
+                          !targetFilter.trim() ||
+                          c.title.toLowerCase().includes(targetFilter.trim().toLowerCase()) ||
+                          String(c.id).includes(targetFilter.trim()),
+                      )
+                      .slice(0, 80)
+                      .map((c) => ({
+                        value: String(c.id),
+                        label: `#${c.id} ${c.title}`,
+                      })),
+                  ]}
+                  onChange={setTargetId}
+                  fullWidth
+                />
+              ) : targetKind === 'tag' && allTags.length > 0 ? (
+                <PraxisSelect
+                  size="sm"
+                  ariaLabel="Target tag"
+                  value={targetId}
+                  options={[
+                    { value: '', label: 'Pick target tag...' },
+                    ...allTags
+                      .filter(
+                        (t) =>
+                          !targetFilter.trim() ||
+                          t.name.toLowerCase().includes(targetFilter.trim().toLowerCase()),
+                      )
+                      .slice(0, 80)
+                      .map((t) => ({ value: String(t.id), label: t.name })),
+                  ]}
+                  onChange={setTargetId}
+                  fullWidth
+                />
+              ) : targetKind === 'folder' && allFolders.length > 0 ? (
+                <PraxisSelect
+                  size="sm"
+                  ariaLabel="Target folder"
+                  value={targetId}
+                  options={[
+                    { value: '', label: 'Pick target folder...' },
+                    ...allFolders
+                      .filter(
+                        (f) =>
+                          !targetFilter.trim() ||
+                          f.name.toLowerCase().includes(targetFilter.trim().toLowerCase()),
+                      )
+                      .slice(0, 80)
+                      .map((f) => ({ value: f.id, label: f.name })),
                   ]}
                   onChange={setTargetId}
                   fullWidth

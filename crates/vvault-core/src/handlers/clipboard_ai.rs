@@ -227,8 +227,8 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                     Ok(id) => id,
                     Err(_) => {
                         tx.execute(
-                            "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at)
-                             VALUES ('Clipboard', ?1, 0, 0, ?2)",
+                            "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, mirror_folders, created_at)
+                             VALUES ('Clipboard', ?1, 0, 0, 0, ?2)",
                             params![canon_str, now],
                         )?;
                         tx.last_insert_rowid()
