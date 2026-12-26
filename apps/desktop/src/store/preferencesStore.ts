@@ -22,7 +22,14 @@ export interface CustomThemeTokens {
   textPrimary?: string;
   textSecondary?: string;
   textMuted?: string;
+  thumbnailBg?: string;
+  selectionBg?: string;
+  hoverBg?: string;
+  warningColor?: string;
+  folderColor?: string;
   treeLine?: string;
+  popupSurface?: string;
+  contextMenuSurface?: string;
   popupAlpha?: number;
   popupBlur?: number;
   [key: string]: string | number | undefined;

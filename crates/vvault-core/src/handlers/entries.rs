@@ -144,6 +144,10 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
             y,
             w,
             h,
+            time_start_ms,
+            time_end_ms,
+            frame_index,
+            fps,
         } => {
             ensure_entry_exists(&vault.reader, entry_id)?;
             if text.trim().is_empty() {
@@ -152,12 +156,19 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
             let comment_id = Uuid::new_v4().to_string();
             let now = now_iso();
             vault.writer.execute(
-                "INSERT INTO entry_comments (id, entry_id, text, rect_x, rect_y, rect_w, rect_h, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![comment_id, entry_id, text.trim(), x, y, w, h, now],
+                "INSERT INTO entry_comments (id, entry_id, text, rect_x, rect_y, rect_w, rect_h, time_start_ms, time_end_ms, frame_index, fps, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![comment_id, entry_id, text.trim(), x, y, w, h, time_start_ms, time_end_ms, frame_index, fps, now],
             )?;
             Ok((
-                json!({ "comment_id": comment_id, "entry_id": entry_id }),
+                json!({
+                    "comment_id": comment_id,
+                    "entry_id": entry_id,
+                    "time_start_ms": time_start_ms,
+                    "time_end_ms": time_end_ms,
+                    "frame_index": frame_index,
+                    "fps": fps
+                }),
                 StateDelta {
                     updated_entry_ids: vec![entry_id],
                     ..Default::default()
@@ -650,10 +661,10 @@ pub fn ensure_entry_exists(conn: &rusqlite::Connection, entry_id: i64) -> Result
 
 pub fn fetch_comments(conn: &rusqlite::Connection, entry_id: i64) -> Result<Vec<Value>, CoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, text, rect_x, rect_y, rect_w, rect_h, created_at
+        "SELECT id, text, rect_x, rect_y, rect_w, rect_h, time_start_ms, time_end_ms, frame_index, fps, created_at
          FROM entry_comments
          WHERE entry_id = ?1
-         ORDER BY created_at",
+         ORDER BY COALESCE(time_start_ms, -1), created_at",
     )?;
     let list = stmt
         .query_map(params![entry_id], |r| {
@@ -666,7 +677,11 @@ pub fn fetch_comments(conn: &rusqlite::Connection, entry_id: i64) -> Result<Vec<
                     "width": r.get::<_, f64>(4)?,
                     "height": r.get::<_, f64>(5)?,
                 },
-                "created_at": r.get::<_, String>(6)?,
+                "time_start_ms": r.get::<_, Option<i64>>(6)?,
+                "time_end_ms": r.get::<_, Option<i64>>(7)?,
+                "frame_index": r.get::<_, Option<i64>>(8)?,
+                "fps": r.get::<_, Option<f64>>(9)?,
+                "created_at": r.get::<_, String>(10)?,
             }))
         })?
         .collect::<Result<Vec<_>, _>>()?;

@@ -1736,3 +1736,56 @@ fn m3_mirror_folders_smart_folders_multilayer_graph_and_semantic_queue() {
     assert_eq!(st2["done"].as_u64(), Some(2));
     assert_eq!(st2["pending"].as_u64(), Some(0));
 }
+
+#[test]
+fn m4_timeline_comments_roundtrip() {
+    let tmp = TempDir::new("vvault_m4_timeline");
+    let vault_dir = tmp.0.join("vault");
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_dir.to_string_lossy(), "name": "M4 Test" }),
+    );
+    let created = call_op(
+        &mut d,
+        "entry.create_virtual",
+        json!({ "title": "Anim Cut", "file_type": "mp4" }),
+    );
+    let eid = created["entry_id"].as_i64().unwrap();
+
+    // Point-in-time frame annotation
+    call_op(
+        &mut d,
+        "entry.add_comment",
+        json!({
+            "entry_id": eid,
+            "text": "Ease-in pops on frame 42",
+            "x": 0.1, "y": 0.2, "w": 0.3, "h": 0.2,
+            "time_start_ms": 1750,
+            "frame_index": 42,
+            "fps": 24.0
+        }),
+    );
+    // Long range span annotation
+    call_op(
+        &mut d,
+        "entry.add_comment",
+        json!({
+            "entry_id": eid,
+            "text": "Color grade drifts across intro",
+            "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0,
+            "time_start_ms": 2000,
+            "time_end_ms": 8500
+        }),
+    );
+
+    let comments = call_op(&mut d, "entry.get_comments", json!({ "entry_id": eid }));
+    let arr = comments.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["time_start_ms"].as_i64(), Some(1750));
+    assert_eq!(arr[0]["frame_index"].as_i64(), Some(42));
+    assert_eq!(arr[0]["fps"].as_f64(), Some(24.0));
+    assert_eq!(arr[1]["time_start_ms"].as_i64(), Some(2000));
+    assert_eq!(arr[1]["time_end_ms"].as_i64(), Some(8500));
+}

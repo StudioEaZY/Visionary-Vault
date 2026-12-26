@@ -199,6 +199,10 @@ export interface EntryCommentDto {
   id: string;
   text: string;
   rect: { x: number; y: number; width: number; height: number };
+  time_start_ms?: number | null;
+  time_end_ms?: number | null;
+  frame_index?: number | null;
+  fps?: number | null;
   created_at: string;
 }
 

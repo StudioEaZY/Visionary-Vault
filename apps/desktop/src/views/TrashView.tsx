@@ -17,6 +17,8 @@ import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
 import { useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
 import { StudioDialog } from '../components/StudioDialog';
+import { SoulReleaseEffect } from '../components/trash/SoulReleaseEffect';
+import { TrashOverlay } from '../components/trash/TrashOverlay';
 import {
   vaultTransport,
   type TrashEntryDto,
@@ -356,6 +358,7 @@ export const TrashView: React.FC = () => {
   } | null>(null);
 
   const emberCanvasRef = useRef<HTMLCanvasElement>(null);
+  const [soulRelease, setSoulRelease] = useState<{ colors: string[]; count: number } | null>(null);
 
   useEffect(() => {
     void loadTrash();
@@ -397,11 +400,30 @@ export const TrashView: React.FC = () => {
     return '14d';
   };
 
+  const salvageItems = useVaultStore((s) => s.salvageData.window);
+  const triggerSoulRelease = (entryIds: number[]) => {
+    if (entryIds.length === 0) return;
+    const idSet = new Set(entryIds);
+    const colors: string[] = [];
+    for (const s of salvageItems) {
+      if (s.source_entry_id !== null && idSet.has(s.source_entry_id)) {
+        for (const c of s.colors) {
+          if (typeof c === 'string') colors.push(c);
+        }
+      }
+    }
+    setSoulRelease({
+      colors: colors.length > 0 ? colors : ['#f59e0b', '#a78bfa', '#38bdf8'],
+      count: entryIds.length,
+    });
+  };
+
   const beginRestore = (entryIds: number[], folderIds: string[]) => {
     if (folderIds.length > 0) {
       setRestorePrompt({ entryIds, folderIds });
       return;
     }
+    triggerSoulRelease(entryIds);
     void restoreFromTrash(entryIds, folderIds, true);
   };
 
@@ -596,7 +618,15 @@ export const TrashView: React.FC = () => {
 
   return (
     <div {...stylex.props(styles.root)}>
-      <div {...stylex.props(styles.redHeader)}>
+      <TrashOverlay />
+      {soulRelease && (
+        <SoulReleaseEffect
+          colors={soulRelease.colors}
+          count={soulRelease.count}
+          onComplete={() => setSoulRelease(null)}
+        />
+      )}
+      <div {...stylex.props(styles.redHeader)} style={{ position: 'relative', zIndex: 1 }}>
         <div {...stylex.props(sharedStyles.rowCompact)}>
           <span {...stylex.props(styles.pulseDot)} />
           <Trash2 size={16} color="#fca5a5" />
@@ -642,7 +672,7 @@ export const TrashView: React.FC = () => {
         </div>
       </div>
 
-      <div {...stylex.props(styles.columns)}>
+      <div {...stylex.props(styles.columns)} style={{ position: 'relative', zIndex: 1 }}>
         {POLICY_COLUMNS.map((col) => {
           const colEntries = trashData.entries.filter(
             (e) => bucketForPolicy(e.deletion_policy) === col.policy,
@@ -956,6 +986,7 @@ export const TrashView: React.FC = () => {
                 const prompt = restorePrompt;
                 setRestorePrompt(null);
                 if (prompt) {
+                  triggerSoulRelease(prompt.entryIds);
                   void restoreFromTrash(prompt.entryIds, prompt.folderIds, true);
                 }
               }}

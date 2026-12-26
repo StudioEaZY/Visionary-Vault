@@ -7,8 +7,8 @@ use rusqlite::{params, Connection, OpenFlags};
 use crate::CoreError;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "3";
-const USER_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: &str = "4";
+const USER_VERSION: i64 = 4;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -260,6 +260,18 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
     }
     if !table_has_column(conn, "salvage_palettes", "lore")? {
         conn.execute_batch("ALTER TABLE salvage_palettes ADD COLUMN lore TEXT;")?;
+    }
+    if !table_has_column(conn, "entry_comments", "time_start_ms")? {
+        conn.execute_batch("ALTER TABLE entry_comments ADD COLUMN time_start_ms INTEGER;")?;
+    }
+    if !table_has_column(conn, "entry_comments", "time_end_ms")? {
+        conn.execute_batch("ALTER TABLE entry_comments ADD COLUMN time_end_ms INTEGER;")?;
+    }
+    if !table_has_column(conn, "entry_comments", "frame_index")? {
+        conn.execute_batch("ALTER TABLE entry_comments ADD COLUMN frame_index INTEGER;")?;
+    }
+    if !table_has_column(conn, "entry_comments", "fps")? {
+        conn.execute_batch("ALTER TABLE entry_comments ADD COLUMN fps REAL;")?;
     }
     conn.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_entries_source_external_id ON entries(source_external_id);

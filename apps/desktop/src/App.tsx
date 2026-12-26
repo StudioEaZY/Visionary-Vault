@@ -719,6 +719,16 @@ export default function App() {
       if (typeof t.textPrimary === 'string') setVar(praxisVars.textPrimary, t.textPrimary);
       if (typeof t.textSecondary === 'string') setVar(praxisVars.textSecondary, t.textSecondary);
       if (typeof t.textMuted === 'string') setVar(praxisVars.textMuted, t.textMuted);
+      if (typeof t.thumbnailBg === 'string') style['--vvault-thumb-bg'] = t.thumbnailBg;
+      if (typeof t.selectionBg === 'string') style['--vvault-selection-bg'] = t.selectionBg;
+      if (typeof t.hoverBg === 'string') style['--vvault-hover-bg'] = t.hoverBg;
+      if (typeof t.warningColor === 'string') style['--vvault-warning'] = t.warningColor;
+      if (typeof t.folderColor === 'string') style['--vvault-folder-color'] = t.folderColor;
+      if (typeof t.treeLine === 'string') style['--vvault-tree-line'] = t.treeLine;
+      if (typeof t.popupSurface === 'string') style['--vvault-popup-surface'] = t.popupSurface;
+      if (typeof t.contextMenuSurface === 'string') {
+        style['--vvault-context-menu-surface'] = t.contextMenuSurface;
+      }
       if (typeof t.accentPrimary === 'string' && /^#[0-9a-fA-F]{6}$/.test(t.accentPrimary)) {
         setVar(praxisVars.accentPrimary, t.accentPrimary);
         setVar(praxisVars.accentSoft, colorWithAlpha(t.accentPrimary, 0.16));

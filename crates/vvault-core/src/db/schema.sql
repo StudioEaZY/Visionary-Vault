@@ -192,6 +192,10 @@ CREATE TABLE IF NOT EXISTS entry_comments (
     rect_y REAL NOT NULL,
     rect_w REAL NOT NULL,
     rect_h REAL NOT NULL,
+    time_start_ms INTEGER,
+    time_end_ms INTEGER,
+    frame_index INTEGER,
+    fps REAL,
     created_at TEXT NOT NULL
 );
 

@@ -3,8 +3,10 @@ import * as stylex from '@stylexjs/stylex';
 import {
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
   Crop,
+  Info,
   MessageSquarePlus,
   RotateCcw,
   Trash2,
@@ -23,8 +25,9 @@ import {
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { useVaultStore } from '../store/vaultStore';
-import { sharedStyles } from '../styles/shared';
+import { formatBytes, sharedStyles } from '../styles/shared';
 import { OfflineAssetViewer } from './renderers/OfflineAssetViewer';
+import { TimelineAnnotationBar } from './TimelineAnnotationBar';
 
 const RASTER_SELECTION_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg']);
 
@@ -200,6 +203,8 @@ export const LightboxModal: React.FC = () => {
     height: number;
   } | null>(null);
   const [showComments, setShowComments] = useState(true);
+  const [showTimeline, setShowTimeline] = useState(false);
+  const [showInfo, setShowInfo] = useState(false);
   const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
     null,
   );
@@ -683,6 +688,18 @@ export const LightboxModal: React.FC = () => {
               pressed={showComments}
               onChange={setShowComments}
             />
+            <PraxisToggleButton
+              label="Timeline"
+              icon={<Clock size={13} />}
+              pressed={showTimeline}
+              onChange={setShowTimeline}
+            />
+            <PraxisToggleButton
+              label="Info"
+              icon={<Info size={13} />}
+              pressed={showInfo}
+              onChange={setShowInfo}
+            />
             <PraxisIconButton
               size="sm"
               icon={<X size={15} />}
@@ -907,7 +924,109 @@ export const LightboxModal: React.FC = () => {
             ))}
           </div>
         )}
+        {showInfo && detail && (
+          <div {...stylex.props(styles.commentsSide)}>
+            <PraxisText size="sm" weight="semibold">
+              Asset Metadata
+            </PraxisText>
+            <PraxisSurface variant="panel" padding="sm">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <PraxisText size="xs" color="secondary">Filename: {detail.filename}</PraxisText>
+                <PraxisText size="xs" color="secondary">Format: {detail.ext.toUpperCase()}</PraxisText>
+                <PraxisText size="xs" color="secondary">Size: {formatBytes(detail.size_bytes)}</PraxisText>
+                {(detail.width > 0 || detail.height > 0) && (
+                  <PraxisText size="xs" color="secondary">
+                    Dimensions: {detail.width} x {detail.height}
+                  </PraxisText>
+                )}
+                {detail.duration_ms ? (
+                  <PraxisText size="xs" color="secondary">
+                    Duration: {(detail.duration_ms / 1000).toFixed(2)}s
+                  </PraxisText>
+                ) : null}
+                <PraxisText size="xs" color="secondary">Status: {detail.link_status}</PraxisText>
+                <PraxisText size="xs" color="secondary">Created: {detail.created_at}</PraxisText>
+                <PraxisText size="xs" color="secondary">Modified: {detail.modified_at}</PraxisText>
+                {detail.indexed_at && (
+                  <PraxisText size="xs" color="secondary">Indexed: {detail.indexed_at}</PraxisText>
+                )}
+                {detail.rel_path && (
+                  <PraxisText type="code" size="xs" color="secondary">
+                    {detail.rel_path}
+                  </PraxisText>
+                )}
+                {detail.last_known_abs_path && (
+                  <PraxisText type="code" size="xs" color="muted">
+                    {detail.last_known_abs_path}
+                  </PraxisText>
+                )}
+              </div>
+            </PraxisSurface>
+            {detail.palette.length > 0 && (
+              <PraxisSurface variant="panel" padding="sm">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <PraxisText size="xs" weight="semibold">Palette</PraxisText>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {detail.palette.map((hex) => (
+                      <div key={hex} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: hex }} />
+                        <PraxisText type="code" size="xs" color="secondary">{hex}</PraxisText>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </PraxisSurface>
+            )}
+            {detail.tags.length > 0 && (
+              <PraxisSurface variant="panel" padding="sm">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <PraxisText size="xs" weight="semibold">Tags ({detail.tags.length})</PraxisText>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                    {detail.tags.map((t) => (
+                      <PraxisBadge key={t.id} label={t.name} variant="neutral" />
+                    ))}
+                  </div>
+                </div>
+              </PraxisSurface>
+            )}
+          </div>
+        )}
       </div>
+
+      {detail &&
+        (showTimeline ||
+          ['mp4', 'webm', 'mov', 'mkv', 'ogv', 'mp3', 'wav', 'flac', 'ogg', 'm4a', 'gif', 'apng'].includes(
+            detail.ext.toLowerCase(),
+          )) && (
+          <TimelineAnnotationBar
+            durationMs={detail.duration_ms ?? 60_000}
+            comments={detail.comments}
+            onAdd={async (payload) => {
+              await addComment(
+                detail.id,
+                payload.text,
+                { x: 0, y: 0, w: 1, h: 1 },
+                {
+                  time_start_ms: payload.time_start_ms,
+                  time_end_ms: payload.time_end_ms ?? null,
+                  frame_index: payload.frame_index ?? null,
+                  fps: payload.fps ?? null,
+                },
+              );
+            }}
+            onDelete={async (commentId) => {
+              await deleteComment(detail.id, commentId);
+            }}
+            onJumpToMs={(ms) => {
+              const media = viewportRef.current?.querySelector('video, audio') as
+                | HTMLMediaElement
+                | null;
+              if (media) {
+                media.currentTime = ms / 1000;
+              }
+            }}
+          />
+        )}
     </div>
   );
 };

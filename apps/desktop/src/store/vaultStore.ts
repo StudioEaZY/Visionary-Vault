@@ -645,6 +645,12 @@ export interface VaultStoreState {
     entryId: number,
     text: string,
     rect: { x: number; y: number; w: number; h: number },
+    timeline?: {
+      time_start_ms?: number | null;
+      time_end_ms?: number | null;
+      frame_index?: number | null;
+      fps?: number | null;
+    },
   ) => Promise<void>;
   deleteComment: (entryId: number, commentId: string) => Promise<void>;
   createTag: (name: string, groupId?: string | null, color?: string | null) => Promise<void>;
@@ -2783,7 +2789,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  addComment: async (entryId, text, rect) => {
+  addComment: async (entryId, text, rect, timeline) => {
     try {
       const outcome = await vaultTransport.dispatch('entry.add_comment', {
         entry_id: entryId,
@@ -2792,10 +2798,14 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         y: rect.y,
         w: rect.w,
         h: rect.h,
+        ...(timeline?.time_start_ms !== undefined ? { time_start_ms: timeline.time_start_ms } : {}),
+        ...(timeline?.time_end_ms !== undefined ? { time_end_ms: timeline.time_end_ms } : {}),
+        ...(timeline?.frame_index !== undefined ? { frame_index: timeline.frame_index } : {}),
+        ...(timeline?.fps !== undefined ? { fps: timeline.fps } : {}),
       });
       await get().applyDelta(outcome.delta);
       await get().loadEntryDetail(entryId);
-      get().addToast('Added region comment', 'success');
+      get().addToast(timeline ? 'Added timeline note' : 'Added region comment', 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }

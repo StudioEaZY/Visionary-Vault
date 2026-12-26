@@ -1,0 +1,360 @@
+import React, { useMemo, useState } from 'react';
+import * as stylex from '@stylexjs/stylex';
+import { Clock, Flag, Plus, Trash2 } from 'lucide-react';
+import {
+  PraxisBadge,
+  PraxisButton,
+  PraxisIconButton,
+  PraxisSelect,
+  PraxisText,
+  PraxisTextInput,
+} from '@praxis/core';
+import { praxisVars } from '@praxis/themes/tokens.stylex';
+import type { EntryCommentDto } from '../transport';
+
+function formatMs(ms: number): string {
+  const safe = Math.max(0, Math.floor(ms));
+  const totalSec = Math.floor(safe / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  const tenths = Math.floor((safe % 1000) / 100);
+  return `${mins}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
+
+const styles = stylex.create({
+  bar: {
+    flexShrink: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+    padding: '10px 14px',
+    borderTopWidth: '1px',
+    borderTopStyle: 'solid',
+    borderTopColor: praxisVars.borderSubtle,
+    backgroundColor: 'rgba(12, 14, 20, 0.92)',
+    fontFamily: praxisVars.fontUi,
+  },
+  row: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    flexWrap: 'wrap',
+  },
+  trackWrap: {
+    position: 'relative',
+    height: '28px',
+    borderRadius: '6px',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    cursor: 'pointer',
+    overflow: 'hidden',
+  },
+  playhead: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: '2px',
+    backgroundColor: praxisVars.accentPrimary,
+    pointerEvents: 'none',
+    zIndex: 5,
+  },
+  spanBar: {
+    position: 'absolute',
+    top: '6px',
+    height: '16px',
+    borderRadius: '4px',
+    backgroundColor: 'rgba(245, 158, 11, 0.34)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: '#f59e0b',
+    zIndex: 2,
+    cursor: 'pointer',
+  },
+  pointPin: {
+    position: 'absolute',
+    top: '3px',
+    bottom: '3px',
+    width: '5px',
+    marginLeft: '-2px',
+    borderRadius: '2px',
+    backgroundColor: '#38bdf8',
+    zIndex: 3,
+    cursor: 'pointer',
+  },
+  pendingSpan: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(56, 189, 248, 0.16)',
+    borderLeftWidth: '1px',
+    borderLeftStyle: 'dashed',
+    borderLeftColor: '#38bdf8',
+    borderRightWidth: '1px',
+    borderRightStyle: 'dashed',
+    borderRightColor: '#38bdf8',
+    pointerEvents: 'none',
+    zIndex: 1,
+  },
+  listScroll: {
+    display: 'flex',
+    gap: '6px',
+    overflowX: 'auto',
+    paddingBottom: '2px',
+  },
+  chip: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    padding: '4px 8px',
+    borderRadius: '6px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    backgroundColor: praxisVars.surfaceInset,
+    flexShrink: 0,
+    maxWidth: '280px',
+    cursor: 'pointer',
+  },
+});
+
+export interface TimelineAnnotationBarProps {
+  durationMs: number;
+  comments: EntryCommentDto[];
+  onAdd: (payload: {
+    text: string;
+    time_start_ms: number;
+    time_end_ms?: number | null;
+    frame_index?: number | null;
+    fps?: number | null;
+  }) => Promise<void>;
+  onDelete: (commentId: string) => Promise<void>;
+  onJumpToMs?: (ms: number) => void;
+}
+
+export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
+  durationMs,
+  comments,
+  onAdd,
+  onDelete,
+  onJumpToMs,
+}) => {
+  const effectiveDuration = Math.max(durationMs || 60_000, 1_000);
+  const [fps, setFps] = useState(24);
+  const [currentMs, setCurrentMs] = useState(0);
+  const [inMs, setInMs] = useState<number | null>(null);
+  const [outMs, setOutMs] = useState<number | null>(null);
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const timelineComments = useMemo(
+    () => comments.filter((c) => typeof c.time_start_ms === 'number'),
+    [comments],
+  );
+
+  const currentFrame = Math.floor((currentMs / 1000) * fps);
+
+  const handleScrub = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const ms = Math.round(ratio * effectiveDuration);
+    setCurrentMs(ms);
+    onJumpToMs?.(ms);
+  };
+
+  const handleSubmit = async () => {
+    const txt = draft.trim();
+    if (!txt) return;
+    setBusy(true);
+    try {
+      const start = inMs !== null ? Math.min(inMs, outMs ?? inMs) : currentMs;
+      const end =
+        inMs !== null && outMs !== null && outMs !== inMs
+          ? Math.max(inMs, outMs)
+          : null;
+      await onAdd({
+        text: txt,
+        time_start_ms: start,
+        time_end_ms: end,
+        frame_index: end === null ? Math.floor((start / 1000) * fps) : null,
+        fps,
+      });
+      setDraft('');
+      setInMs(null);
+      setOutMs(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const spanLeft =
+    inMs !== null
+      ? `${(Math.min(inMs, outMs ?? currentMs) / effectiveDuration) * 100}%`
+      : '0%';
+  const spanWidth =
+    inMs !== null
+      ? `${(Math.abs((outMs ?? currentMs) - inMs) / effectiveDuration) * 100}%`
+      : '0%';
+
+  return (
+    <div {...stylex.props(styles.bar)} onClick={(e) => e.stopPropagation()}>
+      <div {...stylex.props(styles.row)} style={{ justifyContent: 'space-between' }}>
+        <div {...stylex.props(styles.row)}>
+          <Clock size={13} color={praxisVars.accentPrimary} />
+          <PraxisText size="xs" weight="semibold">
+            Timeline Notes ({timelineComments.length})
+          </PraxisText>
+          <PraxisBadge label={`${formatMs(currentMs)} / ${formatMs(effectiveDuration)}`} variant="neutral" />
+          <PraxisBadge label={`Frame ${currentFrame}`} variant="info" />
+          {inMs !== null && (
+            <PraxisBadge
+              label={`Range: ${formatMs(inMs)} - ${formatMs(outMs ?? currentMs)}`}
+              variant="warning"
+            />
+          )}
+        </div>
+        <div {...stylex.props(styles.row)}>
+          <div style={{ width: '92px' }}>
+            <PraxisSelect
+              ariaLabel="Timeline FPS"
+              value={String(fps)}
+              onChange={(v) => setFps(Number(v) || 24)}
+              options={[
+                { value: '24', label: '24 fps' },
+                { value: '30', label: '30 fps' },
+                { value: '60', label: '60 fps' },
+              ]}
+            />
+          </div>
+          <PraxisButton
+            label="Set In"
+            variant="ghost"
+            icon={<Flag size={11} />}
+            onClick={() => setInMs(currentMs)}
+          />
+          <PraxisButton
+            label="Set Out"
+            variant="ghost"
+            icon={<Flag size={11} />}
+            onClick={() => setOutMs(currentMs)}
+          />
+          {(inMs !== null || outMs !== null) && (
+            <PraxisButton
+              label="Clear"
+              variant="ghost"
+              onClick={() => {
+                setInMs(null);
+                setOutMs(null);
+              }}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Scrubber track */}
+      <div {...stylex.props(styles.trackWrap)} onClick={handleScrub}>
+        {inMs !== null && (
+          <div {...stylex.props(styles.pendingSpan)} style={{ left: spanLeft, width: spanWidth }} />
+        )}
+        {timelineComments.map((c) => {
+          const start = c.time_start_ms ?? 0;
+          const end = c.time_end_ms ?? null;
+          const leftPct = `${Math.max(0, Math.min(100, (start / effectiveDuration) * 100))}%`;
+          if (end !== null && end > start) {
+            const wPct = `${Math.max(0.8, Math.min(100, ((end - start) / effectiveDuration) * 100))}%`;
+            return (
+              <div
+                key={c.id}
+                title={`${formatMs(start)} - ${formatMs(end)}: ${c.text}`}
+                {...stylex.props(styles.spanBar)}
+                style={{ left: leftPct, width: wPct }}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  setCurrentMs(start);
+                  onJumpToMs?.(start);
+                }}
+              />
+            );
+          }
+          return (
+            <div
+              key={c.id}
+              title={`${formatMs(start)}${typeof c.frame_index === 'number' ? ` (f${c.frame_index})` : ''}: ${c.text}`}
+              {...stylex.props(styles.pointPin)}
+              style={{ left: leftPct }}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                setCurrentMs(start);
+                onJumpToMs?.(start);
+              }}
+            />
+          );
+        })}
+        <div
+          {...stylex.props(styles.playhead)}
+          style={{ left: `${Math.max(0, Math.min(100, (currentMs / effectiveDuration) * 100))}%` }}
+        />
+      </div>
+
+      <div {...stylex.props(styles.row)}>
+        <div style={{ flex: 1, minWidth: '180px' }}>
+          <PraxisTextInput
+            placeholder={
+              inMs !== null
+                ? 'Add long-range annotation across selected In/Out span...'
+                : `Add note at ${formatMs(currentMs)} (frame ${currentFrame})...`
+            }
+            value={draft}
+            onChange={setDraft}
+            onEnter={() => void handleSubmit()}
+          />
+        </div>
+        <PraxisButton
+          label={inMs !== null && outMs !== null ? 'Add Span Note' : 'Pin at Time'}
+          variant="primary"
+          icon={<Plus size={12} />}
+          isDisabled={busy || !draft.trim()}
+          onClick={() => void handleSubmit()}
+        />
+      </div>
+
+      {timelineComments.length > 0 && (
+        <div {...stylex.props(styles.listScroll)}>
+          {timelineComments.map((c) => {
+            const start = c.time_start_ms ?? 0;
+            const end = c.time_end_ms ?? null;
+            const stamp =
+              end !== null && end > start
+                ? `${formatMs(start)}-${formatMs(end)}`
+                : typeof c.frame_index === 'number'
+                  ? `${formatMs(start)} · f${c.frame_index}`
+                  : formatMs(start);
+            return (
+              <div
+                key={c.id}
+                {...stylex.props(styles.chip)}
+                onClick={() => {
+                  setCurrentMs(start);
+                  onJumpToMs?.(start);
+                }}
+              >
+                <PraxisBadge label={stamp} variant={end ? 'warning' : 'info'} />
+                <PraxisText size="xs" maxLines={1}>
+                  {c.text}
+                </PraxisText>
+                <PraxisIconButton
+                  variant="ghost"
+                  icon={<Trash2 size={11} />}
+                  ariaLabel="Delete timeline note"
+                  onClick={() => void onDelete(c.id)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

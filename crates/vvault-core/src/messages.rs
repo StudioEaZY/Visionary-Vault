@@ -119,7 +119,22 @@ pub enum EntryAction {
     UpdateMeta { entry_id: i64, title: Option<String>, note: Option<String> },
     RenameOnDisk { entry_id: i64, new_filename: String },
     SetLinks { entry_id: i64, links: Vec<String> },
-    AddComment { entry_id: i64, text: String, x: f32, y: f32, w: f32, h: f32 },
+    AddComment {
+        entry_id: i64,
+        text: String,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        #[serde(default)]
+        time_start_ms: Option<i64>,
+        #[serde(default)]
+        time_end_ms: Option<i64>,
+        #[serde(default)]
+        frame_index: Option<i64>,
+        #[serde(default)]
+        fps: Option<f64>,
+    },
     DeleteComment { entry_id: i64, comment_id: String },
     Duplicate {
         entry_ids: Vec<i64>,
