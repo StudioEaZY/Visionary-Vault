@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { ExternalLink } from 'lucide-react';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type EntryCardDto, type EntryDetailDto } from '../transport';
+import { useHoverPreviewStore } from '../store/hoverPreviewStore';
+import { useVaultStore } from '../store/vaultStore';
 
 const PREVIEW_WIDTH = 520;
 const PREVIEW_HEIGHT = 380;
@@ -25,6 +27,8 @@ export const GalleryHoverPreview: React.FC<{
   const [imageError, setImageError] = useState(false);
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const rootRef = useRef<HTMLDivElement>(null);
+  const zoomBoxRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{
     x: number;
     y: number;
@@ -62,6 +66,38 @@ export const GalleryHoverPreview: React.FC<{
     setImageError(false);
   }, [card.id]);
 
+  // Non-passive wheel handlers so zooming/scrolling inside the hover preview
+  // never scrolls or interacts with the gallery behind it.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const onRootWheel = (event: WheelEvent) => {
+      event.stopPropagation();
+      if (!isUrl) {
+        event.preventDefault();
+      }
+    };
+    root.addEventListener('wheel', onRootWheel, { passive: false });
+    return () => root.removeEventListener('wheel', onRootWheel);
+  }, [isUrl]);
+
+  useEffect(() => {
+    if (isUrl) return;
+    const box = zoomBoxRef.current;
+    if (!box) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setScale((previous) => {
+        const next = clamp(previous + (event.deltaY < 0 ? 0.15 : -0.15), 1, 4);
+        if (next <= 1) setPan({ x: 0, y: 0 });
+        return next;
+      });
+    };
+    box.addEventListener('wheel', onWheel, { passive: false });
+    return () => box.removeEventListener('wheel', onWheel);
+  }, [isUrl, card.id]);
+
   const viewportMargin = 12;
   const availRight = window.innerWidth - viewportMargin - (anchor.left + anchor.width + PREVIEW_GAP);
   const availLeft = anchor.left - PREVIEW_GAP - viewportMargin;
@@ -75,22 +111,34 @@ export const GalleryHoverPreview: React.FC<{
     : Math.max(viewportMargin, anchor.left - width - PREVIEW_GAP);
   const top = clamp(anchor.top, viewportMargin, maxTop);
 
+  const stop = (e: React.SyntheticEvent) => {
+    e.stopPropagation();
+  };
+
   return createPortal(
     <div
+      ref={rootRef}
       role="complementary"
       aria-label={`Hover preview for ${card.title}`}
+      data-vvault-hover-preview="true"
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
+      onClick={stop}
+      onMouseDown={stop}
+      onPointerDown={stop}
+      onDoubleClick={stop}
+      onContextMenu={stop}
       style={{
         position: 'fixed',
         left,
         top,
         width,
         height,
-        zIndex: 1100,
+        zIndex: 880,
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
+        overscrollBehavior: 'contain',
         borderRadius: 12,
         border: `1px solid ${praxisVars.borderStrong}`,
         backgroundColor: praxisVars.surfacePanel,
@@ -157,21 +205,15 @@ export const GalleryHoverPreview: React.FC<{
                 textAlign: 'center',
               }}
             >
-              {urlLoading ? 'Resolving URL preview…' : 'This bookmark has no embedded URL.'}
+              {urlLoading ? 'Resolving URL preview...' : 'This bookmark has no embedded URL.'}
             </div>
           )}
         </div>
       ) : (
         <div
-          onWheel={(event) => {
-            event.preventDefault();
-            setScale((previous) => {
-              const next = clamp(previous + (event.deltaY < 0 ? 0.15 : -0.15), 1, 4);
-              if (next <= 1) setPan({ x: 0, y: 0 });
-              return next;
-            });
-          }}
+          ref={zoomBoxRef}
           onPointerDown={(event) => {
+            event.stopPropagation();
             if (scale <= 1) return;
             dragRef.current = {
               x: event.clientX,
@@ -182,6 +224,7 @@ export const GalleryHoverPreview: React.FC<{
             event.currentTarget.setPointerCapture(event.pointerId);
           }}
           onPointerMove={(event) => {
+            event.stopPropagation();
             if (!dragRef.current) return;
             setPan({
               x: dragRef.current.panX + (event.clientX - dragRef.current.x),
@@ -189,15 +232,18 @@ export const GalleryHoverPreview: React.FC<{
             });
           }}
           onPointerUp={(event) => {
+            event.stopPropagation();
             dragRef.current = null;
             if (event.currentTarget.hasPointerCapture(event.pointerId)) {
               event.currentTarget.releasePointerCapture(event.pointerId);
             }
           }}
-          onPointerCancel={() => {
+          onPointerCancel={(event) => {
+            event.stopPropagation();
             dragRef.current = null;
           }}
-          onDoubleClick={() => {
+          onDoubleClick={(event) => {
+            event.stopPropagation();
             setScale(1);
             setPan({ x: 0, y: 0 });
           }}
@@ -259,7 +305,10 @@ export const GalleryHoverPreview: React.FC<{
         {isUrl && url && (
           <button
             type="button"
-            onClick={() => void vaultTransport.openInOs(card.id)}
+            onClick={(e) => {
+              e.stopPropagation();
+              void vaultTransport.openInOs(card.id);
+            }}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -281,5 +330,44 @@ export const GalleryHoverPreview: React.FC<{
       </div>
     </div>,
     document.body,
+  );
+};
+
+/**
+ * Root-mounted host rendered in App.tsx (outside GalleryCard) so React
+ * synthetic events inside the portal never bubble into the gallery canvas.
+ */
+export const GalleryHoverPreviewHost: React.FC = () => {
+  const card = useHoverPreviewStore((s) => s.card);
+  const anchor = useHoverPreviewStore((s) => s.anchor);
+  const keepOpen = useHoverPreviewStore((s) => s.keepOpen);
+  const scheduleClose = useHoverPreviewStore((s) => s.scheduleClose);
+  const closeNow = useHoverPreviewStore((s) => s.closeNow);
+  const lightboxOpen = useVaultStore((s) => s.lightboxEntryId !== null);
+
+  useEffect(() => {
+    if (lightboxOpen) closeNow();
+  }, [lightboxOpen, closeNow]);
+
+  useEffect(() => {
+    if (!card || !anchor) return;
+    const onScroll = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[data-vvault-hover-preview="true"]')) return;
+      closeNow();
+    };
+    window.addEventListener('scroll', onScroll, true);
+    return () => window.removeEventListener('scroll', onScroll, true);
+  }, [card, anchor, closeNow]);
+
+  if (!card || !anchor || lightboxOpen) return null;
+
+  return (
+    <GalleryHoverPreview
+      card={card}
+      anchor={anchor}
+      onMouseEnter={keepOpen}
+      onMouseLeave={() => scheduleClose(160)}
+    />
   );
 };

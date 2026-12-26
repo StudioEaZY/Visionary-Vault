@@ -22,8 +22,8 @@ pub use eagle::{
 };
 pub use emmet::{analyze_emmet_tree, parse_folder_emmet, EmmetAnalysis, EmmetNode};
 pub use fs_engine::{
-    compute_full_hash_blake3, compute_quick_hash_blake3, scan_roots, scan_roots_with_progress,
-    FsWatchEvent, ScanProgressEvent, VaultWatcher,
+    compute_full_hash_blake3, compute_quick_hash_blake3, is_cloud_placeholder, scan_roots,
+    scan_roots_with_progress, FsWatchEvent, ScanProgressEvent, VaultWatcher,
 };
 pub use shadow::{
     check_same_volume, ensure_shadow_copy, ensure_shadow_hardlink, query_shadow_reconcile_queue,
@@ -38,7 +38,7 @@ pub use storage::{
 pub use media::{
     extract_colors_from_text, extract_palette_from_rgba, generate_thumbnail_and_palette,
     is_animated_file, is_apng_bytes, is_apng_file, mime_type_for_ext, parse_http_range,
-    probe_dimensions, read_file_range, ByteRange,
+    prepare_os_drag_preview_png, probe_dimensions, read_file_range, ByteRange,
 };
 pub use messages::{
     op_catalog, parse_dot_op, DispatchOutcome, EagleAction, EagleQuery, EntryAction, EntryCardDto,

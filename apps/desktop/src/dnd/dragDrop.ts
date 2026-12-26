@@ -150,13 +150,11 @@ export function startPointerDrag(
 
   const startX = event.clientX;
   const startY = event.clientY;
-  let active = false;
-  let cleaned = false;
-  let osDragStarted = false;
+  type DragPhase = 'arming' | 'internal_drag' | 'outbound_os_drag' | 'done';
+  let phase: DragPhase = 'arming';
 
   const cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
+    if (phase === 'done') return;
     window.removeEventListener('pointermove', onMove, true);
     window.removeEventListener('pointerup', onUp, true);
     window.removeEventListener('pointercancel', onCancel, true);
@@ -165,11 +163,37 @@ export function startPointerDrag(
     document.body.classList.remove('vvault-internal-dragging');
   };
 
+  const handoffToOsDrag = () => {
+    if (phase !== 'internal_drag' || payload.kind !== 'entries' || payload.ids.length === 0) {
+      return;
+    }
+    phase = 'outbound_os_drag';
+    const dnd = useDndStore.getState();
+    // Synchronously mark outbound BEFORE startOsDrag so re-entering drops
+    // never misclassify our own files as an external OS drop-in import.
+    dnd.setOutboundEntries(payload.ids);
+    cleanup();
+    dnd.endDrag();
+    lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    phase = 'done';
+    void vaultTransport.startOsDrag(payload.ids).catch(() => {
+      useDndStore.getState().setOutboundEntries(null);
+    });
+  };
+
+  const cancelAll = () => {
+    if (phase === 'done') return;
+    cleanup();
+    phase = 'done';
+    useDndStore.getState().endDrag();
+    lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  };
+
   const onMove = (ev: PointerEvent) => {
-    if (!active) {
+    if (phase === 'arming') {
       const moved = Math.hypot(ev.clientX - startX, ev.clientY - startY);
-      if (moved < 6) return;
-      active = true;
+      if (moved < 5) return;
+      phase = 'internal_drag';
       document.body.classList.add('vvault-internal-dragging');
       useDndStore.getState().beginDrag(
         payload,
@@ -179,21 +203,17 @@ export function startPointerDrag(
       );
       return;
     }
-    // Hand off to native OS drag when dragging vault entries past the window edge
+    if (phase !== 'internal_drag') return;
+    // Hand off to native OS drag when dragging entries near the window edge.
     if (
-      !osDragStarted &&
       payload.kind === 'entries' &&
       payload.ids.length > 0 &&
-      (ev.clientX <= 2 ||
-        ev.clientY <= 2 ||
-        ev.clientX >= window.innerWidth - 2 ||
-        ev.clientY >= window.innerHeight - 2)
+      (ev.clientX <= 6 ||
+        ev.clientY <= 6 ||
+        ev.clientX >= window.innerWidth - 6 ||
+        ev.clientY >= window.innerHeight - 6)
     ) {
-      osDragStarted = true;
-      cleanup();
-      useDndStore.getState().endDrag();
-      lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      void vaultTransport.startOsDrag(payload.ids).catch(() => {});
+      handoffToOsDrag();
       return;
     }
     useDndStore.getState().moveDrag(
@@ -204,8 +224,11 @@ export function startPointerDrag(
   };
 
   const finish = (ev: PointerEvent, cancelled: boolean) => {
+    if (phase === 'done') return;
+    const wasActive = phase === 'internal_drag';
     cleanup();
-    if (!active) return;
+    phase = 'done';
+    if (!wasActive) return;
     const target = cancelled
       ? null
       : resolveDropTargetAt(ev.clientX, ev.clientY, payload);
@@ -219,16 +242,18 @@ export function startPointerDrag(
   const onUp = (ev: PointerEvent) => finish(ev, false);
   const onCancel = (ev: PointerEvent) => finish(ev, true);
   const onKeyDown = (ev: KeyboardEvent) => {
-    if (ev.key === 'Escape' && active) {
-      cleanup();
-      useDndStore.getState().endDrag();
-      lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (ev.key === 'Escape' && phase === 'internal_drag') {
+      cancelAll();
     }
   };
   const onBlur = () => {
-    cleanup();
-    useDndStore.getState().endDrag();
-    lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // When the user presses Alt+Tab while actively dragging entries, hand off
+    // to a native OS drag instead of aborting so files can drop straight into Explorer/apps.
+    if (phase === 'internal_drag' && payload.kind === 'entries' && payload.ids.length > 0) {
+      handoffToOsDrag();
+      return;
+    }
+    cancelAll();
   };
 
   window.addEventListener('pointermove', onMove, true);

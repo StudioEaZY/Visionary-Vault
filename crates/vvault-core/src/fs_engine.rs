@@ -152,11 +152,18 @@ struct ScannedFile {
     title: String,
     size_bytes: u64,
     mtime_ms: i64,
+    created_iso: String,
+    modified_iso: String,
     quick_hash: String,
     width: u32,
     height: u32,
     is_animated: bool,
+    link_status: &'static str,
     palette: Vec<String>,
+}
+
+fn system_time_to_iso(t: std::time::SystemTime) -> String {
+    chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339()
 }
 
 fn is_os_or_eagle_junk(path: &Path, root_path: &Path, eagle_libs: &[PathBuf]) -> bool {
@@ -371,12 +378,18 @@ pub fn scan_roots_with_progress(
                     .to_string();
                 let meta = fs::metadata(p).ok()?;
                 let size_bytes = meta.len();
-                let mtime_ms = meta
-                    .modified()
-                    .ok()
+                let mtime_sys = meta.modified().ok();
+                let ctime_sys = meta.created().ok().or(mtime_sys);
+                let mtime_ms = mtime_sys
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                     .map(|d| d.as_millis() as i64)
                     .unwrap_or(0);
+                let modified_iso = mtime_sys
+                    .map(system_time_to_iso)
+                    .unwrap_or_else(now_iso);
+                let created_iso = ctime_sys
+                    .map(system_time_to_iso)
+                    .unwrap_or_else(|| modified_iso.clone());
 
                 // Skip heavy hashing if unchanged
                 if let Some((_, prev_sz, Some(prev_mt), Some(_))) = existing_by_rel.get(&rel_path) {
@@ -388,10 +401,13 @@ pub fn scan_roots_with_progress(
                             title,
                             size_bytes,
                             mtime_ms,
+                            created_iso,
+                            modified_iso,
                             quick_hash: String::new(), // unchanged sentinel
                             width: 0,
                             height: 0,
                             is_animated: false,
+                            link_status: "ok",
                             palette: vec![],
                         });
                     }
@@ -407,15 +423,40 @@ pub fn scan_roots_with_progress(
                         title,
                         size_bytes,
                         mtime_ms,
+                        created_iso,
+                        modified_iso,
                         quick_hash: format!("cloud_{size_bytes}_{mtime_ms}"),
                         width: 0,
                         height: 0,
                         is_animated: false,
+                        link_status: "cloud_offline",
                         palette: vec![],
                     });
                 }
 
-                let (quick_hash, _) = compute_quick_hash_blake3(p).ok()?;
+                let quick_hash = match compute_quick_hash_blake3(p) {
+                    Ok((qh, _)) => qh,
+                    Err(_) => {
+                        // Keep virtual cloud-drive files (e.g. GDrive/Dropbox without Win32 offline attrs)
+                        // visible instead of silently dropping them from the vault index.
+                        return Some(ScannedFile {
+                            rel_path,
+                            filename,
+                            ext,
+                            title,
+                            size_bytes,
+                            mtime_ms,
+                            created_iso,
+                            modified_iso,
+                            quick_hash: format!("cloud_unreadable_{size_bytes}_{mtime_ms}"),
+                            width: 0,
+                            height: 0,
+                            is_animated: false,
+                            link_status: "cloud_offline",
+                            palette: vec![],
+                        });
+                    }
+                };
                 let is_animated = is_animated_file(p, &ext);
                 let (width, height) = probe_dimensions(p, &ext).unwrap_or((0, 0));
                 let palette = if ext == "colour" {
@@ -432,10 +473,13 @@ pub fn scan_roots_with_progress(
                     title,
                     size_bytes,
                     mtime_ms,
+                    created_iso,
+                    modified_iso,
                     quick_hash,
                     width,
                     height,
                     is_animated,
+                    link_status: "ok",
                     palette,
                 })
             })
@@ -505,6 +549,15 @@ pub fn scan_roots_with_progress(
             for sf in chunk {
                 processed_files += 1;
                 if sf.quick_hash.is_empty() {
+                    if let Some((eid, _, _, _)) = existing_by_rel.get(&sf.rel_path) {
+                        // Backfill legacy rows where created_at == modified_at == indexed_at (scan timestamp bug)
+                        let _ = tx.execute(
+                            "UPDATE entries
+                             SET created_at = ?1, modified_at = ?2
+                             WHERE id = ?3 AND created_at = indexed_at AND modified_at = indexed_at",
+                            params![sf.created_iso, sf.modified_iso, eid],
+                        );
+                    }
                     continue;
                 }
                 if let Some((eid, _, _, _)) = existing_by_rel.get(&sf.rel_path) {
@@ -514,8 +567,10 @@ pub fn scan_roots_with_progress(
                         "UPDATE entries
                          SET filename = ?1, ext = ?2, size_bytes = ?3, width = ?4, height = ?5,
                              file_mtime_ms = ?6, quick_hash_blake3 = ?7, is_animated = ?8,
-                             link_status = 'ok', original_missing_since = NULL,
-                             last_known_abs_path = ?9, indexed_at = ?10
+                             link_status = ?12, original_missing_since = NULL,
+                             last_known_abs_path = ?9,
+                             created_at = CASE WHEN created_at = indexed_at AND modified_at = indexed_at THEN ?13 ELSE created_at END,
+                             modified_at = ?14, indexed_at = ?10
                          WHERE id = ?11",
                         params![
                             sf.filename,
@@ -528,7 +583,10 @@ pub fn scan_roots_with_progress(
                             i64::from(sf.is_animated),
                             last_known,
                             now,
-                            eid
+                            eid,
+                            sf.link_status,
+                            sf.created_iso,
+                            sf.modified_iso,
                         ],
                     )?;
                     if !sf.palette.is_empty() {
@@ -601,7 +659,7 @@ pub fn scan_roots_with_progress(
                 let last_known = strip_windows_verbatim(&abs_file);
                 tx.execute(
                     "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, width, height, file_mtime_ms, quick_hash_blake3, is_animated, link_status, last_known_abs_path, created_at, modified_at, indexed_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11, 'ok', ?12, ?13, ?13, ?13)",
+                     VALUES (?1, ?2, ?3, ?4, ?5, '', ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
                     params![
                         root_id,
                         sf.rel_path,
@@ -614,7 +672,10 @@ pub fn scan_roots_with_progress(
                         sf.mtime_ms,
                         sf.quick_hash,
                         i64::from(sf.is_animated),
+                        sf.link_status,
                         last_known,
+                        sf.created_iso,
+                        sf.modified_iso,
                         now
                     ],
                 )?;
@@ -697,7 +758,7 @@ pub fn scan_roots_with_progress(
     ))
 }
 
-fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
+pub fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -745,7 +806,7 @@ fn bg_thumb_pool() -> &'static rayon::ThreadPool {
 fn is_heavy_thumb_ext(ext: &str) -> bool {
     matches!(
         ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str(),
-        "psd" | "psb" | "afphoto" | "afdesign" | "afpub" | "af" | "mp4" | "mov" | "webm" | "mkv" | "avi" | "pdf" | "ai"
+        "psd" | "psb" | "afphoto" | "afdesign" | "afpub" | "af" | "mp4" | "mov" | "webm" | "mkv" | "avi" | "ogv" | "pdf" | "ai"
     )
 }
 

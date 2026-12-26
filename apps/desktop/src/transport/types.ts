@@ -200,6 +200,8 @@ export interface EntryDetailDto {
   link_status: string;
   created_at: string;
   modified_at: string;
+  indexed_at?: string;
+  file_mtime_ms?: number | null;
   deletion_date: string | null;
   deletion_policy: string | null;
   tags: TagSummaryDto[];

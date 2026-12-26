@@ -405,7 +405,7 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
                 .query_row(
                     "SELECT e.id, e.root_id, r.abs_path, e.rel_path, e.filename, e.ext, e.title, e.note,
                             e.size_bytes, e.width, e.height, e.duration_ms, e.is_animated, e.link_status,
-                            e.created_at, e.modified_at, e.deletion_date, e.deletion_policy,
+                            e.created_at, e.modified_at, e.indexed_at, e.file_mtime_ms, e.deletion_date, e.deletion_policy,
                             e.shadow_rel_path, e.shadow_mode, e.original_missing_since,
                             e.last_known_abs_path, e.ai_description
                      FROM entries e
@@ -430,13 +430,15 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
                             "link_status": r.get::<_, String>(13)?,
                             "created_at": r.get::<_, String>(14)?,
                             "modified_at": r.get::<_, String>(15)?,
-                            "deletion_date": r.get::<_, Option<String>>(16)?,
-                            "deletion_policy": r.get::<_, Option<String>>(17)?,
-                            "shadow_rel_path": r.get::<_, Option<String>>(18)?,
-                            "shadow_mode": r.get::<_, String>(19)?,
-                            "original_missing_since": r.get::<_, Option<String>>(20)?,
-                            "last_known_abs_path": r.get::<_, Option<String>>(21)?,
-                            "ai_description": r.get::<_, Option<String>>(22)?,
+                            "indexed_at": r.get::<_, String>(16)?,
+                            "file_mtime_ms": r.get::<_, Option<i64>>(17)?,
+                            "deletion_date": r.get::<_, Option<String>>(18)?,
+                            "deletion_policy": r.get::<_, Option<String>>(19)?,
+                            "shadow_rel_path": r.get::<_, Option<String>>(20)?,
+                            "shadow_mode": r.get::<_, String>(21)?,
+                            "original_missing_since": r.get::<_, Option<String>>(22)?,
+                            "last_known_abs_path": r.get::<_, Option<String>>(23)?,
+                            "ai_description": r.get::<_, Option<String>>(24)?,
                         }))
                     },
                 )

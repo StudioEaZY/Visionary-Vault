@@ -56,7 +56,6 @@ import {
 import { useClipboardStore } from '../clipboard/clipboardStore';
 import { exportEntries } from '../actions/exportEntries';
 import { type GroupByMode, useVaultStore } from '../store/vaultStore';
-import { useAppPreferences } from '../store/preferencesStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
 
 const styles = stylex.create({
@@ -490,16 +489,7 @@ export const GalleryPanel: React.FC = () => {
       icon: <Trash2 size={14} />,
       danger: true,
       onClick: () => {
-        const prefs = useAppPreferences.getState().preferences;
-        if (
-          prefs.confirmDeletions &&
-          !window.confirm(
-            `Move ${targetEntryIds.length === 1 ? 'this item' : `${targetEntryIds.length} items`} to Trash?`,
-          )
-        ) {
-          return;
-        }
-        void softDeleteEntries(targetEntryIds, prefs.trashDefaultPolicy);
+        void useVaultStore.getState().requestTrashEntries(targetEntryIds);
       },
     });
     return out;
@@ -523,16 +513,7 @@ export const GalleryPanel: React.FC = () => {
       label: opt.label,
       danger: true,
       onClick: () => {
-        const prefs = useAppPreferences.getState().preferences;
-        if (
-          prefs.confirmDeletions &&
-          !window.confirm(
-            `Move ${targetEntryIds.length === 1 ? 'this item' : `${targetEntryIds.length} items`} to Trash?`,
-          )
-        ) {
-          return;
-        }
-        void softDeleteEntries(targetEntryIds, opt.policy);
+        void useVaultStore.getState().requestTrashEntries(targetEntryIds, opt.policy);
       },
     }));
 
@@ -693,7 +674,7 @@ export const GalleryPanel: React.FC = () => {
         label: `Move ${targetEntryIds.length > 1 ? `${targetEntryIds.length} Items ` : ''}to Trash`,
         icon: <Trash2 size={13} />,
         danger: true,
-        onClick: () => void softDeleteEntries(targetEntryIds, '14d'),
+        onClick: () => void useVaultStore.getState().requestTrashEntries(targetEntryIds),
         subitems: trashPolicySubitems,
       },
     ];

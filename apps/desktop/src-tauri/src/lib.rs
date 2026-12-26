@@ -10,13 +10,14 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{http::Response, Emitter, State};
 use vvault_core::{
-    ai_secret_status, clipboard_dir, delete_ai_secret, file_hardlink_count, library_dir,
-    mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range, query_vault_dir, query_with_db,
-    read_file_range, resolve_asset_file_for_db, resolve_asset_file_for_dir,
-    resolve_thumb_file_for_db, scan_roots_with_progress, set_ai_secret, strip_windows_verbatim,
-    Dispatcher, EntryQuery, FieldQuery, FolderQuery, OpSpec, ParsedOp, RootQuery,
-    ScanProgressEvent, SearchQuery, SearchWindowParams, TagQuery, VaultDb, VaultMessage,
-    VaultQuery, VaultQueryOp, VaultAction,
+    ai_secret_status, clipboard_dir, delete_ai_secret, file_hardlink_count, is_cloud_placeholder,
+    library_dir, mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range,
+    prepare_os_drag_preview_png, query_vault_dir, query_with_db, read_file_range,
+    resolve_asset_file_for_db, resolve_asset_file_for_dir, resolve_thumb_file_for_db,
+    scan_roots_with_progress, set_ai_secret, strip_windows_verbatim, Dispatcher, EntryQuery,
+    FieldQuery, FolderQuery, OpSpec, ParsedOp, RootQuery, ScanProgressEvent, SearchQuery,
+    SearchWindowParams, TagQuery, VaultAction, VaultDb, VaultMessage, VaultQuery, VaultQueryOp,
+    VaultWatcher,
 };
 
 const MAX_OPEN_RANGE_CHUNK: u64 = 2 * 1024 * 1024;
@@ -696,9 +697,10 @@ async fn vvault_start_os_drag(
         .map_err(|_| "vault dir lock poisoned".to_string())?
         .clone()
         .ok_or_else(|| "no vault is currently open".to_string())?;
+    let first_id = entry_ids[0];
     let pool = Arc::clone(&state.read_pool);
 
-    let paths: Vec<PathBuf> = tauri::async_runtime::spawn_blocking(move || {
+    let (paths, preview_png): (Vec<PathBuf>, PathBuf) = tauri::async_runtime::spawn_blocking(move || {
         with_pooled_reader(&pool, &vdir, |db| {
             let mut out = Vec::new();
             for eid in entry_ids {
@@ -706,7 +708,11 @@ async fn vvault_start_os_drag(
                     out.push(PathBuf::from(strip_windows_verbatim(&p)));
                 }
             }
-            Ok(out)
+            let thumb_opt = resolve_thumb_file_for_db(db, first_id).ok().flatten();
+            let tmp_png = std::env::temp_dir().join("vvault_drag_preview.png");
+            let png_path = prepare_os_drag_preview_png(thumb_opt.as_deref(), &tmp_png)
+                .unwrap_or(tmp_png);
+            Ok((out, png_path))
         })
     })
     .await
@@ -716,13 +722,12 @@ async fn vvault_start_os_drag(
         return Err("no physical files available to drag".into());
     }
 
-    let first_path = paths[0].clone();
     let drag_win = window.clone();
     let app_cb = app.clone();
     let app_err = app.clone();
     window
         .run_on_main_thread(move || {
-            let preview_img = drag::Image::File(first_path);
+            let preview_img = drag::Image::File(preview_png);
             let res = drag::start_drag(
                 &drag_win,
                 drag::DragItem::Files(paths),
@@ -744,6 +749,51 @@ async fn vvault_start_os_drag(
         })
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[tauri::command]
+async fn vvault_binary_query(
+    state: State<'_, AppEngineState>,
+    kind: String,
+    params: Option<Value>,
+) -> Result<tauri::ipc::Response, String> {
+    let vdir = state
+        .active_vault_dir
+        .read()
+        .map_err(|_| "vault dir lock poisoned".to_string())?
+        .clone()
+        .ok_or_else(|| "no vault is currently open".to_string())?;
+    let pool = Arc::clone(&state.read_pool);
+
+    let bytes: Vec<u8> = tauri::async_runtime::spawn_blocking(move || match kind.as_str() {
+        "entry_ids_le64" => {
+            let limit = params
+                .as_ref()
+                .and_then(|v| v.get("limit"))
+                .and_then(Value::as_i64)
+                .unwrap_or(50_000)
+                .clamp(1, 200_000);
+            with_pooled_reader(&pool, &vdir, |db| {
+                let mut stmt = db
+                    .reader
+                    .prepare("SELECT id FROM entries WHERE deletion_date IS NULL ORDER BY id LIMIT ?1")
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map([limit], |r| r.get::<_, i64>(0))
+                    .map_err(|e| e.to_string())?;
+                let mut out = Vec::new();
+                for id in rows.flatten() {
+                    out.extend_from_slice(&id.to_le_bytes());
+                }
+                Ok(out)
+            })
+        }
+        other => Err(format!("unknown binary query kind '{other}'")),
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))??;
+
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -1282,15 +1332,133 @@ pub fn run() {
         });
     }
 
+    let scan_status_shared = Arc::new(Mutex::new(ScanJobStatus::default()));
+    let watcher_vdir = Arc::clone(&active_vault_dir);
+    let watcher_scan = Arc::clone(&scan_status_shared);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let app_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let mut watched_dir: Option<PathBuf> = None;
+                let mut watcher: Option<VaultWatcher> = None;
+                let mut dirty_roots: std::collections::HashSet<i64> =
+                    std::collections::HashSet::new();
+                let mut last_event_at: Option<Instant> = None;
+                let mut last_emit_at = Instant::now() - Duration::from_secs(2);
+
+                loop {
+                    std::thread::sleep(Duration::from_millis(350));
+                    let cur_dir = watcher_vdir.read().ok().and_then(|g| g.clone());
+                    if cur_dir != watched_dir {
+                        watched_dir = cur_dir.clone();
+                        dirty_roots.clear();
+                        last_event_at = None;
+                        watcher = None;
+                        if let Some(ref dir) = cur_dir {
+                            if let Ok(db) = VaultDb::open_readonly_fast(dir) {
+                                let mut raw_roots: Vec<(i64, PathBuf)> = db
+                                    .reader
+                                    .prepare(
+                                        "SELECT id, abs_path FROM roots WHERE watch_enabled = 1",
+                                    )
+                                    .ok()
+                                    .and_then(|mut s| {
+                                        s.query_map([], |r| {
+                                            Ok((
+                                                r.get::<_, i64>(0)?,
+                                                PathBuf::from(r.get::<_, String>(1)?),
+                                            ))
+                                        })
+                                        .ok()
+                                        .map(|it| it.filter_map(Result::ok).collect())
+                                    })
+                                    .unwrap_or_default();
+                                // Deduplicate nested directories so OS watcher handles scale cleanly.
+                                raw_roots.sort_by_key(|(_, p)| p.as_os_str().len());
+                                let mut dedup: Vec<(i64, PathBuf)> = Vec::new();
+                                for (rid, p) in raw_roots {
+                                    if p.is_dir()
+                                        && !dedup.iter().any(|(_, parent)| p.starts_with(parent))
+                                    {
+                                        dedup.push((rid, p));
+                                    }
+                                }
+                                if !dedup.is_empty() {
+                                    watcher = VaultWatcher::start(&dedup).ok();
+                                }
+                            }
+                        }
+                    }
+
+                    if let Some(ref w) = watcher {
+                        for ev in w.drain_events() {
+                            if ev.root_id > 0 {
+                                dirty_roots.insert(ev.root_id);
+                                last_event_at = Some(Instant::now());
+                            }
+                        }
+                    }
+
+                    let quiet = last_event_at
+                        .map(|t| t.elapsed() >= Duration::from_millis(1000))
+                        .unwrap_or(false);
+                    if quiet && !dirty_roots.is_empty() {
+                        let scan_busy = watcher_scan.lock().map(|g| g.running).unwrap_or(true);
+                        if scan_busy {
+                            continue;
+                        }
+                        if let Some(ref dir) = watched_dir {
+                            let batch: Vec<i64> = dirty_roots.drain().collect();
+                            last_event_at = None;
+                            if let Ok(mut bg_db) = VaultDb::open(dir) {
+                                let mut changed = false;
+                                for rid in batch {
+                                    if let Ok((out, _)) =
+                                        scan_roots_with_progress(&mut bg_db, Some(rid), None)
+                                    {
+                                        let ins = out
+                                            .get("inserted")
+                                            .and_then(Value::as_u64)
+                                            .unwrap_or(0);
+                                        let upd = out
+                                            .get("updated")
+                                            .and_then(Value::as_u64)
+                                            .unwrap_or(0);
+                                        let rel = out
+                                            .get("relinked")
+                                            .and_then(Value::as_u64)
+                                            .unwrap_or(0);
+                                        let mis = out
+                                            .get("missing")
+                                            .and_then(Value::as_u64)
+                                            .unwrap_or(0);
+                                        if ins + upd + rel + mis > 0 {
+                                            changed = true;
+                                        }
+                                    }
+                                }
+                                if changed && last_emit_at.elapsed() >= Duration::from_millis(500) {
+                                    last_emit_at = Instant::now();
+                                    let _ = app_handle.emit(
+                                        "vvault://fs-sync",
+                                        json!({ "changed": true }),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            Ok(())
+        })
         .manage(AppEngineState {
             dispatcher: shared_dispatcher,
             active_vault_dir,
             read_pool,
             dispatcher_lock_since,
             processed_messages: Arc::new(AtomicU64::new(0)),
-            scan_status: Arc::new(Mutex::new(ScanJobStatus::default())),
+            scan_status: scan_status_shared,
         })
         .register_asynchronous_uri_scheme_protocol("vault", move |_ctx, request, responder| {
             let method = request.method().clone();
@@ -1378,6 +1546,15 @@ pub fn run() {
                             responder.respond(build_empty_response(404));
                             return;
                         };
+                        if is_cloud_placeholder(&meta) {
+                            let resp = cors_response_builder(204)
+                                .header("Cache-Control", "no-store")
+                                .header("X-VVault-Cloud-Offline", "1")
+                                .body(Vec::new())
+                                .unwrap_or_else(|_| build_empty_response(204));
+                            responder.respond(resp);
+                            return;
+                        }
                         let total = meta.len();
                         let mime = mime_type_for_ext(&ext);
 
@@ -1448,6 +1625,7 @@ pub fn run() {
             vvault_reveal_path,
             vvault_restore_to_last_path,
             vvault_start_os_drag,
+            vvault_binary_query,
             vvault_open_in_os,
             vvault_scan_async,
             vvault_scan_status,

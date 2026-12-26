@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import type { DomVisualizerId } from '@awe/core';
 import { notifyAweDocumentChange } from '../awe/controllerBridge';
+import { useAppPreferences } from './preferencesStore';
+import { useConfirmStore } from './confirmStore';
 import {
   vaultTransport,
   type CustomFieldDefDto,
@@ -78,6 +80,7 @@ const KNOWN_VAULTS_KEY = 'vvault.knownVaults';
 const VIEW_ORDER_KEY = 'vvault.libraryViewOrder';
 const TREE_LINE_KEY = 'vvault.treeLineStyle';
 const SESSION_STATE_KEY = 'vvault.sessionState.v1';
+const VAULT_SESSIONS_KEY = 'vvault.vaultSessions.v2';
 const GALLERY_SEED_KEY = 'vvault.galleryVault.seeded';
 
 function hasSeededGalleryVault(): boolean {
@@ -120,15 +123,143 @@ interface PersistedSessionState {
   sortOrder?: SortOrder;
 }
 
-function loadSessionState(): PersistedSessionState {
+interface PerVaultViewSession {
+  activeView?: ActiveViewKind;
+  activeFolderId?: string | null;
+  selectedFolderIds?: string[];
+  includeSubfolders?: boolean;
+  searchText?: string;
+  filters?: ActiveFiltersState;
+  displayMode?: DisplayMode;
+  thumbSize?: number;
+  showFilterBar?: boolean;
+  showName?: boolean;
+  extensionDisplay?: ExtensionDisplayMode;
+  groupBy?: GroupByMode;
+  sortField?: SortField;
+  sortOrder?: SortOrder;
+}
+
+interface GlobalShellSession {
+  praxisPlatform?: 'desktop' | 'web' | 'mobile';
+  colorMode?: 'dark' | 'light';
+  aweVisualizer?: DomVisualizerId;
+  treeLineStyle?: TreeLineStyle;
+  libraryViewOrder?: ActiveViewKind[];
+  libraryViewsExpanded?: boolean;
+}
+
+interface PersistedSessionsEnvelope {
+  lastVaultDir?: string | null;
+  global: GlobalShellSession;
+  byVault: Record<string, PerVaultViewSession>;
+}
+
+function hasActiveFilters(f: ActiveFiltersState): boolean {
+  return Boolean(
+    f.colorHex ||
+      f.tags.length > 0 ||
+      f.fileTypes.length > 0 ||
+      f.shape !== 'any' ||
+      f.minWidth !== null ||
+      f.maxWidth !== null ||
+      f.minHeight !== null ||
+      f.maxHeight !== null ||
+      f.minSizeBytes !== null ||
+      f.maxSizeBytes !== null ||
+      f.hasNote !== 'any' ||
+      f.hasLinks !== 'any' ||
+      f.hasComments !== 'any',
+  );
+}
+
+function readSessionsEnvelope(): PersistedSessionsEnvelope {
   try {
-    const raw = localStorage.getItem(SESSION_STATE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as PersistedSessionState) : {};
+    const rawV2 = localStorage.getItem(VAULT_SESSIONS_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as Partial<PersistedSessionsEnvelope>;
+      return {
+        lastVaultDir: parsed.lastVaultDir ?? null,
+        global: parsed.global && typeof parsed.global === 'object' ? parsed.global : {},
+        byVault: parsed.byVault && typeof parsed.byVault === 'object' ? parsed.byVault : {},
+      };
+    }
+    const rawV1 = localStorage.getItem(SESSION_STATE_KEY);
+    if (rawV1) {
+      const legacy = JSON.parse(rawV1) as PersistedSessionState;
+      const last = legacy.lastVaultDir ?? null;
+      const viewState: PerVaultViewSession = {
+        activeView: legacy.activeView,
+        activeFolderId: legacy.activeFolderId,
+        selectedFolderIds: legacy.selectedFolderIds,
+        includeSubfolders: legacy.includeSubfolders,
+        searchText: legacy.searchText,
+        filters: legacy.filters,
+        displayMode: legacy.displayMode,
+        thumbSize: legacy.thumbSize,
+        showFilterBar: legacy.showFilterBar,
+        showName: legacy.showName,
+        extensionDisplay: legacy.extensionDisplay,
+        groupBy: legacy.groupBy,
+        sortField: legacy.sortField,
+        sortOrder: legacy.sortOrder,
+      };
+      const migrated: PersistedSessionsEnvelope = {
+        lastVaultDir: last,
+        global: {
+          praxisPlatform: legacy.praxisPlatform,
+          colorMode: legacy.colorMode,
+          aweVisualizer: legacy.aweVisualizer,
+          treeLineStyle: legacy.treeLineStyle,
+          libraryViewOrder: legacy.libraryViewOrder,
+          libraryViewsExpanded: legacy.libraryViewsExpanded,
+        },
+        byVault: last ? { [normalizePathKey(last)]: viewState } : {},
+      };
+      localStorage.setItem(VAULT_SESSIONS_KEY, JSON.stringify(migrated));
+      return migrated;
+    }
   } catch {
-    return {};
+    // ignore storage errors
   }
+  return { lastVaultDir: null, global: {}, byVault: {} };
+}
+
+function loadSessionState(vaultDir?: string | null): PersistedSessionState {
+  const env = readSessionsEnvelope();
+  const targetDir = vaultDir !== undefined ? vaultDir : env.lastVaultDir;
+  const vaultView = targetDir ? env.byVault[normalizePathKey(targetDir)] ?? {} : {};
+  return {
+    lastVaultDir: env.lastVaultDir,
+    ...env.global,
+    ...vaultView,
+  };
+}
+
+function applyVaultViewSession(
+  set: (partial: Partial<VaultStoreState>) => void,
+  vaultDir: string | null,
+): void {
+  const env = readSessionsEnvelope();
+  const v = vaultDir ? env.byVault[normalizePathKey(vaultDir)] : undefined;
+  set({
+    activeView: v?.activeView ?? 'all',
+    activeFolderId: v?.activeFolderId ?? null,
+    selectedFolderIds: Array.isArray(v?.selectedFolderIds) ? v!.selectedFolderIds : [],
+    lastClickedFolderId: v?.activeFolderId ?? null,
+    includeSubfolders: v?.includeSubfolders ?? true,
+    searchText: v?.searchText ?? '',
+    filters: v?.filters ? { ...DEFAULT_FILTERS, ...v.filters } : { ...DEFAULT_FILTERS },
+    sortField: v?.sortField ?? 'modified_at',
+    sortOrder: v?.sortOrder ?? 'desc',
+    displayMode: v?.displayMode ?? 'river',
+    thumbSize:
+      typeof v?.thumbSize === 'number' ? Math.max(120, Math.min(340, v.thumbSize)) : 164,
+    showFilterBar: v?.showFilterBar ?? false,
+    showName: v?.showName ?? true,
+    extensionDisplay: v?.extensionDisplay ?? 'onImage',
+    groupBy: v?.groupBy ?? 'none',
+  });
 }
 
 function folderTreeContainsId(nodes: FolderTreeNodeDto[], targetId: string): boolean {
@@ -487,6 +618,7 @@ export interface VaultStoreState {
     object_id: string;
   }) => Promise<void>;
   removeRelation: (relationId: number) => Promise<void>;
+  requestTrashEntries: (entryIds: number[], explicitPolicy?: TrashPolicy) => Promise<boolean>;
   softDeleteEntries: (entryIds: number[], policy?: TrashPolicy) => Promise<void>;
   restoreEntries: (entryIds: number[]) => Promise<void>;
   loadTrash: () => Promise<void>;
@@ -615,39 +747,53 @@ function buildSearchParams(
 
 function persistSessionStateFromStore(s: VaultStoreState, overrideLastVaultDir?: string | null): void {
   try {
-    const prev = loadSessionState();
+    const env = readSessionsEnvelope();
     const curDir = s.vaultInfo?.vault_dir;
+    const isRealCur = Boolean(
+      curDir && !s.ghostMode.active && !isGhostPath(curDir, s.ghostVaultDir),
+    );
     const nextLastVaultDir =
       overrideLastVaultDir !== undefined
         ? overrideLastVaultDir
-        : curDir && !s.ghostMode.active && !isGhostPath(curDir, s.ghostVaultDir)
+        : isRealCur && curDir
           ? curDir
-          : prev.lastVaultDir ?? null;
+          : env.lastVaultDir ?? null;
 
-    const payload: PersistedSessionState = {
+    const nextByVault = { ...env.byVault };
+    const saveKeyDir =
+      overrideLastVaultDir === undefined && isRealCur && curDir ? curDir : null;
+    if (saveKeyDir) {
+      nextByVault[normalizePathKey(saveKeyDir)] = {
+        activeView: s.activeView,
+        activeFolderId: s.activeFolderId,
+        selectedFolderIds: s.selectedFolderIds,
+        includeSubfolders: s.includeSubfolders,
+        searchText: s.searchText,
+        filters: s.filters,
+        displayMode: s.displayMode,
+        thumbSize: s.thumbSize,
+        showFilterBar: s.showFilterBar,
+        showName: s.showName,
+        extensionDisplay: s.extensionDisplay,
+        groupBy: s.groupBy,
+        sortField: s.sortField,
+        sortOrder: s.sortOrder,
+      };
+    }
+
+    const nextEnvelope: PersistedSessionsEnvelope = {
       lastVaultDir: nextLastVaultDir,
-      praxisPlatform: s.praxisPlatform,
-      colorMode: s.colorMode,
-      aweVisualizer: s.aweVisualizer,
-      treeLineStyle: s.treeLineStyle,
-      libraryViewOrder: s.libraryViewOrder,
-      libraryViewsExpanded: s.libraryViewsExpanded,
-      activeView: s.activeView,
-      activeFolderId: s.activeFolderId,
-      selectedFolderIds: s.selectedFolderIds,
-      includeSubfolders: s.includeSubfolders,
-      searchText: s.searchText,
-      filters: s.filters,
-      displayMode: s.displayMode,
-      thumbSize: s.thumbSize,
-      showFilterBar: s.showFilterBar,
-      showName: s.showName,
-      extensionDisplay: s.extensionDisplay,
-      groupBy: s.groupBy,
-      sortField: s.sortField,
-      sortOrder: s.sortOrder,
+      global: {
+        praxisPlatform: s.praxisPlatform,
+        colorMode: s.colorMode,
+        aweVisualizer: s.aweVisualizer,
+        treeLineStyle: s.treeLineStyle,
+        libraryViewOrder: s.libraryViewOrder,
+        libraryViewsExpanded: s.libraryViewsExpanded,
+      },
+      byVault: nextByVault,
     };
-    localStorage.setItem(SESSION_STATE_KEY, JSON.stringify(payload));
+    localStorage.setItem(VAULT_SESSIONS_KEY, JSON.stringify(nextEnvelope));
   } catch {
     // ignore storage errors
   }
@@ -1020,7 +1166,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
             tagGroups: boot.tag_groups ?? [],
             fieldDefs: boot.field_defs ?? [],
             facets: boot.facets ?? null,
-            ...(fw && get().activeView === 'all' && !get().searchText.trim()
+            ...(fw &&
+            get().activeView === 'all' &&
+            !get().searchText.trim() &&
+            !hasActiveFilters(get().filters)
               ? {
                   totalCount: fw.total_count ?? 0,
                   cardsByIndex: nextCards,
@@ -1034,6 +1183,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           if (
             get().activeView !== 'all' ||
             Boolean(get().searchText.trim()) ||
+            hasActiveFilters(get().filters) ||
             get().sortField !== 'modified_at' ||
             get().sortOrder !== 'desc'
           ) {
@@ -1486,7 +1636,9 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   createVault: async (vaultDir, name) => {
     set({ busy: true });
     try {
+      persistSessionStateFromStore(get());
       await vaultTransport.dispatch('vault.create', { vault_dir: vaultDir, name });
+      applyVaultViewSession(set, vaultDir);
       persistSessionStateFromStore(get(), vaultDir);
       set({ docUndoDepth: 0, docRedoDepth: 0 });
       await get().bootstrap();
@@ -1501,8 +1653,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   openVault: async (vaultDir) => {
     set({ busy: true });
     try {
+      persistSessionStateFromStore(get());
       await vaultTransport.dispatch('vault.open', { vault_dir: vaultDir });
       if (!isGhostPath(vaultDir, get().ghostVaultDir)) {
+        applyVaultViewSession(set, vaultDir);
         persistSessionStateFromStore(get(), vaultDir);
       }
       set({ docUndoDepth: 0, docRedoDepth: 0 });
@@ -2344,16 +2498,29 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  softDeleteEntries: async (entryIds, policy: TrashPolicy = '14d') => {
+  requestTrashEntries: async (entryIds, explicitPolicy) => {
+    if (entryIds.length === 0) return false;
+    const prefs = useAppPreferences.getState().preferences;
+    const resolvedPolicy = explicitPolicy ?? prefs.trashDefaultPolicy;
+    if (prefs.confirmDeletions) {
+      const ok = await useConfirmStore.getState().askTrashConfirm(entryIds.length, resolvedPolicy);
+      if (!ok) return false;
+    }
+    await get().softDeleteEntries(entryIds, resolvedPolicy);
+    return true;
+  },
+
+  softDeleteEntries: async (entryIds, policy) => {
     if (entryIds.length === 0) return;
+    const effectivePolicy = policy ?? useAppPreferences.getState().preferences.trashDefaultPolicy;
     try {
       const outcome = await vaultTransport.dispatch('trash.soft_delete_entries', {
         entry_ids: entryIds,
-        policy,
+        policy: effectivePolicy,
       });
       get().notifyDocumentEdit();
       await get().applyDelta(outcome.delta);
-      get().addToast(`Moved ${entryIds.length} item(s) to Trash (${policy})`, 'info');
+      get().addToast(`Moved ${entryIds.length} item(s) to Trash (${effectivePolicy})`, 'info');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -2685,6 +2852,17 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   ingestClipboard: async (text, html, imageBase64, imageExt) => {
     if (!get().stats?.vault_open) return;
+    let folderId = get().activeFolderId;
+    if (!folderId) {
+      const pasteBehavior = useAppPreferences.getState().preferences.pasteBehavior;
+      if (pasteBehavior === 'ask') {
+        const choice = await useConfirmStore.getState().askPasteBehavior('os');
+        if (!choice) return;
+        folderId = choice === 'clone' ? get().activeFolderId : null;
+      } else if (pasteBehavior === 'uncategorized') {
+        folderId = null;
+      }
+    }
     try {
       const outcome = await vaultTransport.dispatch<{ mode?: string; url?: string; title?: string }>(
         'clipboard.ingest_smart',
@@ -2693,7 +2871,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           html: html ?? null,
           image_base64: imageBase64 ?? null,
           image_ext: imageExt ?? null,
-          folder_id: get().activeFolderId,
+          folder_id: folderId,
           selected_entry_ids: get().selectedIds,
         },
       );

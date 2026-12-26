@@ -260,20 +260,31 @@ export const OfflineAssetViewer: React.FC<{
     return <Model3DViewer assetUrl={assetUrl} title={detail.title} />;
   }
 
-  if (VIDEO_EXTS.has(ext)) {
+  if (detail.link_status === 'cloud_offline') {
     return (
       <div {...stylex.props(styles.stage)}>
-        <video
-          key={assetUrl}
-          src={assetUrl}
-          controls
-          autoPlay
-          playsInline
-          preload="auto"
-          {...stylex.props(styles.media)}
-        />
+        <PraxisSurface variant="panel" padding="lg">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
+            <PraxisBadge label="CLOUD OFFLINE" variant="warning" />
+            <PraxisText size="md" weight="semibold">
+              {detail.filename}
+            </PraxisText>
+            <PraxisText size="sm" color="secondary">
+              This file is stored online only (placeholder). Open it in your OS to download and preview.
+            </PraxisText>
+            <PraxisButton
+              label="Open in OS"
+              variant="primary"
+              onClick={() => void vaultTransport.openInOs(detail.id)}
+            />
+          </div>
+        </PraxisSurface>
       </div>
     );
+  }
+
+  if (VIDEO_EXTS.has(ext)) {
+    return <VideoAssetViewer entryId={detail.id} assetUrl={assetUrl} ext={ext} filename={detail.filename} />;
   }
 
   if (AUDIO_EXTS.has(ext)) {
@@ -1475,6 +1486,59 @@ const Mesh3DViewer: React.FC<{ assetUrl: string; ext: string; title: string }> =
           </div>
         )}
       </div>
+    </div>
+  );
+};
+
+const VideoAssetViewer: React.FC<{
+  entryId: number;
+  assetUrl: string;
+  ext: string;
+  filename: string;
+}> = ({ entryId, assetUrl, ext, filename }) => {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [assetUrl]);
+
+  if (failed) {
+    return (
+      <div {...stylex.props(styles.stage)}>
+        <PraxisSurface variant="panel" padding="lg">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
+            <PraxisBadge label={`.${ext.toUpperCase()}`} variant="warning" />
+            <PraxisText size="md" weight="semibold">
+              {filename}
+            </PraxisText>
+            <PraxisText size="sm" color="secondary">
+              {ext === 'ogv'
+                ? 'OGV (Theora) playback is not supported in this WebView codec set.'
+                : 'This video codec could not be decoded inside the built-in player.'}
+            </PraxisText>
+            <PraxisButton
+              label="Open in System Player"
+              variant="primary"
+              onClick={() => void vaultTransport.openInOs(entryId)}
+            />
+          </div>
+        </PraxisSurface>
+      </div>
+    );
+  }
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <video
+        key={assetUrl}
+        src={assetUrl}
+        controls
+        autoPlay
+        playsInline
+        preload="auto"
+        onError={() => setFailed(true)}
+        {...stylex.props(styles.media)}
+      />
     </div>
   );
 };

@@ -88,7 +88,7 @@ export function applyDrop(payload: DropPayload, target: DropTarget): void {
 
     switch (target.id) {
       case 'trash':
-        void store.softDeleteEntries(ids);
+        void store.requestTrashEntries(ids);
         return;
       case 'uncategorized':
         void store.unassignAllFolders(ids);

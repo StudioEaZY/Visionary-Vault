@@ -475,6 +475,25 @@ pub fn resolve_thumb_file_for_db(
 
     if let Some(disk_path) = disk_candidate {
         let thumb_path = crate::storage::entry_thumb_path(&vault.vault_dir, &thumb_key);
+        let is_cloud = thumb_key.starts_with("cloud_")
+            || std::fs::metadata(&disk_path)
+                .map(|m| crate::fs_engine::is_cloud_placeholder(&m))
+                .unwrap_or(false);
+        if is_cloud {
+            if let Some(img) =
+                crate::media::extract_windows_shell_thumbnail_cached_only(&disk_path, 480)
+            {
+                if let Some(parent) = thumb_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if img.save_with_format(&thumb_path, image::ImageFormat::WebP).is_ok()
+                    && thumb_path.is_file()
+                {
+                    return Ok(Some(thumb_path));
+                }
+            }
+            return Ok(None);
+        }
         let res = crate::media::generate_entry_thumbnail_and_palette(
             &disk_path,
             &ext,

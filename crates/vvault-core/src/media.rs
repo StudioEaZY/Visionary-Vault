@@ -322,6 +322,25 @@ fn named_css_colors() -> HashMap<&'static str, &'static str> {
 
 #[cfg(windows)]
 fn extract_windows_shell_thumbnail(path: &Path, max_dim: u32) -> Option<DynamicImage> {
+    extract_windows_shell_thumbnail_inner(path, max_dim, false)
+}
+
+#[cfg(windows)]
+pub fn extract_windows_shell_thumbnail_cached_only(path: &Path, max_dim: u32) -> Option<DynamicImage> {
+    extract_windows_shell_thumbnail_inner(path, max_dim, true)
+}
+
+#[cfg(not(windows))]
+pub fn extract_windows_shell_thumbnail_cached_only(_path: &Path, _max_dim: u32) -> Option<DynamicImage> {
+    None
+}
+
+#[cfg(windows)]
+fn extract_windows_shell_thumbnail_inner(
+    path: &Path,
+    max_dim: u32,
+    cached_only: bool,
+) -> Option<DynamicImage> {
     use std::ffi::c_void;
     use windows::core::HSTRING;
     use windows::Win32::Foundation::SIZE;
@@ -334,7 +353,7 @@ fn extract_windows_shell_thumbnail(path: &Path, max_dim: u32) -> Option<DynamicI
     };
     use windows::Win32::UI::Shell::{
         IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
-        SIIGBF_THUMBNAILONLY,
+        SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY,
     };
 
     struct ComGuard(bool);
@@ -359,6 +378,11 @@ fn extract_windows_shell_thumbnail(path: &Path, max_dim: u32) -> Option<DynamicI
     let size_px = max_dim.clamp(64, 512) as i32;
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let wide = HSTRING::from(abs.as_os_str());
+    let flags = if cached_only {
+        SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK | SIIGBF_INCACHEONLY
+    } else {
+        SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK
+    };
 
     unsafe {
         let hr_com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -372,7 +396,7 @@ fn extract_windows_shell_thumbnail(path: &Path, max_dim: u32) -> Option<DynamicI
                     cx: size_px,
                     cy: size_px,
                 },
-                SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
+                flags,
             )
             .ok()?;
         let _bmp_guard = BitmapGuard(hbmp);
@@ -711,17 +735,30 @@ fn generate_thumbnail_and_palette_inner(
         }
         "afphoto" | "afdesign" | "afpub" | "af" => extract_windows_shell_thumbnail(path, max_dim)
             .or_else(|| extract_embedded_png_thumbnail(path)),
-        "mp4" | "mov" | "webm" | "mkv" | "avi" | "ai" | "pdf" | "svg" | "eps" | "fig" => {
+        "mp4" | "mov" | "webm" | "mkv" | "avi" | "ogv" | "ai" | "pdf" | "svg" | "eps" | "fig" => {
             extract_windows_shell_thumbnail(path, max_dim)
         }
         "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" => {
-            let safe_dims = probe_dimensions(path, &ext_lc).is_none_or(|(w, h)| {
-                w <= 16_384 && h <= 16_384 && (w as u64 * h as u64) <= 120_000_000
+            static HUGE_RASTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let dims = probe_dimensions(path, &ext_lc);
+            let pixels = dims.map(|(w, h)| w as u64 * h as u64).unwrap_or(0);
+            let within_max = dims.is_none_or(|(w, h)| {
+                w <= 24_576 && h <= 24_576 && (w as u64 * h as u64) <= 160_000_000
             });
-            if safe_dims {
-                image::open(path).ok()
+            if !within_max {
+                extract_windows_shell_thumbnail(path, max_dim)
+            } else if pixels > 24_000_000 {
+                // Huge images (e.g. 8k x 11k = 88 MP): prefer OS shell preview,
+                // otherwise serialize strictly to 1 concurrent decode and downscale immediately.
+                extract_windows_shell_thumbnail(path, max_dim).or_else(|| {
+                    let _guard = HUGE_RASTER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                    let full = image::open(path).ok()?;
+                    let small = full.thumbnail(max_dim, max_dim);
+                    drop(full);
+                    Some(small)
+                })
             } else {
-                None
+                image::open(path).ok()
             }
         }
         _ => None,
@@ -762,6 +799,49 @@ fn generate_thumbnail_and_palette_inner(
     })
 }
 
+/// Converts a cached WebP thumbnail (or generates a crisp 96x96 fallback badge)
+/// into a small PNG safe for Windows/macOS OLE drag-and-drop previews.
+pub fn prepare_os_drag_preview_png(
+    thumb_webp: Option<&Path>,
+    out_png: &Path,
+) -> Result<std::path::PathBuf, CoreError> {
+    let img = thumb_webp
+        .and_then(|p| image::open(p).ok())
+        .map(|im| {
+            if im.width() > 128 || im.height() > 128 {
+                im.resize(128, 128, FilterType::Triangle)
+            } else {
+                im
+            }
+        })
+        .unwrap_or_else(|| {
+            let sz = 96u32;
+            let mut badge = RgbaImage::new(sz, sz);
+            for y in 0..sz {
+                for x in 0..sz {
+                    let dx = x.min(sz - 1 - x);
+                    let dy = y.min(sz - 1 - y);
+                    let corner = dx < 14 && dy < 14 && ((14 - dx) * (14 - dx) + (14 - dy) * (14 - dy) > 196);
+                    if corner {
+                        badge.put_pixel(x, y, image::Rgba([0, 0, 0, 0]));
+                    } else if dx < 2 || dy < 2 {
+                        badge.put_pixel(x, y, image::Rgba([95, 108, 128, 255]));
+                    } else {
+                        badge.put_pixel(x, y, image::Rgba([30, 34, 44, 240]));
+                    }
+                }
+            }
+            DynamicImage::ImageRgba8(badge)
+        });
+
+    if let Some(parent) = out_png.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    img.save_with_format(out_png, ImageFormat::Png)
+        .map_err(|e| CoreError::Validation(format!("drag preview save failed: {e}")))?;
+    Ok(out_png.to_path_buf())
+}
+
 /// Maps lowercase file extension to an appropriate MIME content type for streaming.
 pub fn mime_type_for_ext(ext: &str) -> &'static str {
     match ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
@@ -780,6 +860,7 @@ pub fn mime_type_for_ext(ext: &str) -> &'static str {
         "mov" => "video/quicktime",
         "mkv" => "video/x-matroska",
         "avi" => "video/x-msvideo",
+        "ogv" => "video/ogg",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "ogg" => "audio/ogg",

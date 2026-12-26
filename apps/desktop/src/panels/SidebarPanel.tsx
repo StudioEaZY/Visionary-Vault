@@ -441,7 +441,6 @@ export const SidebarPanel: React.FC = () => {
   const scanRoots = useVaultStore((s) => s.scanRoots);
   const assignEntriesToFolder = useVaultStore((s) => s.assignEntriesToFolder);
   const restoreEntries = useVaultStore((s) => s.restoreEntries);
-  const softDeleteEntries = useVaultStore((s) => s.softDeleteEntries);
   const createFolder = useVaultStore((s) => s.createFolder);
   const renameFolder = useVaultStore((s) => s.renameFolder);
   const moveFolder = useVaultStore((s) => s.moveFolder);
@@ -1248,8 +1247,11 @@ export const SidebarPanel: React.FC = () => {
                   }
                   const ids = extractDraggedIds(e);
                   if (ids.length > 0) {
-                    if (item.id === 'trash') void softDeleteEntries(ids);
-                    else if (item.id === 'all') void restoreEntries(ids);
+                    if (item.id === 'trash') {
+                      void useVaultStore.getState().requestTrashEntries(ids);
+                    } else if (item.id === 'all') {
+                      void restoreEntries(ids);
+                    }
                   }
                 }}
                 onClick={() => void setView(item.id)}

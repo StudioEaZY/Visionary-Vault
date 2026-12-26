@@ -1458,3 +1458,48 @@ fn encode_base64_test(data: &[u8]) -> String {
     }
     out
 }
+
+#[test]
+fn os_dates_and_drag_preview_png_work() {
+    let tmp = TempDir::new("vvault_m1_dates_drag");
+    let vault_dir = tmp.0.join("vault");
+    let root_dir = tmp.0.join("root");
+    std::fs::create_dir_all(&root_dir).unwrap();
+    let sample_file = root_dir.join("note.txt");
+    std::fs::write(&sample_file, "hello dates").unwrap();
+
+    // Sleep briefly so indexed_at is strictly later than OS modified_at
+    std::thread::sleep(std::time::Duration::from_millis(60));
+
+    let mut d = Dispatcher::new();
+    let _ = call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_dir.to_string_lossy(), "name": "M1 Test" }),
+    );
+    let _ = call_op(
+        &mut d,
+        "root.add",
+        json!({ "label": "Main", "abs_path": root_dir.to_string_lossy() }),
+    );
+    let _ = call_op(&mut d, "root.scan", json!({}));
+
+    let win = call_op(&mut d, "search.window", json!({ "offset": 0, "limit": 10, "query_seq": 1 }));
+    let eid = win["window"][0]["id"].as_i64().unwrap();
+    let detail = call_op(&mut d, "entry.get_detail", json!({ "entry_id": eid }));
+
+    let modified_at = detail["modified_at"].as_str().unwrap();
+    let indexed_at = detail["indexed_at"].as_str().unwrap();
+    assert_ne!(
+        modified_at, indexed_at,
+        "modified_at should reflect OS timestamp, not scan indexed_at"
+    );
+
+    let out_png = tmp.0.join("drag_preview.png");
+    let written = vvault_core::prepare_os_drag_preview_png(None, &out_png).unwrap();
+    assert!(written.is_file());
+    let png_bytes = std::fs::read(&written).unwrap();
+    assert_eq!(&png_bytes[..8], &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+    assert_eq!(vvault_core::mime_type_for_ext("ogv"), "video/ogg");
+}

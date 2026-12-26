@@ -1,6 +1,7 @@
 import { vaultTransport, type EntryDetailDto } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
 import { useAppPreferences } from '../store/preferencesStore';
+import { useConfirmStore } from '../store/confirmStore';
 import { setPanelCollapsed } from '../awe/controllerBridge';
 import { type ClipboardPayload, useClipboardStore } from './clipboardStore';
 
@@ -126,16 +127,14 @@ async function pasteEntries(
 
   if (!target) {
     const pasteBehavior = useAppPreferences.getState().preferences.pasteBehavior;
+    let mode: 'clone' | 'uncategorized' =
+      pasteBehavior === 'default' ? 'clone' : 'uncategorized';
     if (pasteBehavior === 'ask') {
-      const pasteAnyway = window.confirm(
-        'No folder is selected. Paste as Uncategorized?',
-      );
-      if (!pasteAnyway) return;
+      const choice = await useConfirmStore.getState().askPasteBehavior('internal');
+      if (!choice) return;
+      mode = choice;
     }
-    await st.duplicateEntries(
-      payload.entryIds,
-      pasteBehavior === 'default' ? null : [],
-    );
+    await st.duplicateEntries(payload.entryIds, mode === 'clone' ? null : []);
     return;
   }
 

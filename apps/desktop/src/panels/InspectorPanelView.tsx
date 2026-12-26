@@ -447,7 +447,6 @@ export const InspectorPanelView: React.FC = () => {
   const setFieldValue = useVaultStore((s) => s.setFieldValue);
   const addRelation = useVaultStore((s) => s.addRelation);
   const removeRelation = useVaultStore((s) => s.removeRelation);
-  const softDeleteEntries = useVaultStore((s) => s.softDeleteEntries);
   const openLightbox = useVaultStore((s) => s.openLightbox);
   const setManageTagsModalOpen = useVaultStore((s) => s.setManageTagsModalOpen);
   const setManageFoldersModalOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
@@ -1218,14 +1217,7 @@ export const InspectorPanelView: React.FC = () => {
             variant="secondary"
             icon={<Trash2 size={13} />}
             onClick={() => {
-              const prefs = useAppPreferences.getState().preferences;
-              if (
-                prefs.confirmDeletions &&
-                !window.confirm(`Move ${selectedIds.length} item(s) to Trash?`)
-              ) {
-                return;
-              }
-              void softDeleteEntries(selectedIds, prefs.trashDefaultPolicy);
+              void useVaultStore.getState().requestTrashEntries(selectedIds);
             }}
           />
         </>
@@ -1716,6 +1708,16 @@ export const InspectorPanelView: React.FC = () => {
                 {formatDateShort(d.modified_at)}
               </PraxisText>
             </div>
+            {d.indexed_at && (
+              <div {...stylex.props(styles.propRow)}>
+                <PraxisText size="xs" color="secondary">
+                  Added
+                </PraxisText>
+                <PraxisText type="code" size="xs">
+                  {formatDateShort(d.indexed_at)}
+                </PraxisText>
+              </div>
+            )}
             <div {...stylex.props(styles.propRow)}>
               <PraxisText size="xs" color="secondary">
                 Storage

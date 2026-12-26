@@ -20,6 +20,9 @@ import {
 } from './awe/controllerBridge';
 import { registerVaultCommands } from './commands/registerCommands';
 import { DragOverlay } from './components/DragOverlay';
+import { GalleryHoverPreviewHost } from './components/GalleryHoverPreview';
+import { WorkspaceConfirmDialogs } from './components/WorkspaceConfirmDialogs';
+import { useConfirmStore } from './store/confirmStore';
 import { applyDrop } from './dnd/dropActions';
 import {
   consumeDragClickSuppression,
@@ -293,7 +296,7 @@ export default function App() {
     ) {
       await store.assignEntriesToFolder(store.activeFolderId, result.entry_ids);
     } else if (target?.kind === 'library' && target.id === 'trash' && result.entry_ids.length > 0) {
-      await store.softDeleteEntries(result.entry_ids);
+      await store.requestTrashEntries(result.entry_ids);
     } else if (
       target?.kind === 'library' &&
       target.id === 'tags' &&
@@ -308,7 +311,23 @@ export default function App() {
     if (!isTauriRuntime()) return;
     let unlistenDrop: (() => void) | null = null;
     let unlistenDragEnd: (() => void) | null = null;
+    let unlistenFsSync: (() => void) | null = null;
     let disposed = false;
+
+    void listen('vvault://fs-sync', () => {
+      const store = useVaultStore.getState();
+      if (!store.vaultInfo || store.ghostMode.active) return;
+      void store.refreshSidebarData();
+      void store.fetchWindow(0, true);
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlistenFsSync = fn;
+      })
+      .catch(() => {});
 
     void listen('vvault://os-drag-end', () => {
       externalPathsRef.current = [];
@@ -409,6 +428,7 @@ export default function App() {
       disposed = true;
       unlistenDrop?.();
       unlistenDragEnd?.();
+      unlistenFsSync?.();
       useDndStore.getState().endExternal();
       useDndStore.getState().setOutboundEntries(null);
     };
@@ -551,16 +571,7 @@ export default function App() {
           }
           const ids = st.selectedIds;
           if (ids.length === 0) return false;
-          const prefs = useAppPreferences.getState().preferences;
-          if (
-            prefs.confirmDeletions &&
-            !window.confirm(
-              `Move ${ids.length === 1 ? 'this item' : `${ids.length} items`} to Trash?`,
-            )
-          ) {
-            return true;
-          }
-          void st.softDeleteEntries(ids, prefs.trashDefaultPolicy);
+          void st.requestTrashEntries(ids);
           return true;
         }
         case 'lightbox':
@@ -594,6 +605,7 @@ export default function App() {
       if (isInput) return;
 
       const st = useVaultStore.getState();
+      const confirmSt = useConfirmStore.getState();
       const modalOpen =
         st.vaultModalOpen ||
         st.commandPaletteOpen ||
@@ -605,7 +617,9 @@ export default function App() {
         st.folderDeleteModal.open ||
         st.shadowGuardOpen ||
         st.eagleModalOpen ||
-        st.lightboxEntryId !== null;
+        st.lightboxEntryId !== null ||
+        confirmSt.trashConfirm !== null ||
+        confirmSt.pasteConfirm !== null;
 
       const command = resolveShortcut(
         e,
@@ -614,11 +628,12 @@ export default function App() {
       );
       if (!command) return;
 
-      // Never hijack Ctrl+C / Ctrl+X / Ctrl+A when the user has native text selected or a modal is open
-      const hasTextSelection = Boolean(window.getSelection()?.toString().trim());
-      if (modalOpen && ['copy', 'cut', 'paste', 'select-all', 'delete', 'lightbox'].includes(command.id)) {
+      // Never leak gallery/workspace shortcuts while Lightbox or any modal dialog is open
+      if (modalOpen) {
         return;
       }
+      // Never hijack Ctrl+C / Ctrl+X / Ctrl+A when the user has native text selected
+      const hasTextSelection = Boolean(window.getSelection()?.toString().trim());
       if ((command.id === 'copy' || command.id === 'cut') && hasTextSelection) {
         return;
       }
@@ -830,6 +845,8 @@ export default function App() {
           {lightboxOpen && <LightboxModal />}
         </Suspense>
         <DragOverlay />
+        <GalleryHoverPreviewHost />
+        <WorkspaceConfirmDialogs />
         <AwePanelContextMenu target={aweCtxTarget} onClose={() => setAweCtxTarget(null)} />
         {lastCrash && (
           <div {...stylex.props(styles.crashBar)}>

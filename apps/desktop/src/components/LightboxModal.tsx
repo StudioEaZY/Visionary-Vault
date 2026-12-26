@@ -301,6 +301,8 @@ export const LightboxModal: React.FC = () => {
           target.tagName === 'TEXTAREA' ||
           target.isContentEditable);
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         closeLightbox();
         return;
       }
@@ -309,22 +311,35 @@ export const LightboxModal: React.FC = () => {
         const tag = target?.tagName;
         if (tag === 'VIDEO' || tag === 'AUDIO') return;
         e.preventDefault();
+        e.stopPropagation();
         closeLightbox();
         return;
       }
-      if (e.key === 'ArrowRight') stepAdjacent(1);
-      if (e.key === 'ArrowLeft') stepAdjacent(-1);
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        stepAdjacent(1);
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        stepAdjacent(-1);
+      }
       if (e.key === '+' || e.key === '=') {
         e.preventDefault();
+        e.stopPropagation();
         applyZoomAt(zoomRef.current * 1.25);
       } else if (e.key === '-' || e.key === '_') {
         e.preventDefault();
+        e.stopPropagation();
         applyZoomAt(zoomRef.current / 1.25);
       } else if (e.key === '0') {
         e.preventDefault();
+        e.stopPropagation();
         resetZoom();
       } else if (e.key === '1') {
         e.preventDefault();
+        e.stopPropagation();
         const img = stageRef.current?.querySelector('img') as HTMLImageElement | null;
         if (img && img.naturalWidth > 0 && img.clientWidth > 0) {
           const fitScale = img.clientWidth / img.naturalWidth;
@@ -337,6 +352,24 @@ export const LightboxModal: React.FC = () => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [lightboxEntryId, closeLightbox, stepAdjacent, applyZoomAt, resetZoom]);
+
+  useEffect(() => {
+    if (lightboxEntryId === null) return;
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (selectionMode) {
+        e.stopPropagation();
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      const factor = Math.exp(-e.deltaY * 0.0018);
+      applyZoomAt(zoomRef.current * factor, e.clientX, e.clientY);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [lightboxEntryId, selectionMode, applyZoomAt]);
 
   if (lightboxEntryId === null) return null;
   const detail = selectedDetail && selectedDetail.id === lightboxEntryId ? selectedDetail : null;
@@ -558,7 +591,17 @@ export const LightboxModal: React.FC = () => {
   };
 
   return (
-    <div {...stylex.props(styles.backdrop)} role="dialog" aria-modal="true" aria-label="Lightbox">
+    <div
+      {...stylex.props(styles.backdrop)}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Lightbox"
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.stopPropagation()}
+    >
       <div {...stylex.props(styles.topBar)}>
         <div {...stylex.props(sharedStyles.rowBetween)}>
           <div {...stylex.props(sharedStyles.rowCompact)}>
@@ -668,6 +711,7 @@ export const LightboxModal: React.FC = () => {
           onPointerUp={handleViewportPointerUp}
           onPointerCancel={handleViewportPointerUp}
           onDoubleClick={(e) => {
+            e.stopPropagation();
             if (selectionMode || annotateMode) return;
             if ((e.target as HTMLElement).closest('button, video, audio')) return;
             if (Math.abs(zoomRef.current - 1) > 0.05) {
@@ -675,12 +719,6 @@ export const LightboxModal: React.FC = () => {
             } else {
               applyZoomAt(2.5, e.clientX, e.clientY);
             }
-          }}
-          onWheel={(e) => {
-            if (selectionMode) return;
-            e.preventDefault();
-            const factor = Math.exp(-e.deltaY * 0.0018);
-            applyZoomAt(zoomRef.current * factor, e.clientX, e.clientY);
           }}
         >
           <div {...stylex.props(styles.navBtnLeft)}>

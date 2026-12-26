@@ -21,7 +21,7 @@ import { type ExtensionDisplayMode, useVaultStore } from '../store/vaultStore';
 import { formatBytes } from '../styles/shared';
 import { vaultTransport, type EntryCardDto } from '../transport';
 import { type HoverPreviewAnchor, useAppPreferences } from '../store/preferencesStore';
-import { GalleryHoverPreview } from './GalleryHoverPreview';
+import { useHoverPreviewStore } from '../store/hoverPreviewStore';
 
 const styles = stylex.create({
   card: {
@@ -348,6 +348,7 @@ export const THUMBNAILABLE_EXTS = new Set([
   'mov',
   'mkv',
   'avi',
+  'ogv',
 ]);
 
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
@@ -459,18 +460,10 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const [modelReady, setModelReady] = useState(false);
     const [mediaProgress, setMediaProgress] = useState(0);
     const [colorCopied, setColorCopied] = useState(false);
-    const [previewAnchor, setPreviewAnchor] = useState<{
-      left: number;
-      top: number;
-      width: number;
-      height: number;
-    } | null>(null);
     const hoverVideoRef = useRef<HTMLVideoElement>(null);
     const hoverAudioRef = useRef<HTMLAudioElement>(null);
     const modelViewerRef = useRef<HTMLElement | null>(null);
     const copyTimerRef = useRef<number | null>(null);
-    const previewTimerRef = useRef<number | null>(null);
-    const previewHideTimerRef = useRef<number | null>(null);
 
     useEffect(() => {
       setImgFailed(false);
@@ -481,7 +474,6 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       setMediaProgress(0);
       setColorCopied(false);
       setHoverActive(false);
-      setPreviewAnchor(null);
     }, [card.id, card.thumb_key]);
 
     useEffect(() => {
@@ -521,12 +513,6 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       () => () => {
         if (copyTimerRef.current !== null) {
           window.clearTimeout(copyTimerRef.current);
-        }
-        if (previewTimerRef.current !== null) {
-          window.clearTimeout(previewTimerRef.current);
-        }
-        if (previewHideTimerRef.current !== null) {
-          window.clearTimeout(previewHideTimerRef.current);
         }
       },
       [],
@@ -615,27 +601,16 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     };
 
     const schedulePreviewOpen = (rect: DOMRect) => {
-      if (previewHideTimerRef.current !== null) {
-        window.clearTimeout(previewHideTimerRef.current);
-        previewHideTimerRef.current = null;
-      }
-      if (previewAnchor || previewTimerRef.current !== null) return;
-      previewTimerRef.current = window.setTimeout(() => {
-        previewTimerRef.current = null;
-        setPreviewAnchor({
-          left: rect.left,
-          top: rect.top,
-          width: rect.width,
-          height: rect.height,
-        });
-      }, 260);
+      useHoverPreviewStore.getState().scheduleOpen(card, {
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      });
     };
 
     const cancelPreviewOpen = () => {
-      if (previewTimerRef.current !== null) {
-        window.clearTimeout(previewTimerRef.current);
-        previewTimerRef.current = null;
-      }
+      useHoverPreviewStore.getState().cancelOpen();
     };
 
     const handlePreviewEnter = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -660,60 +635,15 @@ export const GalleryCard = React.memo<GalleryCardProps>(
         schedulePreviewOpen(rect);
       } else {
         cancelPreviewOpen();
-        if (previewAnchor && previewHideTimerRef.current === null) {
-          previewHideTimerRef.current = window.setTimeout(() => {
-            previewHideTimerRef.current = null;
-            setPreviewAnchor(null);
-          }, 180);
-        }
+        useHoverPreviewStore.getState().scheduleClose(180);
       }
     };
 
     const handlePreviewLeave = () => {
       setHoverActive(false);
       cancelPreviewOpen();
-      if (previewHideTimerRef.current !== null) {
-        window.clearTimeout(previewHideTimerRef.current);
-      }
-      previewHideTimerRef.current = window.setTimeout(() => {
-        previewHideTimerRef.current = null;
-        setPreviewAnchor(null);
-      }, 180);
+      useHoverPreviewStore.getState().scheduleClose(180);
     };
-
-    const handleOverlayEnter = () => {
-      if (previewHideTimerRef.current !== null) {
-        window.clearTimeout(previewHideTimerRef.current);
-        previewHideTimerRef.current = null;
-      }
-    };
-
-    const handleOverlayLeave = () => {
-      if (previewHideTimerRef.current !== null) {
-        window.clearTimeout(previewHideTimerRef.current);
-      }
-      previewHideTimerRef.current = window.setTimeout(() => {
-        previewHideTimerRef.current = null;
-        setPreviewAnchor(null);
-      }, 160);
-    };
-
-    useEffect(() => {
-      if (!previewAnchor) return;
-      const closeOnScroll = () => setPreviewAnchor(null);
-      window.addEventListener('scroll', closeOnScroll, true);
-      return () => window.removeEventListener('scroll', closeOnScroll, true);
-    }, [previewAnchor]);
-
-    const previewPortal =
-      previewAnchor && canHoverPreview && hoverPreviewMode !== 'off' ? (
-        <GalleryHoverPreview
-          card={card}
-          anchor={previewAnchor}
-          onMouseEnter={handleOverlayEnter}
-          onMouseLeave={handleOverlayLeave}
-        />
-      ) : null;
 
     if (mode === 'list') {
       return (
@@ -778,8 +708,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           <span {...stylex.props(styles.metaRow)} style={{ width: 68, justifyContent: 'flex-end' }}>
             {formatBytes(card.size_bytes)}
           </span>
-          {previewPortal}
-        </div>
+          </div>
       );
     }
 
@@ -1100,7 +1029,6 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             </div>
           </div>
         )}
-        {previewPortal}
       </div>
     );
   },
