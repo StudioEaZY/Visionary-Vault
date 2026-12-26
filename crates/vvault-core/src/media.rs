@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::Mutex;
 
 use image::{imageops::FilterType, DynamicImage, ImageFormat, RgbaImage};
 use psd::Psd;
@@ -10,9 +9,6 @@ use regex::Regex;
 
 use crate::db::normalize_hex;
 use crate::CoreError;
-
-#[cfg(windows)]
-static SHELL_THUMB_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Default)]
 pub struct MediaThumbResult {
@@ -336,10 +332,54 @@ pub fn extract_windows_shell_thumbnail_cached_only(_path: &Path, _max_dim: u32) 
 }
 
 #[cfg(windows)]
-fn extract_windows_shell_thumbnail_inner(
-    path: &Path,
-    max_dim: u32,
+struct ShellThumbReq {
+    clean_path: String,
+    size_px: i32,
     cached_only: bool,
+    retry_resize_to_fit: bool,
+    reply: std::sync::mpsc::SyncSender<Option<DynamicImage>>,
+}
+
+#[cfg(windows)]
+fn shell_thumb_sender() -> &'static std::sync::mpsc::Sender<ShellThumbReq> {
+    static SENDER: std::sync::OnceLock<std::sync::mpsc::Sender<ShellThumbReq>> =
+        std::sync::OnceLock::new();
+    SENDER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<ShellThumbReq>();
+        let _ = std::thread::Builder::new()
+            .name("vvault-win-shell-sta".into())
+            .spawn(move || {
+                use windows::Win32::System::Com::{
+                    CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+                    COINIT_DISABLE_OLE1DDE,
+                };
+                let hr = unsafe {
+                    CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
+                };
+                let need_uninit = hr.is_ok();
+                while let Ok(req) = rx.recv() {
+                    let img = run_shell_image_factory_on_sta(
+                        &req.clean_path,
+                        req.size_px,
+                        req.cached_only,
+                        req.retry_resize_to_fit,
+                    );
+                    let _ = req.reply.send(img);
+                }
+                if need_uninit {
+                    unsafe { CoUninitialize() };
+                }
+            });
+        tx
+    })
+}
+
+#[cfg(windows)]
+fn run_shell_image_factory_on_sta(
+    clean_path: &str,
+    size_px: i32,
+    cached_only: bool,
+    retry_resize_to_fit: bool,
 ) -> Option<DynamicImage> {
     use std::ffi::c_void;
     use windows::core::HSTRING;
@@ -348,22 +388,10 @@ fn extract_windows_shell_thumbnail_inner(
         CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, SelectObject, BITMAP,
         BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HGDIOBJ,
     };
-    use windows::Win32::System::Com::{
-        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-    };
     use windows::Win32::UI::Shell::{
         IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
-        SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY,
+        SIIGBF_INCACHEONLY, SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
     };
-
-    struct ComGuard(bool);
-    impl Drop for ComGuard {
-        fn drop(&mut self) {
-            if self.0 {
-                unsafe { CoUninitialize() };
-            }
-        }
-    }
 
     struct BitmapGuard(HBITMAP);
     impl Drop for BitmapGuard {
@@ -374,31 +402,49 @@ fn extract_windows_shell_thumbnail_inner(
         }
     }
 
-    let _shell_guard = SHELL_THUMB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let size_px = max_dim.clamp(64, 512) as i32;
-    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let wide = HSTRING::from(abs.as_os_str());
-    let flags = if cached_only {
+    let wide = HSTRING::from(clean_path);
+    let primary_flags = if cached_only {
         SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK | SIIGBF_INCACHEONLY
     } else {
         SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK
     };
 
     unsafe {
-        let hr_com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        let _com_guard = ComGuard(hr_com.is_ok());
+        let factory: IShellItemImageFactory = match SHCreateItemFromParsingName(&wide, None) {
+            Ok(f) => f,
+            Err(err) => {
+                eprintln!(
+                    "vvault shell thumb SHCreateItemFromParsingName failed ({clean_path}): 0x{:08x}",
+                    err.code().0 as u32
+                );
+                return None;
+            }
+        };
 
-        let factory: IShellItemImageFactory =
-            SHCreateItemFromParsingName(&wide, None).ok()?;
-        let hbmp = factory
-            .GetImage(
-                SIZE {
-                    cx: size_px,
-                    cy: size_px,
-                },
-                flags,
-            )
-            .ok()?;
+        let size = SIZE {
+            cx: size_px,
+            cy: size_px,
+        };
+        let hbmp = match factory.GetImage(size, primary_flags) {
+            Ok(h) => h,
+            Err(err) => {
+                if retry_resize_to_fit && !cached_only {
+                    match factory.GetImage(size, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK) {
+                        Ok(h) => h,
+                        Err(err2) => {
+                            eprintln!(
+                                "vvault shell thumb GetImage failed ({clean_path}): primary=0x{:08x} retry=0x{:08x}",
+                                err.code().0 as u32,
+                                err2.code().0 as u32
+                            );
+                            return None;
+                        }
+                    }
+                } else {
+                    return None;
+                }
+            }
+        };
         let _bmp_guard = BitmapGuard(hbmp);
 
         let mut bm = BITMAP::default();
@@ -425,7 +471,7 @@ fn extract_windows_shell_thumbnail_inner(
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: w as i32,
-                biHeight: -(h as i32), // top-down DIB
+                biHeight: -(h as i32),
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB.0,
@@ -452,7 +498,7 @@ fn extract_windows_shell_thumbnail_inner(
         let mut has_nonzero_alpha = false;
         let (chunks, _) = buf.as_chunks_mut::<4>();
         for px in chunks {
-            px.swap(0, 2); // BGRA -> RGBA
+            px.swap(0, 2);
             if px[3] != 0 {
                 has_nonzero_alpha = true;
             }
@@ -465,6 +511,42 @@ fn extract_windows_shell_thumbnail_inner(
         }
         RgbaImage::from_raw(w, h, buf).map(DynamicImage::ImageRgba8)
     }
+}
+
+#[cfg(windows)]
+fn extract_windows_shell_thumbnail_inner(
+    path: &Path,
+    max_dim: u32,
+    cached_only: bool,
+) -> Option<DynamicImage> {
+    let size_px = max_dim.clamp(64, 512) as i32;
+    let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // Strip Win32 verbatim prefix (\\?\) so SHCreateItemFromParsingName never rejects with E_INVALIDARG.
+    let clean_path = crate::storage::strip_windows_verbatim(&abs);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let retry_resize_to_fit = matches!(
+        ext.as_str(),
+        "af" | "afphoto" | "afdesign" | "afpub" | "ai" | "fig" | "psd" | "psb"
+    );
+
+    let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+    shell_thumb_sender()
+        .send(ShellThumbReq {
+            clean_path,
+            size_px,
+            cached_only,
+            retry_resize_to_fit,
+            reply: reply_tx,
+        })
+        .ok()?;
+    reply_rx
+        .recv_timeout(std::time::Duration::from_secs(12))
+        .ok()
+        .flatten()
 }
 
 #[cfg(not(windows))]
@@ -548,29 +630,95 @@ fn extract_psd_embedded_thumbnail(path: &Path) -> Option<DynamicImage> {
     None
 }
 
-fn extract_embedded_png_thumbnail(path: &Path) -> Option<DynamicImage> {
-    const PNG_SIG: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-    const PNG_IEND: [u8; 8] = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
+/// Scans BOTH head (first 2 MB) and tail (last 6 MB) of Affinity/creative containers and returns
+/// the largest valid embedded PNG preview (skipping tiny icon sprites < 64x64).
+pub fn extract_embedded_png_thumbnail(path: &Path) -> Option<DynamicImage> {
+    const HEAD_BYTES: u64 = 2 * 1024 * 1024;
+    const TAIL_BYTES: u64 = 6 * 1024 * 1024;
+
     let mut f = File::open(path).ok()?;
-    let mut buf = Vec::with_capacity(256 * 1024);
-    (&mut f).take(2 * 1024 * 1024).read_to_end(&mut buf).ok()?;
-    let mut pos = 0usize;
-    while let Some(rel_start) = buf[pos..].windows(8).position(|w| w == PNG_SIG) {
-        let start = pos + rel_start;
-        if let Some(rel_end) = buf[start + 8..].windows(8).position(|w| w == PNG_IEND) {
-            let end = start + 8 + rel_end + 8;
-            if let Ok(img) = image::load_from_memory_with_format(&buf[start..end], ImageFormat::Png)
-            {
-                if img.width() >= 32 && img.height() >= 32 {
-                    return Some(img);
-                }
-            }
-            pos = end;
-        } else {
-            break;
+    let file_len = f.metadata().ok()?.len();
+    let mut best: Option<(u64, DynamicImage)> = None;
+
+    let mut head = Vec::with_capacity(file_len.min(HEAD_BYTES) as usize);
+    (&mut f).take(HEAD_BYTES).read_to_end(&mut head).ok()?;
+    scan_png_candidates(&head, &mut best);
+
+    if file_len > HEAD_BYTES {
+        let tail_start = file_len.saturating_sub(TAIL_BYTES).max(HEAD_BYTES);
+        if tail_start < file_len && f.seek(SeekFrom::Start(tail_start)).is_ok() {
+            let mut tail = Vec::with_capacity((file_len - tail_start) as usize);
+            (&mut f).take(TAIL_BYTES).read_to_end(&mut tail).ok()?;
+            scan_png_candidates(&tail, &mut best);
         }
     }
-    None
+
+    best.map(|(_, img)| img)
+}
+
+fn scan_png_candidates(buf: &[u8], best: &mut Option<(u64, DynamicImage)>) {
+    const PNG_SIG: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    const PNG_IEND: [u8; 8] = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
+    let mut pos = 0usize;
+    while pos + 16 <= buf.len() {
+        let Some(rel_start) = buf[pos..].windows(8).position(|w| w == PNG_SIG) else {
+            break;
+        };
+        let start = pos + rel_start;
+        let Some(rel_end) = buf[start + 8..].windows(8).position(|w| w == PNG_IEND) else {
+            break;
+        };
+        let end = start + 8 + rel_end + 8;
+        if let Ok(img) = image::load_from_memory_with_format(&buf[start..end], ImageFormat::Png) {
+            let area = img.width() as u64 * img.height() as u64;
+            if img.width() >= 64
+                && img.height() >= 64
+                && best.as_ref().is_none_or(|(best_area, _)| area > *best_area)
+            {
+                *best = Some((area, img));
+            }
+        }
+        pos = end;
+    }
+}
+
+/// Computes and stores the compact 72-byte visual fingerprint (PDQ 256-bit + 5-tile dHash)
+/// directly from an already-decoded image/thumbnail.
+pub fn store_visual_hash_for_image(
+    conn: &rusqlite::Connection,
+    entry_id: i64,
+    img: &DynamicImage,
+) -> Result<(), CoreError> {
+    let fp = vvault_brain::compute_visual_fingerprint(img);
+    let tile_bytes = fp.tile_bytes();
+    let now = crate::db::now_iso();
+    conn.execute(
+        "INSERT INTO entry_visual_hashes (entry_id, pdq_hash, pdq_quality, tile_dhashes, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(entry_id) DO UPDATE SET
+           pdq_hash = excluded.pdq_hash,
+           pdq_quality = excluded.pdq_quality,
+           tile_dhashes = excluded.tile_dhashes,
+           updated_at = excluded.updated_at",
+        rusqlite::params![entry_id, fp.pdq.0.as_slice(), fp.quality as i64, tile_bytes.as_slice(), now],
+    )?;
+    Ok(())
+}
+
+/// Loads the cached WebP thumbnail for `thumb_key` and persists its PDQ + 5-tile dHash fingerprint.
+pub fn store_visual_hash_for_thumb(
+    conn: &rusqlite::Connection,
+    vault_dir: &Path,
+    entry_id: i64,
+    thumb_key: &str,
+) -> Result<(), CoreError> {
+    let Some(thumb_path) = crate::storage::resolve_existing_thumb(vault_dir, thumb_key) else {
+        return Ok(());
+    };
+    let Ok(img) = image::open(&thumb_path) else {
+        return Ok(());
+    };
+    store_visual_hash_for_image(conn, entry_id, &img)
 }
 
 /// Decodes media and saves directly into `<vault_dir>/library/thumbs/<2-char>/<safe_key>.webp`.

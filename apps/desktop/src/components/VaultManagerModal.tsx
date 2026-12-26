@@ -99,6 +99,7 @@ export const VaultManagerModal: React.FC = () => {
   const setRootShadowEnabled = useVaultStore((s) => s.setRootShadowEnabled);
   const setRootMirrorFolders = useVaultStore((s) => s.setRootMirrorFolders);
   const setEagleModalOpen = useVaultStore((s) => s.setEagleModalOpen);
+  const regenEntryThumbs = useVaultStore((s) => s.regenEntryThumbs);
 
   const [preset, setPreset] = useState<PresetId>('documents');
   const [newVaultName, setNewVaultName] = useState('Studio Vault');
@@ -163,6 +164,21 @@ export const VaultManagerModal: React.FC = () => {
                     setEagleModalOpen(true);
                   }}
                 />
+                {stats?.vault_open && (
+                  <PraxisButton
+                    label="Refresh Affinity / Missing Thumbs"
+                    variant="ghost"
+                    icon={<RefreshCw size={13} />}
+                    isDisabled={busy}
+                    onClick={() =>
+                      void regenEntryThumbs(
+                        [],
+                        ['af', 'afphoto', 'afdesign', 'afpub', 'ai', 'fig', 'psd', 'psb'],
+                        true,
+                      )
+                    }
+                  />
+                )}
                 {stats?.vault_open && (
                   <PraxisButton
                     label="Backup DB"

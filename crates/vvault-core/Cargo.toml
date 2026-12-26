@@ -10,6 +10,7 @@ serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
 thiserror.workspace = true
+vvault-brain = { path = "../vvault-brain" }
 rusqlite.workspace = true
 chrono.workspace = true
 uuid.workspace = true
@@ -29,6 +30,8 @@ windows = { version = "0.62", features = [
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
   "Win32_UI_Shell",
 ] }
 keyring = { version = "3.6", default-features = false, features = ["windows-native"] }

@@ -1,11 +1,13 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/vvault-brain",
   "crates/vvault-core",
   "crates/vvault-cli",
   "apps/desktop/src-tauri",
 ]
 default-members = [
+  "crates/vvault-brain",
   "crates/vvault-core",
   "crates/vvault-cli",
 ]

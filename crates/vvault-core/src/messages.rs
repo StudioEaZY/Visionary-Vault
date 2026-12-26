@@ -141,6 +141,20 @@ pub enum EntryAction {
         #[serde(default)]
         folder_override: Option<Vec<String>>,
     },
+    RegenThumbs {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        exts: Vec<String>,
+        #[serde(default)]
+        force: bool,
+    },
+    RunOcr {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -565,6 +579,10 @@ pub struct SearchWindowParams {
     pub limit: u32,
     #[serde(default)]
     pub query_seq: u64,
+    #[serde(default)]
+    pub group_by: Option<String>,
+    #[serde(default)]
+    pub search_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -572,6 +590,18 @@ pub struct SearchWindowParams {
 pub enum SearchQuery {
     Window(Box<SearchWindowParams>),
     Facets,
+    ReverseImage {
+        #[serde(default)]
+        entry_id: Option<i64>,
+        #[serde(default)]
+        image_path: Option<String>,
+        #[serde(default)]
+        image_base64: Option<String>,
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -797,12 +827,15 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("entry.add_comment", OpKind::Message, "Attach a region comment inside Lightbox", serde_json::json!({"type":"object","required":["entry_id","text","x","y","w","h"]})),
         spec("entry.delete_comment", OpKind::Message, "Remove a region comment", serde_json::json!({"type":"object","required":["entry_id","comment_id"]})),
         spec("entry.duplicate", OpKind::Message, "Duplicate entries with copied files and cloned metadata", serde_json::json!({"type":"object","required":["entry_ids"]})),
+        spec("entry.regen_thumbs", OpKind::Message, "Regenerate missing or stale thumbnails (including Affinity Windows Shell previews)", serde_json::json!({"type":"object"})),
+        spec("entry.run_ocr", OpKind::Message, "Extract sharp-resolution OCR text from source images into FTS5 and trigram indexes", serde_json::json!({"type":"object"})),
         spec("entry.get_detail", OpKind::Query, "Fetch full EntryDetailDto for inspector (lazy on selection)", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("entry.get_batch_cards", OpKind::Query, "Fetch compact EntryCardDto batch", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.get_comments", OpKind::Query, "Fetch region comments for an entry", serde_json::json!({"type":"object","required":["entry_id"]})),
         // Search
-        spec("search.window", OpKind::Query, "Run hybrid FTS5 + boolean + filter search returning a virtualized EntryCardDto window", serde_json::json!({"type":"object","required":["offset","limit","query_seq"]})),
+        spec("search.window", OpKind::Query, "Run hybrid FTS5 + fuzzy + semantic search returning a virtualized EntryCardDto window", serde_json::json!({"type":"object","required":["offset","limit","query_seq"]})),
         spec("search.facets", OpKind::Query, "Return available facet counts (extensions, tags, colors)", serde_json::json!({"type":"object"})),
+        spec("search.reverse_image", OpKind::Query, "Find exact/rotated duplicates (PDQ), heavy crops (5-tile dHash), and similar style assets", serde_json::json!({"type":"object"})),
         // Folders
         spec("folder.create", OpKind::Message, "Create a virtual folder", serde_json::json!({"type":"object","required":["name"]})),
         spec("folder.emmet_apply", OpKind::Message, "Batch-create nested folders using Emmet syntax", serde_json::json!({"type":"object","required":["expr"]})),
@@ -914,7 +947,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
     // Query domains/ops check first
     let query_envelope = match (domain, action) {
         ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths")
-        | ("search", "window" | "facets")
+        | ("search", "window" | "facets" | "reverse_image")
         | ("entry", "get_detail" | "get_batch_cards" | "get_comments")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
         | ("tag", "list_all" | "list_groups")

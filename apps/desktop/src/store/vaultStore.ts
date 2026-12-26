@@ -14,14 +14,17 @@ import {
   type EntryDetailDto,
   type FolderTreeNodeDto,
   type GalleryVaultInfoDto,
+  type GroupHeaderDto,
   type ImportPathsResultDto,
   type OpSpec,
   type ResolvePathsResultDto,
   type RelinkItemDto,
+  type ReverseImageResultDto,
   type RootDto,
   type SalvageWindowDto,
   type ScanJobStatusDto,
   type SearchFacetsDto,
+  type SearchMode,
   type SearchWindowParams,
   type SearchWindowResult,
   type ShadowReconcileItemDto,
@@ -435,6 +438,15 @@ export interface VaultStoreState {
   revealFolderRequest: { folderId: string; nonce: number } | null;
   includeSubfolders: boolean;
   searchText: string;
+  searchMode: SearchMode;
+  groupHeaders: GroupHeaderDto[];
+  lastRouteProfile: string | null;
+  reverseImageFilter: {
+    entryId?: number;
+    imageBase64?: string;
+    label: string;
+    mode: 'all' | 'duplicates' | 'cropped';
+  } | null;
   filters: ActiveFiltersState;
   sortField: SortField;
   sortOrder: SortOrder;
@@ -574,6 +586,16 @@ export interface VaultStoreState {
   setView: (view: ActiveViewKind, folderId?: string | null) => Promise<void>;
   setIncludeSubfolders: (val: boolean) => Promise<void>;
   setSearchText: (text: string) => Promise<void>;
+  setSearchMode: (mode: SearchMode) => Promise<void>;
+  runReverseImageSearch: (params: {
+    entryId?: number;
+    imageBase64?: string;
+    label: string;
+    mode?: 'all' | 'duplicates' | 'cropped';
+  }) => Promise<void>;
+  clearReverseImageSearch: () => Promise<void>;
+  regenEntryThumbs: (entryIds?: number[], exts?: string[], force?: boolean) => Promise<void>;
+  runEntryOcr: (entryIds?: number[], limit?: number) => Promise<void>;
   updateFilters: (patch: Partial<ActiveFiltersState>) => Promise<void>;
   clearFilters: () => Promise<void>;
   setSort: (field: SortField, order?: SortOrder) => Promise<void>;
@@ -751,6 +773,8 @@ function buildSearchParams(
     sort_field: sortField,
     sort_order: sortOrder,
     sort_seed: sortField === 'random' ? querySeq : null,
+    group_by: s.groupBy !== 'none' ? s.groupBy : null,
+    search_mode: s.searchMode,
     offset,
     limit: PAGE_SIZE,
     query_seq: querySeq,
@@ -836,6 +860,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   revealFolderRequest: null,
   includeSubfolders: INITIAL_SESSION.includeSubfolders ?? true,
   searchText: INITIAL_SESSION.searchText ?? '',
+  searchMode: 'auto',
+  groupHeaders: [],
+  lastRouteProfile: null,
+  reverseImageFilter: null,
   filters: INITIAL_SESSION.filters
     ? { ...DEFAULT_FILTERS, ...INITIAL_SESSION.filters }
     : { ...DEFAULT_FILTERS },
@@ -977,8 +1005,9 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     persistSessionStateFromStore(get());
   },
   setGroupBy: (groupBy) => {
-    set({ groupBy });
+    set({ groupBy, groupHeaders: [] });
     persistSessionStateFromStore(get());
+    void get().fetchWindow(0, true);
   },
   setTreeLineStyle: (treeLineStyle) => {
     try {
@@ -1447,6 +1476,8 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           cardsByIndex: nextCards,
           loadedPages: nextLoaded,
           loadingPages: nextLoading,
+          groupHeaders: res.group_headers ?? [],
+          lastRouteProfile: res.route_profile ?? null,
         };
       });
     } catch (err) {
@@ -3153,6 +3184,96 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       get().addToast(`Undid: ${outcome.payload.undone ?? 'last action'}`, 'info');
     } catch (err) {
       set({ docUndoDepth: 0 });
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  setSearchMode: async (searchMode) => {
+    set({ searchMode });
+    if (get().searchText.trim()) {
+      await get().fetchWindow(0, true);
+    }
+  },
+
+  runReverseImageSearch: async ({ entryId, imageBase64, label, mode = 'all' }) => {
+    if (!get().stats?.vault_open) return;
+    set({
+      busy: true,
+      reverseImageFilter: { entryId, imageBase64, label, mode },
+      groupHeaders: [],
+    });
+    try {
+      const res = await vaultTransport.query<ReverseImageResultDto>('search.reverse_image', {
+        entry_id: entryId ?? null,
+        image_base64: imageBase64 ?? null,
+        mode,
+        limit: 120,
+      });
+      const nextCards: Record<number, EntryCardDto> = {};
+      res.window.forEach((card, i) => {
+        nextCards[i] = card;
+      });
+      set((st) => ({
+        busy: false,
+        querySeq: st.querySeq + 1,
+        totalCount: res.window.length,
+        cardsByIndex: nextCards,
+        loadedPages: { 0: true },
+        loadingPages: {},
+      }));
+      get().addToast(
+        `Visual match: ${res.window.length} result(s) (PDQ ${res.pdq_matches}, cropped ${res.tile_matches})`,
+        'info',
+      );
+    } catch (err) {
+      set({ busy: false });
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  clearReverseImageSearch: async () => {
+    set({ reverseImageFilter: null });
+    await get().fetchWindow(0, true);
+  },
+
+  regenEntryThumbs: async (entryIds = [], exts = [], force = false) => {
+    if (!get().stats?.vault_open) return;
+    set({ busy: true });
+    try {
+      const outcome = await vaultTransport.dispatch<{ regenerated?: number; failed?: number }>(
+        'entry.regen_thumbs',
+        { entry_ids: entryIds, exts, force },
+      );
+      await get().applyDelta(outcome.delta);
+      set({ busy: false });
+      get().addToast(
+        `Refreshed ${outcome.payload.regenerated ?? 0} thumbnail(s)` +
+          ((outcome.payload.failed ?? 0) > 0 ? ` (${outcome.payload.failed} skipped/failed)` : ''),
+        'success',
+      );
+    } catch (err) {
+      set({ busy: false });
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  runEntryOcr: async (entryIds = [], limit = 24) => {
+    if (!get().stats?.vault_open) return;
+    set({ busy: true });
+    try {
+      const outcome = await vaultTransport.dispatch<{
+        processed?: number;
+        with_text?: number;
+        engine?: string;
+      }>('entry.run_ocr', { entry_ids: entryIds, limit });
+      await get().applyDelta(outcome.delta);
+      set({ busy: false });
+      get().addToast(
+        `OCR (${outcome.payload.engine ?? 'winrt'}): scanned ${outcome.payload.processed ?? 0}, found text in ${outcome.payload.with_text ?? 0}`,
+        'success',
+      );
+    } catch (err) {
+      set({ busy: false });
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
   },

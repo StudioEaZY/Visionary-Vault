@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS entries (
     original_missing_since TEXT,
     last_known_abs_path TEXT,
     ai_description TEXT,
+    ocr_text TEXT NOT NULL DEFAULT '',
     source_external_id TEXT,
     created_at TEXT NOT NULL,
     modified_at TEXT NOT NULL,
@@ -245,3 +246,38 @@ CREATE TABLE IF NOT EXISTS semantic_index_queue (
 );
 
 CREATE INDEX IF NOT EXISTS idx_semantic_queue_status ON semantic_index_queue(status, updated_at);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS entries_trigram USING fts5(
+    entry_id UNINDEXED,
+    text,
+    tokenize='trigram'
+);
+
+CREATE TABLE IF NOT EXISTS heavy_thumb_queue (
+    entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    pixel_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS entry_visual_hashes (
+    entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    pdq_hash BLOB NOT NULL,
+    pdq_quality INTEGER NOT NULL DEFAULT 100,
+    tile_dhashes BLOB NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS entry_embeddings (
+    entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    model_id TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    rabitq_bits BLOB NOT NULL,
+    rabitq_norm REAL NOT NULL,
+    rabitq_corr REAL NOT NULL,
+    vec_int8 BLOB NOT NULL,
+    vec_scale REAL NOT NULL,
+    updated_at TEXT NOT NULL
+);

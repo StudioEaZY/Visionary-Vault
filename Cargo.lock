@@ -5294,6 +5294,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vvault-brain"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "image",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "vvault-cli"
 version = "0.1.0"
 dependencies = [
@@ -5325,6 +5335,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+ "vvault-brain",
  "windows 0.62.2",
 ]
 

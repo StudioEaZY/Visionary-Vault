@@ -14,6 +14,8 @@ import {
   Maximize2,
   Pencil,
   RefreshCw,
+  ScanSearch,
+  ScanText,
   Scissors,
   Tag,
   Trash2,
@@ -39,6 +41,7 @@ import {
   type VaultQuickAction,
 } from '../components/VaultContextMenu';
 import { GalleryHeader } from '../components/gallery/GalleryHeader';
+import { GroupedVirtualLayout } from '../components/gallery/GroupedVirtualLayout';
 import { RiverLayout } from '../components/gallery/RiverLayout';
 import { WaterfallLayout } from '../components/gallery/WaterfallLayout';
 const RelationsGraphView = lazy(() =>
@@ -66,7 +69,7 @@ import {
 } from '../clipboard/clipboardActions';
 import { useClipboardStore } from '../clipboard/clipboardStore';
 import { exportEntries } from '../actions/exportEntries';
-import { type GroupByMode, useVaultStore } from '../store/vaultStore';
+import { useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
 
 const styles = stylex.create({
@@ -122,32 +125,6 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: '6px',
   },
-  groupHeader: {
-    position: 'sticky',
-    top: '-12px',
-    zIndex: 8,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: '7px 10px',
-    marginBottom: '10px',
-    borderRadius: '8px',
-    backgroundColor: 'rgba(18, 20, 26, 0.88)',
-    backdropFilter: 'blur(12px)',
-    borderWidth: '1px',
-    borderStyle: 'solid',
-    borderColor: praxisVars.borderSubtle,
-  },
-  groupWrap: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '18px',
-  },
-  groupGrid: {
-    display: 'grid',
-    gap: '12px',
-    alignItems: 'start',
-  },
   marqueeBox: {
     position: 'fixed',
     zIndex: 600,
@@ -160,59 +137,6 @@ const styles = stylex.create({
   },
 });
 
-const GROUP_PREVIEW_LIMIT = 60;
-
-const SIZE_GROUP_ORDER = [
-  'Tiny (< 100 KB)',
-  'Small (100 KB – 1 MB)',
-  'Medium (1 – 25 MB)',
-  'Large (> 25 MB)',
-];
-
-function groupBucketForCard(
-  card: EntryCardDto,
-  groupBy: GroupByMode,
-  folderNameMap: Map<string, string>,
-): string {
-  switch (groupBy) {
-    case 'fileType':
-      return card.ext ? card.ext.toUpperCase() : 'UNKNOWN';
-    case 'folder':
-      return card.primary_folder_id
-        ? folderNameMap.get(card.primary_folder_id) ?? 'Uncategorized'
-        : 'Uncategorized';
-    case 'name': {
-      const ch = (card.title[0] ?? '#').toUpperCase();
-      return /[A-Z]/.test(ch) ? ch : /[0-9]/.test(ch) ? '0–9' : '#';
-    }
-    case 'size':
-      if (card.size_bytes < 100 * 1024) return SIZE_GROUP_ORDER[0];
-      if (card.size_bytes < 1024 * 1024) return SIZE_GROUP_ORDER[1];
-      if (card.size_bytes < 25 * 1024 * 1024) return SIZE_GROUP_ORDER[2];
-      return SIZE_GROUP_ORDER[3];
-    case 'dateModified':
-      return (card.modified_at ?? '').slice(0, 10) || 'Unknown date';
-    case 'dateCreated':
-      return (card.created_at ?? '').slice(0, 10) || 'Unknown date';
-    default:
-      return 'All';
-  }
-}
-
-function compareGroupLabels(groupBy: GroupByMode, a: string, b: string): number {
-  if (groupBy === 'size') {
-    return SIZE_GROUP_ORDER.indexOf(a) - SIZE_GROUP_ORDER.indexOf(b);
-  }
-  if (groupBy === 'dateModified' || groupBy === 'dateCreated') {
-    return b.localeCompare(a);
-  }
-  if (groupBy === 'folder') {
-    if (a === 'Uncategorized') return 1;
-    if (b === 'Uncategorized') return -1;
-  }
-  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-}
-
 export const GalleryPanel: React.FC = () => {
   const connected = useVaultStore((s) => s.connected);
   const connectionError = useVaultStore((s) => s.connectionError);
@@ -221,6 +145,12 @@ export const GalleryPanel: React.FC = () => {
   const scanProgress = useVaultStore((s) => s.scanProgress);
   const displayMode = useVaultStore((s) => s.displayMode);
   const groupBy = useVaultStore((s) => s.groupBy);
+  const groupHeaders = useVaultStore((s) => s.groupHeaders);
+  const reverseImageFilter = useVaultStore((s) => s.reverseImageFilter);
+  const runReverseImageSearch = useVaultStore((s) => s.runReverseImageSearch);
+  const clearReverseImageSearch = useVaultStore((s) => s.clearReverseImageSearch);
+  const regenEntryThumbs = useVaultStore((s) => s.regenEntryThumbs);
+  const runEntryOcr = useVaultStore((s) => s.runEntryOcr);
   const showName = useVaultStore((s) => s.showName);
   const extensionDisplay = useVaultStore((s) => s.extensionDisplay);
   const thumbSize = useVaultStore((s) => s.thumbSize);
@@ -264,7 +194,6 @@ export const GalleryPanel: React.FC = () => {
     entryId: number;
   } | null>(null);
   const [backgroundMenu, setBackgroundMenu] = useState<{ x: number; y: number } | null>(null);
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const navAnchorRef = useRef<number | null>(null);
   const [renameDialog, setRenameDialog] = useState<{
     open: boolean;
@@ -289,16 +218,6 @@ export const GalleryPanel: React.FC = () => {
     ro.observe(scrollElement);
     return () => ro.disconnect();
   }, [scrollElement]);
-
-  useEffect(() => {
-    setExpandedGroups({});
-  }, [groupBy]);
-
-  useEffect(() => {
-    if (groupBy !== 'none' && totalCount > 0) {
-      ensureRangeLoaded(0, totalCount - 1);
-    }
-  }, [groupBy, totalCount, ensureRangeLoaded]);
 
   useEffect(() => {
     if (selectedIds.length === 1) {
@@ -430,27 +349,6 @@ export const GalleryPanel: React.FC = () => {
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const activeFolderId = useVaultStore((s) => s.activeFolderId);
-  const folderNameMap = useMemo(() => {
-    const map = new Map<string, string>();
-    folders.forEach((f) => map.set(f.id, f.name));
-    return map;
-  }, [folders]);
-
-  const groupedBuckets = useMemo(() => {
-    if (groupBy === 'none') return null;
-    const map = new Map<string, Array<{ card: EntryCardDto; index: number }>>();
-    for (let i = 0; i < totalCount; i += 1) {
-      const card = cardsByIndex[i];
-      if (!card) continue;
-      const label = groupBucketForCard(card, groupBy, folderNameMap);
-      const list = map.get(label) ?? [];
-      list.push({ card, index: i });
-      map.set(label, list);
-    }
-    return Array.from(map.entries()).sort(([a], [b]) =>
-      compareGroupLabels(groupBy, a, b),
-    );
-  }, [groupBy, totalCount, cardsByIndex, folderNameMap]);
 
   const targetEntryIds = useMemo(() => {
     if (!ctxMenu) return [];
@@ -533,6 +431,32 @@ export const GalleryPanel: React.FC = () => {
         icon: <Maximize2 size={13} />,
         shortcut: 'Space',
         onClick: () => openLightbox(ctxMenu.entryId),
+      },
+      {
+        id: 'find-similar',
+        label: 'Find Visually Similar / Duplicates',
+        icon: <ScanSearch size={13} />,
+        onClick: () =>
+          void runReverseImageSearch({
+            entryId: ctxMenu.entryId,
+            label: card ? card.title : `Asset #${ctxMenu.entryId}`,
+            mode: 'all',
+          }),
+      },
+      {
+        id: 'run-ocr',
+        label: targetEntryIds.length > 1 ? `Run OCR (${targetEntryIds.length})` : 'Run OCR',
+        icon: <ScanText size={13} />,
+        onClick: () => void runEntryOcr(targetEntryIds),
+      },
+      {
+        id: 'regen-thumb',
+        label:
+          targetEntryIds.length > 1
+            ? `Refresh Thumbnails (${targetEntryIds.length})`
+            : 'Refresh Thumbnail',
+        icon: <RefreshCw size={13} />,
+        onClick: () => void regenEntryThumbs(targetEntryIds, [], true),
       },
       {
         id: 'manage-tags',
@@ -694,6 +618,9 @@ export const GalleryPanel: React.FC = () => {
     targetEntryIds,
     softDeleteEntries,
     openLightbox,
+    runReverseImageSearch,
+    runEntryOcr,
+    regenEntryThumbs,
     setManageTagsModalOpen,
     setManageFoldersModalOpen,
     activeView,
@@ -939,6 +866,45 @@ export const GalleryPanel: React.FC = () => {
     >
       <GalleryHeader />
       {isGallerySurface && showFilterBar && <FilterBar />}
+      {isGallerySurface && reverseImageFilter && (
+        <div style={{ paddingInline: 10, paddingTop: 6 }}>
+          <PraxisSurface variant="inset" padding="sm" noise={false}>
+            <div {...stylex.props(sharedStyles.rowBetween)}>
+              <div {...stylex.props(sharedStyles.rowCompact)} style={{ minWidth: 0 }}>
+                <ScanSearch size={13} />
+                <PraxisBadge label="Similar To" variant="info" />
+                <PraxisText size="xs" weight="semibold" maxLines={1}>
+                  {reverseImageFilter.label}
+                </PraxisText>
+              </div>
+              <div {...stylex.props(sharedStyles.rowCompact)}>
+                {(['all', 'duplicates', 'cropped'] as const).map((m) => (
+                  <PraxisButton
+                    key={m}
+                    label={m === 'all' ? 'All' : m === 'duplicates' ? 'Duplicates' : 'Cropped'}
+                    variant={reverseImageFilter.mode === m ? 'primary' : 'ghost'}
+                    onClick={() =>
+                      void runReverseImageSearch({
+                        entryId: reverseImageFilter.entryId,
+                        imageBase64: reverseImageFilter.imageBase64,
+                        label: reverseImageFilter.label,
+                        mode: m,
+                      })
+                    }
+                  />
+                ))}
+                <PraxisIconButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<X size={12} />}
+                  ariaLabel="Clear visual similarity filter"
+                  onClick={() => void clearReverseImageSearch()}
+                />
+              </div>
+            </div>
+          </PraxisSurface>
+        </div>
+      )}
 
       {scanProgress?.running && (
         <div style={{ paddingInline: 10, paddingTop: 6 }}>
@@ -1120,67 +1086,29 @@ export const GalleryPanel: React.FC = () => {
               onClick={() => setVaultModalOpen(true)}
             />
           </div>
-        ) : groupedBuckets ? (
-          <div {...stylex.props(styles.groupWrap)}>
-            {groupedBuckets.map(([groupLabel, groupItems]) => {
-              const isExpanded = Boolean(expandedGroups[groupLabel]);
-              const visibleItems = isExpanded
-                ? groupItems
-                : groupItems.slice(0, GROUP_PREVIEW_LIMIT);
-              return (
-                <section key={groupLabel}>
-                  <div {...stylex.props(styles.groupHeader)}>
-                    <PraxisText size="xs" weight="semibold">
-                      {groupLabel}
-                    </PraxisText>
-                    <PraxisBadge label={`${groupItems.length}`} variant="neutral" />
-                  </div>
-                  <div
-                    {...stylex.props(styles.groupGrid)}
-                    style={{
-                      gridTemplateColumns:
-                        displayMode === 'list'
-                          ? 'minmax(0, 1fr)'
-                          : `repeat(${cols}, minmax(0, 1fr))`,
-                    }}
-                  >
-                    {visibleItems.map(({ card, index }) => (
-                      <GalleryCard
-                        key={card.id}
-                        card={card}
-                        index={index}
-                        selected={selectedSet.has(card.id)}
-                        mode={displayMode}
-                        showName={showName}
-                        extensionDisplay={extensionDisplay}
-                        onSelect={handleCardSelect}
-                        onDoubleClick={openLightbox}
-                        onContextMenu={handleCardContextMenu}
-                      />
-                    ))}
-                  </div>
-                  {groupItems.length > GROUP_PREVIEW_LIMIT && (
-                    <div style={{ marginTop: 8 }}>
-                      <PraxisButton
-                        label={
-                          isExpanded
-                            ? `Show first ${GROUP_PREVIEW_LIMIT}`
-                            : `Show all ${groupItems.length}`
-                        }
-                        variant="ghost"
-                        onClick={() =>
-                          setExpandedGroups((prev) => ({
-                            ...prev,
-                            [groupLabel]: !prev[groupLabel],
-                          }))
-                        }
-                      />
-                    </div>
-                  )}
-                </section>
-              );
-            })}
-          </div>
+        ) : groupBy !== 'none' && groupHeaders.length > 0 ? (
+          <GroupedVirtualLayout
+            scrollElement={scrollElement}
+            headers={groupHeaders}
+            cardsByIndex={cardsByIndex}
+            cols={cols}
+            rowHeight={estimatedRowHeight}
+            isList={displayMode === 'list'}
+            ensureRangeLoaded={ensureRangeLoaded}
+            renderCard={(card, idx) => (
+              <GalleryCard
+                card={card}
+                index={idx}
+                selected={selectedSet.has(card.id)}
+                mode={displayMode}
+                showName={showName}
+                extensionDisplay={extensionDisplay}
+                onSelect={handleCardSelect}
+                onDoubleClick={openLightbox}
+                onContextMenu={handleCardContextMenu}
+              />
+            )}
+          />
         ) : displayMode === 'river' ? (
           <RiverLayout
             totalCount={totalCount}

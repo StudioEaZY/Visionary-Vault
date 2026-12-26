@@ -883,7 +883,8 @@ fn needs_thumb_queue(ext: &str, vault_dir: &Path, quick_hash: &str) -> bool {
     }
     let supported = matches!(
         ext,
-        "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" | "psd" | "psb"
+        "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif"
+            | "psd" | "psb" | "af" | "afphoto" | "afdesign" | "afpub" | "ai" | "fig" | "pdf"
     );
     supported && resolve_existing_thumb(vault_dir, quick_hash).is_none()
 }
@@ -985,6 +986,21 @@ pub fn spawn_background_thumb_worker_with_palettes(
                             .unwrap_or(0);
                         if existing_count == 0 {
                             let _ = write_palette(&tx, *entry_id, pal);
+                        }
+                        if let Ok(Some(tkey)) = tx
+                            .query_row(
+                                "SELECT COALESCE(quick_hash_blake3, CAST(id AS TEXT)) FROM entries WHERE id = ?1",
+                                params![entry_id],
+                                |r| r.get::<_, String>(0),
+                            )
+                            .map(Some)
+                        {
+                            let _ = crate::media::store_visual_hash_for_thumb(
+                                &tx,
+                                &vault_dir,
+                                *entry_id,
+                                &tkey,
+                            );
                         }
                     }
                     let _ = tx.commit();

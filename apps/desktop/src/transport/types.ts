@@ -242,6 +242,15 @@ export interface EntryDetailDto {
   comments: EntryCommentDto[];
 }
 
+export type SearchMode = 'auto' | 'hybrid' | 'exact' | 'fuzzy' | 'semantic';
+
+export interface GroupHeaderDto {
+  key: string;
+  label: string;
+  count: number;
+  start_index: number;
+}
+
 export interface SearchWindowParams {
   text?: string | null;
   folder_id?: string | null;
@@ -265,6 +274,8 @@ export interface SearchWindowParams {
   sort_field?: string | null;
   sort_order?: string | null;
   sort_seed?: number | null;
+  group_by?: string | null;
+  search_mode?: SearchMode | null;
   offset: number;
   limit: number;
   query_seq: number;
@@ -275,6 +286,17 @@ export interface SearchWindowResult {
   query_seq: number;
   offset: number;
   limit: number;
+  window: EntryCardDto[];
+  group_headers?: GroupHeaderDto[];
+  route_profile?: string;
+  fuzzy_rescued?: boolean;
+}
+
+export interface ReverseImageResultDto {
+  total_count: number;
+  mode: string;
+  pdq_matches: number;
+  tile_matches: number;
   window: EntryCardDto[];
 }
 

@@ -1,0 +1,12 @@
+[package]
+name = "vvault-brain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone, portable, low-RAM hybrid search brain: RaBitQ binary quantization, SymSpell fuzzy search, PDQ/dHash reverse image search, RRF, and auto query routing."
+
+[dependencies]
+serde.workspace = true
+blake3.workspace = true
+thiserror.workspace = true
+image.workspace = true

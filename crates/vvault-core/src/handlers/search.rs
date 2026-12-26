@@ -199,8 +199,16 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 offset,
                 limit,
                 query_seq,
+                group_by,
+                search_mode,
             } = *params;
             let capped_limit = limit.clamp(1, 500) as i64;
+            let req_mode = search_mode
+                .as_deref()
+                .unwrap_or("auto")
+                .trim()
+                .to_ascii_lowercase();
+            let tuning = load_brain_tuning(&vault.reader);
             let parsed = match text.as_deref() {
                 Some(t) if !t.trim().is_empty() => parse_hybrid_query(t)?,
                 _ => ParsedHybridQuery::default(),
@@ -470,7 +478,33 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 Some("asc") => "ASC",
                 _ => "DESC",
             };
-            let order_sql = if sort_field.as_deref() == Some("random") {
+            let group_expr: Option<(&str, &str)> = match group_by.as_deref() {
+                Some("fileType") => Some(("UPPER(e.ext)", "UPPER(e.ext)")),
+                Some("folder") => Some((
+                    "COALESCE((SELECT ef.folder_id FROM entry_folders ef JOIN folders f ON f.id = ef.folder_id WHERE ef.entry_id = e.id AND f.deletion_date IS NULL ORDER BY f.sort_order, f.name LIMIT 1), '__uncategorized__')",
+                    "COALESCE((SELECT f.name FROM entry_folders ef JOIN folders f ON f.id = ef.folder_id WHERE ef.entry_id = e.id AND f.deletion_date IS NULL ORDER BY f.sort_order, f.name LIMIT 1), 'Uncategorized')",
+                )),
+                Some("dateModified") => Some(("SUBSTR(e.modified_at, 1, 7)", "SUBSTR(e.modified_at, 1, 7)")),
+                Some("dateCreated") => Some(("SUBSTR(e.created_at, 1, 7)", "SUBSTR(e.created_at, 1, 7)")),
+                Some("size") => Some((
+                    "CASE WHEN e.size_bytes < 102400 THEN '0_tiny' WHEN e.size_bytes < 1048576 THEN '1_small' WHEN e.size_bytes < 26214400 THEN '2_medium' ELSE '3_large' END",
+                    "CASE WHEN e.size_bytes < 102400 THEN 'Tiny (< 100 KB)' WHEN e.size_bytes < 1048576 THEN 'Small (100 KB - 1 MB)' WHEN e.size_bytes < 26214400 THEN 'Medium (1 - 25 MB)' ELSE 'Large (> 25 MB)' END",
+                )),
+                Some("name") => Some((
+                    "CASE WHEN UPPER(SUBSTR(e.title, 1, 1)) BETWEEN 'A' AND 'Z' THEN UPPER(SUBSTR(e.title, 1, 1)) WHEN SUBSTR(e.title, 1, 1) BETWEEN '0' AND '9' THEN '0-9' ELSE '#' END",
+                    "CASE WHEN UPPER(SUBSTR(e.title, 1, 1)) BETWEEN 'A' AND 'Z' THEN UPPER(SUBSTR(e.title, 1, 1)) WHEN SUBSTR(e.title, 1, 1) BETWEEN '0' AND '9' THEN '0-9' ELSE '#' END",
+                )),
+                _ => None,
+            };
+
+            let order_sql = if let Some((g_key_sql, _)) = group_expr {
+                let g_dir = if matches!(group_by.as_deref(), Some("dateModified") | Some("dateCreated")) {
+                    "DESC"
+                } else {
+                    "ASC"
+                };
+                format!("ORDER BY ({g_key_sql}) {g_dir}, {order_col} {order_dir}, e.id {order_dir}")
+            } else if sort_field.as_deref() == Some("random") {
                 let seed = (sort_seed.unwrap_or(1) % 2_147_483_647).max(1);
                 format!(
                     "ORDER BY ((e.id * {seed}) % 2147483647) ASC, e.id ASC"
@@ -559,6 +593,84 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 |r| r.get(0),
             )?;
 
+            // Auto/Fuzzy rescue: if exact FTS returned 0 hits (or fuzzy mode requested) and we have plain text,
+            // run SymSpell typo expansion + FTS5 trigram substring lookup via AutoQueryRouter.
+            let raw_text = text.as_deref().unwrap_or("").trim();
+            let route = vvault_brain::route_query(
+                &tuning,
+                &vvault_brain::QuerySignals {
+                    text: raw_text,
+                    has_image: false,
+                    has_structured_syntax: raw_text.contains(':'),
+                    exact_hit_count: total_count as usize,
+                    semantic_available: false,
+                    requested_mode: &req_mode,
+                },
+            );
+            let should_fuzzy_rescue = !raw_text.is_empty()
+                && parsed.fts_expr.is_some()
+                && (req_mode == "fuzzy"
+                    || (req_mode != "exact" && total_count == 0 && route.w_fuzzy > 0.0));
+            if should_fuzzy_rescue {
+                let fuzzy_ids = run_fuzzy_and_trigram_search(
+                    &vault.reader,
+                    raw_text,
+                    &tuning,
+                    capped_limit as usize + offset as usize,
+                )?;
+                if !fuzzy_ids.is_empty() {
+                    let f_total = fuzzy_ids.len() as i64;
+                    let start = (offset as usize).min(fuzzy_ids.len());
+                    let end = (start + capped_limit as usize).min(fuzzy_ids.len());
+                    let slice = &fuzzy_ids[start..end];
+                    let mut f_cards = fetch_cards_ordered(&vault.reader, slice)?;
+                    attach_top_colors(&vault.reader, &mut f_cards)?;
+                    return Ok(json!({
+                        "total_count": f_total,
+                        "query_seq": query_seq,
+                        "offset": offset,
+                        "limit": capped_limit,
+                        "window": f_cards,
+                        "route_profile": route.profile,
+                        "fuzzy_rescued": true,
+                    }));
+                }
+            }
+
+            let mut group_headers: Vec<Value> = Vec::new();
+            if let Some((g_key_sql, g_label_sql)) = group_expr {
+                let g_dir = if matches!(group_by.as_deref(), Some("dateModified") | Some("dateCreated")) {
+                    "DESC"
+                } else {
+                    "ASC"
+                };
+                let grp_sql = format!(
+                    "{cte_sql}SELECT {g_key_sql} AS gkey, {g_label_sql} AS glabel, COUNT(*) AS gcnt
+                     FROM entries e {join_sql}
+                     WHERE {where_sql}
+                     GROUP BY gkey
+                     ORDER BY gkey {g_dir}"
+                );
+                let mut gstmt = vault.reader.prepare(&grp_sql)?;
+                let mut cursor = 0i64;
+                for row in gstmt.query_map(rusqlite::params_from_iter(bind_params.iter()), |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                })? {
+                    let (key, label, count) = row?;
+                    group_headers.push(json!({
+                        "key": key,
+                        "label": label,
+                        "count": count,
+                        "start_index": cursor,
+                    }));
+                    cursor += count;
+                }
+            }
+
             let limit_idx = bind_params.len() + 1;
             let offset_idx = bind_params.len() + 2;
             let mut window_params = bind_params;
@@ -607,6 +719,114 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 "query_seq": query_seq,
                 "offset": offset,
                 "limit": capped_limit,
+                "window": cards,
+                "group_headers": group_headers,
+                "route_profile": route.profile,
+            }))
+        }
+        SearchQuery::ReverseImage {
+            entry_id,
+            image_path,
+            image_base64,
+            mode,
+            limit,
+        } => {
+            let max_results = limit.unwrap_or(60).clamp(1, 200) as usize;
+            let search_mode = mode.unwrap_or_else(|| "all".into()).to_ascii_lowercase();
+            let tuning = load_brain_tuning(&vault.reader);
+
+            let query_img = if let Some(eid) = entry_id {
+                let tkey: String = vault
+                    .reader
+                    .query_row(
+                        "SELECT COALESCE(quick_hash_blake3, CAST(id AS TEXT)) FROM entries WHERE id = ?1",
+                        rusqlite::params![eid],
+                        |r| r.get(0),
+                    )
+                    .map_err(|_| CoreError::NotFound(format!("entry {eid} not found")))?;
+                if let Some(thumb) = crate::storage::resolve_existing_thumb(&vault.vault_dir, &tkey)
+                {
+                    image::open(&thumb).map_err(|e| CoreError::Validation(e.to_string()))?
+                } else if let Some((src, _)) = crate::dispatcher::resolve_asset_file_for_db(vault, eid)? {
+                    image::open(&src).map_err(|e| CoreError::Validation(e.to_string()))?
+                } else {
+                    return Err(CoreError::NotFound("no readable image found for entry".into()));
+                }
+            } else if let Some(ref p) = image_path {
+                image::open(p).map_err(|e| CoreError::Validation(e.to_string()))?
+            } else if let Some(ref b64) = image_base64 {
+                let raw = b64.split_once(',').map(|(_, d)| d).unwrap_or(b64);
+                let bytes = decode_base64_simple(raw)
+                    .ok_or_else(|| CoreError::Validation("invalid base64 image data".into()))?;
+                image::load_from_memory(&bytes)
+                    .map_err(|e| CoreError::Validation(e.to_string()))?
+            } else {
+                return Err(CoreError::Validation(
+                    "reverse_image requires entry_id, image_path, or image_base64".into(),
+                ));
+            };
+
+            let (q_dihedral, _) = vvault_brain::compute_pdq_dihedral(&query_img);
+            let q_fp = vvault_brain::compute_visual_fingerprint(&query_img);
+
+            let mut pdq_hits: Vec<(i64, u32)> = Vec::new();
+            let mut tile_hits: Vec<(i64, u32)> = Vec::new();
+            let mut stmt = vault.reader.prepare(
+                "SELECT vh.entry_id, vh.pdq_hash, vh.tile_dhashes
+                 FROM entry_visual_hashes vh
+                 JOIN entries e ON e.id = vh.entry_id
+                 WHERE e.deletion_date IS NULL",
+            )?;
+            for row in stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Vec<u8>>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                ))
+            })? {
+                let (eid, pdq_bytes, tile_bytes) = row?;
+                if entry_id == Some(eid) {
+                    continue;
+                }
+                if let Some(stored_pdq) = vvault_brain::PdqHash::from_slice(&pdq_bytes) {
+                    let dist = vvault_brain::min_dihedral_hamming(&q_dihedral, &stored_pdq);
+                    if dist <= tuning.pdq_max_hamming {
+                        pdq_hits.push((eid, dist));
+                    }
+                }
+                if let Some(stored_tiles) = vvault_brain::VisualFingerprint::tiles_from_bytes(&tile_bytes) {
+                    let dist = vvault_brain::best_tile_hamming(&q_fp.tile_dhashes, &stored_tiles);
+                    if dist <= tuning.tile_dhash_max_hamming {
+                        tile_hits.push((eid, dist));
+                    }
+                }
+            }
+            pdq_hits.sort_by_key(|x| x.1);
+            tile_hits.sort_by_key(|x| x.1);
+
+            let pdq_ids: Vec<i64> = pdq_hits.iter().map(|x| x.0).collect();
+            let tile_ids: Vec<i64> = tile_hits.iter().map(|x| x.0).collect();
+
+            let fused = match search_mode.as_str() {
+                "duplicates" => vvault_brain::fuse_rrf(&[(tuning.w_pdq, pdq_ids)], tuning.rrf_k),
+                "cropped" => vvault_brain::fuse_rrf(&[(tuning.w_tile_dhash, tile_ids)], tuning.rrf_k),
+                _ => vvault_brain::fuse_rrf(
+                    &[
+                        (tuning.w_pdq, pdq_ids),
+                        (tuning.w_tile_dhash, tile_ids),
+                    ],
+                    tuning.rrf_k,
+                ),
+            };
+            let top_ids: Vec<i64> = fused.iter().take(max_results).map(|x| x.0).collect();
+            let mut cards = fetch_cards_ordered(&vault.reader, &top_ids)?;
+            attach_top_colors(&vault.reader, &mut cards)?;
+
+            Ok(json!({
+                "total_count": fused.len(),
+                "mode": search_mode,
+                "pdq_matches": pdq_hits.len(),
+                "tile_matches": tile_hits.len(),
                 "window": cards,
             }))
         }
@@ -698,4 +918,184 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             }))
         }
     }
+}
+
+fn load_brain_tuning(conn: &rusqlite::Connection) -> vvault_brain::BrainTuningConfig {
+    conn.query_row(
+        "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
+        [],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|raw| serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok())
+    .map(vvault_brain::BrainTuningConfig::sanitized)
+    .unwrap_or_default()
+}
+
+fn run_fuzzy_and_trigram_search(
+    conn: &rusqlite::Connection,
+    raw_query: &str,
+    tuning: &vvault_brain::BrainTuningConfig,
+    limit: usize,
+) -> Result<Vec<i64>, CoreError> {
+    let mut vocab = vvault_brain::FuzzyVocab::new(tuning.max_edit_distance);
+    if let Ok(mut stmt) = conn.prepare("SELECT title, filename FROM entries WHERE deletion_date IS NULL LIMIT 20000") {
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            for (t, f) in rows.flatten() {
+                vocab.insert_text(&t);
+                vocab.insert_text(&f);
+            }
+        }
+    }
+    if let Ok(mut stmt) = conn.prepare("SELECT name FROM tags") {
+        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+            for n in rows.flatten() {
+                vocab.insert_text(&n);
+            }
+        }
+    }
+    if let Ok(mut stmt) = conn.prepare("SELECT name FROM folders WHERE deletion_date IS NULL") {
+        if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+            for n in rows.flatten() {
+                vocab.insert_text(&n);
+            }
+        }
+    }
+
+    let mut expanded_terms: Vec<String> = Vec::new();
+    for tok in raw_query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.chars().count() >= tuning.trigram_min_len)
+    {
+        for m in vocab.lookup(tok, tuning.max_edit_distance, 4) {
+            if !expanded_terms.contains(&m.term) {
+                expanded_terms.push(m.term);
+            }
+        }
+    }
+
+    let mut fuzzy_ids: Vec<i64> = Vec::new();
+    if !expanded_terms.is_empty() {
+        let fts_q = expanded_terms
+            .iter()
+            .map(|t| format!("\"{}\"*", t.replace('"', "")))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT e.id FROM entries_fts fts JOIN entries e ON e.id = fts.entry_id
+             WHERE entries_fts MATCH ?1 AND e.deletion_date IS NULL LIMIT ?2",
+        ) {
+            if let Ok(rows) = stmt.query_map(rusqlite::params![fts_q, limit as i64], |r| r.get::<_, i64>(0)) {
+                fuzzy_ids.extend(rows.flatten());
+            }
+        }
+    }
+
+    let mut trigram_ids: Vec<i64> = Vec::new();
+    let clean_tri = raw_query.replace('"', "").trim().to_string();
+    if clean_tri.chars().count() >= 3 {
+        let tri_q = format!("\"{clean_tri}\"");
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT e.id FROM entries_trigram t JOIN entries e ON e.id = t.entry_id
+             WHERE entries_trigram MATCH ?1 AND e.deletion_date IS NULL LIMIT ?2",
+        ) {
+            if let Ok(rows) = stmt.query_map(rusqlite::params![tri_q, limit as i64], |r| r.get::<_, i64>(0)) {
+                trigram_ids.extend(rows.flatten());
+            }
+        }
+    }
+
+    let fused = vvault_brain::fuse_rrf(
+        &[
+            (tuning.w_fuzzy, fuzzy_ids),
+            (tuning.w_exact * 0.8, trigram_ids),
+        ],
+        tuning.rrf_k,
+    );
+    Ok(fused.into_iter().take(limit).map(|x| x.0).collect())
+}
+
+fn fetch_cards_ordered(
+    conn: &rusqlite::Connection,
+    ids: &[i64],
+) -> Result<Vec<EntryCardDto>, CoreError> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT e.id, e.title, e.ext, e.width, e.height, e.is_animated,
+                COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)), e.size_bytes, e.link_status, e.duration_ms,
+                e.created_at, e.modified_at,
+                (SELECT ef.folder_id FROM entry_folders ef JOIN folders f ON f.id = ef.folder_id
+                 WHERE ef.entry_id = e.id AND f.deletion_date IS NULL
+                 ORDER BY f.sort_order, f.name LIMIT 1)
+         FROM entries e
+         WHERE e.id = ?1 AND e.deletion_date IS NULL",
+    )?;
+    let mut out = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if let Ok(card) = stmt.query_row(rusqlite::params![id], |r| {
+            Ok(EntryCardDto {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                ext: r.get(2)?,
+                w: r.get::<_, i64>(3)?.max(0) as u32,
+                h: r.get::<_, i64>(4)?.max(0) as u32,
+                is_animated: r.get::<_, i64>(5)? != 0,
+                thumb_key: r.get(6)?,
+                size_bytes: r.get::<_, i64>(7)?.max(0) as u64,
+                top_colors: vec![],
+                link_status: r.get(8)?,
+                duration_ms: r.get::<_, Option<i64>>(9)?.map(|d| d.max(0) as u64),
+                created_at: r.get(10)?,
+                modified_at: r.get(11)?,
+                primary_folder_id: r.get(12)?,
+            })
+        }) {
+            out.push(card);
+        }
+    }
+    Ok(out)
+}
+
+fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() {
+        return None;
+    }
+    let val = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            b'=' => Some(64),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    for chunk in clean.chunks(4) {
+        if chunk.len() < 4 {
+            break;
+        }
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        let c = val(chunk[2])?;
+        let d = val(chunk[3])?;
+        if a == 64 || b == 64 {
+            return None;
+        }
+        out.push((a << 2) | (b >> 4));
+        if c != 64 {
+            out.push((b << 4) | (c >> 2));
+        }
+        if d != 64 {
+            out.push((c << 6) | d);
+        }
+    }
+    Some(out)
 }

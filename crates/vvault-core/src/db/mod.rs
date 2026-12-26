@@ -7,8 +7,8 @@ use rusqlite::{params, Connection, OpenFlags};
 use crate::CoreError;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "4";
-const USER_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: &str = "5";
+const USER_VERSION: i64 = 5;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -258,6 +258,9 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
     if !table_has_column(conn, "entries", "ai_description")? {
         conn.execute_batch("ALTER TABLE entries ADD COLUMN ai_description TEXT;")?;
     }
+    if !table_has_column(conn, "entries", "ocr_text")? {
+        conn.execute_batch("ALTER TABLE entries ADD COLUMN ocr_text TEXT NOT NULL DEFAULT '';")?;
+    }
     if !table_has_column(conn, "salvage_palettes", "lore")? {
         conn.execute_batch("ALTER TABLE salvage_palettes ADD COLUMN lore TEXT;")?;
     }
@@ -288,16 +291,17 @@ pub fn now_iso() -> String {
 /// tag aliases, searchable custom field values, and links.
 pub fn refresh_entry_fts(conn: &Connection, entry_id: i64) -> Result<(), CoreError> {
     conn.execute("DELETE FROM entries_fts WHERE entry_id = ?1", params![entry_id])?;
+    let _ = conn.execute("DELETE FROM entries_trigram WHERE entry_id = ?1", params![entry_id]);
 
-    let entry_row: Option<(String, String, Option<String>, String)> = conn
+    let entry_row: Option<(String, String, Option<String>, String, String)> = conn
         .query_row(
-            "SELECT title, filename, rel_path, note FROM entries WHERE id = ?1",
+            "SELECT title, filename, rel_path, note, COALESCE(ocr_text, '') FROM entries WHERE id = ?1",
             params![entry_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .ok();
 
-    let Some((title, filename, rel_path, note)) = entry_row else {
+    let Some((title, filename, rel_path, note, ocr_text)) = entry_row else {
         return Ok(());
     };
 
@@ -351,6 +355,18 @@ pub fn refresh_entry_fts(conn: &Connection, entry_id: i64) -> Result<(), CoreErr
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
+    let rel_str = rel_path.unwrap_or_default();
+    let tags_joined = tag_terms.join(" ");
+    let fields_joined = field_terms.join(" ");
+    let links_joined = link_terms.join(" ");
+    let combined_note = if ocr_text.trim().is_empty() {
+        note.clone()
+    } else if note.trim().is_empty() {
+        ocr_text.clone()
+    } else {
+        format!("{note}\n{ocr_text}")
+    };
+
     conn.execute(
         "INSERT INTO entries_fts (entry_id, title, filename, rel_path, note, tags_text, fields_text, links_text)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -358,13 +374,20 @@ pub fn refresh_entry_fts(conn: &Connection, entry_id: i64) -> Result<(), CoreErr
             entry_id,
             title,
             filename,
-            rel_path.unwrap_or_default(),
-            note,
-            tag_terms.join(" "),
-            field_terms.join(" "),
-            link_terms.join(" "),
+            rel_str,
+            combined_note,
+            tags_joined,
+            fields_joined,
+            links_joined,
         ],
     )?;
+    let trigram_blob = format!(
+        "{title} {filename} {rel_str} {note} {ocr_text} {tags_joined} {fields_joined} {links_joined}"
+    );
+    let _ = conn.execute(
+        "INSERT INTO entries_trigram (entry_id, text) VALUES (?1, ?2)",
+        params![entry_id, trigram_blob],
+    );
     Ok(())
 }
 

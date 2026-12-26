@@ -52,6 +52,7 @@ import {
 import { sharedStyles } from '../styles/shared';
 import { vaultTransport, type SnapshotDiffDto } from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
+import { BrainTuningLab } from './BrainTuningLab';
 import { ShortcutSettings } from './ShortcutSettings';
 import { StudioDialog } from './StudioDialog';
 import { ThemeEditorPanel } from './ThemeEditorPanel';
@@ -830,9 +831,13 @@ export const SettingsSnapshotsModal: React.FC = () => {
           )}
 
           {tab === 'ai' && (
-            <PraxisSurface variant="inset" padding="sm" noise={false}>
-              <AiSettingsPanel active={open} />
-            </PraxisSurface>
+            <>
+              <PraxisSurface variant="inset" padding="sm" noise={false}>
+                <AiSettingsPanel active={open} />
+              </PraxisSurface>
+              {/* [PRE-RC1 DEV TUNING LAB - REMOVE/COLLAPSE BEFORE RC1] */}
+              <BrainTuningLab active={open} />
+            </>
           )}
 
           {tab === 'shortcuts' && (

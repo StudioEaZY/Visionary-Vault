@@ -404,6 +404,169 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 }
             }
         }
+        EntryAction::RegenThumbs {
+            entry_ids,
+            exts,
+            force,
+        } => {
+            let id_filter: std::collections::HashSet<i64> = entry_ids.into_iter().collect();
+            let ext_filter: std::collections::HashSet<String> = exts
+                .into_iter()
+                .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+                .filter(|e| !e.is_empty())
+                .collect();
+
+            type RegenRow = (i64, String, String, String, String);
+            let targets: Vec<RegenRow> = {
+                let mut stmt = vault.reader.prepare(
+                    "SELECT e.id, r.abs_path, e.rel_path, e.ext, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT))
+                     FROM entries e
+                     JOIN roots r ON r.id = e.root_id
+                     WHERE e.deletion_date IS NULL AND e.rel_path IS NOT NULL
+                     ORDER BY e.id",
+                )?;
+                let rows: Vec<RegenRow> = stmt
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+                    .collect::<Result<Vec<RegenRow>, _>>()?
+                    .into_iter()
+                    .filter(|(id, _, _, ext, _)| {
+                        (id_filter.is_empty() || id_filter.contains(id))
+                            && (ext_filter.is_empty() || ext_filter.contains(&ext.to_ascii_lowercase()))
+                    })
+                    .collect();
+                rows
+            };
+
+            let mut regenerated = 0usize;
+            let mut failed = 0usize;
+            let mut updated_ids = Vec::new();
+            for (eid, root_abs, rel_path, ext, thumb_key) in targets.into_iter().take(200) {
+                let src = std::path::PathBuf::from(root_abs).join(rel_path);
+                if !src.is_file() {
+                    continue;
+                }
+                if force {
+                    let old = crate::storage::entry_thumb_path(&vault.vault_dir, &thumb_key);
+                    let _ = std::fs::remove_file(old);
+                } else if crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key)
+                    .is_some()
+                {
+                    continue;
+                }
+                match crate::media::generate_entry_thumbnail_and_palette(
+                    &src,
+                    &ext,
+                    &vault.vault_dir,
+                    &thumb_key,
+                    320,
+                ) {
+                    Ok(meta) if meta.thumb_written => {
+                        let _ = crate::media::store_visual_hash_for_thumb(
+                            &vault.writer,
+                            &vault.vault_dir,
+                            eid,
+                            &thumb_key,
+                        );
+                        regenerated += 1;
+                        updated_ids.push(eid);
+                    }
+                    _ => {
+                        failed += 1;
+                    }
+                }
+            }
+            Ok((
+                json!({
+                    "regenerated": regenerated,
+                    "failed": failed,
+                    "entry_ids": updated_ids
+                }),
+                StateDelta {
+                    updated_entry_ids: updated_ids,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        EntryAction::RunOcr { entry_ids, limit } => {
+            use vvault_brain::OcrEngine;
+            let max_items = limit.unwrap_or(24).clamp(1, 200) as usize;
+            let id_filter: std::collections::HashSet<i64> = entry_ids.into_iter().collect();
+            let max_edge_px: u32 = vault
+                .reader
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|raw| serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok())
+                .map(|c| c.sanitized().ocr_max_edge_px)
+                .unwrap_or(1800);
+
+            type OcrRow = (i64, String, String, String);
+            let targets: Vec<OcrRow> = {
+                let mut stmt = vault.reader.prepare(
+                    "SELECT e.id, r.abs_path, e.rel_path, e.ext
+                     FROM entries e
+                     JOIN roots r ON r.id = e.root_id
+                     WHERE e.deletion_date IS NULL AND e.rel_path IS NOT NULL
+                       AND (?1 = 1 OR COALESCE(e.ocr_text, '') = '')
+                       AND lower(e.ext) IN ('png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff')
+                     ORDER BY e.id",
+                )?;
+                let explicit = i64::from(!id_filter.is_empty());
+                let rows = stmt
+                    .query_map(params![explicit], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .filter(|(id, _, _, _)| id_filter.is_empty() || id_filter.contains(id))
+                    .take(max_items)
+                    .collect();
+                rows
+            };
+
+            let engine = crate::ocr::WinRtOcrEngine;
+            let mut processed = 0usize;
+            let mut with_text = 0usize;
+            let mut updated_ids = Vec::new();
+            for (eid, root_abs, rel_path, _ext) in targets {
+                let src = std::path::PathBuf::from(root_abs).join(rel_path);
+                if !src.is_file() {
+                    continue;
+                }
+                processed += 1;
+                if let Ok(text) = engine.extract_text(&src, max_edge_px) {
+                    let trimmed = text.trim();
+                    let _ = vault.writer.execute(
+                        "UPDATE entries SET ocr_text = ?1 WHERE id = ?2",
+                        params![trimmed, eid],
+                    );
+                    let _ = refresh_entry_fts(&vault.writer, eid);
+                    if !trimmed.is_empty() {
+                        with_text += 1;
+                    }
+                    updated_ids.push(eid);
+                }
+            }
+            Ok((
+                json!({
+                    "processed": processed,
+                    "with_text": with_text,
+                    "engine": engine.engine_id(),
+                    "entry_ids": updated_ids
+                }),
+                StateDelta {
+                    updated_entry_ids: updated_ids,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
     }
 }
 

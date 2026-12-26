@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   Filter,
   FolderTree,
   PanelLeft,
   PanelRight,
+  ScanSearch,
   Search,
   ZoomIn,
   ZoomOut,
@@ -12,12 +13,14 @@ import {
 import {
   PraxisDivider,
   PraxisIconButton,
+  PraxisSelect,
   PraxisSlider,
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { togglePanelDeepCollapse } from '../../awe/controllerBridge';
+import type { SearchMode } from '../../transport';
 import { useVaultStore } from '../../store/vaultStore';
 import { ViewOptionsPopover } from './ViewOptionsPopover';
 
@@ -55,8 +58,12 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
   },
   searchBox: {
-    width: '215px',
-    minWidth: '140px',
+    width: '195px',
+    minWidth: '130px',
+  },
+  modeSelect: {
+    width: '94px',
+    flexShrink: 0,
   },
   zoomCluster: {
     position: 'relative',
@@ -108,6 +115,9 @@ export const GalleryHeader: React.FC = () => {
   const setIncludeSubfolders = useVaultStore((s) => s.setIncludeSubfolders);
   const searchText = useVaultStore((s) => s.searchText);
   const setSearchText = useVaultStore((s) => s.setSearchText);
+  const searchMode = useVaultStore((s) => s.searchMode);
+  const setSearchMode = useVaultStore((s) => s.setSearchMode);
+  const runReverseImageSearch = useVaultStore((s) => s.runReverseImageSearch);
   const showFilterBar = useVaultStore((s) => s.showFilterBar);
   const setShowFilterBar = useVaultStore((s) => s.setShowFilterBar);
   const thumbSize = useVaultStore((s) => s.thumbSize);
@@ -115,6 +125,25 @@ export const GalleryHeader: React.FC = () => {
 
   const [draftSearch, setDraftSearch] = useState(searchText);
   const [zoomHovered, setZoomHovered] = useState(false);
+  const visualInputRef = useRef<HTMLInputElement>(null);
+
+  const handleVisualPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result ?? '');
+      if (dataUrl) {
+        void runReverseImageSearch({
+          imageBase64: dataUrl,
+          label: file.name,
+          mode: 'all',
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   useEffect(() => {
     setDraftSearch(searchText);
@@ -191,6 +220,36 @@ export const GalleryHeader: React.FC = () => {
             clearable
           />
         </div>
+        <div {...stylex.props(styles.modeSelect)}>
+          <PraxisSelect<SearchMode>
+            size="sm"
+            ariaLabel="Search mode"
+            value={searchMode}
+            onChange={(val) => void setSearchMode(val)}
+            options={[
+              { value: 'auto', label: 'Auto' },
+              { value: 'hybrid', label: 'Hybrid' },
+              { value: 'exact', label: 'Exact' },
+              { value: 'fuzzy', label: 'Fuzzy' },
+              { value: 'semantic', label: 'Semantic' },
+            ]}
+            fullWidth
+          />
+        </div>
+        <input
+          ref={visualInputRef}
+          type="file"
+          accept="image/*"
+          style={{ display: 'none' }}
+          onChange={handleVisualPick}
+        />
+        <PraxisIconButton
+          size="sm"
+          variant="ghost"
+          icon={<ScanSearch size={14} />}
+          ariaLabel="Visual Reverse Image Search"
+          onClick={() => visualInputRef.current?.click()}
+        />
 
         <PraxisDivider orientation="vertical" />
 

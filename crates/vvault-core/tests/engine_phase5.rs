@@ -1789,3 +1789,103 @@ fn m4_timeline_comments_roundtrip() {
     assert_eq!(arr[1]["time_start_ms"].as_i64(), Some(2000));
     assert_eq!(arr[1]["time_end_ms"].as_i64(), Some(8500));
 }
+
+#[test]
+fn phase_a_affinity_png_carve_fuzzy_group_by_and_reverse_image() {
+    let tmp = TempDir::new("vvault_phase_a_brain");
+    let vault_dir = tmp.0.join("vault");
+    let root_dir = tmp.0.join("root");
+    fs::create_dir_all(&root_dir).unwrap();
+
+    // 1. Synthetic Affinity container with a tiny 16x16 decoy PNG at head and a real 96x96 PNG at tail (>3 MB offset)
+    let mut small_png = Vec::new();
+    ImageBuffer::from_pixel(16, 16, Rgba([10u8, 10, 10, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut small_png), image::ImageFormat::Png)
+        .unwrap();
+    let mut big_png = Vec::new();
+    ImageBuffer::from_pixel(96, 96, Rgba([220u8, 120, 40, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut big_png), image::ImageFormat::Png)
+        .unwrap();
+
+    let mut af_bytes = Vec::with_capacity(3 * 1024 * 1024 + 64 * 1024);
+    af_bytes.extend_from_slice(b"AFFINITY_MOCK_HEADER");
+    af_bytes.extend_from_slice(&small_png);
+    af_bytes.resize(3 * 1024 * 1024, 0u8);
+    af_bytes.extend_from_slice(&big_png);
+    let af_path = root_dir.join("mockup.afphoto");
+    fs::write(&af_path, &af_bytes).unwrap();
+
+    let carved = vvault_core::media::extract_embedded_png_thumbnail(&af_path)
+        .expect("should carve tail PNG preview past 3 MB");
+    assert_eq!(carved.width(), 96);
+    assert_eq!(carved.height(), 96);
+
+    // 2. Verify virtualized group_by headers + fuzzy typo rescue + reverse image search
+    let img_a = root_dir.join("onboarding_screen.png");
+    let img_b = root_dir.join("onboarding_rot90.png");
+    let mut base_img = ImageBuffer::new(128, 128);
+    for (x, y, px) in base_img.enumerate_pixels_mut() {
+        *px = Rgba([
+            if x < 64 && y < 64 { 240 } else { (x * 2) as u8 },
+            if x > 80 { 45 } else { (y * 2) as u8 },
+            ((x ^ y) * 2) as u8,
+            255,
+        ]);
+    }
+    let dyn_base = image::DynamicImage::ImageRgba8(base_img);
+    dyn_base.save(&img_a).unwrap();
+    dyn_base.rotate90().save(&img_b).unwrap();
+
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_dir.to_string_lossy(), "name": "Phase A" }),
+    );
+    call_op(
+        &mut d,
+        "root.add",
+        json!({ "label": "Refs", "abs_path": root_dir.to_string_lossy(), "mirror_folders": false }),
+    );
+    call_op(&mut d, "root.scan", json!({}));
+
+    // Group By headers
+    let grouped = call_op(
+        &mut d,
+        "search.window",
+        json!({ "offset": 0, "limit": 10, "query_seq": 1, "group_by": "fileType" }),
+    );
+    let headers = grouped["group_headers"].as_array().unwrap();
+    assert!(headers.iter().any(|h| h["key"] == "PNG"));
+
+    // Fuzzy typo rescue ("onbordng" -> finds "onboarding_screen.png")
+    let fuzzy = call_op(
+        &mut d,
+        "search.window",
+        json!({ "offset": 0, "limit": 10, "query_seq": 2, "text": "onbordng", "search_mode": "auto" }),
+    );
+    assert!(
+        !fuzzy["window"].as_array().unwrap().is_empty(),
+        "expected fuzzy rescue to find onboarding_screen.png"
+    );
+
+    // Reverse image search (rotated copy matches via dihedral PDQ)
+    let win = call_op(&mut d, "search.window", json!({ "offset": 0, "limit": 10, "query_seq": 3 }));
+    let id_a = win["window"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["title"].as_str().unwrap_or("").contains("onboarding_screen"))
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let rev = call_op(
+        &mut d,
+        "search.reverse_image",
+        json!({ "entry_id": id_a, "mode": "duplicates", "limit": 10 }),
+    );
+    assert!(
+        rev["pdq_matches"].as_u64().unwrap_or(0) >= 1,
+        "expected rotated copy to match via PDQ dihedral hash"
+    );
+}
