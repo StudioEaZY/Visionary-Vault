@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::db::{now_iso, VaultDb};
-use crate::fs_engine::{relink_apply, scan_roots};
+use crate::fs_engine::{
+    relink_apply, relink_auto_batch, relink_manual_file, relink_purge_missing, relink_remap_prefix,
+    scan_roots,
+};
 use crate::handlers::HandlerResult;
 use crate::messages::{
     op_catalog, GalleryRootSpec, RootAction, RootQuery, StateDelta, VaultAction, VaultQueryOp,
@@ -702,6 +705,32 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
             let (payload, delta) = relink_apply(vault, entry_id, new_root_id, &new_rel_path)?;
             Ok((payload, delta, vec![], None))
         }
+        RootAction::RelinkAutoBatch {
+            entry_ids,
+            min_confidence,
+        } => {
+            let (payload, delta) =
+                relink_auto_batch(vault, &entry_ids, min_confidence.as_deref())?;
+            Ok((payload, delta, vec![], None))
+        }
+        RootAction::RelinkManualFile { entry_id, abs_path } => {
+            let (payload, delta) = relink_manual_file(vault, entry_id, &abs_path)?;
+            Ok((payload, delta, vec![], None))
+        }
+        RootAction::RelinkRemapPrefix {
+            old_prefix,
+            new_prefix,
+            entry_ids,
+            dry_run,
+        } => {
+            let (payload, delta) =
+                relink_remap_prefix(vault, &old_prefix, &new_prefix, &entry_ids, dry_run)?;
+            Ok((payload, delta, vec![], None))
+        }
+        RootAction::RelinkPurgeMissing { entry_ids, mode } => {
+            let (payload, delta) = relink_purge_missing(vault, &entry_ids, mode.as_deref())?;
+            Ok((payload, delta, vec![], None))
+        }
     }
 }
 
@@ -1230,51 +1259,127 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
         }
         RootQuery::RelinkQueue => {
             let mut stmt = vault.reader.prepare(
-                "SELECT id, root_id, rel_path, filename, size_bytes, quick_hash_blake3, link_status
-                 FROM entries
-                 WHERE link_status != 'ok' AND deletion_date IS NULL
-                 ORDER BY id",
+                "SELECT e.id, e.root_id, r.label, e.rel_path, e.filename, e.ext,
+                        COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
+                        e.size_bytes, e.quick_hash_blake3, e.link_status,
+                        e.last_known_abs_path, e.original_missing_since, e.shadow_mode
+                 FROM entries e
+                 LEFT JOIN roots r ON r.id = e.root_id
+                 WHERE e.link_status != 'ok' AND e.deletion_date IS NULL
+                 ORDER BY e.id",
             )?;
             let mut rows: Vec<Value> = stmt
                 .query_map([], |r| {
                     Ok(json!({
                         "entry_id": r.get::<_, i64>(0)?,
                         "root_id": r.get::<_, Option<i64>>(1)?,
-                        "rel_path": r.get::<_, Option<String>>(2)?,
-                        "filename": r.get::<_, String>(3)?,
-                        "size_bytes": r.get::<_, i64>(4)?,
-                        "quick_hash_blake3": r.get::<_, Option<String>>(5)?,
-                        "link_status": r.get::<_, String>(6)?,
+                        "root_label": r.get::<_, Option<String>>(2)?,
+                        "rel_path": r.get::<_, Option<String>>(3)?,
+                        "filename": r.get::<_, String>(4)?,
+                        "ext": r.get::<_, String>(5)?,
+                        "thumb_key": r.get::<_, String>(6)?,
+                        "size_bytes": r.get::<_, i64>(7)?,
+                        "quick_hash_blake3": r.get::<_, Option<String>>(8)?,
+                        "link_status": r.get::<_, String>(9)?,
+                        "last_known_abs_path": r.get::<_, Option<String>>(10)?,
+                        "original_missing_since": r.get::<_, Option<String>>(11)?,
+                        "shadow_mode": r.get::<_, String>(12)?,
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
 
-            let mut cand_stmt = vault.reader.prepare(
-                "SELECT id, root_id, rel_path, filename
-                 FROM entries
-                 WHERE link_status = 'ok' AND quick_hash_blake3 = ?1 AND size_bytes = ?2 AND deletion_date IS NULL",
+            let mut folder_stmt = vault.reader.prepare(
+                "SELECT f.name
+                 FROM entry_folders ef
+                 JOIN folders f ON f.id = ef.folder_id
+                 WHERE ef.entry_id = ?1 AND f.deletion_date IS NULL
+                 ORDER BY f.name",
+            )?;
+            let mut hash_cand_stmt = vault.reader.prepare(
+                "SELECT e.id, e.root_id, r.label, e.rel_path, e.filename
+                 FROM entries e
+                 LEFT JOIN roots r ON r.id = e.root_id
+                 WHERE e.link_status = 'ok' AND e.quick_hash_blake3 = ?1 AND e.size_bytes = ?2 AND e.deletion_date IS NULL",
+            )?;
+            let mut name_cand_stmt = vault.reader.prepare(
+                "SELECT e.id, e.root_id, r.label, e.rel_path, e.filename
+                 FROM entries e
+                 LEFT JOIN roots r ON r.id = e.root_id
+                 WHERE e.link_status = 'ok' AND lower(e.filename) = lower(?1) AND e.size_bytes = ?2 AND e.deletion_date IS NULL
+                 LIMIT 8",
             )?;
             for item in &mut rows {
+                let eid = item.get("entry_id").and_then(Value::as_i64).unwrap_or(0);
+                let folder_names: Vec<String> = folder_stmt
+                    .query_map(rusqlite::params![eid], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
                 let qh = item
                     .get("quick_hash_blake3")
                     .and_then(Value::as_str)
                     .map(str::to_string);
                 let sz = item.get("size_bytes").and_then(Value::as_i64).unwrap_or(-1);
-                let candidates: Vec<Value> = if let Some(h) = qh {
-                    cand_stmt
-                        .query_map(rusqlite::params![h, sz], |r| {
-                            Ok(json!({
-                                "entry_id": r.get::<_, i64>(0)?,
-                                "root_id": r.get::<_, Option<i64>>(1)?,
-                                "rel_path": r.get::<_, Option<String>>(2)?,
-                                "filename": r.get::<_, String>(3)?,
-                            }))
-                        })?
-                        .collect::<Result<Vec<_>, _>>()?
+                let fname = item
+                    .get("filename")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+
+                let mut candidates: Vec<Value> = if let Some(ref h) = qh {
+                    type HashCandRow = (i64, Option<i64>, Option<String>, Option<String>, String);
+                    let raw: Vec<HashCandRow> =
+                        hash_cand_stmt
+                            .query_map(rusqlite::params![h, sz], |r| {
+                                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                            })?
+                            .collect::<Result<Vec<_>, _>>()?;
+                    let conf = if raw.len() == 1 {
+                        "exact_blake3"
+                    } else {
+                        "hash_size"
+                    };
+                    let reason = if raw.len() == 1 {
+                        "Unique BLAKE3 + file size match"
+                    } else {
+                        "Multiple BLAKE3 + file size matches"
+                    };
+                    raw.into_iter()
+                        .map(|(cid, rid, rlabel, relp, cfile)| {
+                            json!({
+                                "entry_id": cid,
+                                "root_id": rid,
+                                "root_label": rlabel,
+                                "rel_path": relp,
+                                "filename": cfile,
+                                "confidence": conf,
+                                "match_reason": reason,
+                            })
+                        })
+                        .collect()
                 } else {
                     vec![]
                 };
+
+                if candidates.is_empty() && !fname.is_empty() && sz >= 0 {
+                    candidates = name_cand_stmt
+                        .query_map(rusqlite::params![fname, sz], |r| {
+                            Ok(json!({
+                                "entry_id": r.get::<_, i64>(0)?,
+                                "root_id": r.get::<_, Option<i64>>(1)?,
+                                "root_label": r.get::<_, Option<String>>(2)?,
+                                "rel_path": r.get::<_, Option<String>>(3)?,
+                                "filename": r.get::<_, String>(4)?,
+                                "confidence": "name_size",
+                                "match_reason": "Filename + size match",
+                            }))
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?;
+                }
+
                 if let Some(obj) = item.as_object_mut() {
+                    obj.insert(
+                        "folder_names".into(),
+                        Value::Array(folder_names.into_iter().map(Value::String).collect()),
+                    );
                     obj.insert("candidates".into(), Value::Array(candidates));
                 }
             }

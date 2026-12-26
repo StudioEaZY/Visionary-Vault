@@ -75,6 +75,30 @@ pub enum RootAction {
     Remove { root_id: i64 },
     Scan { root_id: Option<i64> },
     RelinkApply { entry_id: i64, new_root_id: i64, new_rel_path: String },
+    RelinkAutoBatch {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        min_confidence: Option<String>,
+    },
+    RelinkManualFile {
+        entry_id: i64,
+        abs_path: String,
+    },
+    RelinkRemapPrefix {
+        old_prefix: String,
+        new_prefix: String,
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    RelinkPurgeMissing {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        mode: Option<String>,
+    },
 }
 
 fn default_true() -> bool { true }
@@ -654,6 +678,10 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("root.remove", OpKind::Message, "Detach a root folder from the vault", serde_json::json!({"type":"object","required":["root_id"]})),
         spec("root.scan", OpKind::Message, "Trigger non-blocking background indexing scan", serde_json::json!({"type":"object"})),
         spec("root.relink_apply", OpKind::Message, "Relink a renamed/moved entry by BLAKE3 match", serde_json::json!({"type":"object","required":["entry_id","new_root_id","new_rel_path"]})),
+        spec("root.relink_auto_batch", OpKind::Message, "Auto-relink missing entries with unique high-confidence matches and safe metadata merge", serde_json::json!({"type":"object","properties":{"entry_ids":{"type":"array","items":{"type":"integer"}},"min_confidence":{"type":"string"}}})),
+        spec("root.relink_manual_file", OpKind::Message, "Manually relink a missing entry to an absolute file path on disk", serde_json::json!({"type":"object","required":["entry_id","abs_path"]})),
+        spec("root.relink_remap_prefix", OpKind::Message, "Batch-remap missing entries from an old folder prefix to a new folder prefix with dry-run support", serde_json::json!({"type":"object","required":["old_prefix","new_prefix"]})),
+        spec("root.relink_purge_missing", OpKind::Message, "Move missing entries to Trash or permanently purge their metadata rows without touching disk", serde_json::json!({"type":"object","properties":{"entry_ids":{"type":"array","items":{"type":"integer"}},"mode":{"type":"string"}}})),
         spec("root.list", OpKind::Query, "List attached filesystem roots", serde_json::json!({"type":"object"})),
         spec("root.relink_queue", OpKind::Query, "List missing files and BLAKE3 rename candidates", serde_json::json!({"type":"object"})),
         // Entries

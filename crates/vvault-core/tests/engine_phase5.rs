@@ -1503,3 +1503,141 @@ fn os_dates_and_drag_preview_png_work() {
 
     assert_eq!(vvault_core::mime_type_for_ext("ogv"), "video/ogg");
 }
+
+#[test]
+fn relink_workbench_batch_manual_prefix_remap_and_purge() {
+    let tmp = TempDir::new("vvault_m2_relink_wb");
+    let vault_dir = tmp.0.join("vault");
+    let root_a = tmp.0.join("root_a");
+    let root_b = tmp.0.join("root_b");
+    let moved_dir = tmp.0.join("moved_folder");
+    fs::create_dir_all(root_a.join("sub")).unwrap();
+    fs::create_dir_all(&root_b).unwrap();
+    fs::create_dir_all(moved_dir.join("sub")).unwrap();
+
+    let f1_old = root_a.join("sub").join("alpha.txt");
+    let f2_old = root_a.join("beta.txt");
+    let f3_old = root_a.join("gamma.txt");
+    let f4_old = root_a.join("delta.txt");
+    fs::write(&f1_old, "alpha-unique-content-12345").unwrap();
+    fs::write(&f2_old, "beta-unique-content-67890").unwrap();
+    fs::write(&f3_old, "gamma-unique-content-abcde").unwrap();
+    fs::write(&f4_old, "delta-unique-content-zzzzz").unwrap();
+
+    let mut d = Dispatcher::new();
+    call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_dir.to_string_lossy(), "name": "M2 Test" }),
+    );
+    call_op(
+        &mut d,
+        "root.add",
+        json!({ "label": "RootA", "abs_path": root_a.to_string_lossy() }),
+    );
+    call_op(
+        &mut d,
+        "root.add",
+        json!({ "label": "RootB", "abs_path": root_b.to_string_lossy() }),
+    );
+    call_op(&mut d, "root.scan", json!({}));
+
+    // Add a tag & note to alpha so we verify metadata survives UNIQUE merge
+    let win = call_op(&mut d, "search.window", json!({ "offset": 0, "limit": 20, "query_seq": 1 }));
+    let find_id = |name: &str| -> i64 {
+        win["window"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["title"].as_str().unwrap_or("").starts_with(name))
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let id_alpha = find_id("alpha");
+    let id_beta = find_id("beta");
+    let id_gamma = find_id("gamma");
+    let id_delta = find_id("delta");
+
+    call_op(
+        &mut d,
+        "entry.update_meta",
+        json!({ "entry_id": id_alpha, "note": "kept-after-merge" }),
+    );
+
+    // First copy alpha into root_b and scan so it exists as an independent ok row (forces UNIQUE merge test)
+    let f1_new = root_b.join("alpha_moved.txt");
+    fs::copy(&f1_old, &f1_new).unwrap();
+    call_op(&mut d, "root.scan", json!({}));
+
+    // Now delete original alpha (leaving duplicate ok row in root_b), move beta/gamma outside roots, delete delta
+    fs::remove_file(&f1_old).unwrap();
+    let f2_new = moved_dir.join("beta.txt");
+    fs::rename(&f2_old, &f2_new).unwrap();
+    let f3_new = tmp.0.join("manual_pick.txt");
+    fs::rename(&f3_old, &f3_new).unwrap();
+    fs::remove_file(&f4_old).unwrap();
+
+    call_op(&mut d, "root.scan", json!({}));
+    let q = call_op(&mut d, "root.relink_queue", json!({}));
+    let q_arr = q.as_array().unwrap();
+    assert!(q_arr.len() >= 4, "expected 4 missing items in queue, got {}", q_arr.len());
+
+    // Enriched candidate confidence for alpha
+    let alpha_item = q_arr
+        .iter()
+        .find(|i| i["entry_id"].as_i64() == Some(id_alpha))
+        .unwrap();
+    assert_eq!(alpha_item["candidates"][0]["confidence"], "exact_blake3");
+
+    // 1. Auto-relink batch (merges alpha into RootB's scanned copy safely)
+    let auto = call_op(&mut d, "root.relink_auto_batch", json!({}));
+    assert_eq!(auto["relinked_count"].as_u64(), Some(1));
+    assert_eq!(auto["merged_count"].as_u64(), Some(1));
+    let surviving_alpha = auto["relinked_ids"][0].as_i64().unwrap();
+    let alpha_detail = call_op(&mut d, "entry.get_detail", json!({ "entry_id": surviving_alpha }));
+    assert_eq!(alpha_detail["note"].as_str(), Some("kept-after-merge"));
+
+    // 2. Prefix remap dry-run + apply for beta
+    let dry = call_op(
+        &mut d,
+        "root.relink_remap_prefix",
+        json!({
+            "old_prefix": root_a.to_string_lossy(),
+            "new_prefix": moved_dir.to_string_lossy(),
+            "dry_run": true
+        }),
+    );
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["found_on_disk_count"].as_u64(), Some(1));
+    let applied = call_op(
+        &mut d,
+        "root.relink_remap_prefix",
+        json!({
+            "old_prefix": root_a.to_string_lossy(),
+            "new_prefix": moved_dir.to_string_lossy(),
+            "dry_run": false
+        }),
+    );
+    assert_eq!(applied["relinked_count"].as_u64(), Some(1));
+    let beta_detail = call_op(&mut d, "entry.get_detail", json!({ "entry_id": id_beta }));
+    assert_eq!(beta_detail["link_status"].as_str(), Some("ok"));
+
+    // 3. Manual file locate for gamma
+    let manual = call_op(
+        &mut d,
+        "root.relink_manual_file",
+        json!({ "entry_id": id_gamma, "abs_path": f3_new.to_string_lossy() }),
+    );
+    assert_eq!(manual["relinked_entry_id"].as_i64(), Some(id_gamma));
+
+    // 4. Purge missing metadata for delta (trash then check queue empty)
+    let purged = call_op(
+        &mut d,
+        "root.relink_purge_missing",
+        json!({ "entry_ids": [id_delta], "mode": "trash" }),
+    );
+    assert_eq!(purged["affected_count"].as_u64(), Some(1));
+    let q_after = call_op(&mut d, "root.relink_queue", json!({}));
+    assert_eq!(q_after.as_array().unwrap().len(), 0);
+}

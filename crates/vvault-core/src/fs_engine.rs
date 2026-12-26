@@ -916,6 +916,304 @@ fn write_palette(
     Ok(())
 }
 
+struct RelinkOutcome {
+    surviving_id: i64,
+    merged: bool,
+    clean_rel: String,
+}
+
+fn system_time_to_iso_string(st: std::time::SystemTime) -> String {
+    chrono::DateTime::<chrono::Utc>::from(st)
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn normalize_path_key(p: &str) -> String {
+    let cleaned = p
+        .trim()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/");
+    let trimmed = cleaned.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn strip_prefix_case_aware(full_norm_display: &str, old_prefix: &str) -> Option<String> {
+    let full_key = normalize_path_key(full_norm_display);
+    let old_key = normalize_path_key(old_prefix);
+    if old_key.is_empty() {
+        return None;
+    }
+    let clean_display = full_norm_display
+        .trim()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/");
+    if full_key == old_key {
+        return Some(String::new());
+    }
+    if full_key.starts_with(&format!("{old_key}/")) {
+        let rest_chars = full_key.len() - old_key.len();
+        let display_bytes: Vec<char> = clean_display.chars().collect();
+        let old_chars = old_key.chars().count();
+        if display_bytes.len() > old_chars && rest_chars > 0 {
+            let suffix: String = display_bytes[old_chars..].iter().collect();
+            return Some(suffix.trim_start_matches('/').to_string());
+        }
+    }
+    None
+}
+
+fn merge_entry_metadata(
+    tx: &rusqlite::Transaction<'_>,
+    from_id: i64,
+    to_id: i64,
+) -> Result<(), CoreError> {
+    let (from_title, from_filename, from_note): (String, String, String) = tx.query_row(
+        "SELECT title, filename, note FROM entries WHERE id = ?1",
+        params![from_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let (to_title, to_filename, to_note): (String, String, String) = tx.query_row(
+        "SELECT title, filename, note FROM entries WHERE id = ?1",
+        params![to_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    if to_note.trim().is_empty() && !from_note.trim().is_empty() {
+        tx.execute(
+            "UPDATE entries SET note = ?1 WHERE id = ?2",
+            params![from_note, to_id],
+        )?;
+    }
+    let to_stem = Path::new(&to_filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&to_filename);
+    let from_stem = Path::new(&from_filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&from_filename);
+    if (to_title == to_stem || to_title == to_filename)
+        && from_title != from_stem
+        && from_title != from_filename
+    {
+        tx.execute(
+            "UPDATE entries SET title = ?1 WHERE id = ?2",
+            params![from_title, to_id],
+        )?;
+    }
+
+    tx.execute(
+        "INSERT OR IGNORE INTO entry_folders (entry_id, folder_id)
+         SELECT ?1, folder_id FROM entry_folders WHERE entry_id = ?2",
+        params![to_id, from_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO entry_tags (entry_id, tag_id, added_at)
+         SELECT ?1, tag_id, added_at FROM entry_tags WHERE entry_id = ?2",
+        params![to_id, from_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO entry_fields (entry_id, field_def_id, value_json, updated_at)
+         SELECT ?1, field_def_id, value_json, updated_at FROM entry_fields WHERE entry_id = ?2",
+        params![to_id, from_id],
+    )?;
+    tx.execute(
+        "INSERT INTO entry_links (entry_id, url, label)
+         SELECT ?1, l.url, l.label FROM entry_links l
+         WHERE l.entry_id = ?2
+           AND NOT EXISTS (SELECT 1 FROM entry_links existing WHERE existing.entry_id = ?1 AND existing.url = l.url)",
+        params![to_id, from_id],
+    )?;
+    tx.execute(
+        "UPDATE entry_comments SET entry_id = ?1 WHERE entry_id = ?2",
+        params![to_id, from_id],
+    )?;
+
+    let to_pal_count: i64 = tx
+        .query_row(
+            "SELECT COUNT(*) FROM entry_palettes WHERE entry_id = ?1",
+            params![to_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if to_pal_count == 0 {
+        tx.execute(
+            "INSERT OR IGNORE INTO entry_palettes (entry_id, rank, hex, r, g, b, l, a, b_ok)
+             SELECT ?1, rank, hex, r, g, b, l, a, b_ok FROM entry_palettes WHERE entry_id = ?2",
+            params![to_id, from_id],
+        )?;
+    }
+
+    let from_sid = from_id.to_string();
+    let to_sid = to_id.to_string();
+    tx.execute(
+        "INSERT OR IGNORE INTO relations (subject_kind, subject_id, predicate, object_kind, object_id, metadata_json, created_at)
+         SELECT subject_kind, ?1, predicate, object_kind, object_id, metadata_json, created_at
+         FROM relations WHERE subject_kind = 'entry' AND subject_id = ?2 AND NOT (object_kind = 'entry' AND object_id = ?1)",
+        params![to_sid, from_sid],
+    )?;
+    tx.execute(
+        "DELETE FROM relations WHERE subject_kind = 'entry' AND subject_id = ?1",
+        params![from_sid],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO relations (subject_kind, subject_id, predicate, object_kind, object_id, metadata_json, created_at)
+         SELECT subject_kind, subject_id, predicate, object_kind, ?1, metadata_json, created_at
+         FROM relations WHERE object_kind = 'entry' AND object_id = ?2 AND NOT (subject_kind = 'entry' AND subject_id = ?1)",
+        params![to_sid, from_sid],
+    )?;
+    tx.execute(
+        "DELETE FROM relations WHERE object_kind = 'entry' AND object_id = ?1",
+        params![from_sid],
+    )?;
+    Ok(())
+}
+
+fn relink_entry_to_target(
+    tx: &rusqlite::Transaction<'_>,
+    entry_id: i64,
+    new_root_id: i64,
+    new_rel_path: &str,
+    full_path: &Path,
+) -> Result<RelinkOutcome, CoreError> {
+    let clean_rel = new_rel_path.trim().replace('\\', "/");
+    if !full_path.exists() || !full_path.is_file() {
+        return Err(CoreError::NotFound(format!(
+            "target file does not exist on disk: {}",
+            full_path.display()
+        )));
+    }
+    let existing_owner: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM entries WHERE root_id = ?1 AND rel_path = ?2",
+            params![new_root_id, clean_rel],
+            |r| r.get(0),
+        )
+        .ok();
+
+    if let Some(other_id) = existing_owner {
+        if other_id != entry_id {
+            merge_entry_metadata(tx, entry_id, other_id)?;
+            tx.execute(
+                "DELETE FROM entries_fts WHERE entry_id = ?1",
+                params![entry_id],
+            )?;
+            tx.execute("DELETE FROM entries WHERE id = ?1", params![entry_id])?;
+            let last_known = strip_windows_verbatim(full_path);
+            tx.execute(
+                "UPDATE entries SET link_status = 'ok', original_missing_since = NULL, last_known_abs_path = ?1 WHERE id = ?2",
+                params![last_known, other_id],
+            )?;
+            refresh_entry_fts(tx, other_id)?;
+            return Ok(RelinkOutcome {
+                surviving_id: other_id,
+                merged: true,
+                clean_rel,
+            });
+        }
+    }
+
+    let filename = full_path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| clean_rel.clone());
+    let ext = full_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (quick_hash, size_bytes) = compute_quick_hash_blake3(full_path)?;
+    let full_hash = compute_full_hash_blake3(full_path)?;
+    let meta = fs::metadata(full_path).ok();
+    let mtime_ms = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let modified_iso = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .map(system_time_to_iso_string)
+        .unwrap_or_else(now_iso);
+
+    let last_known = strip_windows_verbatim(full_path);
+    let affected = tx.execute(
+        "UPDATE entries
+         SET root_id = ?1, rel_path = ?2, filename = ?3, ext = ?4,
+             size_bytes = ?5, quick_hash_blake3 = ?6, full_hash_blake3 = ?7,
+             link_status = 'ok', original_missing_since = NULL,
+             last_known_abs_path = ?8, file_mtime_ms = ?9, modified_at = ?10
+         WHERE id = ?11",
+        params![
+            new_root_id,
+            clean_rel,
+            filename,
+            ext,
+            size_bytes as i64,
+            quick_hash,
+            full_hash,
+            last_known,
+            mtime_ms,
+            modified_iso,
+            entry_id
+        ],
+    )?;
+    if affected == 0 {
+        return Err(CoreError::NotFound(format!("entry {entry_id} not found")));
+    }
+    refresh_entry_fts(tx, entry_id)?;
+    Ok(RelinkOutcome {
+        surviving_id: entry_id,
+        merged: false,
+        clean_rel,
+    })
+}
+
+fn find_or_attach_root_for_dir(
+    tx: &rusqlite::Transaction<'_>,
+    dir: &Path,
+) -> Result<(i64, PathBuf), CoreError> {
+    let canonical_dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let dir_key = normalize_path_key(&strip_windows_verbatim(&canonical_dir));
+
+    let mut stmt = tx.prepare("SELECT id, abs_path FROM roots ORDER BY id")?;
+    let roots: Vec<(i64, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+
+    for (rid, abs_root) in roots {
+        let root_key = normalize_path_key(&abs_root);
+        if dir_key == root_key || dir_key.starts_with(&format!("{root_key}/")) {
+            return Ok((rid, PathBuf::from(abs_root)));
+        }
+    }
+
+    let label = canonical_dir
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Relinked Root".to_string());
+    let canonical_str = canonical_dir.to_string_lossy().to_string();
+    let now = now_iso();
+    tx.execute(
+        "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at)
+         VALUES (?1, ?2, 1, 0, ?3)",
+        params![label, canonical_str, now],
+    )?;
+    let root_id = tx.last_insert_rowid();
+    Ok((root_id, canonical_dir))
+}
+
+fn compute_rel_path_within_root(root_path: &Path, full_path: &Path) -> Option<String> {
+    let root_clean = strip_windows_verbatim(root_path);
+    let full_clean = strip_windows_verbatim(full_path);
+    strip_prefix_case_aware(&full_clean, &root_clean).filter(|s| !s.is_empty())
+}
+
 pub fn relink_apply(
     vault: &mut VaultDb,
     entry_id: i64,
@@ -933,55 +1231,432 @@ pub fn relink_apply(
 
     let clean_rel = new_rel_path.trim().replace('\\', "/");
     let full_path = Path::new(&root_abs).join(&clean_rel);
-    if !full_path.exists() || !full_path.is_file() {
+
+    let tx = vault.writer.transaction()?;
+    let outcome = relink_entry_to_target(&tx, entry_id, new_root_id, &clean_rel, &full_path)?;
+    tx.commit()?;
+
+    let mut removed = Vec::new();
+    if outcome.merged {
+        removed.push(entry_id);
+    }
+    Ok((
+        json!({
+            "relinked_entry_id": outcome.surviving_id,
+            "original_entry_id": entry_id,
+            "merged": outcome.merged,
+            "root_id": new_root_id,
+            "rel_path": outcome.clean_rel
+        }),
+        StateDelta {
+            updated_entry_ids: vec![outcome.surviving_id],
+            removed_entry_ids: removed,
+            facets_dirty: true,
+            folders_dirty: outcome.merged,
+        },
+    ))
+}
+
+pub fn relink_auto_batch(
+    vault: &mut VaultDb,
+    entry_ids: &[i64],
+    min_confidence: Option<&str>,
+) -> Result<(Value, StateDelta), CoreError> {
+    let allow_name_size = matches!(min_confidence, Some("name_size"));
+    let filter_set: HashSet<i64> = entry_ids.iter().copied().collect();
+
+    let missing_rows: Vec<(i64, String, i64, Option<String>)> = {
+        let mut stmt = vault.reader.prepare(
+            "SELECT id, filename, size_bytes, quick_hash_blake3
+             FROM entries
+             WHERE link_status != 'ok' AND deletion_date IS NULL
+             ORDER BY id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|(id, _, _, _)| filter_set.is_empty() || filter_set.contains(id))
+            .collect();
+        rows
+    };
+
+    let root_paths: HashMap<i64, PathBuf> = {
+        let mut stmt = vault.reader.prepare("SELECT id, abs_path FROM roots")?;
+        let map = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, PathBuf::from(r.get::<_, String>(1)?))))?
+            .collect::<Result<HashMap<_, _>, _>>()?;
+        map
+    };
+
+    let mut relinked_ids: Vec<i64> = Vec::new();
+    let mut merged_ids: Vec<i64> = Vec::new();
+    let mut details: Vec<Value> = Vec::new();
+    let mut relinked_count = 0usize;
+    let mut merged_count = 0usize;
+    let mut ambiguous_count = 0usize;
+    let mut skipped_count = 0usize;
+
+    let tx = vault.writer.transaction()?;
+    for (eid, filename, size_bytes, qh) in missing_rows {
+        let mut candidates: Vec<(i64, i64, String, &'static str)> = Vec::new();
+        if let Some(ref hash) = qh {
+            if !hash.is_empty() {
+                let mut stmt = tx.prepare(
+                    "SELECT id, root_id, rel_path FROM entries
+                     WHERE link_status = 'ok' AND deletion_date IS NULL
+                       AND root_id IS NOT NULL AND rel_path IS NOT NULL
+                       AND quick_hash_blake3 = ?1 AND size_bytes = ?2",
+                )?;
+                let rows = stmt.query_map(params![hash, size_bytes], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+                })?;
+                for row in rows.flatten() {
+                    candidates.push((row.0, row.1, row.2, "exact_blake3"));
+                }
+            }
+        }
+        if candidates.is_empty() && allow_name_size {
+            let mut stmt = tx.prepare(
+                "SELECT id, root_id, rel_path FROM entries
+                 WHERE link_status = 'ok' AND deletion_date IS NULL
+                   AND root_id IS NOT NULL AND rel_path IS NOT NULL
+                   AND lower(filename) = lower(?1) AND size_bytes = ?2",
+            )?;
+            let rows = stmt.query_map(params![filename, size_bytes], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+            })?;
+            for row in rows.flatten() {
+                candidates.push((row.0, row.1, row.2, "name_size"));
+            }
+        }
+
+        if candidates.len() > 1 {
+            ambiguous_count += 1;
+            continue;
+        }
+        let Some((_cand_id, new_root_id, new_rel_path, conf)) = candidates.into_iter().next() else {
+            skipped_count += 1;
+            continue;
+        };
+        let Some(root_path) = root_paths.get(&new_root_id) else {
+            skipped_count += 1;
+            continue;
+        };
+        let full_path = root_path.join(&new_rel_path);
+        match relink_entry_to_target(&tx, eid, new_root_id, &new_rel_path, &full_path) {
+            Ok(outcome) => {
+                relinked_count += 1;
+                relinked_ids.push(outcome.surviving_id);
+                if outcome.merged {
+                    merged_count += 1;
+                    merged_ids.push(eid);
+                }
+                details.push(json!({
+                    "original_entry_id": eid,
+                    "surviving_entry_id": outcome.surviving_id,
+                    "merged": outcome.merged,
+                    "confidence": conf,
+                    "rel_path": outcome.clean_rel
+                }));
+            }
+            Err(_) => {
+                skipped_count += 1;
+            }
+        }
+    }
+    tx.commit()?;
+
+    Ok((
+        json!({
+            "relinked_count": relinked_count,
+            "merged_count": merged_count,
+            "ambiguous_count": ambiguous_count,
+            "skipped_count": skipped_count,
+            "relinked_ids": relinked_ids,
+            "details": details
+        }),
+        StateDelta {
+            updated_entry_ids: relinked_ids,
+            removed_entry_ids: merged_ids,
+            facets_dirty: relinked_count > 0,
+            folders_dirty: merged_count > 0,
+        },
+    ))
+}
+
+pub fn relink_manual_file(
+    vault: &mut VaultDb,
+    entry_id: i64,
+    abs_path: &str,
+) -> Result<(Value, StateDelta), CoreError> {
+    let target = PathBuf::from(abs_path.trim());
+    if !target.exists() || !target.is_file() {
         return Err(CoreError::NotFound(format!(
-            "target file does not exist on disk: {}",
-            full_path.display()
+            "selected file does not exist on disk: {abs_path}"
         )));
     }
-    let filename = full_path
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| clean_rel.clone());
-    let ext = full_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let (quick_hash, size_bytes) = compute_quick_hash_blake3(&full_path)?;
-    let full_hash = compute_full_hash_blake3(&full_path)?;
-    let now = now_iso();
+    let canonical = fs::canonicalize(&target).unwrap_or(target);
+    let parent = canonical
+        .parent()
+        .ok_or_else(|| CoreError::Validation("target file has no parent directory".into()))?;
 
-    let last_known = strip_windows_verbatim(&full_path);
-    let affected = vault.writer.execute(
-        "UPDATE entries
-         SET root_id = ?1, rel_path = ?2, filename = ?3, ext = ?4,
-             size_bytes = ?5, quick_hash_blake3 = ?6, full_hash_blake3 = ?7,
-             link_status = 'ok', original_missing_since = NULL,
-             last_known_abs_path = ?8, modified_at = ?9
-         WHERE id = ?10",
-        params![
-            new_root_id,
-            clean_rel,
-            filename,
-            ext,
-            size_bytes as i64,
-            quick_hash,
-            full_hash,
-            last_known,
-            now,
-            entry_id
-        ],
-    )?;
-    if affected == 0 {
-        return Err(CoreError::NotFound(format!("entry {entry_id} not found")));
+    let tx = vault.writer.transaction()?;
+    let (root_id, root_path) = find_or_attach_root_for_dir(&tx, parent)?;
+    let rel_path = compute_rel_path_within_root(&root_path, &canonical).ok_or_else(|| {
+        CoreError::Validation("could not compute relative path within root".into())
+    })?;
+    let outcome = relink_entry_to_target(&tx, entry_id, root_id, &rel_path, &canonical)?;
+    tx.commit()?;
+
+    let mut removed = Vec::new();
+    if outcome.merged {
+        removed.push(entry_id);
     }
-    refresh_entry_fts(&vault.writer, entry_id)?;
     Ok((
-        json!({ "relinked_entry_id": entry_id, "root_id": new_root_id, "rel_path": clean_rel }),
+        json!({
+            "relinked_entry_id": outcome.surviving_id,
+            "original_entry_id": entry_id,
+            "merged": outcome.merged,
+            "root_id": root_id,
+            "rel_path": outcome.clean_rel
+        }),
         StateDelta {
-            updated_entry_ids: vec![entry_id],
+            updated_entry_ids: vec![outcome.surviving_id],
+            removed_entry_ids: removed,
             facets_dirty: true,
+            folders_dirty: outcome.merged,
+        },
+    ))
+}
+
+pub fn relink_remap_prefix(
+    vault: &mut VaultDb,
+    old_prefix: &str,
+    new_prefix: &str,
+    entry_ids: &[i64],
+    dry_run: bool,
+) -> Result<(Value, StateDelta), CoreError> {
+    let old_clean = old_prefix.trim();
+    let new_clean = new_prefix.trim();
+    if old_clean.is_empty() || new_clean.is_empty() {
+        return Err(CoreError::Validation(
+            "old_prefix and new_prefix cannot be empty".into(),
+        ));
+    }
+    let new_root_dir = PathBuf::from(new_clean);
+    if !new_root_dir.exists() || !new_root_dir.is_dir() {
+        return Err(CoreError::NotFound(format!(
+            "new folder prefix does not exist: {new_clean}"
+        )));
+    }
+    let new_base = fs::canonicalize(&new_root_dir).unwrap_or(new_root_dir);
+    let filter_set: HashSet<i64> = entry_ids.iter().copied().collect();
+
+    type RemapRow = (i64, Option<String>, Option<String>, Option<String>, String);
+    let rows: Vec<RemapRow> = {
+        let mut stmt = vault.reader.prepare(
+            "SELECT e.id, e.last_known_abs_path, r.abs_path, e.rel_path, e.filename
+             FROM entries e
+             LEFT JOIN roots r ON r.id = e.root_id
+             WHERE e.link_status != 'ok' AND e.deletion_date IS NULL
+             ORDER BY e.id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|(id, _, _, _, _)| filter_set.is_empty() || filter_set.contains(id))
+            .collect();
+        rows
+    };
+
+    let mut matches: Vec<(i64, String, PathBuf, bool)> = Vec::new();
+    for (eid, last_known, root_abs, rel_path, filename) in rows {
+        let full_candidate = last_known.clone().or_else(|| match (root_abs, rel_path) {
+            (Some(ra), Some(rp)) => Some(format!("{}/{}", ra.trim_end_matches(['/', '\\']), rp)),
+            _ => None,
+        });
+        let Some(old_full) = full_candidate else {
+            continue;
+        };
+        let Some(suffix) = strip_prefix_case_aware(&old_full, old_clean) else {
+            continue;
+        };
+        if suffix.is_empty() {
+            continue;
+        }
+        let target_path = new_base.join(suffix.replace('/', std::path::MAIN_SEPARATOR_STR));
+        let exists = target_path.is_file();
+        matches.push((eid, filename, target_path, exists));
+    }
+
+    let matched_count = matches.len();
+    let found_on_disk_count = matches.iter().filter(|m| m.3).count();
+    let missing_on_disk_count = matched_count - found_on_disk_count;
+
+    if dry_run {
+        let sample: Vec<Value> = matches
+            .iter()
+            .take(12)
+            .map(|(eid, name, target, exists)| {
+                json!({
+                    "entry_id": eid,
+                    "filename": name,
+                    "target_path": strip_windows_verbatim(target),
+                    "exists": exists
+                })
+            })
+            .collect();
+        return Ok((
+            json!({
+                "dry_run": true,
+                "matched_count": matched_count,
+                "found_on_disk_count": found_on_disk_count,
+                "missing_on_disk_count": missing_on_disk_count,
+                "sample": sample
+            }),
+            StateDelta::default(),
+        ));
+    }
+
+    let tx = vault.writer.transaction()?;
+    let (new_root_id, new_root_path) = if found_on_disk_count > 0 {
+        find_or_attach_root_for_dir(&tx, &new_base)?
+    } else {
+        (0, new_base.clone())
+    };
+
+    let mut relinked_count = 0usize;
+    let mut merged_count = 0usize;
+    let mut not_found_count = 0usize;
+    let mut failed_count = 0usize;
+    let mut updated_ids = Vec::new();
+    let mut removed_ids = Vec::new();
+
+    for (eid, _name, target_path, exists) in matches {
+        if !exists {
+            not_found_count += 1;
+            continue;
+        }
+        let canonical_target = fs::canonicalize(&target_path).unwrap_or(target_path);
+        let Some(rel_path) = compute_rel_path_within_root(&new_root_path, &canonical_target) else {
+            failed_count += 1;
+            continue;
+        };
+        match relink_entry_to_target(&tx, eid, new_root_id, &rel_path, &canonical_target) {
+            Ok(outcome) => {
+                relinked_count += 1;
+                updated_ids.push(outcome.surviving_id);
+                if outcome.merged {
+                    merged_count += 1;
+                    removed_ids.push(eid);
+                }
+            }
+            Err(_) => {
+                failed_count += 1;
+            }
+        }
+    }
+    tx.commit()?;
+
+    Ok((
+        json!({
+            "dry_run": false,
+            "matched_count": matched_count,
+            "relinked_count": relinked_count,
+            "merged_count": merged_count,
+            "not_found_count": not_found_count,
+            "failed_count": failed_count,
+            "new_root_id": if new_root_id > 0 { Value::from(new_root_id) } else { Value::Null }
+        }),
+        StateDelta {
+            updated_entry_ids: updated_ids,
+            removed_entry_ids: removed_ids,
+            facets_dirty: relinked_count > 0,
+            folders_dirty: merged_count > 0,
+        },
+    ))
+}
+
+pub fn relink_purge_missing(
+    vault: &mut VaultDb,
+    entry_ids: &[i64],
+    mode: Option<&str>,
+) -> Result<(Value, StateDelta), CoreError> {
+    let act_mode = mode.unwrap_or("trash").trim().to_ascii_lowercase();
+    if act_mode != "trash" && act_mode != "purge" {
+        return Err(CoreError::Validation(format!(
+            "invalid mode '{act_mode}' (expected 'trash' or 'purge')"
+        )));
+    }
+    let filter_set: HashSet<i64> = entry_ids.iter().copied().collect();
+    let targets: Vec<(i64, String)> = {
+        let mut stmt = vault.reader.prepare(
+            "SELECT id, COALESCE(quick_hash_blake3, CAST(id AS TEXT))
+             FROM entries
+             WHERE link_status != 'ok' AND deletion_date IS NULL",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|(id, _)| filter_set.is_empty() || filter_set.contains(id))
+            .collect();
+        rows
+    };
+
+    let now = now_iso();
+    let tx = vault.writer.transaction()?;
+    let mut removed_ids = Vec::with_capacity(targets.len());
+    for (eid, _tkey) in &targets {
+        if act_mode == "trash" {
+            tx.execute(
+                "UPDATE entries SET deletion_date = ?1, deletion_policy = 'forever' WHERE id = ?2",
+                params![now, eid],
+            )?;
+            let title: String = tx
+                .query_row("SELECT title FROM entries WHERE id = ?1", params![eid], |r| {
+                    r.get(0)
+                })
+                .unwrap_or_default();
+            let mut p_stmt =
+                tx.prepare("SELECT hex FROM entry_palettes WHERE entry_id = ?1 ORDER BY rank")?;
+            let colors: Vec<String> = p_stmt
+                .query_map(params![eid], |r| r.get(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            if !colors.is_empty() {
+                let colors_json = serde_json::to_string(&colors)?;
+                tx.execute(
+                    "INSERT INTO salvage_palettes (title, date_of_death, cause_of_death, colors_json, source_entry_id)
+                     VALUES (?1, ?2, 'Missing file moved to Trash', ?3, ?4)
+                     ON CONFLICT(source_entry_id) DO UPDATE SET
+                       title = excluded.title,
+                       date_of_death = excluded.date_of_death,
+                       colors_json = excluded.colors_json",
+                    params![title, now, colors_json, eid],
+                )?;
+            }
+        } else {
+            tx.execute("DELETE FROM entries_fts WHERE entry_id = ?1", params![eid])?;
+            tx.execute("DELETE FROM entries WHERE id = ?1", params![eid])?;
+        }
+        removed_ids.push(*eid);
+    }
+    tx.commit()?;
+
+    Ok((
+        json!({
+            "mode": act_mode,
+            "affected_count": removed_ids.len(),
+            "entry_ids": removed_ids
+        }),
+        StateDelta {
+            removed_entry_ids: removed_ids,
+            facets_dirty: true,
+            folders_dirty: true,
             ..Default::default()
         },
     ))

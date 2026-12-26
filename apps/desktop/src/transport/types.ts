@@ -117,21 +117,33 @@ export interface RootDto {
   entry_count: number;
 }
 
+export type RelinkConfidence = 'exact_blake3' | 'hash_size' | 'name_size';
+
 export interface RelinkCandidateDto {
   entry_id: number;
   root_id: number | null;
+  root_label?: string | null;
   rel_path: string | null;
   filename: string;
+  confidence?: RelinkConfidence;
+  match_reason?: string;
 }
 
 export interface RelinkItemDto {
   entry_id: number;
   root_id: number | null;
+  root_label?: string | null;
   rel_path: string | null;
   filename: string;
+  ext?: string;
+  thumb_key?: string;
   size_bytes: number;
   quick_hash_blake3: string | null;
   link_status: string;
+  last_known_abs_path?: string | null;
+  original_missing_since?: string | null;
+  shadow_mode?: string;
+  folder_names?: string[];
   candidates: RelinkCandidateDto[];
 }
 

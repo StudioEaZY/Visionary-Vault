@@ -42,6 +42,7 @@ import { GalleryHeader } from '../components/gallery/GalleryHeader';
 import { RiverLayout } from '../components/gallery/RiverLayout';
 import { WaterfallLayout } from '../components/gallery/WaterfallLayout';
 import { RelationsGraphView } from '../views/RelationsGraphView';
+import { RelinkWorkbenchView } from '../views/RelinkWorkbenchView';
 import { SalvageYardView } from '../views/SalvageYardView';
 import { TagManagerView } from '../views/TagManagerView';
 import { TrashView } from '../views/TrashView';
@@ -56,7 +57,7 @@ import {
 import { useClipboardStore } from '../clipboard/clipboardStore';
 import { exportEntries } from '../actions/exportEntries';
 import { type GroupByMode, useVaultStore } from '../store/vaultStore';
-import { formatBytes, sharedStyles } from '../styles/shared';
+import { sharedStyles } from '../styles/shared';
 
 const styles = stylex.create({
   root: {
@@ -207,7 +208,6 @@ export const GalleryPanel: React.FC = () => {
   const connectionError = useVaultStore((s) => s.connectionError);
   const stats = useVaultStore((s) => s.stats);
   const activeView = useVaultStore((s) => s.activeView);
-  const relinkQueue = useVaultStore((s) => s.relinkQueue);
   const scanProgress = useVaultStore((s) => s.scanProgress);
   const displayMode = useVaultStore((s) => s.displayMode);
   const groupBy = useVaultStore((s) => s.groupBy);
@@ -236,7 +236,6 @@ export const GalleryPanel: React.FC = () => {
   const softDeleteEntries = useVaultStore((s) => s.softDeleteEntries);
   const renameEntryOnDisk = useVaultStore((s) => s.renameEntryOnDisk);
 
-  const runDotOp = useVaultStore((s) => s.runDotOp);
   const addToast = useVaultStore((s) => s.addToast);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -1048,52 +1047,7 @@ export const GalleryPanel: React.FC = () => {
         ) : activeView === 'salvage' ? (
           <SalvageYardView />
         ) : activeView === 'relink' ? (
-          <div {...stylex.props(styles.relinkList)}>
-            {relinkQueue.length === 0 ? (
-              <div {...stylex.props(styles.emptyCenter)}>
-                <PraxisHeading level={5}>All Physical Links Verified</PraxisHeading>
-                <PraxisText size="sm" color="secondary">
-                  No missing or externally moved files need relinking.
-                </PraxisText>
-              </div>
-            ) : (
-              relinkQueue.map((item) => (
-                <PraxisSurface key={item.entry_id} variant="panel" padding="sm">
-                  <div {...stylex.props(styles.relinkInner)}>
-                    <div {...stylex.props(sharedStyles.rowBetween)}>
-                      <PraxisText size="sm" weight="semibold">
-                        {item.filename}
-                      </PraxisText>
-                      <PraxisBadge label={item.link_status} variant="warning" />
-                    </div>
-                    <PraxisText type="code" size="xs" color="secondary">
-                      Old: {item.rel_path ?? '—'} · {formatBytes(item.size_bytes)}
-                    </PraxisText>
-                    {item.candidates.map((cand) => (
-                      <div key={cand.entry_id} {...stylex.props(sharedStyles.rowBetween)}>
-                        <PraxisText type="code" size="xs" color="secondary">
-                          Match: {cand.rel_path}
-                        </PraxisText>
-                        <PraxisButton
-                          label="Apply Relink"
-                          variant="primary"
-                          onClick={() => {
-                            if (cand.root_id !== null && cand.rel_path) {
-                              void runDotOp('root.relink_apply', {
-                                entry_id: item.entry_id,
-                                new_root_id: cand.root_id,
-                                new_rel_path: cand.rel_path,
-                              });
-                            }
-                          }}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </PraxisSurface>
-              ))
-            )}
-          </div>
+          <RelinkWorkbenchView />
         ) : totalCount === 0 ? (
           <div {...stylex.props(styles.emptyCenter)}>
             <PraxisHeading level={5}>No matching assets in this view</PraxisHeading>
