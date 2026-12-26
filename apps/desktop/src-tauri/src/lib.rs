@@ -19,6 +19,7 @@ use vvault_core::{
     SearchWindowParams, TagQuery, VaultAction, VaultDb, VaultMessage, VaultQuery, VaultQueryOp,
     VaultWatcher,
 };
+use vvault_core::idle_scheduler::IdleHeavyScheduler;
 
 const MAX_OPEN_RANGE_CHUNK: u64 = 2 * 1024 * 1024;
 
@@ -224,6 +225,7 @@ struct AppEngineState {
     dispatcher_lock_since: Arc<AtomicU64>,
     processed_messages: Arc<AtomicU64>,
     scan_status: Arc<Mutex<ScanJobStatus>>,
+    idle_scheduler: Arc<IdleHeavyScheduler>,
 }
 
 fn with_pooled_reader<T, F>(
@@ -251,6 +253,7 @@ async fn vvault_dispatch(
     op: String,
     params: Option<Value>,
 ) -> Result<Value, String> {
+    state.idle_scheduler.mark_activity();
     let dispatcher = Arc::clone(&state.dispatcher);
     let active_vault_dir = Arc::clone(&state.active_vault_dir);
     let read_pool = Arc::clone(&state.read_pool);
@@ -307,6 +310,7 @@ async fn vvault_query(
     op: String,
     params: Option<Value>,
 ) -> Result<Value, String> {
+    state.idle_scheduler.mark_activity();
     let vdir = state
         .active_vault_dir
         .read()
@@ -343,6 +347,7 @@ async fn vvault_query(
 
 #[tauri::command]
 async fn vvault_bootstrap(state: State<'_, AppEngineState>) -> Result<Value, String> {
+    state.idle_scheduler.mark_activity();
     let vdir = state
         .active_vault_dir
         .read()
@@ -464,6 +469,7 @@ async fn vvault_reveal_in_os(
     state: State<'_, AppEngineState>,
     entry_id: i64,
 ) -> Result<(), String> {
+    state.idle_scheduler.mark_activity();
     let vdir = state
         .active_vault_dir
         .read()
@@ -488,6 +494,7 @@ async fn vvault_reveal_targets(
     state: State<'_, AppEngineState>,
     entry_id: i64,
 ) -> Result<Value, String> {
+    state.idle_scheduler.mark_activity();
     let vdir = state
         .active_vault_dir
         .read()
@@ -630,6 +637,7 @@ async fn vvault_restore_to_last_path(
     state: State<'_, AppEngineState>,
     entry_id: i64,
 ) -> Result<Value, String> {
+    state.idle_scheduler.mark_activity();
     let vdir = state
         .active_vault_dir
         .read()
@@ -691,6 +699,7 @@ async fn vvault_start_os_drag(
     if entry_ids.is_empty() {
         return Ok(());
     }
+    state.idle_scheduler.mark_activity();
     let vdir = state
         .active_vault_dir
         .read()
@@ -757,6 +766,7 @@ async fn vvault_binary_query(
     kind: String,
     params: Option<Value>,
 ) -> Result<tauri::ipc::Response, String> {
+    state.idle_scheduler.mark_activity();
     let vdir = state
         .active_vault_dir
         .read()
@@ -801,6 +811,7 @@ async fn vvault_open_in_os(
     state: State<'_, AppEngineState>,
     entry_id: i64,
 ) -> Result<(), String> {
+    state.idle_scheduler.mark_activity();
     let vdir = state
         .active_vault_dir
         .read()
@@ -1004,6 +1015,7 @@ async fn vvault_export_entries(
     if entry_ids.is_empty() {
         return Err("No entries selected for export".into());
     }
+    state.idle_scheduler.mark_activity();
     let vdir = state
         .active_vault_dir
         .read()
@@ -1104,6 +1116,7 @@ fn vvault_scan_async(
     state: State<'_, AppEngineState>,
     root_id: Option<i64>,
 ) -> Result<(), String> {
+    state.idle_scheduler.mark_activity();
     let vdir = state
         .active_vault_dir
         .read()
@@ -1333,12 +1346,32 @@ pub fn run() {
     }
 
     let scan_status_shared = Arc::new(Mutex::new(ScanJobStatus::default()));
+    let idle_vdir = Arc::clone(&active_vault_dir);
+    let idle_scan = Arc::clone(&scan_status_shared);
+    let idle_handle_slot: Arc<Mutex<Option<tauri::AppHandle>>> = Arc::new(Mutex::new(None));
+    let idle_handle_cb = Arc::clone(&idle_handle_slot);
+    let idle_scheduler = Arc::new(IdleHeavyScheduler::start_dynamic(
+        idle_vdir,
+        Arc::new(move || idle_scan.lock().map(|s| s.running).unwrap_or(false)),
+        10,
+        1200,
+        Arc::new(move |entry_id| {
+            if let Ok(g) = idle_handle_cb.lock() {
+                if let Some(ref handle) = *g {
+                    let _ = handle.emit("vvault://thumb-ready", json!({ "entry_id": entry_id }));
+                }
+            }
+        }),
+    ));
     let watcher_vdir = Arc::clone(&active_vault_dir);
     let watcher_scan = Arc::clone(&scan_status_shared);
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let app_handle = app.handle().clone();
+            if let Ok(mut slot) = idle_handle_slot.lock() {
+                *slot = Some(app_handle.clone());
+            }
             std::thread::spawn(move || {
                 let mut watched_dir: Option<PathBuf> = None;
                 let mut watcher: Option<VaultWatcher> = None;
@@ -1459,6 +1492,7 @@ pub fn run() {
             dispatcher_lock_since,
             processed_messages: Arc::new(AtomicU64::new(0)),
             scan_status: scan_status_shared,
+            idle_scheduler,
         })
         .register_asynchronous_uri_scheme_protocol("vault", move |_ctx, request, responder| {
             let method = request.method().clone();

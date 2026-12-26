@@ -117,6 +117,61 @@ impl IdleHeavyScheduler {
         }
     }
 
+    pub fn start_dynamic(
+        active_vault_dir: Arc<std::sync::RwLock<Option<PathBuf>>>,
+        is_scan_active: Arc<dyn Fn() -> bool + Send + Sync>,
+        idle_delay_secs: u64,
+        min_free_ram_mb: u64,
+        on_thumb_ready: Arc<dyn Fn(i64) + Send + Sync>,
+    ) -> Self {
+        let last_activity_unix = Arc::new(AtomicU64::new(unix_secs()));
+        let scan_active = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::new(AtomicBool::new(false));
+
+        let la = Arc::clone(&last_activity_unix);
+        let sa = Arc::clone(&scan_active);
+        let sf = Arc::clone(&stop_flag);
+
+        let _ = std::thread::Builder::new()
+            .name("vvault-idle-heavy-thumb".into())
+            .spawn(move || {
+                #[cfg(windows)]
+                unsafe {
+                    use windows::Win32::System::Threading::{
+                        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
+                    };
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+                }
+
+                while !sf.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_secs(3));
+                    if sf.load(Ordering::Relaxed) || sa.load(Ordering::Relaxed) || is_scan_active() {
+                        continue;
+                    }
+                    let idle_for = unix_secs().saturating_sub(la.load(Ordering::Relaxed));
+                    if idle_for < idle_delay_secs.max(2) {
+                        continue;
+                    }
+                    if available_ram_mb() < min_free_ram_mb.max(256) {
+                        continue;
+                    }
+                    let Some(vault_dir) = active_vault_dir.read().ok().and_then(|g| g.clone())
+                    else {
+                        continue;
+                    };
+                    if let Some(done_id) = process_one_heavy_job(&vault_dir) {
+                        on_thumb_ready(done_id);
+                    }
+                }
+            });
+
+        Self {
+            last_activity_unix,
+            scan_active,
+            stop_flag,
+        }
+    }
+
     pub fn mark_activity(&self) {
         self.last_activity_unix.store(unix_secs(), Ordering::Relaxed);
     }

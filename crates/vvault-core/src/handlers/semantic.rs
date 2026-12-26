@@ -362,6 +362,235 @@ fn build_model_status(vault: &VaultDb) -> Value {
     })
 }
 
+/// Spawns a background thread driving the ephemeral `vvault embed-worker --mode vision`
+/// subprocess over pending `semantic_index_queue` items using cached 320px WebP thumbnails.
+/// Encodes vectors into RaBitQ 4-bit-plane codes + int8 vectors in SQLite and shuts down
+/// the worker immediately when idle or paused so ONNX Runtime RAM drops back to 0 MB.
+fn maybe_spawn_vision_indexer(
+    vault_dir: PathBuf,
+    model_id: String,
+    batch_size: usize,
+    idle_timeout_secs: u64,
+    threads: usize,
+) -> bool {
+    let dir = pack_dir(&model_id);
+    let dll_ok = if cfg!(windows) {
+        dir.join("onnxruntime.dll").is_file()
+    } else {
+        true
+    };
+    let vision_ok = dir.join("vision_model_quantized.onnx").is_file()
+        || dir.join("vision_model.onnx").is_file();
+    if !dll_ok || !vision_ok {
+        return false;
+    }
+    let Ok(cli_bin) = crate::ocr::find_vvault_cli_binary() else {
+        return false;
+    };
+    if INDEX_RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return true;
+    }
+
+    let spawned = std::thread::Builder::new()
+        .name("vvault-vision-indexer".into())
+        .spawn(move || {
+            use std::io::{BufRead, BufReader};
+            use std::process::{Command, Stdio};
+
+            struct RunningGuard;
+            impl Drop for RunningGuard {
+                fn drop(&mut self) {
+                    INDEX_RUNNING.store(false, Ordering::Relaxed);
+                }
+            }
+            let _guard = RunningGuard;
+
+            let Ok(db) = VaultDb::open(&vault_dir) else {
+                return;
+            };
+            let mut child = match Command::new(&cli_bin)
+                .args([
+                    "embed-worker",
+                    "--model-dir",
+                    &dir.to_string_lossy(),
+                    "--mode",
+                    "vision",
+                    "--idle-timeout-secs",
+                    &idle_timeout_secs.to_string(),
+                    "--threads",
+                    &threads.to_string(),
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(_) => return,
+            };
+
+            let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+                let _ = child.wait();
+                return;
+            };
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                let _ = child.wait();
+                return;
+            }
+            let ready_ok = serde_json::from_str::<Value>(line.trim())
+                .ok()
+                .and_then(|v| v.get("engine_ready").and_then(Value::as_bool))
+                .unwrap_or(false);
+            if !ready_ok {
+                let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+                let _ = child.wait();
+                return;
+            }
+
+            while !INDEX_PAUSED.load(Ordering::Relaxed) {
+                let pending_rows: Vec<(i64, Option<String>, String)> = db
+                    .reader
+                    .prepare(
+                        "SELECT q.entry_id, q.thumb_path, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT))
+                         FROM semantic_index_queue q
+                         JOIN entries e ON e.id = q.entry_id
+                         WHERE q.status = 'pending' AND e.deletion_date IS NULL
+                         ORDER BY q.updated_at ASC, q.entry_id ASC
+                         LIMIT ?1",
+                    )
+                    .ok()
+                    .and_then(|mut stmt| {
+                        stmt.query_map(params![batch_size as i64], |r| {
+                            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                        })
+                        .ok()
+                        .map(|rows| rows.flatten().collect())
+                    })
+                    .unwrap_or_default();
+                if pending_rows.is_empty() {
+                    break;
+                }
+
+                for (eid, stored_thumb, thumb_key) in pending_rows {
+                    if INDEX_PAUSED.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let img_path = stored_thumb
+                        .map(PathBuf::from)
+                        .filter(|p| p.is_file())
+                        .or_else(|| resolve_existing_thumb(&vault_dir, &thumb_key));
+                    let now = now_iso();
+                    let Some(target_path) = img_path else {
+                        let _ = db.writer.execute(
+                            "UPDATE semantic_index_queue SET status = 'failed', last_error = 'missing thumbnail', attempts = attempts + 1, updated_at = ?1 WHERE entry_id = ?2",
+                            params![now, eid],
+                        );
+                        continue;
+                    };
+
+                    let req = json!({
+                        "id": eid,
+                        "op": "embed_image",
+                        "path": target_path.to_string_lossy()
+                    });
+                    if writeln!(stdin, "{req}").is_err() || stdin.flush().is_err() {
+                        INDEX_PAUSED.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    line.clear();
+                    if reader.read_line(&mut line).is_err() {
+                        INDEX_PAUSED.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    let resp: Value = match serde_json::from_str(line.trim()) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            let _ = db.writer.execute(
+                                "UPDATE semantic_index_queue SET status = 'failed', last_error = ?1, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
+                                params![e.to_string(), now, eid],
+                            );
+                            continue;
+                        }
+                    };
+                    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
+                        let err_msg = resp
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("embed_image failed");
+                        let _ = db.writer.execute(
+                            "UPDATE semantic_index_queue SET status = 'failed', last_error = ?1, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
+                            params![err_msg, now, eid],
+                        );
+                        continue;
+                    }
+                    let vec: Vec<f32> = resp
+                        .get("vector")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_f64().map(|f| f as f32))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if vec.is_empty() {
+                        let _ = db.writer.execute(
+                            "UPDATE semantic_index_queue SET status = 'failed', last_error = 'empty vector', attempts = attempts + 1, updated_at = ?1 WHERE entry_id = ?2",
+                            params![now, eid],
+                        );
+                        continue;
+                    }
+                    let dim = vec.len();
+                    let space = vvault_brain::RabitqSpace::from_model_id(dim, &model_id);
+                    let enc = space.encode(&vec);
+                    let vec_int8_bytes: Vec<u8> = enc.vec_int8.iter().map(|&v| v as u8).collect();
+                    let _ = db.writer.execute(
+                        "INSERT INTO entry_embeddings (entry_id, model_id, dim, rabitq_bits, rabitq_norm, rabitq_corr, vec_int8, vec_scale, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                         ON CONFLICT(entry_id) DO UPDATE SET
+                           model_id = excluded.model_id,
+                           dim = excluded.dim,
+                           rabitq_bits = excluded.rabitq_bits,
+                           rabitq_norm = excluded.rabitq_norm,
+                           rabitq_corr = excluded.rabitq_corr,
+                           vec_int8 = excluded.vec_int8,
+                           vec_scale = excluded.vec_scale,
+                           updated_at = excluded.updated_at",
+                        params![
+                            eid,
+                            model_id,
+                            dim as i64,
+                            enc.bits,
+                            enc.norm as f64,
+                            enc.corr as f64,
+                            vec_int8_bytes,
+                            enc.vec_scale as f64,
+                            now
+                        ],
+                    );
+                    let _ = db.writer.execute(
+                        "UPDATE semantic_index_queue SET status = 'done', model_id = ?1, last_error = NULL, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
+                        params![model_id, now, eid],
+                    );
+                }
+            }
+
+            let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+            let _ = child.wait();
+        });
+
+    if spawned.is_err() {
+        INDEX_RUNNING.store(false, Ordering::Relaxed);
+        false
+    } else {
+        true
+    }
+}
+
 /// Optional helper used by `handlers/search.rs` to compute a live text embedding via the
 /// ephemeral `vvault embed-worker --mode text` subprocess when the SigLIP 2 pack is installed.
 pub fn embed_text_via_worker(text: &str) -> Option<Vec<f32>> {
@@ -705,11 +934,50 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
             let (enqueued, unchanged) =
                 enqueue_dirty_entries(vault, vec![], false, Some(eff_model.clone()))?;
             INDEX_PAUSED.store(false, Ordering::Relaxed);
-            INDEX_RUNNING.store(true, Ordering::Relaxed);
-            let _ = batch_size;
+
+            let eff_preset = ram_preset.unwrap_or_else(|| {
+                vault
+                    .reader
+                    .query_row(
+                        "SELECT value_json FROM settings WHERE key = 'semantic_ram_preset'",
+                        [],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<String>(&s).ok())
+                    .unwrap_or_else(|| "balanced_8gb".into())
+            });
+            let tuning = vault
+                .reader
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|raw| serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok())
+                .map(|c| c.sanitized())
+                .unwrap_or_default();
+            let eff_batch = batch_size
+                .unwrap_or(if eff_preset == "ultra_light_4gb" { 16 } else { 32 })
+                .clamp(1, 128) as usize;
+            let eff_threads = if eff_preset == "ultra_light_4gb" {
+                1
+            } else {
+                tuning.ort_intra_threads.max(1)
+            };
+            let worker_spawned = maybe_spawn_vision_indexer(
+                vault.vault_dir.clone(),
+                eff_model.clone(),
+                eff_batch,
+                tuning.worker_idle_exit_secs.max(5),
+                eff_threads,
+            );
+
             Ok((
                 json!({
                     "started": true,
+                    "worker_spawned": worker_spawned,
                     "model_id": eff_model,
                     "enqueued_count": enqueued,
                     "unchanged_count": unchanged,

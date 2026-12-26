@@ -10,7 +10,7 @@ name = "vvault"
 path = "src/main.rs"
 
 [features]
-default = []
+default = ["onnx"]
 onnx = ["dep:ort", "dep:ndarray", "dep:tokenizers"]
 
 [dependencies]

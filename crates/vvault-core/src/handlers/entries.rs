@@ -529,7 +529,44 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 rows
             };
 
-            let engine = crate::ocr::WinRtOcrEngine;
+            let engine_choice: String = vault
+                .reader
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key = 'ocr_engine'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|raw| serde_json::from_str::<String>(&raw).ok())
+                .or_else(|| {
+                    vault
+                        .reader
+                        .query_row(
+                            "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
+                            [],
+                            |r| r.get::<_, String>(0),
+                        )
+                        .ok()
+                        .and_then(|raw| {
+                            serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok()
+                        })
+                        .map(|c| c.ocr_engine)
+                })
+                .unwrap_or_else(|| "winrt".to_string());
+            let paddle_engine = crate::ocr::PaddleOcrOnnxEngine {
+                model_dir: crate::handlers::semantic::pack_dir(
+                    crate::handlers::semantic::PADDLE_OCR_PACK_ID,
+                ),
+            };
+            let use_paddle = matches!(
+                engine_choice.trim().to_ascii_lowercase().as_str(),
+                "paddleocr-onnx" | "paddle_onnx"
+            );
+            let engine: &dyn OcrEngine = if use_paddle {
+                &paddle_engine
+            } else {
+                &crate::ocr::WinRtOcrEngine
+            };
             let mut processed = 0usize;
             let mut with_text = 0usize;
             let mut updated_ids = Vec::new();

@@ -16,43 +16,53 @@ import { vaultTransport } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
 
 export interface BrainTuningConfigDto {
+  auto_router_enabled: boolean;
   w_exact: number;
   w_fuzzy: number;
   w_semantic: number;
   w_ocr: number;
   w_pdq: number;
   w_tile_dhash: number;
+  w_color: number;
   w_graph_boost: number;
   rrf_k: number;
   max_edit_distance: number;
   trigram_min_len: number;
   pdq_max_hamming: number;
   tile_dhash_max_hamming: number;
-  rabitq_candidates: number;
-  ocr_max_edge_px: number;
-  auto_route_enabled: boolean;
+  oversample_k: number;
+  min_semantic_cosine: number;
   idle_delay_secs: number;
-  ram_headroom_mb: number;
+  min_free_ram_mb: number;
+  worker_idle_exit_secs: number;
+  ort_intra_threads: number;
+  ocr_enabled: boolean;
+  ocr_max_edge_px: number;
 }
 
 const DEFAULT_TUNING: BrainTuningConfigDto = {
-  w_exact: 1.0,
-  w_fuzzy: 0.72,
-  w_semantic: 0.9,
-  w_ocr: 0.85,
-  w_pdq: 1.0,
-  w_tile_dhash: 0.8,
-  w_graph_boost: 0.15,
+  auto_router_enabled: true,
+  w_exact: 1.4,
+  w_fuzzy: 0.9,
+  w_semantic: 1.15,
+  w_ocr: 0.95,
+  w_pdq: 1.8,
+  w_tile_dhash: 1.1,
+  w_color: 0.65,
+  w_graph_boost: 0.25,
   rrf_k: 60,
   max_edit_distance: 2,
   trigram_min_len: 3,
-  pdq_max_hamming: 45,
+  pdq_max_hamming: 48,
   tile_dhash_max_hamming: 12,
-  rabitq_candidates: 256,
+  oversample_k: 200,
+  min_semantic_cosine: 0.18,
+  idle_delay_secs: 10,
+  min_free_ram_mb: 1200,
+  worker_idle_exit_secs: 30,
+  ort_intra_threads: 2,
+  ocr_enabled: true,
   ocr_max_edge_px: 1800,
-  auto_route_enabled: true,
-  idle_delay_secs: 5,
-  ram_headroom_mb: 1024,
 };
 
 const styles = stylex.create({
@@ -78,6 +88,12 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     gap: '8px',
+    flexWrap: 'wrap',
+  },
+  switchesRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '14px',
     flexWrap: 'wrap',
   },
   grid: {
@@ -166,23 +182,30 @@ export const BrainTuningLab: React.FC<{ active: boolean }> = ({ active }) => {
           </PraxisText>
           <PraxisBadge label="REMOVE BEFORE RC1" variant="warning" />
         </div>
-        <PraxisSwitch
-          label="Auto Query Router"
-          checked={cfg.auto_route_enabled}
-          onChange={(v) => patch('auto_route_enabled', v)}
-        />
+        <div {...stylex.props(styles.switchesRow)}>
+          <PraxisSwitch
+            label="Auto Query Router"
+            checked={cfg.auto_router_enabled}
+            onChange={(v) => patch('auto_router_enabled', v)}
+          />
+          <PraxisSwitch
+            label="OCR Enabled"
+            checked={cfg.ocr_enabled}
+            onChange={(v) => patch('ocr_enabled', v)}
+          />
+        </div>
       </div>
 
       <PraxisText size="xs" color="secondary">
-        Tune RRF weights, edit distance, PDQ/dHash cutoffs, OCR max edge resolution, and idle
-        scheduler headroom. Copy JSON when you find ideal defaults.
+        Tune RRF weights, edit distance, PDQ/dHash cutoffs, RaBitQ cosine floor, worker idle exit,
+        OCR max edge resolution, and idle scheduler headroom. Copy JSON when you find ideal defaults.
       </PraxisText>
 
       <div {...stylex.props(styles.grid)}>
         <PraxisSlider
           label="Exact Weight"
           min={0}
-          max={2}
+          max={5}
           step={0.05}
           value={cfg.w_exact}
           onChange={(v) => patch('w_exact', v)}
@@ -190,7 +213,7 @@ export const BrainTuningLab: React.FC<{ active: boolean }> = ({ active }) => {
         <PraxisSlider
           label="Fuzzy Weight"
           min={0}
-          max={2}
+          max={5}
           step={0.05}
           value={cfg.w_fuzzy}
           onChange={(v) => patch('w_fuzzy', v)}
@@ -198,7 +221,7 @@ export const BrainTuningLab: React.FC<{ active: boolean }> = ({ active }) => {
         <PraxisSlider
           label="Semantic Weight"
           min={0}
-          max={2}
+          max={5}
           step={0.05}
           value={cfg.w_semantic}
           onChange={(v) => patch('w_semantic', v)}
@@ -206,7 +229,7 @@ export const BrainTuningLab: React.FC<{ active: boolean }> = ({ active }) => {
         <PraxisSlider
           label="OCR Weight"
           min={0}
-          max={2}
+          max={5}
           step={0.05}
           value={cfg.w_ocr}
           onChange={(v) => patch('w_ocr', v)}
@@ -214,7 +237,7 @@ export const BrainTuningLab: React.FC<{ active: boolean }> = ({ active }) => {
         <PraxisSlider
           label="PDQ Weight"
           min={0}
-          max={2}
+          max={5}
           step={0.05}
           value={cfg.w_pdq}
           onChange={(v) => patch('w_pdq', v)}
@@ -222,24 +245,32 @@ export const BrainTuningLab: React.FC<{ active: boolean }> = ({ active }) => {
         <PraxisSlider
           label="Tile dHash Weight"
           min={0}
-          max={2}
+          max={5}
           step={0.05}
           value={cfg.w_tile_dhash}
           onChange={(v) => patch('w_tile_dhash', v)}
         />
         <PraxisSlider
+          label="Color Weight"
+          min={0}
+          max={5}
+          step={0.05}
+          value={cfg.w_color}
+          onChange={(v) => patch('w_color', v)}
+        />
+        <PraxisSlider
           label="Graph Boost"
           min={0}
-          max={1}
-          step={0.02}
+          max={2}
+          step={0.05}
           value={cfg.w_graph_boost}
           onChange={(v) => patch('w_graph_boost', v)}
         />
         <PraxisSlider
           label="RRF k"
-          min={10}
-          max={120}
-          step={5}
+          min={1}
+          max={200}
+          step={1}
           value={cfg.rrf_k}
           onChange={(v) => patch('rrf_k', Math.round(v))}
         />
@@ -261,54 +292,79 @@ export const BrainTuningLab: React.FC<{ active: boolean }> = ({ active }) => {
         />
         <PraxisSlider
           label="PDQ Max Hamming"
-          min={10}
-          max={90}
+          min={4}
+          max={128}
           step={1}
           value={cfg.pdq_max_hamming}
           onChange={(v) => patch('pdq_max_hamming', Math.round(v))}
         />
         <PraxisSlider
           label="Tile dHash Max Hamming"
-          min={4}
-          max={28}
+          min={2}
+          max={32}
           step={1}
           value={cfg.tile_dhash_max_hamming}
           onChange={(v) => patch('tile_dhash_max_hamming', Math.round(v))}
         />
         <PraxisSlider
-          label="RaBitQ Candidates"
-          min={64}
-          max={1024}
-          step={64}
-          value={cfg.rabitq_candidates}
-          onChange={(v) => patch('rabitq_candidates', Math.round(v))}
+          label="RaBitQ Oversample K"
+          min={20}
+          max={2000}
+          step={20}
+          value={cfg.oversample_k}
+          onChange={(v) => patch('oversample_k', Math.round(v))}
+        />
+        <PraxisSlider
+          label="Min Semantic Cosine"
+          min={0}
+          max={0.9}
+          step={0.02}
+          value={cfg.min_semantic_cosine}
+          onChange={(v) => patch('min_semantic_cosine', v)}
         />
         <PraxisSlider
           label="OCR Max Edge"
-          min={800}
+          min={640}
           max={3200}
-          step={100}
+          step={80}
           unit="px"
           value={cfg.ocr_max_edge_px}
           onChange={(v) => patch('ocr_max_edge_px', Math.round(v))}
         />
         <PraxisSlider
           label="Idle Delay"
-          min={1}
-          max={30}
+          min={2}
+          max={60}
           step={1}
           unit="s"
           value={cfg.idle_delay_secs}
           onChange={(v) => patch('idle_delay_secs', Math.round(v))}
         />
         <PraxisSlider
-          label="RAM Headroom"
+          label="Min Free RAM"
           min={256}
           max={4096}
           step={128}
           unit="MB"
-          value={cfg.ram_headroom_mb}
-          onChange={(v) => patch('ram_headroom_mb', Math.round(v))}
+          value={cfg.min_free_ram_mb}
+          onChange={(v) => patch('min_free_ram_mb', Math.round(v))}
+        />
+        <PraxisSlider
+          label="Worker Idle Exit"
+          min={5}
+          max={120}
+          step={5}
+          unit="s"
+          value={cfg.worker_idle_exit_secs}
+          onChange={(v) => patch('worker_idle_exit_secs', Math.round(v))}
+        />
+        <PraxisSlider
+          label="ORT Intra Threads"
+          min={1}
+          max={8}
+          step={1}
+          value={cfg.ort_intra_threads}
+          onChange={(v) => patch('ort_intra_threads', Math.round(v))}
         />
       </div>
 
