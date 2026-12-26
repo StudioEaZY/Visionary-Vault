@@ -11,8 +11,10 @@ export interface HoverPreviewAnchorRect {
 interface HoverPreviewState {
   card: EntryCardDto | null;
   anchor: HoverPreviewAnchorRect | null;
+  activeMediaId: number | null;
   openTimer: number | null;
   hideTimer: number | null;
+  setActiveMediaId: (id: number | null) => void;
   scheduleOpen: (card: EntryCardDto, anchor: HoverPreviewAnchorRect, delayMs?: number) => void;
   cancelOpen: () => void;
   keepOpen: () => void;
@@ -23,8 +25,11 @@ interface HoverPreviewState {
 export const useHoverPreviewStore = create<HoverPreviewState>((set, get) => ({
   card: null,
   anchor: null,
+  activeMediaId: null,
   openTimer: null,
   hideTimer: null,
+
+  setActiveMediaId: (id) => set({ activeMediaId: id }),
 
   scheduleOpen: (card, anchor, delayMs = 260) => {
     const st = get();

@@ -1094,6 +1094,9 @@ export const GalleryPanel: React.FC = () => {
             cols={cols}
             rowHeight={estimatedRowHeight}
             isList={displayMode === 'list'}
+            displayMode={displayMode}
+            viewportWidth={viewportWidth}
+            thumbSize={thumbSize}
             ensureRangeLoaded={ensureRangeLoaded}
             renderCard={(card, idx) => (
               <GalleryCard

@@ -45,6 +45,7 @@ import {
   type DensityPreference,
   type HoverPreviewAnchor,
   type HoverPreviewMode,
+  type PaletteSwatchShape,
   type PasteBehavior,
   type TrashPreference,
   useAppPreferences,
@@ -694,10 +695,36 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   <PraxisSegmented<ColorMode>
                     ariaLabel="Color Mode"
                     value={colorMode}
-                    onChange={setColorMode}
+                    onChange={(nextMode) => {
+                      const allThemes = [...BUILT_IN_THEMES, ...(preferences.customThemes ?? [])];
+                      const currentTheme = allThemes.find((t) => t.id === preferences.activeThemeId);
+                      if (!currentTheme || currentTheme.colorMode !== nextMode) {
+                        const fallback =
+                          allThemes.find((t) => t.colorMode === nextMode) ??
+                          (nextMode === 'light' ? BUILT_IN_THEMES[2] : BUILT_IN_THEMES[0]);
+                        updatePreferences({ activeThemeId: fallback.id, accentColor: null });
+                      }
+                      setColorMode(nextMode);
+                    }}
                     options={[
                       { value: 'dark', label: 'Dark' },
                       { value: 'light', label: 'Light' },
+                    ]}
+                  />
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Inspector Palette Swatch Shape
+                  </PraxisText>
+                  <PraxisSegmented<PaletteSwatchShape>
+                    ariaLabel="Inspector palette swatch shape"
+                    value={preferences.paletteSwatchShape}
+                    onChange={(value) => updatePreferences({ paletteSwatchShape: value })}
+                    options={[
+                      { value: 'pill', label: 'Pill' },
+                      { value: 'circle', label: 'Circle' },
+                      { value: 'rounded', label: 'Rounded' },
+                      { value: 'expressive', label: 'Expressive' },
                     ]}
                   />
                 </div>

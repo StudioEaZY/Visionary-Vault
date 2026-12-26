@@ -1,10 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
   PraxisButton,
   PraxisSegmented,
   PraxisSelect,
+  PraxisSlider,
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
@@ -228,6 +229,18 @@ export const ColorFilterControl: React.FC<{
   const svRef = useRef<HTMLDivElement>(null);
   const hueRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    if (!filters.colorHex) {
+      setHexDraft('');
+      return;
+    }
+    const clean = filters.colorHex.replace('#', '');
+    if (clean.length === 6) {
+      setHexDraft(clean.toLowerCase());
+      setHsv(hexToHsv(filters.colorHex));
+    }
+  }, [filters.colorHex]);
+
   const commitHsv = (h: number, s: number, v: number) => {
     setHsv([h, s, v]);
     const hex = hsvToHex(h, s, v);
@@ -362,30 +375,20 @@ export const ColorFilterControl: React.FC<{
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-          <PraxisText size="xs" weight="semibold" color="muted">
-            MATCH STRICTNESS
-          </PraxisText>
-          <PraxisText type="code" size="xs" color="secondary">
-            {strictnessPct}%
-          </PraxisText>
-        </div>
-        <input
-          type="range"
+        <PraxisSlider
+          label="Match Strictness"
           min={5}
           max={45}
           step={1}
-          value={Math.round((0.5 - filters.colorTolerance) * 100)}
-          aria-label="Color match strictness"
-          style={{ width: '100%', accentColor: praxisVars.accentPrimary }}
-          onChange={(e) => {
-            const pct = Number(e.target.value);
+          unit="%"
+          value={Math.max(5, Math.min(45, Math.round((0.5 - filters.colorTolerance) * 100)))}
+          onChange={(pct) => {
             onChange({ colorTolerance: Math.max(0.05, Number(((50 - pct) / 100).toFixed(2))) });
           }}
         />
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <PraxisText size="xs" color="muted">
-            Broad (Similar)
+            Broad (Similar) · {strictnessPct}%
           </PraxisText>
           <PraxisText size="xs" color="muted">
             Exact

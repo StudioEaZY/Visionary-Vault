@@ -322,8 +322,8 @@ impl OnnxEngineState {
         }
         let tensor = ort::value::Tensor::from_array(input)?;
         let outputs = sess.run(ort::inputs![tensor])?;
-        let (_, slice) = outputs[0].try_extract_tensor::<f32>()?;
-        Ok(l2_normalize(slice))
+        let vec = extract_pooled_embedding(&outputs)?;
+        Ok(l2_normalize(&vec))
     }
 
     fn embed_text(&mut self, text: &str) -> Result<Vec<f32>> {
@@ -346,8 +346,8 @@ impl OnnxEngineState {
         let arr = ndarray::Array2::from_shape_vec((1, seq_len), ids)?;
         let tensor = ort::value::Tensor::from_array(arr)?;
         let outputs = sess.run(ort::inputs![tensor])?;
-        let (_, slice) = outputs[0].try_extract_tensor::<f32>()?;
-        Ok(l2_normalize(slice))
+        let vec = extract_pooled_embedding(&outputs)?;
+        Ok(l2_normalize(&vec))
     }
 
     fn run_ocr(&mut self, path: &Path, max_edge_px: u32) -> Result<String> {
@@ -383,6 +383,52 @@ fn find_file_in_dir(dir: &Path, file_name: &str) -> Option<PathBuf> {
         return Some(nested);
     }
     None
+}
+
+#[cfg(feature = "onnx")]
+fn extract_pooled_embedding(outputs: &ort::session::SessionOutputs<'_>) -> Result<Vec<f32>> {
+    // Prefer explicit pooled embedding outputs (SigLIP 2 ONNX exposes `pooler_output` [1, 768]
+    // alongside `last_hidden_state` [1, 196, 768]).
+    for name in ["pooler_output", "image_embeds", "text_embeds", "embedding"] {
+        if let Some(val) = outputs.get(name) {
+            if let Ok((_, slice)) = val.try_extract_tensor::<f32>() {
+                if !slice.is_empty() {
+                    return Ok(slice.to_vec());
+                }
+            }
+        }
+    }
+    // Fallback: pick any 2D output tensor [1, D] rather than a 3D token sequence.
+    for (_, val) in outputs.iter() {
+        if let Ok((shape, slice)) = val.try_extract_tensor::<f32>() {
+            if shape.len() == 2 && shape[0] == 1 && !slice.is_empty() {
+                return Ok(slice.to_vec());
+            }
+        }
+    }
+    // Last resort: mean-pool a 3D [1, T, D] tensor across tokens T so dimensions always stay D.
+    for (_, val) in outputs.iter() {
+        if let Ok((shape, slice)) = val.try_extract_tensor::<f32>() {
+            if shape.len() == 3 && shape[0] == 1 && shape[1] > 0 && shape[2] > 0 {
+                let tokens = shape[1] as usize;
+                let dim = shape[2] as usize;
+                let mut pooled = vec![0.0f32; dim];
+                for t in 0..tokens {
+                    let row = &slice[t * dim..(t + 1) * dim];
+                    for d in 0..dim {
+                        pooled[d] += row[d];
+                    }
+                }
+                let inv = 1.0 / tokens as f32;
+                for v in &mut pooled {
+                    *v *= inv;
+                }
+                return Ok(pooled);
+            }
+        }
+    }
+    let (_, slice) = outputs[0].try_extract_tensor::<f32>()?;
+    Ok(slice.to_vec())
 }
 
 #[cfg(feature = "onnx")]

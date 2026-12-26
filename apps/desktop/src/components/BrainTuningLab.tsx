@@ -122,14 +122,14 @@ export const BrainTuningLab: React.FC<{ active: boolean }> = ({ active }) => {
     if (!active || !vaultOpen) return;
     let cancelled = false;
     void vaultTransport
-      .query<{ value_json?: string | null } | string | null>('settings.get', {
-        key: 'brain_tuning_dev',
-      })
+      .query<Record<string, unknown>>('vault.settings')
       .then((res) => {
         if (cancelled || !res) return;
-        const raw = typeof res === 'string' ? res : res.value_json;
+        const raw = res.brain_tuning_dev;
         if (!raw) return;
-        const parsed = JSON.parse(raw) as Partial<BrainTuningConfigDto>;
+        const parsed = (
+          typeof raw === 'string' ? JSON.parse(raw) : raw
+        ) as Partial<BrainTuningConfigDto>;
         setCfg((prev) => ({ ...prev, ...parsed }));
       })
       .catch(() => {
@@ -149,7 +149,7 @@ export const BrainTuningLab: React.FC<{ active: boolean }> = ({ active }) => {
     try {
       await vaultTransport.dispatch('settings.set', {
         key: 'brain_tuning_dev',
-        value_json: JSON.stringify(next),
+        value: next,
       });
       setCfg(next);
       await fetchWindow(0, true);

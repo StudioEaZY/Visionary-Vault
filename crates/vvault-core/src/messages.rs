@@ -528,6 +528,11 @@ pub enum SmartFolderQuery {
 pub enum SemanticQuery {
     QueueStatus,
     ModelStatus,
+    DownloadProgress,
+    FailedItems {
+        #[serde(default)]
+        limit: Option<u32>,
+    },
     NextBatch {
         #[serde(default)]
         batch_size: Option<u32>,
@@ -611,6 +616,8 @@ pub struct SearchWindowParams {
     pub group_by: Option<String>,
     #[serde(default)]
     pub search_mode: Option<String>,
+    #[serde(default)]
+    pub skip_semantic: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -955,6 +962,8 @@ pub fn op_catalog() -> Vec<OpSpec> {
         // Semantic Search Batch Queue & Local Brain Models
         spec("semantic.queue_status", OpKind::Query, "Return semantic indexing queue counts by status and models", serde_json::json!({"type":"object"})),
         spec("semantic.model_status", OpKind::Query, "Return installed local ONNX model packs, disk size, and indexing state", serde_json::json!({"type":"object"})),
+        spec("semantic.download_progress", OpKind::Query, "Return live download progress bytes and current file for local ONNX packs", serde_json::json!({"type":"object"})),
+        spec("semantic.failed_items", OpKind::Query, "Return failed semantic index items with error details for logging", serde_json::json!({"type":"object"})),
         spec("semantic.enqueue_dirty", OpKind::Message, "Queue new or modified entries for batch semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.next_batch", OpKind::Query, "Fetch the next read-only batch (default 32) of pending entries for semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.ack_batch", OpKind::Message, "Acknowledge indexed or failed items in the semantic queue", serde_json::json!({"type":"object","required":["items"]})),
@@ -995,7 +1004,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("shadow", "check_volume" | "reconcile_queue")
         | ("eagle", "inspect" | "cleanup_audit")
         | ("smart_folder", "list")
-        | ("semantic", "queue_status" | "model_status" | "next_batch") => Some(serde_json::json!({
+        | ("semantic", "queue_status" | "model_status" | "download_progress" | "failed_items" | "next_batch") => Some(serde_json::json!({
             "domain": domain,
             "query": { "op": action, "params": params_obj }
         })),
@@ -1008,7 +1017,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
             | ("search", "facets")
             | ("folder", "tree_with_counts")
             | ("smart_folder", "list")
-            | ("semantic", "queue_status" | "model_status")
+            | ("semantic", "queue_status" | "model_status" | "download_progress")
             | ("tag", "list_all" | "list_groups")
             | ("field", "list_defs")
             | ("trash", "list_by_policy")

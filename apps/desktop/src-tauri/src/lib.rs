@@ -1280,6 +1280,32 @@ fn build_empty_response(status: u16) -> Response<Vec<u8>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Clean up stale temporary Eagle ghost previews (>1h old) and leftover OCR temp PNGs.
+    std::thread::spawn(|| {
+        if let Some(app_root) = app_state_file().parent() {
+            let ghost_dir = app_root.join("ghost_eagle_preview");
+            if ghost_dir.is_dir() {
+                let stale = std::fs::metadata(&ghost_dir)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_none_or(|age| age > Duration::from_secs(3600));
+                if stale {
+                    let _ = std::fs::remove_dir_all(&ghost_dir);
+                }
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
+            for e in entries.flatten() {
+                let name = e.file_name();
+                let s = name.to_string_lossy();
+                if s.starts_with("vvault_ocr_") && s.ends_with(".png") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
+    });
+
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let msg = format_panic_payload(info.payload());

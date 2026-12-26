@@ -108,22 +108,30 @@ pub fn probe_dimensions(path: &Path, ext: &str) -> Option<(u32, u32)> {
     }
 }
 
-/// Exact port of `vVaultNew/utils/colorUtils.ts` worker quantization + greedy distance scoring.
+/// Upgraded OKLab perceptual palette extraction:
+/// - Ignores transparent pixels (alpha < 200) and suppresses dominant solid border background
+///   colors when the image contains transparency.
+/// - Quantizes up to 100 candidates into OKLab space.
+/// - Deterministically selects maximally distinct hues first (min delta-E >= 0.14), then
+///   fills remaining dynamic slots up to `max_colors` with secondary shades.
 pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> {
     if rgba.len() < 4 || max_colors == 0 {
         return vec![];
     }
     let pixel_count = rgba.len() / 4;
-    let step_pixels = (pixel_count / 4000).max(1);
+    let step_pixels = (pixel_count / 6000).max(1);
     let step = step_pixels * 4;
 
+    let mut transparent_pixels = 0usize;
     let mut counts: HashMap<(u8, u8, u8), usize> = HashMap::new();
-    let bucket = 12.0f64;
+    let bucket = 10.0f64;
 
     let mut i = 0usize;
     while i + 3 < rgba.len() {
         let a = rgba[i + 3];
-        if a >= 128 {
+        if a < 200 {
+            transparent_pixels += 1;
+        } else {
             let q = |v: u8| -> u8 {
                 (((v as f64) / bucket).round() * bucket)
                     .clamp(0.0, 255.0)
@@ -137,40 +145,98 @@ pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> 
 
     let mut candidates: Vec<((u8, u8, u8), usize)> = counts.into_iter().collect();
     candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
-    candidates.truncate(64);
+    candidates.truncate(100);
     if candidates.is_empty() {
         return vec![];
     }
 
-    let mut palette = vec![candidates[0].0];
-    while palette.len() < max_colors && palette.len() < candidates.len() {
-        let mut best: Option<(u8, u8, u8)> = None;
-        let mut best_score = -1.0f64;
+    // If image has notable transparency (>5% sampled pixels), drop near-white/near-black
+    // fringe mat if other colors exist.
+    let sampled_total = (pixel_count / step_pixels).max(1);
+    let has_transparency = transparent_pixels * 20 >= sampled_total;
+    if has_transparency && candidates.len() > 2 {
+        let top = candidates[0].0;
+        let is_extreme_bg = (top.0 >= 242 && top.1 >= 242 && top.2 >= 242)
+            || (top.0 <= 12 && top.1 <= 12 && top.2 <= 12);
+        if is_extreme_bg {
+            candidates.remove(0);
+        }
+    }
 
-        for &(cand, count) in &candidates {
-            if palette.contains(&cand) {
+    let to_oklab = |(r, g, b): (u8, u8, u8)| -> (f64, f64, f64) {
+        let hex = format!("#{r:02x}{g:02x}{b:02x}");
+        if let Ok((_, _, _, l, a, bv)) = crate::db::hex_to_rgb_oklab(&hex) {
+            (l, a, bv)
+        } else {
+            (0.0, 0.0, 0.0)
+        }
+    };
+    type Rgb = (u8, u8, u8);
+    type Oklab = (f64, f64, f64);
+
+    let ok_dist = |p: Oklab, q: Oklab| -> f64 {
+        let dl = p.0 - q.0;
+        let da = p.1 - q.1;
+        let db = p.2 - q.2;
+        (dl * dl + da * da + db * db).sqrt()
+    };
+
+    let cand_lab: Vec<(Rgb, usize, Oklab)> = candidates
+        .into_iter()
+        .map(|(rgb, cnt)| (rgb, cnt, to_oklab(rgb)))
+        .collect();
+
+    // Pass 1: pick maximally distinct hues first (OKLab delta-E >= 0.14).
+    let mut palette: Vec<(Rgb, Oklab)> = vec![(cand_lab[0].0, cand_lab[0].2)];
+    while palette.len() < max_colors && palette.len() < cand_lab.len() {
+        let mut best: Option<(Rgb, Oklab)> = None;
+        let mut best_score = -1.0f64;
+        for &(rgb, count, lab) in &cand_lab {
+            if palette.iter().any(|(prgb, _)| *prgb == rgb) {
                 continue;
             }
-            let mut min_dist = f64::MAX;
-            for &p in &palette {
-                let dr = (cand.0 as f64) - (p.0 as f64);
-                let dg = (cand.1 as f64) - (p.1 as f64);
-                let db = (cand.2 as f64) - (p.2 as f64);
-                let d = (dr * dr + dg * dg + db * db).sqrt();
-                if d < min_dist {
-                    min_dist = d;
-                }
-            }
-            if min_dist < 35.0 {
+            let min_d = palette
+                .iter()
+                .map(|(_, plab)| ok_dist(lab, *plab))
+                .fold(f64::MAX, f64::min);
+            if min_d < 0.14 {
                 continue;
             }
-            let score = min_dist + ((count as f64).ln() * 2.0);
+            let chroma = (lab.1 * lab.1 + lab.2 * lab.2).sqrt();
+            let score = min_d * 2.5 + chroma * 1.4 + (count as f64).ln() * 0.04;
             if score > best_score {
                 best_score = score;
-                best = Some(cand);
+                best = Some((rgb, lab));
             }
         }
+        if let Some(chosen) = best {
+            palette.push(chosen);
+        } else {
+            break;
+        }
+    }
 
+    // Pass 2: if still under dynamic limit, fill remaining slots with secondary distinct shades (>= 0.06).
+    while palette.len() < max_colors && palette.len() < cand_lab.len() {
+        let mut best: Option<(Rgb, Oklab)> = None;
+        let mut best_score = -1.0f64;
+        for &(rgb, count, lab) in &cand_lab {
+            if palette.iter().any(|(prgb, _)| *prgb == rgb) {
+                continue;
+            }
+            let min_d = palette
+                .iter()
+                .map(|(_, plab)| ok_dist(lab, *plab))
+                .fold(f64::MAX, f64::min);
+            if min_d < 0.06 {
+                continue;
+            }
+            let score = min_d * 1.5 + (count as f64).ln() * 0.08;
+            if score > best_score {
+                best_score = score;
+                best = Some((rgb, lab));
+            }
+        }
         if let Some(chosen) = best {
             palette.push(chosen);
         } else {
@@ -180,7 +246,7 @@ pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> 
 
     palette
         .into_iter()
-        .map(|(r, g, b)| format!("#{r:02x}{g:02x}{b:02x}"))
+        .map(|((r, g, b), _)| format!("#{r:02x}{g:02x}{b:02x}"))
         .collect()
 }
 
@@ -918,11 +984,14 @@ fn generate_thumbnail_and_palette_inner(
 
     let width = img.width();
     let height = img.height();
-    let resized = if width > max_dim || height > max_dim {
+    let resized_raw = if width > max_dim || height > max_dim {
         img.resize(max_dim, max_dim, FilterType::Triangle)
     } else {
         img
     };
+    // Normalize 16-bit/CMYK/planar sources (e.g. TIFF) to clean 8-bit RGBA before WebP save.
+    let rgba_small = resized_raw.to_rgba8();
+    let resized = DynamicImage::ImageRgba8(rgba_small.clone());
 
     std::fs::create_dir_all(thumbs_dir)?;
     let thumb_path = thumbs_dir.join(format!("{thumb_key}.webp"));
@@ -936,7 +1005,6 @@ fn generate_thumbnail_and_palette_inner(
         let _ = std::fs::remove_file(&tmp_path);
     }
 
-    let rgba_small = resized.to_rgba8();
     let palette = extract_palette_from_rgba(rgba_small.as_raw(), 7);
 
     Ok(MediaThumbResult {
@@ -1186,5 +1254,35 @@ mod tests {
         let decoded = extracted.expect("should extract embedded 8BIM 1036 JPEG thumbnail");
         assert_eq!(decoded.width(), 32);
         assert_eq!(decoded.height(), 32);
+    }
+
+    #[test]
+    fn oklab_palette_ignores_transparency_and_prefers_distinct_hues() {
+        let mut img = RgbaImage::from_pixel(64, 64, image::Rgba([0, 0, 0, 0]));
+        // Fill most opaque pixels with two close blues, plus a smaller vivid orange block.
+        for y in 0..32 {
+            for x in 0..32 {
+                img.put_pixel(x, y, image::Rgba([30, 80, 210, 255]));
+            }
+        }
+        for y in 0..32 {
+            for x in 32..64 {
+                img.put_pixel(x, y, image::Rgba([36, 86, 215, 255]));
+            }
+        }
+        for y in 32..48 {
+            for x in 0..16 {
+                img.put_pixel(x, y, image::Rgba([240, 120, 20, 255]));
+            }
+        }
+        let palette = extract_palette_from_rgba(&img, 4);
+        assert!(palette.len() >= 2, "expected at least 2 distinct colors, got {palette:?}");
+        // Transparent background (#000000) must not dominate or appear.
+        assert!(!palette.contains(&"#000000".to_string()), "transparent bg leaked: {palette:?}");
+        // Vivid orange must appear before filling with the second near-identical blue.
+        assert!(
+            palette.iter().take(2).any(|h| h.starts_with("#f") || h.starts_with("#e")),
+            "expected distinct warm hue in top 2, got {palette:?}"
+        );
     }
 }

@@ -70,6 +70,7 @@ export default defineConfig({
     exclude: [...praxisVite.optimizeDeps.exclude, '@awe/core', '@awe/dom', '@awe/react'],
   },
   build: {
+    chunkSizeWarningLimit: 750,
     rollupOptions: {
       output: {
         manualChunks(id) {

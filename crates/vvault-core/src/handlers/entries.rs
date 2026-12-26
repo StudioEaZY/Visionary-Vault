@@ -437,10 +437,61 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 rows
             };
 
+            let targets: Vec<RegenRow> = targets.into_iter().take(200).collect();
+            if targets.len() > 8 {
+                let queued = targets.len();
+                let vdir = vault.vault_dir.clone();
+                let _ = std::thread::Builder::new()
+                    .name("vvault-regen-thumbs".into())
+                    .spawn(move || {
+                        let Ok(bg_db) = VaultDb::open(&vdir) else {
+                            return;
+                        };
+                        for (eid, root_abs, rel_path, ext, thumb_key) in targets {
+                            let src = std::path::PathBuf::from(root_abs).join(rel_path);
+                            if !src.is_file() {
+                                continue;
+                            }
+                            if force {
+                                let old = crate::storage::entry_thumb_path(&vdir, &thumb_key);
+                                let _ = std::fs::remove_file(old);
+                            } else if crate::storage::resolve_existing_thumb(&vdir, &thumb_key)
+                                .is_some()
+                            {
+                                continue;
+                            }
+                            if let Ok(meta) = crate::media::generate_entry_thumbnail_and_palette(
+                                &src, &ext, &vdir, &thumb_key, 320,
+                            ) {
+                                if meta.thumb_written {
+                                    let _ = crate::media::store_visual_hash_for_thumb(
+                                        &bg_db.writer,
+                                        &vdir,
+                                        eid,
+                                        &thumb_key,
+                                    );
+                                }
+                            }
+                        }
+                    });
+                return Ok((
+                    json!({
+                        "regenerated": 0,
+                        "queued": queued,
+                        "background": true,
+                        "failed": 0,
+                        "entry_ids": []
+                    }),
+                    StateDelta::default(),
+                    vec![],
+                    None,
+                ));
+            }
+
             let mut regenerated = 0usize;
             let mut failed = 0usize;
             let mut updated_ids = Vec::new();
-            for (eid, root_abs, rel_path, ext, thumb_key) in targets.into_iter().take(200) {
+            for (eid, root_abs, rel_path, ext, thumb_key) in targets {
                 let src = std::path::PathBuf::from(root_abs).join(rel_path);
                 if !src.is_file() {
                     continue;

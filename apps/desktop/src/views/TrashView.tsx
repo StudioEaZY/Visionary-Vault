@@ -15,6 +15,7 @@ import {
 } from '../components/VaultContextMenu';
 import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
 import { useVaultStore } from '../store/vaultStore';
+import { useAppPreferences } from '../store/preferencesStore';
 import { sharedStyles } from '../styles/shared';
 import { StudioDialog } from '../components/StudioDialog';
 import { SoulReleaseEffect } from '../components/trash/SoulReleaseEffect';
@@ -178,27 +179,38 @@ const styles = stylex.create({
   },
 });
 
-const POLICY_COLUMNS: Array<{
-  policy: TrashPolicy;
-  title: string;
-  subtitle: string;
-}> = [
-  {
-    policy: 'today',
+const POLICY_META: Record<TrashPolicy, { title: string; subtitle: string; label: string }> = {
+  today: {
     title: 'Clear End of Today',
     subtitle: 'Short buffer before metadata purge',
+    label: 'Today',
   },
-  {
-    policy: '14d',
+  '7d': {
+    title: '7-Day Staging',
+    subtitle: 'One-week recovery window',
+    label: '7 Days',
+  },
+  '14d': {
     title: '14-Day Staging',
-    subtitle: 'Default retention window',
+    subtitle: 'Two-week recovery window',
+    label: '14 Days',
   },
-  {
-    policy: 'forever',
+  '30d': {
+    title: '30-Day Staging',
+    subtitle: 'One-month recovery window',
+    label: '30 Days',
+  },
+  '60d': {
+    title: '60-Day Staging',
+    subtitle: 'Two-month recovery window',
+    label: '60 Days',
+  },
+  forever: {
     title: 'Keep in Trash',
     subtitle: 'Held indefinitely until manual purge',
+    label: 'Forever',
   },
-];
+};
 
 const ALL_POLICY_OPTIONS: Array<{ value: TrashPolicy; label: string }> = [
   { value: 'today', label: 'Today' },
@@ -208,6 +220,8 @@ const ALL_POLICY_OPTIONS: Array<{ value: TrashPolicy; label: string }> = [
   { value: '60d', label: '60 Days' },
   { value: 'forever', label: 'Forever' },
 ];
+
+const STAGING_ORDER: TrashPolicy[] = ['7d', '14d', '30d', '60d'];
 
 interface TrashSelectionKey {
   kind: 'entry' | 'folder';
@@ -395,10 +409,49 @@ export const TrashView: React.FC = () => {
     return () => cancelAnimationFrame(raf);
   }, [incineratorActive]);
 
-  const bucketForPolicy = (raw?: string | null): 'today' | '14d' | 'forever' => {
-    if (raw === 'today' || raw === 'forever') return raw;
-    return '14d';
+  const trashDefaultPolicy = useAppPreferences((s) => s.preferences.trashDefaultPolicy);
+
+  const normalizePolicy = (raw?: string | null): TrashPolicy => {
+    if (
+      raw === 'today' ||
+      raw === '7d' ||
+      raw === '14d' ||
+      raw === '30d' ||
+      raw === '60d' ||
+      raw === 'forever'
+    ) {
+      return raw;
+    }
+    return trashDefaultPolicy;
   };
+
+  const policyColumns = useMemo(() => {
+    const activeStaging = new Set<TrashPolicy>();
+    if (STAGING_ORDER.includes(trashDefaultPolicy)) {
+      activeStaging.add(trashDefaultPolicy);
+    } else {
+      activeStaging.add('14d');
+    }
+    for (const e of trashData.entries) {
+      const p = normalizePolicy(e.deletion_policy);
+      if (STAGING_ORDER.includes(p)) activeStaging.add(p);
+    }
+    for (const f of trashData.folders) {
+      const p = normalizePolicy(f.deletion_policy);
+      if (STAGING_ORDER.includes(p)) activeStaging.add(p);
+    }
+    const ordered: TrashPolicy[] = [
+      'today',
+      ...STAGING_ORDER.filter((p) => activeStaging.has(p)),
+      'forever',
+    ];
+    return ordered.map((policy) => ({
+      policy,
+      title: POLICY_META[policy].title,
+      subtitle: POLICY_META[policy].subtitle,
+      isDefault: policy === trashDefaultPolicy,
+    }));
+  }, [trashDefaultPolicy, trashData.entries, trashData.folders]);
 
   const salvageItems = useVaultStore((s) => s.salvageData.window);
   const triggerSoulRelease = (entryIds: number[]) => {
@@ -435,12 +488,12 @@ export const TrashView: React.FC = () => {
   // range across both entries and folders, including across retention columns.
   const flatTrashItems = useMemo<TrashSelectionKey[]>(() => {
     const out: TrashSelectionKey[] = [];
-    for (const col of POLICY_COLUMNS) {
+    for (const col of policyColumns) {
       const folders = trashData.folders.filter(
-        (f) => bucketForPolicy(f.deletion_policy) === col.policy,
+        (f) => normalizePolicy(f.deletion_policy) === col.policy,
       );
       const entries = trashData.entries.filter(
-        (e) => bucketForPolicy(e.deletion_policy) === col.policy,
+        (e) => normalizePolicy(e.deletion_policy) === col.policy,
       );
       const rows = buildTrashRows(folders, entries);
       for (const row of rows) {
@@ -452,7 +505,7 @@ export const TrashView: React.FC = () => {
       }
     }
     return out;
-  }, [trashData]);
+  }, [trashData, policyColumns]);
 
   const selectRange = (
     anchor: TrashSelectionKey,
@@ -631,8 +684,12 @@ export const TrashView: React.FC = () => {
           <span {...stylex.props(styles.pulseDot)} />
           <Trash2 size={16} color="#fca5a5" />
           <PraxisText size="sm" weight="bold">
-            3-Column Retention Trash
+            Retention Trash
           </PraxisText>
+          <PraxisBadge
+            label={`Default: ${POLICY_META[trashDefaultPolicy]?.label ?? trashDefaultPolicy}`}
+            variant="info"
+          />
           <PraxisBadge
             label={`${trashData.entries.length} Entries · ${trashData.folders.length} Folders`}
             variant="error"
@@ -673,12 +730,12 @@ export const TrashView: React.FC = () => {
       </div>
 
       <div {...stylex.props(styles.columns)} style={{ position: 'relative', zIndex: 1 }}>
-        {POLICY_COLUMNS.map((col) => {
+        {policyColumns.map((col) => {
           const colEntries = trashData.entries.filter(
-            (e) => bucketForPolicy(e.deletion_policy) === col.policy,
+            (e) => normalizePolicy(e.deletion_policy) === col.policy,
           );
           const colFolders = trashData.folders.filter(
-            (f) => bucketForPolicy(f.deletion_policy) === col.policy,
+            (f) => normalizePolicy(f.deletion_policy) === col.policy,
           );
           const colRows = buildTrashRows(colFolders, colEntries);
           const isPolicyDropHot =
@@ -727,6 +784,7 @@ export const TrashView: React.FC = () => {
                   <PraxisText size="sm" weight="semibold">
                     {col.title}
                   </PraxisText>
+                  {col.isDefault && <PraxisBadge label="Default" variant="info" />}
                 </div>
                 <PraxisBadge
                   label={`${colEntries.length + colFolders.length}`}
@@ -879,12 +937,8 @@ export const TrashView: React.FC = () => {
                         <PraxisSelect
                           size="sm"
                           ariaLabel={`Policy for ${entry.title}`}
-                          value={col.policy}
-                          options={[
-                            { value: 'today', label: 'Today' },
-                            { value: '14d', label: '14 Days' },
-                            { value: 'forever', label: 'Forever' },
-                          ]}
+                          value={normalizePolicy(entry.deletion_policy)}
+                          options={ALL_POLICY_OPTIONS}
                           onChange={(p) =>
                             void setTrashPolicy([entry.id], [], p as TrashPolicy)
                           }

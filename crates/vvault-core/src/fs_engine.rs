@@ -817,11 +817,16 @@ fn ensure_and_assign_mirrored_folder(
     if parts.is_empty() {
         return Ok(false);
     }
-    // Skip Eagle .info/.library internal paths so we never pollute virtual folders
-    if parts
-        .iter()
-        .any(|p| p.ends_with(".library") || p.ends_with(".info"))
-    {
+    // Skip Eagle .info/.library internal paths and vVault internal storage folders
+    if parts.iter().any(|p| {
+        let lc = p.to_ascii_lowercase();
+        lc.ends_with(".library")
+            || lc.ends_with(".info")
+            || matches!(
+                lc.as_str(),
+                "shadow" | "shadows" | "clipboard" | ".vvault" | "thumbs" | "snapshots"
+            )
+    }) {
         return Ok(false);
     }
     let dir_parts = &parts[..parts.len().saturating_sub(1)];

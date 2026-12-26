@@ -81,14 +81,23 @@ impl FuzzyVocab {
         }
     }
 
-    /// Finds closest matching terms within `max_dist` Damerau-Levenshtein edits.
+    /// Finds closest matching terms within length-scaled Damerau-Levenshtein edits.
+    /// Short words (<=3 chars) require exact match (preventing `cat` -> `Artboard`);
+    /// 4-6 chars allow edit distance 1 (catching `syle` -> `style`); 7+ allow up to `max_dist`.
     pub fn lookup(&self, query: &str, max_dist: usize, limit: usize) -> Vec<FuzzyMatch> {
         let q = query.trim().to_ascii_lowercase();
         let q_len = q.chars().count();
         if q_len < 3 {
             return vec![];
         }
-        let cap_dist = max_dist.min(self.max_edit_distance).max(1);
+        let len_cap = if q_len <= 3 {
+            0
+        } else if q_len <= 6 {
+            1
+        } else {
+            2
+        };
+        let cap_dist = max_dist.min(self.max_edit_distance).min(len_cap);
         let mut candidate_indices: HashSet<u32> = HashSet::new();
 
         // Direct exact check
@@ -99,7 +108,7 @@ impl FuzzyVocab {
                 distance: 0,
                 frequency: freq,
             }];
-            if limit <= 1 {
+            if limit <= 1 || cap_dist == 0 {
                 return out;
             }
             // Still gather close neighbors for query expansion
@@ -120,6 +129,10 @@ impl FuzzyVocab {
             return out;
         }
 
+        if cap_dist == 0 {
+            return vec![];
+        }
+
         if let Some(bucket) = self.deletes.get(&q) {
             candidate_indices.extend(bucket.iter().copied());
         }
@@ -132,6 +145,32 @@ impl FuzzyVocab {
         }
 
         let mut matches = self.score_candidates(&q, candidate_indices, cap_dist);
+        if matches.is_empty() && q_len >= 4 {
+            // Phonetic Soundex rescue when edit-distance misses a homophone/spelling variant.
+            let q_sx = soundex(&q);
+            let mut phonetic = Vec::new();
+            for (idx, term) in self.term_list.iter().enumerate() {
+                if term.chars().count() >= 4 && soundex(term) == q_sx {
+                    let dist = damerau_levenshtein(&q, term);
+                    if dist <= 3 {
+                        phonetic.push(FuzzyMatch {
+                            term: term.clone(),
+                            distance: dist,
+                            frequency: self.terms.get(term).copied().unwrap_or(1),
+                        });
+                    }
+                }
+                if idx > 20_000 {
+                    break;
+                }
+            }
+            phonetic.sort_by(|a, b| {
+                a.distance
+                    .cmp(&b.distance)
+                    .then_with(|| b.frequency.cmp(&a.frequency))
+            });
+            matches = phonetic;
+        }
         matches.truncate(limit);
         matches
     }
@@ -226,4 +265,117 @@ pub fn damerau_levenshtein(a: &str, b: &str) -> usize {
         prev.clone_from(&cur);
     }
     prev[m]
+}
+
+/// Lightweight American Soundex phonetic code (4 chars) for spelling-variant recall.
+pub fn soundex(word: &str) -> [u8; 4] {
+    let mut out = [b'0'; 4];
+    let bytes: Vec<u8> = word
+        .bytes()
+        .filter(|b| b.is_ascii_alphabetic())
+        .map(|b| b.to_ascii_uppercase())
+        .collect();
+    let Some(&first) = bytes.first() else {
+        return out;
+    };
+    out[0] = first;
+    let code = |b: u8| -> u8 {
+        match b {
+            b'B' | b'F' | b'P' | b'V' => b'1',
+            b'C' | b'G' | b'J' | b'K' | b'Q' | b'S' | b'X' | b'Z' => b'2',
+            b'D' | b'T' => b'3',
+            b'L' => b'4',
+            b'M' | b'N' => b'5',
+            b'R' => b'6',
+            _ => 0,
+        }
+    };
+    let mut prev = code(first);
+    let mut pos = 1;
+    for &b in &bytes[1..] {
+        let c = code(b);
+        if c != 0 && c != prev {
+            out[pos] = c;
+            pos += 1;
+            if pos == 4 {
+                break;
+            }
+        }
+        if !matches!(b, b'H' | b'W') {
+            prev = c;
+        }
+    }
+    out
+}
+
+const SYNONYM_GROUPS: &[&[&str]] = &[
+    &["stag", "deer", "buck", "elk", "antler", "doe"],
+    &["drawing", "painting", "illustration", "sketch", "artwork", "art"],
+    &["cat", "kitten", "feline", "kitty", "tabby"],
+    &["dog", "puppy", "canine", "hound"],
+    &["wolf", "wolves", "lupine"],
+    &["car", "vehicle", "auto", "automobile", "sedan"],
+    &["ui", "interface", "wireframe", "mockup", "screen", "layout"],
+    &["dark", "night", "noir", "moody", "shadow"],
+    &["light", "bright", "sunny", "daylight"],
+    &["portrait", "headshot", "face", "character"],
+    &["landscape", "scenery", "vista", "mountain", "horizon"],
+    &["logo", "brand", "emblem", "badge", "icon", "mark"],
+    &["font", "typeface", "typography", "lettering"],
+    &["photo", "photograph", "picture", "snapshot"],
+    &["video", "clip", "film", "movie", "footage", "animation"],
+    &["dragon", "wyvern", "drake"],
+    &["forest", "woods", "trees", "jungle"],
+    &["ocean", "sea", "water", "waves", "beach"],
+    &["retro", "vintage", "classic", "nostalgic"],
+    &["minimal", "minimalist", "clean", "simple"],
+];
+
+/// Returns related conceptual synonyms for a lowercase token (excluding the token itself).
+pub fn expand_synonyms(token: &str) -> Vec<&'static str> {
+    let q = token.trim().to_ascii_lowercase();
+    let mut out = Vec::new();
+    for group in SYNONYM_GROUPS {
+        if group.iter().any(|&w| w == q) {
+            for &w in *group {
+                if w != q && !out.contains(&w) {
+                    out.push(w);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn length_scaled_fuzzy_rejects_short_false_positives_and_matches_typos() {
+        let mut vocab = FuzzyVocab::new(2);
+        vocab.insert_term("Artboard");
+        vocab.insert_term("style");
+        vocab.insert_term("illustration");
+
+        let cat_hits = vocab.lookup("cat", 2, 10);
+        assert!(
+            cat_hits.iter().all(|m| m.term != "artboard"),
+            "short query 'cat' must not fuzzy-match 'artboard', got {cat_hits:?}"
+        );
+
+        let syle_hits = vocab.lookup("syle", 2, 10);
+        assert!(
+            syle_hits.iter().any(|m| m.term == "style"),
+            "typo 'syle' must fuzzy-match 'style', got {syle_hits:?}"
+        );
+    }
+
+    #[test]
+    fn synonym_expansion_includes_conceptual_matches() {
+        let stag = expand_synonyms("stag");
+        assert!(stag.contains(&"deer"));
+        let draw = expand_synonyms("drawing");
+        assert!(draw.contains(&"illustration"));
+    }
 }

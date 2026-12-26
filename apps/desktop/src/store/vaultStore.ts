@@ -441,6 +441,7 @@ export interface VaultStoreState {
   searchMode: SearchMode;
   groupHeaders: GroupHeaderDto[];
   lastRouteProfile: string | null;
+  searchRefining: boolean;
   reverseImageFilter: {
     entryId?: number;
     imageBase64?: string;
@@ -863,6 +864,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   searchMode: 'auto',
   groupHeaders: [],
   lastRouteProfile: null,
+  searchRefining: false,
   reverseImageFilter: null,
   filters: INITIAL_SESSION.filters
     ? { ...DEFAULT_FILTERS, ...INITIAL_SESSION.filters }
@@ -1451,7 +1453,20 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
 
     try {
-      const params = buildSearchParams(get(), alignedOffset, nextSeq);
+      const curState = get();
+      const shouldProgressiveSemantic =
+        reset &&
+        alignedOffset === 0 &&
+        Boolean(curState.searchText.trim()) &&
+        curState.groupBy === 'none' &&
+        (curState.searchMode === 'auto' ||
+          curState.searchMode === 'hybrid' ||
+          curState.searchMode === 'semantic');
+
+      const params = buildSearchParams(curState, alignedOffset, nextSeq);
+      if (shouldProgressiveSemantic) {
+        params.skip_semantic = true;
+      }
       const res = await vaultTransport.query<SearchWindowResult>(
         'search.window',
         params as unknown as Record<string, unknown>,
@@ -1478,13 +1493,46 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           loadingPages: nextLoading,
           groupHeaders: res.group_headers ?? [],
           lastRouteProfile: res.route_profile ?? null,
+          searchRefining: shouldProgressiveSemantic,
         };
       });
+
+      if (shouldProgressiveSemantic) {
+        const semParams = buildSearchParams(get(), 0, nextSeq);
+        semParams.skip_semantic = false;
+        void vaultTransport
+          .query<SearchWindowResult & { semantic_fused?: boolean }>(
+            'search.window',
+            semParams as unknown as Record<string, unknown>,
+          )
+          .then((semRes) => {
+            if (semRes.query_seq !== get().querySeq) return;
+            if (!semRes.semantic_fused) {
+              set({ searchRefining: false });
+              return;
+            }
+            const nextCards: Record<number, EntryCardDto> = {};
+            semRes.window.forEach((card, i) => {
+              nextCards[semRes.offset + i] = card;
+            });
+            set({
+              totalCount: semRes.total_count,
+              cardsByIndex: nextCards,
+              loadedPages: { 0: true },
+              loadingPages: {},
+              lastRouteProfile: semRes.route_profile ?? null,
+              searchRefining: false,
+            });
+          })
+          .catch(() => {
+            if (nextSeq === get().querySeq) set({ searchRefining: false });
+          });
+      }
     } catch (err) {
       set((st) => {
         const nextLoading = { ...st.loadingPages };
         delete nextLoading[page];
-        return { loadingPages: nextLoading };
+        return { loadingPages: nextLoading, searchRefining: false };
       });
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -2615,7 +2663,52 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     const prefs = useAppPreferences.getState().preferences;
     const resolvedPolicy = explicitPolicy ?? prefs.trashDefaultPolicy;
     if (prefs.confirmDeletions) {
-      const ok = await useConfirmStore.getState().askTrashConfirm(entryIds.length, resolvedPolicy);
+      let folderGroups: Array<{ folderNames: string[]; count: number }> | undefined;
+      try {
+        const folderNameById = new Map<string, string>();
+        const walkFolders = (nodes: FolderTreeNodeDto[]) => {
+          for (const n of nodes) {
+            folderNameById.set(n.id, n.name);
+            if (n.children?.length) walkFolders(n.children);
+          }
+        };
+        walkFolders(get().folders);
+        const sampleIds = entryIds.slice(0, 40);
+        const details = await Promise.all(
+          sampleIds.map((id) =>
+            vaultTransport
+              .query<EntryDetailDto>('entry.get_detail', { entry_id: id })
+              .catch(() => null),
+          ),
+        );
+        const groupMap = new Map<string, { folderNames: string[]; count: number }>();
+        for (const d of details) {
+          if (!d) continue;
+          const names =
+            d.folders.length > 0
+              ? d.folders
+                  .map((f) => folderNameById.get(f.id) || f.name || 'Unknown')
+                  .sort()
+              : ['Uncategorized'];
+          const sig = names.join('|');
+          const cur = groupMap.get(sig);
+          if (cur) cur.count += 1;
+          else groupMap.set(sig, { folderNames: names, count: 1 });
+        }
+        if (entryIds.length > sampleIds.length) {
+          const remaining = entryIds.length - sampleIds.length;
+          groupMap.set('__more__', {
+            folderNames: [`+${remaining} more item(s)`],
+            count: remaining,
+          });
+        }
+        folderGroups = Array.from(groupMap.values());
+      } catch {
+        folderGroups = undefined;
+      }
+      const ok = await useConfirmStore
+        .getState()
+        .askTrashConfirm(entryIds.length, resolvedPolicy, entryIds, folderGroups);
       if (!ok) return false;
     }
     await get().softDeleteEntries(entryIds, resolvedPolicy);

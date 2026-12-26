@@ -5,6 +5,7 @@ import {
   CheckSquare,
   CloudOff,
   Copy,
+  EyeOff,
   FileQuestion,
   FileSearch,
   FolderInput,
@@ -26,14 +27,28 @@ import {
   PraxisTextInput,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
+import {
+  canShowContextualConsent,
+  ContextualConsentModal,
+} from '../components/ContextualConsentModal';
 import { StudioDialog } from '../components/StudioDialog';
 import { copyText } from '../clipboard/clipboardActions';
 import { useVaultStore } from '../store/vaultStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
 import { vaultTransport, type RelinkItemDto } from '../transport';
 
-type FilterChip = 'all' | 'auto' | 'ambiguous' | 'unmatched' | 'cloud' | 'shadow';
+type FilterChip = 'all' | 'auto' | 'ambiguous' | 'unmatched' | 'cloud' | 'shadow' | 'ignored';
 type GroupMode = 'none' | 'root' | 'folder' | 'status';
+
+function matchesIgnorePattern(filename: string, patterns: string[]): boolean {
+  const lower = filename.toLowerCase();
+  return patterns.some((raw) => {
+    const pat = raw.trim().toLowerCase();
+    if (!pat) return false;
+    if (pat.startsWith('*.')) return lower.endsWith(pat.slice(1));
+    return lower === pat || lower.includes(pat);
+  });
+}
 
 interface DryRunPreview {
   matched_count: number;
@@ -365,6 +380,70 @@ export const RelinkWorkbenchView: React.FC = () => {
     ids: number[];
   } | null>(null);
 
+  // Per-vault relink ignore patterns + local-first contextual consent prompt
+  const [ignorePatterns, setIgnorePatterns] = useState<string[]>([]);
+  const [consentPayload, setConsentPayload] = useState<{
+    pattern: string;
+    ext: string;
+    action: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void vaultTransport
+      .query<Record<string, unknown>>('vault.settings', {})
+      .then((res) => {
+        if (!alive) return;
+        const raw = res?.relink_ignore_patterns;
+        if (Array.isArray(raw)) {
+          setIgnorePatterns(raw.filter((v): v is string => typeof v === 'string'));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const saveIgnorePatterns = useCallback(
+    async (next: string[]) => {
+      setIgnorePatterns(next);
+      try {
+        await vaultTransport.dispatch('settings.set', {
+          key: 'relink_ignore_patterns',
+          value: next,
+        });
+      } catch (err) {
+        addToast(`Failed to save ignore patterns: ${String(err)}`, 'error');
+      }
+    },
+    [addToast],
+  );
+
+  const handleIgnoreItems = useCallback(
+    async (items: RelinkItemDto[]) => {
+      if (items.length === 0) return;
+      const additions = Array.from(
+        new Set(items.map((it) => it.filename.trim().toLowerCase()).filter(Boolean)),
+      );
+      const merged = Array.from(new Set([...ignorePatterns, ...additions]));
+      await saveIgnorePatterns(merged);
+      setSelectedIds(new Set());
+      addToast(`Ignored ${additions.length} pattern(s) in Relink`, 'info');
+      const firstExt = (items[0].ext || '').toLowerCase() || 'unknown';
+      const firstName = items[0].filename.toLowerCase();
+      const generalized = firstName.startsWith('config.') ? 'config.*' : `*.${firstExt}`;
+      if (canShowContextualConsent('relink_ignore')) {
+        setConsentPayload({
+          pattern: generalized,
+          ext: firstExt,
+          action: 'ignore',
+        });
+      }
+    },
+    [ignorePatterns, saveIgnorePatterns, addToast],
+  );
+
   const reloadAll = useCallback(async () => {
     await Promise.all([refreshSidebarData(), fetchWindow(0, true)]);
   }, [refreshSidebarData, fetchWindow]);
@@ -376,7 +455,14 @@ export const RelinkWorkbenchView: React.FC = () => {
     let unmatched = 0;
     let cloud = 0;
     let shadow = 0;
+    let ignored = 0;
+    let activeTotal = 0;
     for (const item of relinkQueue) {
+      if (matchesIgnorePattern(item.filename, ignorePatterns)) {
+        ignored += 1;
+        continue;
+      }
+      activeTotal += 1;
       if (item.link_status === 'cloud_offline') cloud += 1;
       if (item.shadow_mode && item.shadow_mode !== 'none') shadow += 1;
       const cls = classifyItem(item);
@@ -384,8 +470,8 @@ export const RelinkWorkbenchView: React.FC = () => {
       else if (cls === 'ambiguous') ambiguous += 1;
       else unmatched += 1;
     }
-    return { total: relinkQueue.length, auto, ambiguous, unmatched, cloud, shadow };
-  }, [relinkQueue]);
+    return { total: activeTotal, auto, ambiguous, unmatched, cloud, shadow, ignored };
+  }, [relinkQueue, ignorePatterns]);
 
   // Suggest common old prefixes from roots & last_known_abs_path
   const prefixOptions = useMemo(() => {
@@ -415,6 +501,12 @@ export const RelinkWorkbenchView: React.FC = () => {
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return relinkQueue.filter((item) => {
+      const isIgnored = matchesIgnorePattern(item.filename, ignorePatterns);
+      if (filterChip === 'ignored') {
+        if (!isIgnored) return false;
+      } else if (isIgnored) {
+        return false;
+      }
       if (filterChip === 'auto' && classifyItem(item) !== 'auto') return false;
       if (filterChip === 'ambiguous' && classifyItem(item) !== 'ambiguous') return false;
       if (filterChip === 'unmatched' && classifyItem(item) !== 'unmatched') return false;
@@ -429,7 +521,7 @@ export const RelinkWorkbenchView: React.FC = () => {
         (item.folder_names ?? []).some((f) => f.toLowerCase().includes(q))
       );
     });
-  }, [relinkQueue, filterChip, search]);
+  }, [relinkQueue, filterChip, search, ignorePatterns]);
 
   const groupedItems = useMemo(() => {
     if (groupMode === 'none') {
@@ -762,6 +854,7 @@ export const RelinkWorkbenchView: React.FC = () => {
               ['unmatched', `Unmatched (${counts.unmatched})`],
               ['cloud', `Cloud (${counts.cloud})`],
               ['shadow', `Shadow (${counts.shadow})`],
+              ['ignored', `Ignored (${counts.ignored})`],
             ] as Array<[FilterChip, string]>
           ).map(([key, label]) => (
             <button
@@ -829,6 +922,17 @@ export const RelinkWorkbenchView: React.FC = () => {
                         icon={<Link2 size={12} />}
                   isDisabled={busy || selectedAutoCount === 0}
                   onClick={() => void handleAutoRelink(selectedArray)}
+                />
+                <PraxisButton
+                  label="Ignore Selected"
+                  variant="ghost"
+                  icon={<EyeOff size={12} />}
+                  isDisabled={busy}
+                  onClick={() =>
+                    void handleIgnoreItems(
+                      relinkQueue.filter((i) => selectedIds.has(i.entry_id)),
+                    )
+                  }
                 />
                 <PraxisButton
                   label="Trash Selected"
@@ -982,6 +1086,27 @@ export const RelinkWorkbenchView: React.FC = () => {
                             void copyText(txt).then(() => addToast('Path copied', 'info'));
                           }}
                         />
+                        {filterChip === 'ignored' ? (
+                          <PraxisButton
+                            label="Unignore"
+                            variant="ghost"
+                            icon={<RefreshCw size={12} />}
+                            onClick={() => {
+                              const next = ignorePatterns.filter(
+                                (p) => !matchesIgnorePattern(item.filename, [p]),
+                              );
+                              void saveIgnorePatterns(next);
+                              addToast(`Restored ${item.filename} to Relink queue`, 'info');
+                            }}
+                          />
+                        ) : (
+                          <PraxisButton
+                            label="Ignore"
+                            variant="ghost"
+                            icon={<EyeOff size={12} />}
+                            onClick={() => void handleIgnoreItems([item])}
+                          />
+                        )}
                         <PraxisButton
                           label="Trash"
                           variant="ghost"
@@ -1260,6 +1385,20 @@ export const RelinkWorkbenchView: React.FC = () => {
           </PraxisText>
         </StudioDialog>
       )}
+
+      <ContextualConsentModal
+        isOpen={consentPayload !== null}
+        touchpointId="relink_ignore"
+        title="Share Anonymized Ignore Pattern?"
+        explanation="Help improve vVault's default auto-ignore list for missing files (like config.json). Nothing is sent automatically. Below is the exact JSON payload if you choose to share it."
+        payload={consentPayload ?? { pattern: '*.json', ext: 'json', action: 'ignore' }}
+        onDecision={(accepted) => {
+          setConsentPayload(null);
+          if (accepted) {
+            addToast('Thank you! Pattern queued locally for review.', 'info');
+          }
+        }}
+      />
     </div>
   );
 };

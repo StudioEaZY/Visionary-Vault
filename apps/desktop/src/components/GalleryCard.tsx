@@ -451,10 +451,16 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const ext = card.ext.toLowerCase();
     const hoverPreviewMode = useAppPreferences((state) => state.preferences.hoverPreviewMode);
     const hoverPreviewAnchor = useAppPreferences((state) => state.preferences.hoverPreviewAnchor);
+    const lightboxOpen = useVaultStore((state) => state.lightboxEntryId !== null);
+    const activeMediaId = useHoverPreviewStore((state) => state.activeMediaId);
+    const setActiveMediaId = useHoverPreviewStore((state) => state.setActiveMediaId);
     const [hoverActive, setHoverActive] = useState(false);
     const [imgFailed, setImgFailed] = useState(false);
+    const [imgRetry, setImgRetry] = useState(0);
+    const retryTimerRef = useRef<number | null>(null);
     const [videoHover, setVideoHover] = useState(false);
     const [audioHover, setAudioHover] = useState(false);
+    const [textSnippet, setTextSnippet] = useState<string | null>(null);
     const [animatedHover, setAnimatedHover] = useState(false);
     const [modelHover, setModelHover] = useState(false);
     const [modelReady, setModelReady] = useState(false);
@@ -467,6 +473,11 @@ export const GalleryCard = React.memo<GalleryCardProps>(
 
     useEffect(() => {
       setImgFailed(false);
+      setImgRetry(0);
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
       setVideoHover(false);
       setAudioHover(false);
       setAnimatedHover(false);
@@ -476,19 +487,70 @@ export const GalleryCard = React.memo<GalleryCardProps>(
       setHoverActive(false);
     }, [card.id, card.thumb_key]);
 
+    // Stop/mute preview media immediately whenever Lightbox opens or another card plays.
+    useEffect(() => {
+      if (lightboxOpen || (activeMediaId !== null && activeMediaId !== card.id)) {
+        if (audioHover) setAudioHover(false);
+        if (videoHover) setVideoHover(false);
+        const audio = hoverAudioRef.current;
+        if (audio) {
+          audio.pause();
+          audio.muted = true;
+          audio.currentTime = 0;
+        }
+        const video = hoverVideoRef.current;
+        if (video) {
+          video.pause();
+          video.muted = true;
+          video.currentTime = 0;
+        }
+      }
+    }, [lightboxOpen, activeMediaId, card.id, audioHover, videoHover]);
+
+    useEffect(() => {
+      if (videoHover && !lightboxOpen) {
+        setActiveMediaId(card.id);
+      } else if (!audioHover && useHoverPreviewStore.getState().activeMediaId === card.id) {
+        setActiveMediaId(null);
+      }
+    }, [videoHover, audioHover, lightboxOpen, card.id, setActiveMediaId]);
+
     useEffect(() => {
       const audio = hoverAudioRef.current;
       if (!audio) return;
-      if (audioHover) {
+      if (audioHover && !lightboxOpen) {
+        setActiveMediaId(card.id);
+        audio.muted = false;
         audio.currentTime = 0;
         const playPromise = audio.play();
         if (playPromise) void playPromise.catch(() => {});
       } else {
         audio.pause();
+        audio.muted = true;
         audio.currentTime = 0;
         setMediaProgress(0);
+        if (useHoverPreviewStore.getState().activeMediaId === card.id) {
+          setActiveMediaId(null);
+        }
       }
-    }, [audioHover]);
+    }, [audioHover, lightboxOpen, card.id, setActiveMediaId]);
+
+    useEffect(() => {
+      if (!DOC_CODE_EXTS.has(ext) || textSnippet !== null) return;
+      let alive = true;
+      const url = vaultTransport.resolveAssetUrl(card.id);
+      void fetch(url, { headers: { Range: 'bytes=0-1200' } })
+        .then((r) => (r.ok ? r.text() : ''))
+        .then((raw) => {
+          if (alive) setTextSnippet(raw.slice(0, 600));
+        })
+        .catch(() => {
+          if (alive) setTextSnippet('');
+        });
+      return () => {
+        alive = false;
+      };
+    }, [ext, card.id, textSnippet]);
 
     useEffect(() => {
       if (!modelHover || modelReady) return;
@@ -514,9 +576,26 @@ export const GalleryCard = React.memo<GalleryCardProps>(
         if (copyTimerRef.current !== null) {
           window.clearTimeout(copyTimerRef.current);
         }
+        if (retryTimerRef.current !== null) {
+          window.clearTimeout(retryTimerRef.current);
+        }
       },
       [],
     );
+
+    const handleThumbError = () => {
+      if (imgRetry < 3) {
+        const delay = imgRetry === 0 ? 1500 : imgRetry === 1 ? 4000 : 8000;
+        if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = window.setTimeout(() => {
+          retryTimerRef.current = null;
+          setImgRetry((n) => n + 1);
+          setImgFailed(false);
+        }, delay);
+      } else {
+        setImgFailed(true);
+      }
+    };
 
     const isVideo = VIDEO_EXTS.has(ext);
     const isAudio = AUDIO_EXTS.has(ext);
@@ -530,7 +609,8 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const isHoverUrl = ext === 'url';
     const canHoverPreview = isHoverImage || isHoverUrl;
     const hasRaster = THUMBNAILABLE_EXTS.has(ext) && !imgFailed;
-    const thumbUrl = vaultTransport.resolveThumbUrl(card.id, card.thumb_key);
+    const thumbCacheKey = imgRetry > 0 ? `${card.thumb_key}_r${imgRetry}` : card.thumb_key;
+    const thumbUrl = vaultTransport.resolveThumbUrl(card.id, thumbCacheKey);
     const assetUrl = vaultTransport.resolveAssetUrl(card.id);
     const isSingleColor = isColour && card.top_colors.length === 1;
 
@@ -674,7 +754,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
                 loading="lazy"
                 decoding="async"
                 draggable={false}
-                onError={() => setImgFailed(true)}
+                onError={handleThumbError}
                 {...imageSx}
               />
             ) : isVideo ? (
@@ -868,7 +948,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               loading="lazy"
               decoding="async"
               draggable={false}
-              onError={() => setImgFailed(true)}
+              onError={handleThumbError}
               {...imageSx}
             />
           ) : isVideo ? (
@@ -930,22 +1010,67 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               <span {...stylex.props(styles.fontSpecimen)}>Aa</span>
               <span {...stylex.props(styles.metaRow)}>.{card.ext}</span>
             </div>
+          ) : ext === 'svg' ? (
+            <img
+              src={assetUrl}
+              alt={card.title}
+              loading="lazy"
+              decoding="async"
+              draggable={false}
+              {...imageSx}
+            />
           ) : isDocCode ? (
             <div {...stylex.props(styles.placeholder)}>
-              <div {...stylex.props(styles.docMiniBox)}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <FileText size={14} />
-                  <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>
+              <div {...stylex.props(styles.docMiniBox)} style={{ width: '90%', height: '84%', overflow: 'hidden' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                  <FileText size={13} />
+                  <span style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase' }}>
                     {card.ext}
                   </span>
                 </div>
-                <div {...stylex.props(styles.docMiniLines)}>
-                  <div {...stylex.props(styles.docLine)} style={{ width: '88%' }} />
-                  <div {...stylex.props(styles.docLine)} style={{ width: '72%' }} />
-                  <div {...stylex.props(styles.docLine)} style={{ width: '94%' }} />
-                  <div {...stylex.props(styles.docLine)} style={{ width: '60%' }} />
-                </div>
+                {textSnippet ? (
+                  <pre
+                    style={{
+                      margin: 0,
+                      fontSize: 9,
+                      lineHeight: 1.35,
+                      fontFamily: praxisVars.fontMono,
+                      color: praxisVars.textSecondary,
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      overflow: 'hidden',
+                      flex: 1,
+                    }}
+                  >
+                    {textSnippet}
+                  </pre>
+                ) : (
+                  <div {...stylex.props(styles.docMiniLines)}>
+                    <div {...stylex.props(styles.docLine)} style={{ width: '88%' }} />
+                    <div {...stylex.props(styles.docLine)} style={{ width: '72%' }} />
+                    <div {...stylex.props(styles.docLine)} style={{ width: '94%' }} />
+                    <div {...stylex.props(styles.docLine)} style={{ width: '60%' }} />
+                  </div>
+                )}
               </div>
+            </div>
+          ) : isHoverUrl ? (
+            <div {...stylex.props(styles.placeholder)}>
+              <Globe size={24} color={praxisVars.accentPrimary} />
+              <span
+                style={{
+                  fontSize: 10.5,
+                  color: praxisVars.textPrimary,
+                  fontWeight: 500,
+                  maxWidth: '90%',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {card.title}
+              </span>
+              <span {...stylex.props(styles.metaRow)}>URL BOOKMARK</span>
             </div>
           ) : (
             <div {...stylex.props(styles.placeholder)}>

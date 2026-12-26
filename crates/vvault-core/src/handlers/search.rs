@@ -201,6 +201,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 query_seq,
                 group_by,
                 search_mode,
+                skip_semantic,
             } = *params;
             let capped_limit = limit.clamp(1, 500) as i64;
             let req_mode = search_mode
@@ -374,8 +375,8 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             // Perceptual OKLab color tolerance filter
             if let Some(ref hex) = color_hex {
                 let (_, _, _, tl, ta, tb) = hex_to_rgb_oklab(hex)?;
-                let tol = color_tolerance.unwrap_or(25.0).clamp(0.0, 100.0);
-                let max_dist = (tol / 100.0) * 0.45;
+                let raw_tol = color_tolerance.unwrap_or(0.18);
+                let max_dist = normalize_color_tolerance(raw_tol);
                 let max_dist_sq = max_dist * max_dist;
                 let l_idx = bind_params.len() + 1;
                 let a_idx = bind_params.len() + 2;
@@ -617,7 +618,8 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             );
 
             // Live RaBitQ hybrid fusion when semantic mode/routing is active and local text worker is installed.
-            if semantic_available
+            if !skip_semantic.unwrap_or(false)
+                && semantic_available
                 && !raw_text.is_empty()
                 && route.w_semantic > 0.0
                 && matches!(req_mode.as_str(), "semantic" | "hybrid" | "auto")
@@ -1077,11 +1079,24 @@ fn run_fuzzy_and_trigram_search(
     limit: usize,
 ) -> Result<Vec<i64>, CoreError> {
     let mut vocab = vvault_brain::FuzzyVocab::new(tuning.max_edit_distance);
-    if let Ok(mut stmt) = conn.prepare("SELECT title, filename FROM entries WHERE deletion_date IS NULL LIMIT 20000") {
-        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
-            for (t, f) in rows.flatten() {
+    if let Ok(mut stmt) = conn.prepare("SELECT title, filename, COALESCE(note, ''), COALESCE(ocr_text, '') FROM entries WHERE deletion_date IS NULL LIMIT 20000") {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        }) {
+            for (t, f, n, o) in rows.flatten() {
                 vocab.insert_text(&t);
                 vocab.insert_text(&f);
+                if !n.is_empty() {
+                    vocab.insert_text(&n);
+                }
+                if !o.is_empty() {
+                    vocab.insert_text(&o);
+                }
             }
         }
     }
@@ -1101,13 +1116,47 @@ fn run_fuzzy_and_trigram_search(
     }
 
     let mut expanded_terms: Vec<String> = Vec::new();
+    let mut color_query_hexes: Vec<String> = Vec::new();
     for tok in raw_query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|t| t.chars().count() >= tuning.trigram_min_len)
+        .split(|c: char| !c.is_alphanumeric() && c != '#')
+        .filter(|t| t.chars().count() >= tuning.trigram_min_len.min(3))
     {
-        for m in vocab.lookup(tok, tuning.max_edit_distance, 4) {
+        let lc = tok.to_ascii_lowercase();
+        if let Some(hex) = named_color_to_hex(&lc) {
+            color_query_hexes.push(hex.to_string());
+        }
+        if lc.starts_with('#') && (lc.len() == 4 || lc.len() == 7) {
+            color_query_hexes.push(lc.clone());
+        }
+        for m in vocab.lookup(&lc, tuning.max_edit_distance, 4) {
             if !expanded_terms.contains(&m.term) {
                 expanded_terms.push(m.term);
+            }
+        }
+        for syn in vvault_brain::expand_synonyms(&lc) {
+            let s = syn.to_string();
+            if !expanded_terms.contains(&s) {
+                expanded_terms.push(s);
+            }
+        }
+    }
+
+    let mut color_ids: Vec<i64> = Vec::new();
+    for hex in color_query_hexes.into_iter().take(2) {
+        if let Ok((_, _, _, tl, ta, tb)) = hex_to_rgb_oklab(&hex) {
+            let max_sq = 0.22 * 0.22;
+            if let Ok(mut stmt) = conn.prepare(
+                "SELECT DISTINCT e.id FROM entries e
+                 JOIN entry_palettes ep ON ep.entry_id = e.id
+                 WHERE e.deletion_date IS NULL
+                   AND ((ep.oklab_l - ?1)*(ep.oklab_l - ?1)
+                      + (ep.oklab_a - ?2)*(ep.oklab_a - ?2)
+                      + (ep.oklab_b - ?3)*(ep.oklab_b - ?3)) <= ?4
+                 LIMIT ?5",
+            ) {
+                if let Ok(rows) = stmt.query_map(rusqlite::params![tl, ta, tb, max_sq, limit as i64], |r| r.get::<_, i64>(0)) {
+                    color_ids.extend(rows.flatten());
+                }
             }
         }
     }
@@ -1147,10 +1196,29 @@ fn run_fuzzy_and_trigram_search(
         &[
             (tuning.w_fuzzy, fuzzy_ids),
             (tuning.w_exact * 0.8, trigram_ids),
+            (tuning.w_color, color_ids),
         ],
         tuning.rrf_k,
     );
     Ok(fused.into_iter().take(limit).map(|x| x.0).collect())
+}
+
+fn named_color_to_hex(word: &str) -> Option<&'static str> {
+    match word {
+        "red" | "crimson" | "scarlet" => Some("#dc2626"),
+        "orange" | "amber" => Some("#f97316"),
+        "yellow" | "gold" => Some("#eab308"),
+        "green" | "emerald" | "lime" => Some("#16a34a"),
+        "teal" | "cyan" | "aqua" | "turquoise" => Some("#06b6d4"),
+        "blue" | "azure" | "cobalt" | "navy" => Some("#2563eb"),
+        "purple" | "violet" | "indigo" | "lavender" => Some("#7c3aed"),
+        "pink" | "magenta" | "rose" => Some("#ec4899"),
+        "brown" | "tan" | "ochre" => Some("#92400e"),
+        "black" | "obsidian" => Some("#111111"),
+        "white" | "ivory" => Some("#f5f5f5"),
+        "gray" | "grey" | "silver" => Some("#6b7280"),
+        _ => None,
+    }
 }
 
 fn fetch_cards_ordered(
@@ -1348,4 +1416,27 @@ fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// Accept either direct OKLab distance radius (0.0..=1.0, used by UI)
+/// or percentage (1.0..=100.0, used by CLI/external callers).
+pub fn normalize_color_tolerance(raw_tol: f64) -> f64 {
+    if raw_tol <= 1.0 {
+        raw_tol.clamp(0.02, 0.55)
+    } else {
+        (raw_tol.clamp(0.0, 100.0) / 100.0) * 0.45
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_color_tolerance;
+
+    #[test]
+    fn color_tolerance_handles_radius_and_percentage() {
+        assert!((normalize_color_tolerance(0.22) - 0.22).abs() < 1e-6);
+        assert!((normalize_color_tolerance(22.0) - 0.099).abs() < 1e-6);
+        assert!((normalize_color_tolerance(0.0) - 0.02).abs() < 1e-6);
+        assert!((normalize_color_tolerance(200.0) - 0.45).abs() < 1e-6);
+    }
 }

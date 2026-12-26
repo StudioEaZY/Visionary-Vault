@@ -293,9 +293,23 @@ export const OfflineAssetViewer: React.FC<{
 
   if (
     ext === 'gif' ||
-    ext === 'apng' ||
-    (ext === 'png' && detail.is_animated) ||
     (ext === 'webp' && detail.is_animated)
+  ) {
+    return (
+      <div {...stylex.props(styles.stage)}>
+        <img
+          src={assetUrl}
+          alt={detail.title}
+          draggable={false}
+          {...stylex.props(styles.media)}
+        />
+      </div>
+    );
+  }
+
+  if (
+    ext === 'apng' ||
+    (ext === 'png' && detail.is_animated)
   ) {
     return <AnimatedFrameViewer assetUrl={assetUrl} ext={ext} title={detail.title} />;
   }

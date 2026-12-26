@@ -113,6 +113,59 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
   const [indexBusy, setIndexBusy] = useState(false);
   const [ramPreset, setRamPreset] = useState<RamPreset>('balanced_8gb');
   const [ocrEngine, setOcrEngine] = useState<OcrEngineId>('winrt');
+  const [dlProgress, setDlProgress] = useState<{
+    active: boolean;
+    current_file: string;
+    file_index: number;
+    file_count: number;
+    bytes_done: number;
+    bytes_total: number;
+  } | null>(null);
+  const [failedOpen, setFailedOpen] = useState(false);
+  const [failedItems, setFailedItems] = useState<{
+    count: number;
+    vault_db_path: string;
+    items: Array<{ entry_id: number; title: string | null; last_error: string | null; attempts: number }>;
+  } | null>(null);
+  const activeVaultDir = useVaultStore((s) => s.vaultInfo?.vault_dir ?? null);
+
+  useEffect(() => {
+    if (!busyPack) {
+      setDlProgress(null);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void vaultTransport
+        .query<{
+          active: boolean;
+          current_file: string;
+          file_index: number;
+          file_count: number;
+          bytes_done: number;
+          bytes_total: number;
+        }>('semantic.download_progress')
+        .then((p) => {
+          if (p.active) setDlProgress(p);
+        })
+        .catch(() => {});
+    }, 450);
+    return () => window.clearInterval(timer);
+  }, [busyPack]);
+
+  const loadFailedItems = async () => {
+    if (!vaultOpen) return;
+    try {
+      const res = await vaultTransport.query<{
+        count: number;
+        vault_db_path: string;
+        items: Array<{ entry_id: number; title: string | null; last_error: string | null; attempts: number }>;
+      }>('semantic.failed_items', { limit: 100 });
+      setFailedItems(res);
+      setFailedOpen(true);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
 
   const refresh = useCallback(async () => {
     if (!vaultOpen) return;
@@ -216,7 +269,7 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
     try {
       await vaultTransport.dispatch('settings.set', {
         key,
-        value_json: JSON.stringify(value),
+        value,
       });
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -310,8 +363,20 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
               <PraxisText size="xs" color="secondary">
                 {pack.installed
                   ? `Installed (${pack.present_files.length} files)`
-                  : `Missing ${pack.missing_files.length} file(s)`}
+                  : pack.id.includes('siglip2')
+                    ? `Missing ${pack.missing_files.length} file(s) (~405 MB disk; 4 GB mode loads 1 tower ~90-270 MB at a time)`
+                    : `Missing ${pack.missing_files.length} file(s) (optional on Windows; WinRT OCR is built in)`}
               </PraxisText>
+              {isBusy && dlProgress?.active && (
+                <PraxisText type="code" size="xs" color="secondary">
+                  Downloading {dlProgress.file_index}/{dlProgress.file_count}: {dlProgress.current_file} (
+                  {(dlProgress.bytes_done / (1024 * 1024)).toFixed(1)}
+                  {dlProgress.bytes_total > 0
+                    ? ` / ${(dlProgress.bytes_total / (1024 * 1024)).toFixed(1)} MB`
+                    : ' MB'}
+                  )
+                </PraxisText>
+              )}
             </div>
             <div {...stylex.props(styles.rowCompact)}>
               {pack.installed ? (
@@ -345,7 +410,11 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
           <PraxisBadge label={`Done: ${status?.index_state.done ?? 0}`} variant="success" />
           <PraxisBadge label={`Pending: ${status?.index_state.pending ?? 0}`} variant="neutral" />
           {(status?.index_state.failed ?? 0) > 0 && (
-            <PraxisBadge label={`Failed: ${status?.index_state.failed ?? 0}`} variant="warning" />
+            <PraxisButton
+              label={`Failed: ${status?.index_state.failed ?? 0} (View)`}
+              variant="ghost"
+              onClick={() => void loadFailedItems()}
+            />
           )}
         </div>
         <div {...stylex.props(styles.rowCompact)}>
@@ -369,9 +438,52 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
         </div>
       </div>
 
+      {failedOpen && failedItems && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+            padding: 8,
+            borderRadius: 8,
+            border: `1px solid ${praxisVars.borderSubtle}`,
+            backgroundColor: praxisVars.surfacePanel,
+            maxHeight: 160,
+            overflowY: 'auto',
+          }}
+        >
+          <div {...stylex.props(styles.rowBetween)}>
+            <PraxisText size="xs" weight="semibold">
+              Failed Index Items ({failedItems.count})
+            </PraxisText>
+            <div {...stylex.props(styles.rowCompact)}>
+              <PraxisButton
+                label="Copy Log JSON"
+                variant="ghost"
+                onClick={() => {
+                  void navigator.clipboard.writeText(JSON.stringify(failedItems, null, 2));
+                  addToast('Copied failed index log JSON', 'info');
+                }}
+              />
+              <PraxisButton label="Hide" variant="ghost" onClick={() => setFailedOpen(false)} />
+            </div>
+          </div>
+          {failedItems.items.map((it) => (
+            <PraxisText key={it.entry_id} type="code" size="xs" color="secondary">
+              #{it.entry_id} {it.title ?? 'Untitled'} ({it.attempts}x): {it.last_error ?? 'unknown error'}
+            </PraxisText>
+          ))}
+        </div>
+      )}
+
       {status?.models_dir && (
         <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
           Models: {status.models_dir}
+        </PraxisText>
+      )}
+      {activeVaultDir && (
+        <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
+          Index DB: {activeVaultDir}\vault.sqlite
         </PraxisText>
       )}
     </div>

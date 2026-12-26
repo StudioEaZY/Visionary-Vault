@@ -125,21 +125,27 @@ impl OcrEngine for PaddleOcrOnnxEngine {
             if let Ok(cli_bin) = find_vvault_cli_binary() {
                 use std::io::{BufRead, BufReader, Write};
                 use std::process::{Command, Stdio};
-                let mut child = Command::new(cli_bin)
-                    .args([
-                        "embed-worker",
-                        "--model-dir",
-                        &self.model_dir.to_string_lossy(),
-                        "--mode",
-                        "ocr",
-                        "--idle-timeout-secs",
-                        "5",
-                        "--threads",
-                        "2",
-                    ])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
+                let mut cmd = Command::new(cli_bin);
+                cmd.args([
+                    "embed-worker",
+                    "--model-dir",
+                    &self.model_dir.to_string_lossy(),
+                    "--mode",
+                    "ocr",
+                    "--idle-timeout-secs",
+                    "5",
+                    "--threads",
+                    "2",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000);
+                }
+                let mut child = cmd
                     .spawn()
                     .map_err(|e| BrainError::Ocr(e.to_string()))?;
 

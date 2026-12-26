@@ -69,19 +69,45 @@ const PADDLE_OCR_FILES: &[PackFileSpec] = &[
     },
 ];
 
+use std::sync::{Mutex, OnceLock};
+
+static DOWNLOAD_PROGRESS: OnceLock<Mutex<DownloadProgressState>> = OnceLock::new();
+static TEXT_WORKER: OnceLock<Mutex<Option<PersistentTextWorker>>> = OnceLock::new();
+
+#[derive(Debug, Clone, Default)]
+struct DownloadProgressState {
+    active: bool,
+    pack_id: String,
+    current_file: String,
+    file_index: usize,
+    file_count: usize,
+    bytes_done: u64,
+    bytes_total: u64,
+}
+
+struct PersistentTextWorker {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    reader: std::io::BufReader<std::process::ChildStdout>,
+}
+
+fn dl_state() -> &'static Mutex<DownloadProgressState> {
+    DOWNLOAD_PROGRESS.get_or_init(|| Mutex::new(DownloadProgressState::default()))
+}
+
 const MODEL_PACKS: &[ModelPackSpec] = &[
     ModelPackSpec {
         id: DEFAULT_SIGLIP_MODEL_ID,
         label: "SigLIP 2 Base INT8 (Vision + Text)",
         license: "Apache-2.0",
-        approx_mb: 185,
+        approx_mb: 405,
         files: SIGLIP_FILES,
     },
     ModelPackSpec {
         id: PADDLE_OCR_PACK_ID,
         label: "PaddleOCR PP-OCRv4 Mobile (Det + Rec)",
         license: "Apache-2.0",
-        approx_mb: 16,
+        approx_mb: 15,
         files: PADDLE_OCR_FILES,
     },
 ];
@@ -148,6 +174,11 @@ fn download_file_with_sha256(url: &str, dest: &Path) -> Result<(u64, String), Co
         .and_then(|r| r.error_for_status())
         .map_err(|e| CoreError::Io(std::io::Error::other(format!("download failed for {url}: {e}"))))?;
 
+    let content_len = resp.content_length().unwrap_or(0);
+    if let Ok(mut st) = dl_state().lock() {
+        st.bytes_done = 0;
+        st.bytes_total = content_len;
+    }
     let tmp = dest.with_extension("part");
     let mut out = File::create(&tmp)?;
     let mut hasher = Sha256::new();
@@ -163,6 +194,9 @@ fn download_file_with_sha256(url: &str, dest: &Path) -> Result<(u64, String), Co
         out.write_all(&buf[..n])?;
         hasher.update(&buf[..n]);
         total += n as u64;
+        if let Ok(mut st) = dl_state().lock() {
+            st.bytes_done = total;
+        }
     }
     out.flush()?;
     drop(out);
@@ -411,23 +445,27 @@ fn maybe_spawn_vision_indexer(
             let Ok(db) = VaultDb::open(&vault_dir) else {
                 return;
             };
-            let mut child = match Command::new(&cli_bin)
-                .args([
-                    "embed-worker",
-                    "--model-dir",
-                    &dir.to_string_lossy(),
-                    "--mode",
-                    "vision",
-                    "--idle-timeout-secs",
-                    &idle_timeout_secs.to_string(),
-                    "--threads",
-                    &threads.to_string(),
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
+            let mut cmd = Command::new(&cli_bin);
+            cmd.args([
+                "embed-worker",
+                "--model-dir",
+                &dir.to_string_lossy(),
+                "--mode",
+                "vision",
+                "--idle-timeout-secs",
+                &idle_timeout_secs.to_string(),
+                "--threads",
+                &threads.to_string(),
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+            #[cfg(windows)]
             {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(_) => return,
             };
@@ -591,8 +629,9 @@ fn maybe_spawn_vision_indexer(
     }
 }
 
-/// Optional helper used by `handlers/search.rs` to compute a live text embedding via the
-/// ephemeral `vvault embed-worker --mode text` subprocess when the SigLIP 2 pack is installed.
+/// Persistent 30s-idle text worker used by `handlers/search.rs`.
+/// Reuses the warm SigLIP 2 text tower across keystrokes (~15 ms instead of 3 to 22s)
+/// with `CREATE_NO_WINDOW` on Windows, and automatically exits after 30s idle so 0 MB RAM lingers.
 pub fn embed_text_via_worker(text: &str) -> Option<Vec<f32>> {
     let dir = pack_dir(DEFAULT_SIGLIP_MODEL_ID);
     if !dir.join("text_model_quantized.onnx").is_file() || !dir.join("tokenizer.json").is_file() {
@@ -602,42 +641,67 @@ pub fn embed_text_via_worker(text: &str) -> Option<Vec<f32>> {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
 
-    let mut child = Command::new(cli_bin)
-        .args([
+    let slot = TEXT_WORKER.get_or_init(|| Mutex::new(None));
+    let mut guard = slot.lock().ok()?;
+
+    // Verify existing worker is still alive.
+    if let Some(ref mut w) = *guard {
+        if w.child.try_wait().ok().flatten().is_some() {
+            *guard = None;
+        }
+    }
+
+    if guard.is_none() {
+        let mut cmd = Command::new(cli_bin);
+        cmd.args([
             "embed-worker",
             "--model-dir",
             &dir.to_string_lossy(),
             "--mode",
             "text",
             "--idle-timeout-secs",
-            "5",
+            "30",
             "--threads",
             "2",
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut stdin = child.stdin.take()?;
-    let stdout = child.stdout.take()?;
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    let _ = reader.read_line(&mut line);
-    let ready: Value = serde_json::from_str(line.trim()).ok()?;
-    if ready.get("engine_ready").and_then(Value::as_bool) != Some(true) {
-        let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
-        let _ = child.wait();
+        .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = cmd.spawn().ok()?;
+        let mut stdin = child.stdin.take()?;
+        let stdout = child.stdout.take()?;
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let _ = reader.read_line(&mut line);
+        let ready: Value = serde_json::from_str(line.trim()).ok()?;
+        if ready.get("engine_ready").and_then(Value::as_bool) != Some(true) {
+            let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+            let _ = child.wait();
+            return None;
+        }
+        *guard = Some(PersistentTextWorker {
+            child,
+            stdin,
+            reader,
+        });
+    }
+
+    let worker = guard.as_mut()?;
+    let req = json!({ "op": "embed_text", "text": text });
+    if writeln!(worker.stdin, "{req}").is_err() || worker.stdin.flush().is_err() {
+        *guard = None;
         return None;
     }
-    let req = json!({ "op": "embed_text", "text": text });
-    let _ = writeln!(stdin, "{req}");
-    let _ = stdin.flush();
-    line.clear();
-    let _ = reader.read_line(&mut line);
-    let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
-    let _ = child.wait();
-
+    let mut line = String::new();
+    if worker.reader.read_line(&mut line).is_err() || line.trim().is_empty() {
+        *guard = None;
+        return None;
+    }
     let resp: Value = serde_json::from_str(line.trim()).ok()?;
     if resp.get("ok").and_then(Value::as_bool) != Some(true) {
         return None;
@@ -838,9 +902,22 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
             fs::create_dir_all(&dir)?;
 
             let mut manifest_files = Vec::new();
-            for f in spec.files {
+            let file_count = spec.files.len();
+            if let Ok(mut st) = dl_state().lock() {
+                st.active = true;
+                st.pack_id = spec.id.to_string();
+                st.file_count = file_count;
+                st.file_index = 0;
+                st.bytes_done = 0;
+                st.bytes_total = 0;
+            }
+            for (idx, f) in spec.files.iter().enumerate() {
                 if f.extract_dll_from_zip && !cfg!(windows) {
                     continue;
+                }
+                if let Ok(mut st) = dl_state().lock() {
+                    st.current_file = f.name.to_string();
+                    st.file_index = idx + 1;
                 }
                 let final_path = dir.join(f.name);
                 if final_path.is_file() {
@@ -888,6 +965,10 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
                 dir.join("manifest.json"),
                 serde_json::to_string_pretty(&manifest).unwrap_or_default(),
             )?;
+            if let Ok(mut st) = dl_state().lock() {
+                st.active = false;
+                st.current_file.clear();
+            }
 
             Ok((
                 json!({
@@ -1072,6 +1153,50 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
     let vault = db.ok_or(CoreError::VaultNotOpen)?;
     match q {
         SemanticQuery::ModelStatus => Ok(build_model_status(vault)),
+        SemanticQuery::DownloadProgress => {
+            let st = dl_state()
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            Ok(json!({
+                "active": st.active,
+                "pack_id": st.pack_id,
+                "current_file": st.current_file,
+                "file_index": st.file_index,
+                "file_count": st.file_count,
+                "bytes_done": st.bytes_done,
+                "bytes_total": st.bytes_total,
+            }))
+        }
+        SemanticQuery::FailedItems { limit } => {
+            let max_rows = limit.unwrap_or(100).clamp(1, 500) as i64;
+            let mut stmt = vault.reader.prepare(
+                "SELECT q.entry_id, e.title, e.filename, q.attempts, q.last_error, q.updated_at
+                 FROM semantic_index_queue q
+                 LEFT JOIN entries e ON e.id = q.entry_id
+                 WHERE q.status = 'failed'
+                 ORDER BY q.updated_at DESC
+                 LIMIT ?1",
+            )?;
+            let items: Vec<Value> = stmt
+                .query_map(params![max_rows], |r| {
+                    Ok(json!({
+                        "entry_id": r.get::<_, i64>(0)?,
+                        "title": r.get::<_, Option<String>>(1)?,
+                        "filename": r.get::<_, Option<String>>(2)?,
+                        "attempts": r.get::<_, i64>(3)?,
+                        "last_error": r.get::<_, Option<String>>(4)?,
+                        "updated_at": r.get::<_, String>(5)?,
+                    }))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(json!({
+                "count": items.len(),
+                "vault_db_path": vault.vault_dir.join("vault.sqlite").to_string_lossy(),
+                "models_dir": default_models_dir().to_string_lossy(),
+                "items": items
+            }))
+        }
         SemanticQuery::QueueStatus => {
             let total_entries: i64 = vault
                 .reader

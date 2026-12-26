@@ -11,6 +11,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  PraxisBadge,
   PraxisDivider,
   PraxisIconButton,
   PraxisSelect,
@@ -117,6 +118,7 @@ export const GalleryHeader: React.FC = () => {
   const setSearchText = useVaultStore((s) => s.setSearchText);
   const searchMode = useVaultStore((s) => s.searchMode);
   const setSearchMode = useVaultStore((s) => s.setSearchMode);
+  const searchRefining = useVaultStore((s) => s.searchRefining);
   const runReverseImageSearch = useVaultStore((s) => s.runReverseImageSearch);
   const showFilterBar = useVaultStore((s) => s.showFilterBar);
   const setShowFilterBar = useVaultStore((s) => s.setShowFilterBar);
@@ -220,6 +222,7 @@ export const GalleryHeader: React.FC = () => {
             clearable
           />
         </div>
+        {searchRefining && <PraxisBadge label="Semantic..." variant="info" />}
         <div {...stylex.props(styles.modeSelect)}>
           <PraxisSelect<SearchMode>
             size="sm"

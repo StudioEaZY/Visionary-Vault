@@ -276,6 +276,7 @@ export interface SearchWindowParams {
   sort_seed?: number | null;
   group_by?: string | null;
   search_mode?: SearchMode | null;
+  skip_semantic?: boolean;
   offset: number;
   limit: number;
   query_seq: number;

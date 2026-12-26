@@ -251,6 +251,16 @@ function colorWithAlpha(hex: string, alpha: number): string {
   return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
 }
 
+function contrastTextForHex(hex: string): string {
+  const value = hex.replace('#', '');
+  if (!/^[0-9a-fA-F]{6}$/.test(value)) return '#ffffff';
+  const r = parseInt(value.slice(0, 2), 16) / 255;
+  const g = parseInt(value.slice(2, 4), 16) / 255;
+  const b = parseInt(value.slice(4, 6), 16) / 255;
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return lum > 0.58 ? '#0b0d12' : '#ffffff';
+}
+
 export default function App() {
   const bootstrap = useVaultStore((s) => s.bootstrap);
   const preferences = useAppPreferences((s) => s.preferences);
@@ -312,7 +322,36 @@ export default function App() {
     let unlistenDrop: (() => void) | null = null;
     let unlistenDragEnd: (() => void) | null = null;
     let unlistenFsSync: (() => void) | null = null;
+    let unlistenThumbReady: (() => void) | null = null;
     let disposed = false;
+
+    void listen<{ entry_id?: number; id?: number; thumb_key?: string }>('vvault://thumb-ready', (ev) => {
+      const store = useVaultStore.getState();
+      const targetId = ev.payload?.entry_id ?? ev.payload?.id;
+      if (!targetId) return;
+      const cards = { ...store.cardsByIndex };
+      let changed = false;
+      for (const [idx, c] of Object.entries(cards)) {
+        if (c && c.id === targetId) {
+          cards[Number(idx)] = {
+            ...c,
+            thumb_key: ev.payload?.thumb_key || `${c.thumb_key}_r`,
+          };
+          changed = true;
+        }
+      }
+      if (changed) {
+        useVaultStore.setState({ cardsByIndex: cards });
+      }
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+          return;
+        }
+        unlistenThumbReady = fn;
+      })
+      .catch(() => {});
 
     void listen('vvault://fs-sync', () => {
       const store = useVaultStore.getState();
@@ -429,6 +468,7 @@ export default function App() {
       unlistenDrop?.();
       unlistenDragEnd?.();
       unlistenFsSync?.();
+      unlistenThumbReady?.();
       useDndStore.getState().endExternal();
       useDndStore.getState().setOutboundEntries(null);
     };
@@ -459,11 +499,24 @@ export default function App() {
     [],
   );
 
+  const resolvedTheme = useMemo(() => {
+    const allThemes = [...BUILT_IN_THEMES, ...(preferences.customThemes ?? [])];
+    return allThemes.find((t) => t.id === preferences.activeThemeId) ?? BUILT_IN_THEMES[0];
+  }, [preferences.activeThemeId, preferences.customThemes]);
+
+  const effectiveColorMode = resolvedTheme?.colorMode ?? colorMode;
+
+  useEffect(() => {
+    if (resolvedTheme && resolvedTheme.colorMode !== colorMode) {
+      useVaultStore.getState().setColorMode(resolvedTheme.colorMode);
+    }
+  }, [resolvedTheme, colorMode]);
+
   useEffect(() => {
     document.documentElement.setAttribute('data-praxis-platform', praxisPlatform);
     document.documentElement.setAttribute('data-praxis-platform-id', praxisPlatform);
-    document.documentElement.setAttribute('data-praxis-mode', colorMode);
-  }, [praxisPlatform, colorMode]);
+    document.documentElement.setAttribute('data-praxis-mode', effectiveColorMode);
+  }, [praxisPlatform, effectiveColorMode]);
 
   useEffect(() => {
     void bootstrap();
@@ -706,12 +759,12 @@ export default function App() {
       const name = tokenVarName(token);
       if (name) style[name] = value;
     };
-    const allThemes = [...BUILT_IN_THEMES, ...(preferences.customThemes ?? [])];
-    const activeTheme = allThemes.find((t) => t.id === preferences.activeThemeId);
+    const activeTheme = resolvedTheme;
     if (activeTheme?.tokens) {
       const t = activeTheme.tokens;
       if (typeof t.surfaceCanvas === 'string') setVar(praxisVars.surfaceCanvas, t.surfaceCanvas);
       if (typeof t.surfacePanel === 'string') setVar(praxisVars.surfacePanel, t.surfacePanel);
+      if (typeof t.surfaceStage === 'string') setVar(praxisVars.surfaceStage, t.surfaceStage);
       if (typeof t.surfaceElevated === 'string') setVar(praxisVars.surfaceElevated, t.surfaceElevated);
       if (typeof t.surfaceInset === 'string') setVar(praxisVars.surfaceInset, t.surfaceInset);
       if (typeof t.borderSubtle === 'string') setVar(praxisVars.borderSubtle, t.borderSubtle);
@@ -730,23 +783,27 @@ export default function App() {
         style['--vvault-context-menu-surface'] = t.contextMenuSurface;
       }
       if (typeof t.accentPrimary === 'string' && /^#[0-9a-fA-F]{6}$/.test(t.accentPrimary)) {
+        const contrast = contrastTextForHex(t.accentPrimary);
         setVar(praxisVars.accentPrimary, t.accentPrimary);
         setVar(praxisVars.accentSoft, colorWithAlpha(t.accentPrimary, 0.16));
+        setVar(praxisVars.accentContrast, contrast);
         setVar(praxisVars.buttonPrimaryBg, t.accentPrimary);
+        setVar(praxisVars.buttonPrimaryText, contrast);
       }
     }
     if (preferences.accentColor) {
+      const contrast = contrastTextForHex(preferences.accentColor);
       setVar(praxisVars.accentPrimary, preferences.accentColor);
       setVar(praxisVars.accentSoft, colorWithAlpha(preferences.accentColor, 0.16));
-      setVar(praxisVars.accentContrast, '#ffffff');
+      setVar(praxisVars.accentContrast, contrast);
       setVar(praxisVars.buttonPrimaryBg, preferences.accentColor);
-      setVar(praxisVars.buttonPrimaryText, '#ffffff');
+      setVar(praxisVars.buttonPrimaryText, contrast);
     }
     if (preferences.density === 'compact') {
       setVar(praxisVars.controlHeight, '28px');
     }
     return style as React.CSSProperties;
-  }, [preferences.accentColor, preferences.activeThemeId, preferences.customThemes, preferences.density]);
+  }, [preferences.accentColor, resolvedTheme, preferences.density]);
 
   const appliedStyleVarsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -769,7 +826,7 @@ export default function App() {
 
   const atmosphereActive =
     preferences.atmosphereEnabled &&
-    colorMode === 'dark' &&
+    effectiveColorMode === 'dark' &&
     preferences.atmosphereIntensity > 0;
 
   useEffect(() => {
@@ -783,17 +840,17 @@ export default function App() {
   const rootStyle = useMemo(
     () => ({
       ...AWE_PRAXIS_THEME_VARS,
-      ...(preferences.atmosphereEnabled && colorMode === 'dark'
+      ...(preferences.atmosphereEnabled && effectiveColorMode === 'dark'
         ? { backgroundColor: 'transparent' }
         : {}),
     }),
-    [colorMode, preferences.atmosphereEnabled],
+    [effectiveColorMode, preferences.atmosphereEnabled],
   );
 
   return (
     <PraxisProvider
       platform={praxisPlatform}
-      colorMode={colorMode}
+      colorMode={effectiveColorMode}
       customPlatforms={customPlatforms}
       style={praxisTokenStyle}
       withAstryxTheme
@@ -813,7 +870,7 @@ export default function App() {
           initialLayoutId="vvault-default-3pane"
           panels={PANEL_COMPONENTS}
           appTitle="Visionary Vault"
-          theme={colorMode}
+          theme={effectiveColorMode}
           windowChrome="custom"
           visualizerId={aweVisualizer}
           autoHandlePopout={true}

@@ -122,12 +122,19 @@ pub fn min_dihedral_hamming(query_variants: &[PdqHash; 8], stored: &PdqHash) -> 
         .unwrap_or(256)
 }
 
-/// Computes the best (minimum) 64-bit Hamming distance across all 5 tiles between two images.
-/// Resilient against heavy crops and sub-image framing.
+/// Computes the best (minimum) 64-bit Hamming distance across non-flat tiles between two images.
+/// Flat/empty quadrant tiles (dHash == 0 or all-1s) are skipped so white-background illustrations
+/// never falsely match sparse icons.
 pub fn best_tile_hamming(query_tiles: &[u64; 5], stored_tiles: &[u64; 5]) -> u32 {
     let mut best = 64u32;
     for &qt in query_tiles {
+        if is_degenerate_tile(qt) {
+            continue;
+        }
         for &st in stored_tiles {
+            if is_degenerate_tile(st) {
+                continue;
+            }
             let d = (qt ^ st).count_ones();
             if d < best {
                 best = d;
@@ -135,6 +142,12 @@ pub fn best_tile_hamming(query_tiles: &[u64; 5], stored_tiles: &[u64; 5]) -> u32
         }
     }
     best
+}
+
+#[inline]
+fn is_degenerate_tile(h: u64) -> bool {
+    let ones = h.count_ones();
+    ones <= 4 || ones >= 60
 }
 
 fn compute_pdq_dct(img: &DynamicImage) -> ([f64; 256], u8) {
@@ -235,6 +248,21 @@ fn compute_five_tile_dhash(img: &DynamicImage) -> [u64; 5] {
 
 pub fn compute_dhash64(img: &DynamicImage) -> u64 {
     let small = img.resize_exact(9, 8, FilterType::Triangle).to_luma8();
+    // Skip low-contrast/flat tiles (e.g. blank white/transparent corners) by returning 0.
+    let mut min_v = 255u8;
+    let mut max_v = 0u8;
+    for p in small.pixels() {
+        let v = p.0[0];
+        if v < min_v {
+            min_v = v;
+        }
+        if v > max_v {
+            max_v = v;
+        }
+    }
+    if max_v.saturating_sub(min_v) < 18 {
+        return 0;
+    }
     let mut hash = 0u64;
     let mut bit = 0u32;
     for y in 0..8 {
@@ -248,4 +276,17 @@ pub fn compute_dhash64(img: &DynamicImage) -> u64 {
         }
     }
     hash
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{DynamicImage, Rgba, RgbaImage};
+
+    #[test]
+    fn flat_solid_tile_returns_zero_hash() {
+        let flat = DynamicImage::ImageRgba8(RgbaImage::from_pixel(64, 64, Rgba([240, 240, 240, 255])));
+        assert_eq!(compute_dhash64(&flat), 0);
+        assert!(is_degenerate_tile(0));
+    }
 }

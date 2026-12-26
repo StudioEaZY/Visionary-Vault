@@ -9,6 +9,7 @@ export type TrashPreference = TrashPolicy;
 export type HoverPreviewMode = 'off' | 'near-card' | 'anchored';
 export type HoverPreviewAnchor = AnchorPoint;
 export type InspectorTab = 'details' | 'tags' | 'folders' | 'ai' | 'fields' | 'properties';
+export type PaletteSwatchShape = 'pill' | 'circle' | 'rounded' | 'expressive';
 
 export interface CustomThemeTokens {
   accentPrimary?: string;
@@ -142,6 +143,7 @@ interface AppPreferences {
   hoverPreviewMode: HoverPreviewMode;
   hoverPreviewAnchor: HoverPreviewAnchor;
   inspectorTabs: InspectorTab[];
+  paletteSwatchShape: PaletteSwatchShape;
   activeThemeId: string | null;
   customThemes: CustomThemeDef[];
   shortcuts: Record<string, string>;
@@ -165,6 +167,7 @@ const DEFAULT_APP_PREFERENCES: AppPreferences = {
   hoverPreviewMode: 'off',
   hoverPreviewAnchor: 'bottom-right',
   inspectorTabs: ['details'],
+  paletteSwatchShape: 'pill',
   activeThemeId: 'visionary-dark',
   customThemes: [],
   shortcuts: { ...DEFAULT_SHORTCUTS },
@@ -220,6 +223,12 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
       );
       return cleaned.length > 0 ? Array.from(new Set(cleaned)) : ['details'];
     })(),
+    paletteSwatchShape:
+      value.paletteSwatchShape === 'circle' ||
+      value.paletteSwatchShape === 'rounded' ||
+      value.paletteSwatchShape === 'expressive'
+        ? value.paletteSwatchShape
+        : 'pill',
     activeThemeId: typeof value.activeThemeId === 'string' ? value.activeThemeId : 'visionary-dark',
     customThemes: Array.isArray(value.customThemes)
       ? value.customThemes.filter(

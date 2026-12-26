@@ -488,11 +488,14 @@ export const RelationsGraphView: React.FC = () => {
       }));
       return;
     }
-    if (!panRef.current) return;
+    const p = panRef.current;
+    if (!p) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
     setCam((prev) => ({
       ...prev,
-      x: panRef.current!.camX + (e.clientX - panRef.current!.x),
-      y: panRef.current!.camY + (e.clientY - panRef.current!.y),
+      x: p.camX + dx,
+      y: p.camY + dy,
     }));
   };
 
@@ -771,12 +774,17 @@ export const RelationsGraphView: React.FC = () => {
                             // Ignore synthetic events.
                           }
                         }}
-                        onClick={() => {
+                        onClick={(ev) => {
                           setCenterKind(n.kind);
                           setCenterId(n.id);
                           if (n.kind === 'entry') {
                             const num = Number(n.id);
-                            if (Number.isFinite(num)) void selectEntry(num, 0);
+                            if (Number.isFinite(num)) {
+                              void selectEntry(num, 0, {
+                                ctrl: ev.ctrlKey || ev.metaKey,
+                                shift: ev.shiftKey,
+                              });
+                            }
                           }
                         }}
                         onDoubleClick={() => {
@@ -987,7 +995,7 @@ export const RelationsGraphView: React.FC = () => {
                 focusedEdges.map((e) => (
                   <div key={e.id} {...stylex.props(sharedStyles.rowBetween)}>
                     <PraxisText size="xs" maxLines={1}>
-                      {e.subject} —[{e.predicate}]→ {e.object}
+                      {e.subject} -[{e.predicate}]→ {e.object}
                     </PraxisText>
                     <PraxisIconButton
                       size="sm"

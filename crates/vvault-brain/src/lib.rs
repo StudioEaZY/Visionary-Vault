@@ -4,7 +4,7 @@ pub mod rrf;
 pub mod tuning;
 pub mod visual_hash;
 
-pub use fuzzy::{damerau_levenshtein, FuzzyMatch, FuzzyVocab};
+pub use fuzzy::{damerau_levenshtein, expand_synonyms, soundex, FuzzyMatch, FuzzyVocab};
 pub use rabitq::{bytes_to_int8, int8_to_bytes, QuantizedQuery, RabitqEncoded, RabitqRamEntry, RabitqSpace};
 pub use rrf::{apply_graph_boost, fuse_rrf, route_query, QuerySignals, RoutingWeights};
 pub use tuning::BrainTuningConfig;
