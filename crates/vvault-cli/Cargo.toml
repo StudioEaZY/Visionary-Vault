@@ -9,10 +9,19 @@ description = "Headless CLI and stdio MCP server for Visionary Vault"
 name = "vvault"
 path = "src/main.rs"
 
+[features]
+default = []
+onnx = ["dep:ort", "dep:ndarray", "dep:tokenizers"]
+
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tiny_http.workspace = true
+vvault-brain = { path = "../vvault-brain" }
 vvault-core = { path = "../vvault-core" }
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray"], optional = true }
+ndarray = { version = "0.17", optional = true }
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"], optional = true }

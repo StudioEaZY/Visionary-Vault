@@ -1889,3 +1889,120 @@ fn phase_a_affinity_png_carve_fuzzy_group_by_and_reverse_image() {
         "expected rotated copy to match via PDQ dihedral hash"
     );
 }
+
+#[test]
+fn phase_b_model_status_rabitq_store_and_semantic_reverse_fusion() {
+    let tmp = TempDir::new("phase_b_semantic");
+    let vault_dir = tmp.0.join("vault");
+    let media_dir = tmp.0.join("media");
+    std::fs::create_dir_all(&media_dir).unwrap();
+
+    // Generate 3 visually distinct 64x64 images with different grayscale spatial patterns
+    // so PDQ/dHash hashes do not collide accidentally between item_0 and item_2.
+    let colors = [
+        [235u8, 40, 40],
+        [40, 220, 60],
+        [40, 90, 240],
+    ];
+    for (idx, rgb) in colors.iter().enumerate() {
+        let mut img = image::RgbaImage::new(64, 64);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            let bright = match idx {
+                0 => (y / 6).is_multiple_of(2),
+                1 => (x / 10).is_multiple_of(2),
+                _ => (x as f32 * 0.25 + y as f32 * 0.15).sin() > 0.0,
+            };
+            let v = if bright {
+                [rgb[0], rgb[1], rgb[2], 255]
+            } else {
+                [25, 25, 30, 255]
+            };
+            *px = image::Rgba(v);
+        }
+        img.save(media_dir.join(format!("item_{idx}.png"))).unwrap();
+    }
+
+    let mut d = Dispatcher::new();
+    let _ = call_op(
+        &mut d,
+        "vault.create",
+        json!({ "vault_dir": vault_dir, "name": "PhaseB" }),
+    );
+    let _ = call_op(
+        &mut d,
+        "root.add",
+        json!({ "label": "Media", "abs_path": media_dir }),
+    );
+    let _ = call_op(&mut d, "root.scan", json!({}));
+
+    let status = call_op(&mut d, "semantic.model_status", json!({}));
+    assert!(status["packs"].as_array().unwrap().len() >= 2);
+    assert_eq!(status["index_state"]["total_embeddings"], json!(0));
+
+    let win = call_op(&mut d, "search.window", json!({ "offset": 0, "limit": 10, "query_seq": 1 }));
+    let mut ids: Vec<(String, i64)> = win["window"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["title"].as_str().unwrap().to_string(), c["id"].as_i64().unwrap()))
+        .collect();
+    ids.sort_by(|a, b| a.0.cmp(&b.0));
+    let id_0 = ids[0].1;
+    let id_1 = ids[1].1;
+    let id_2 = ids[2].1;
+
+    // Store synthetic 32-d embeddings where item_0 and item_1 are nearly identical,
+    // while item_2 is orthogonal.
+    let mut v0 = vec![0.0f32; 32];
+    v0[0] = 1.0;
+    let mut v1 = vec![0.0f32; 32];
+    v1[0] = 0.99;
+    v1[1] = 0.141;
+    let mut v2 = vec![0.0f32; 32];
+    v2[15] = 1.0;
+
+    let stored = call_op(
+        &mut d,
+        "semantic.store_embeddings",
+        json!({
+            "model_id": "siglip2-base-p16-224-int8",
+            "items": [
+                { "entry_id": id_0, "vector": v0 },
+                { "entry_id": id_1, "vector": v1 },
+                { "entry_id": id_2, "vector": v2 }
+            ]
+        }),
+    );
+    assert_eq!(stored["stored_count"], json!(3));
+
+    let status2 = call_op(&mut d, "semantic.model_status", json!({}));
+    assert_eq!(status2["index_state"]["total_embeddings"], json!(3));
+
+    // Add a relation linking id_0 -> id_2 to exercise graph boost cleanly too.
+    let _ = call_op(
+        &mut d,
+        "relation.add",
+        json!({
+            "subject_kind": "entry",
+            "subject_id": id_0.to_string(),
+            "predicate": "related_to",
+            "object_kind": "entry",
+            "object_id": id_2.to_string()
+        }),
+    );
+
+    let rev = call_op(
+        &mut d,
+        "search.reverse_image",
+        json!({ "entry_id": id_0, "mode": "all", "limit": 10 }),
+    );
+    assert!(
+        rev["semantic_matches"].as_u64().unwrap_or(0) >= 1,
+        "expected RaBitQ semantic fusion matches in reverse_image"
+    );
+    assert_eq!(
+        rev["window"][0]["id"].as_i64().unwrap(),
+        id_1,
+        "expected closest RaBitQ vector (item_1) to rank first"
+    );
+}

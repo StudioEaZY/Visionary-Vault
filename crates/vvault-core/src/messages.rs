@@ -423,6 +423,12 @@ pub struct SemanticAckItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct SemanticEmbeddingItem {
+    pub entry_id: i64,
+    pub vector: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum SemanticAction {
     EnqueueDirty {
@@ -437,6 +443,27 @@ pub enum SemanticAction {
         items: Vec<SemanticAckItem>,
         #[serde(default)]
         model_id: Option<String>,
+    },
+    DownloadModel {
+        #[serde(default)]
+        pack_id: Option<String>,
+    },
+    RemoveModel {
+        #[serde(default)]
+        pack_id: Option<String>,
+    },
+    IndexStart {
+        #[serde(default)]
+        batch_size: Option<u32>,
+        #[serde(default)]
+        model_id: Option<String>,
+        #[serde(default)]
+        ram_preset: Option<String>,
+    },
+    IndexPause,
+    StoreEmbeddings {
+        model_id: String,
+        items: Vec<SemanticEmbeddingItem>,
     },
 }
 
@@ -500,6 +527,7 @@ pub enum SmartFolderQuery {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum SemanticQuery {
     QueueStatus,
+    ModelStatus,
     NextBatch {
         #[serde(default)]
         batch_size: Option<u32>,
@@ -924,11 +952,17 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("smart_folder.create", OpKind::Message, "Save current search and filters as a smart folder", serde_json::json!({"type":"object","required":["name","filter_json"]})),
         spec("smart_folder.update", OpKind::Message, "Update a saved smart folder name, style, or filters", serde_json::json!({"type":"object","required":["id"]})),
         spec("smart_folder.delete", OpKind::Message, "Delete a saved smart folder", serde_json::json!({"type":"object","required":["id"]})),
-        // Semantic Search Batch Queue
+        // Semantic Search Batch Queue & Local Brain Models
         spec("semantic.queue_status", OpKind::Query, "Return semantic indexing queue counts by status and models", serde_json::json!({"type":"object"})),
+        spec("semantic.model_status", OpKind::Query, "Return installed local ONNX model packs, disk size, and indexing state", serde_json::json!({"type":"object"})),
         spec("semantic.enqueue_dirty", OpKind::Message, "Queue new or modified entries for batch semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.next_batch", OpKind::Query, "Fetch the next read-only batch (default 32) of pending entries for semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.ack_batch", OpKind::Message, "Acknowledge indexed or failed items in the semantic queue", serde_json::json!({"type":"object","required":["items"]})),
+        spec("semantic.download_model", OpKind::Message, "Download and SHA-256 verify local SigLIP 2 INT8 or PaddleOCR ONNX model pack", serde_json::json!({"type":"object"})),
+        spec("semantic.remove_model", OpKind::Message, "Remove a downloaded local ONNX model pack from disk", serde_json::json!({"type":"object"})),
+        spec("semantic.index_start", OpKind::Message, "Enqueue dirty entries and start local semantic indexing", serde_json::json!({"type":"object"})),
+        spec("semantic.index_pause", OpKind::Message, "Pause active local semantic indexing", serde_json::json!({"type":"object"})),
+        spec("semantic.store_embeddings", OpKind::Message, "Encode float embeddings into RaBitQ 4-bit-plane codes + int8 vectors in SQLite", serde_json::json!({"type":"object","required":["model_id","items"]})),
     ]
 }
 
@@ -961,7 +995,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("shadow", "check_volume" | "reconcile_queue")
         | ("eagle", "inspect" | "cleanup_audit")
         | ("smart_folder", "list")
-        | ("semantic", "queue_status" | "next_batch") => Some(serde_json::json!({
+        | ("semantic", "queue_status" | "model_status" | "next_batch") => Some(serde_json::json!({
             "domain": domain,
             "query": { "op": action, "params": params_obj }
         })),
@@ -974,7 +1008,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
             | ("search", "facets")
             | ("folder", "tree_with_counts")
             | ("smart_folder", "list")
-            | ("semantic", "queue_status")
+            | ("semantic", "queue_status" | "model_status")
             | ("tag", "list_all" | "list_groups")
             | ("field", "list_defs")
             | ("trash", "list_by_policy")
@@ -1000,7 +1034,9 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
 
     let msg_envelope = if matches!(
         (domain, action),
-        ("history", "undo" | "redo") | ("shadow", "reconcile")
+        ("history", "undo" | "redo")
+            | ("shadow", "reconcile")
+            | ("semantic", "index_pause")
     ) {
         serde_json::json!({
             "domain": domain,

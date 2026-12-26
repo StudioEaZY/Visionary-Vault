@@ -1,0 +1,379 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import * as stylex from '@stylexjs/stylex';
+import {
+  Cpu,
+  Download,
+  HardDrive,
+  Pause,
+  Play,
+  RefreshCw,
+  ScanText,
+  Trash2,
+} from 'lucide-react';
+import {
+  PraxisBadge,
+  PraxisButton,
+  PraxisIconButton,
+  PraxisSegmented,
+  PraxisText,
+} from '@praxis/core';
+import { praxisVars } from '@praxis/themes/tokens.stylex';
+import { vaultTransport } from '../transport';
+import { useVaultStore } from '../store/vaultStore';
+
+type RamPreset = 'ultra_light_4gb' | 'balanced_8gb';
+type OcrEngineId = 'winrt' | 'paddleocr-onnx';
+
+interface ModelPackStatus {
+  id: string;
+  label: string;
+  license: string;
+  approx_mb: number;
+  installed: boolean;
+  bytes: number;
+  present_files: string[];
+  missing_files: string[];
+}
+
+interface SemanticModelStatusDto {
+  models_dir: string;
+  installed: boolean;
+  total_bytes: number;
+  packs: ModelPackStatus[];
+  index_state: {
+    running: boolean;
+    paused: boolean;
+    pending: number;
+    done: number;
+    failed: number;
+    total_embeddings: number;
+  };
+  ram_preset: string;
+  ocr_engine: string;
+}
+
+const styles = stylex.create({
+  card: {
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    borderRadius: '9px',
+    backgroundColor: praxisVars.surfaceInset,
+    padding: '12px 14px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+  },
+  rowBetween: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '10px',
+    flexWrap: 'wrap',
+  },
+  rowCompact: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    flexWrap: 'wrap',
+  },
+  packRow: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '10px',
+    flexWrap: 'wrap',
+    padding: '8px 10px',
+    borderRadius: '8px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderSubtle,
+    backgroundColor: praxisVars.surfacePanel,
+  },
+  statGrid: {
+    display: 'flex',
+    gap: '8px',
+    flexWrap: 'wrap',
+  },
+});
+
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb < 1) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${mb.toFixed(1)} MB`;
+}
+
+export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
+  const vaultOpen = useVaultStore((s) => Boolean(s.stats?.vault_open));
+  const addToast = useVaultStore((s) => s.addToast);
+
+  const [status, setStatus] = useState<SemanticModelStatusDto | null>(null);
+  const [busyPack, setBusyPack] = useState<string | null>(null);
+  const [indexBusy, setIndexBusy] = useState(false);
+  const [ramPreset, setRamPreset] = useState<RamPreset>('balanced_8gb');
+  const [ocrEngine, setOcrEngine] = useState<OcrEngineId>('winrt');
+
+  const refresh = useCallback(async () => {
+    if (!vaultOpen) return;
+    try {
+      const res = await vaultTransport.query<SemanticModelStatusDto>('semantic.model_status');
+      setStatus(res);
+      if (res.ram_preset === 'ultra_light_4gb' || res.ram_preset === 'balanced_8gb') {
+        setRamPreset(res.ram_preset);
+      }
+      if (res.ocr_engine === 'winrt' || res.ocr_engine === 'paddleocr-onnx') {
+        setOcrEngine(res.ocr_engine);
+      }
+    } catch {
+      // ignore if vault closed or offline web preview
+    }
+  }, [vaultOpen]);
+
+  useEffect(() => {
+    if (active && vaultOpen) {
+      void refresh();
+    }
+  }, [active, vaultOpen, refresh]);
+
+  const handleDownloadPack = async (packId: string) => {
+    setBusyPack(packId);
+    try {
+      const out = await vaultTransport.dispatch<{ status?: SemanticModelStatusDto }>(
+        'semantic.download_model',
+        { pack_id: packId },
+      );
+      if (out.payload.status) {
+        setStatus(out.payload.status);
+      } else {
+        await refresh();
+      }
+      addToast(`Downloaded & SHA-256 verified ${packId}`, 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusyPack(null);
+    }
+  };
+
+  const handleRemovePack = async (packId: string) => {
+    setBusyPack(packId);
+    try {
+      const out = await vaultTransport.dispatch<{ status?: SemanticModelStatusDto }>(
+        'semantic.remove_model',
+        { pack_id: packId },
+      );
+      if (out.payload.status) {
+        setStatus(out.payload.status);
+      } else {
+        await refresh();
+      }
+      addToast(`Removed model pack ${packId}`, 'info');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusyPack(null);
+    }
+  };
+
+  const handleStartIndex = async () => {
+    setIndexBusy(true);
+    try {
+      const out = await vaultTransport.dispatch<{
+        enqueued_count?: number;
+        status?: SemanticModelStatusDto;
+      }>('semantic.index_start', {
+        batch_size: ramPreset === 'ultra_light_4gb' ? 16 : 32,
+        ram_preset: ramPreset,
+      });
+      if (out.payload.status) setStatus(out.payload.status);
+      addToast(`Queued ${out.payload.enqueued_count ?? 0} asset(s) for local semantic indexing`, 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setIndexBusy(false);
+    }
+  };
+
+  const handlePauseIndex = async () => {
+    setIndexBusy(true);
+    try {
+      const out = await vaultTransport.dispatch<{ status?: SemanticModelStatusDto }>(
+        'semantic.index_pause',
+        {},
+      );
+      if (out.payload.status) setStatus(out.payload.status);
+      addToast('Paused semantic indexing', 'info');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setIndexBusy(false);
+    }
+  };
+
+  const handleSaveSetting = async (key: string, value: string) => {
+    if (!vaultOpen) return;
+    try {
+      await vaultTransport.dispatch('settings.set', {
+        key,
+        value_json: JSON.stringify(value),
+      });
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  return (
+    <div {...stylex.props(styles.card)}>
+      <div {...stylex.props(styles.rowBetween)}>
+        <div {...stylex.props(styles.rowCompact)}>
+          <Cpu size={14} />
+          <PraxisText size="xs" weight="semibold">
+            Local Semantic Brain
+          </PraxisText>
+          <PraxisBadge
+            label={status?.installed ? 'Models Ready' : 'Zero-Download Mode'}
+            variant={status?.installed ? 'success' : 'neutral'}
+          />
+        </div>
+        <PraxisIconButton
+          size="sm"
+          variant="ghost"
+          icon={<RefreshCw size={12} />}
+          ariaLabel="Refresh local brain status"
+          onClick={() => void refresh()}
+        />
+      </div>
+
+      <PraxisText size="xs" color="secondary">
+        Optional local ONNX packs download on demand into your AppData folder, keeping the main
+        installer lean. The ephemeral worker exits after idle timeout so zero RAM lingers.
+      </PraxisText>
+
+      <div {...stylex.props(styles.rowBetween)}>
+        <div {...stylex.props(styles.rowCompact)}>
+          <HardDrive size={13} />
+          <PraxisText size="xs" color="secondary">
+            Memory Preset
+          </PraxisText>
+        </div>
+        <PraxisSegmented<RamPreset>
+          ariaLabel="Semantic memory preset"
+          value={ramPreset}
+          onChange={(v) => {
+            setRamPreset(v);
+            void handleSaveSetting('semantic_ram_preset', v);
+          }}
+          options={[
+            { value: 'ultra_light_4gb', label: '4 GB Ultra-Light' },
+            { value: 'balanced_8gb', label: '8 GB+ Balanced' },
+          ]}
+        />
+      </div>
+
+      <div {...stylex.props(styles.rowBetween)}>
+        <div {...stylex.props(styles.rowCompact)}>
+          <ScanText size={13} />
+          <PraxisText size="xs" color="secondary">
+            OCR Engine (Sharp Source Images)
+          </PraxisText>
+        </div>
+        <PraxisSegmented<OcrEngineId>
+          ariaLabel="OCR engine"
+          value={ocrEngine}
+          onChange={(v) => {
+            setOcrEngine(v);
+            void handleSaveSetting('ocr_engine', v);
+          }}
+          options={[
+            { value: 'winrt', label: 'WinRT (Built-in)' },
+            { value: 'paddleocr-onnx', label: 'PaddleOCR ONNX' },
+          ]}
+        />
+      </div>
+
+      {(status?.packs ?? []).map((pack) => {
+        const isBusy = busyPack === pack.id;
+        return (
+          <div key={pack.id} {...stylex.props(styles.packRow)}>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div {...stylex.props(styles.rowCompact)}>
+                <PraxisText size="xs" weight="semibold">
+                  {pack.label}
+                </PraxisText>
+                <PraxisBadge label={pack.license} variant="neutral" />
+                <PraxisBadge
+                  label={pack.installed ? formatBytes(pack.bytes) : `~${pack.approx_mb} MB`}
+                  variant={pack.installed ? 'success' : 'info'}
+                />
+              </div>
+              <PraxisText size="xs" color="secondary">
+                {pack.installed
+                  ? `Installed (${pack.present_files.length} files)`
+                  : `Missing ${pack.missing_files.length} file(s)`}
+              </PraxisText>
+            </div>
+            <div {...stylex.props(styles.rowCompact)}>
+              {pack.installed ? (
+                <PraxisButton
+                  label={isBusy ? 'Removing...' : 'Remove'}
+                  variant="ghost"
+                  icon={<Trash2 size={12} />}
+                  isDisabled={Boolean(busyPack)}
+                  onClick={() => void handleRemovePack(pack.id)}
+                />
+              ) : (
+                <PraxisButton
+                  label={isBusy ? 'Downloading...' : 'Download'}
+                  variant="secondary"
+                  icon={<Download size={12} />}
+                  isDisabled={!vaultOpen || Boolean(busyPack)}
+                  onClick={() => void handleDownloadPack(pack.id)}
+                />
+              )}
+            </div>
+          </div>
+        );
+      })}
+
+      <div {...stylex.props(styles.rowBetween)}>
+        <div {...stylex.props(styles.statGrid)}>
+          <PraxisBadge
+            label={`Indexed: ${status?.index_state.total_embeddings ?? 0}`}
+            variant="info"
+          />
+          <PraxisBadge label={`Done: ${status?.index_state.done ?? 0}`} variant="success" />
+          <PraxisBadge label={`Pending: ${status?.index_state.pending ?? 0}`} variant="neutral" />
+          {(status?.index_state.failed ?? 0) > 0 && (
+            <PraxisBadge label={`Failed: ${status?.index_state.failed ?? 0}`} variant="warning" />
+          )}
+        </div>
+        <div {...stylex.props(styles.rowCompact)}>
+          {status?.index_state.running && !status.index_state.paused ? (
+            <PraxisButton
+              label="Pause Indexing"
+              variant="secondary"
+              icon={<Pause size={12} />}
+              isDisabled={!vaultOpen || indexBusy}
+              onClick={() => void handlePauseIndex()}
+            />
+          ) : (
+            <PraxisButton
+              label="Start Indexing"
+              variant="primary"
+              icon={<Play size={12} />}
+              isDisabled={!vaultOpen || indexBusy}
+              onClick={() => void handleStartIndex()}
+            />
+          )}
+        </div>
+      </div>
+
+      {status?.models_dir && (
+        <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
+          Models: {status.models_dir}
+        </PraxisText>
+      )}
+    </div>
+  );
+};

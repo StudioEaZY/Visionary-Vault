@@ -1,11 +1,429 @@
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use rusqlite::params;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::db::{now_iso, VaultDb};
 use crate::handlers::HandlerResult;
 use crate::messages::{SemanticAction, SemanticQuery, StateDelta};
 use crate::storage::resolve_existing_thumb;
 use crate::CoreError;
+
+pub const DEFAULT_SIGLIP_MODEL_ID: &str = "siglip2-base-p16-224-int8";
+pub const PADDLE_OCR_PACK_ID: &str = "paddleocr-ppocrv4-mobile";
+
+static INDEX_PAUSED: AtomicBool = AtomicBool::new(false);
+static INDEX_RUNNING: AtomicBool = AtomicBool::new(false);
+
+struct PackFileSpec {
+    name: &'static str,
+    url: &'static str,
+    extract_dll_from_zip: bool,
+}
+
+struct ModelPackSpec {
+    id: &'static str,
+    label: &'static str,
+    license: &'static str,
+    approx_mb: u64,
+    files: &'static [PackFileSpec],
+}
+
+const SIGLIP_FILES: &[PackFileSpec] = &[
+    PackFileSpec {
+        name: "vision_model_quantized.onnx",
+        url: "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/main/onnx/vision_model_quantized.onnx",
+        extract_dll_from_zip: false,
+    },
+    PackFileSpec {
+        name: "text_model_quantized.onnx",
+        url: "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/main/onnx/text_model_quantized.onnx",
+        extract_dll_from_zip: false,
+    },
+    PackFileSpec {
+        name: "tokenizer.json",
+        url: "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/main/tokenizer.json",
+        extract_dll_from_zip: false,
+    },
+    PackFileSpec {
+        name: "onnxruntime.dll",
+        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/onnxruntime-win-x64-1.22.0.zip",
+        extract_dll_from_zip: true,
+    },
+];
+
+const PADDLE_OCR_FILES: &[PackFileSpec] = &[
+    PackFileSpec {
+        name: "ch_PP-OCRv4_det_infer.onnx",
+        url: "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx",
+        extract_dll_from_zip: false,
+    },
+    PackFileSpec {
+        name: "ch_PP-OCRv4_rec_infer.onnx",
+        url: "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx",
+        extract_dll_from_zip: false,
+    },
+];
+
+const MODEL_PACKS: &[ModelPackSpec] = &[
+    ModelPackSpec {
+        id: DEFAULT_SIGLIP_MODEL_ID,
+        label: "SigLIP 2 Base INT8 (Vision + Text)",
+        license: "Apache-2.0",
+        approx_mb: 185,
+        files: SIGLIP_FILES,
+    },
+    ModelPackSpec {
+        id: PADDLE_OCR_PACK_ID,
+        label: "PaddleOCR PP-OCRv4 Mobile (Det + Rec)",
+        license: "Apache-2.0",
+        approx_mb: 16,
+        files: PADDLE_OCR_FILES,
+    },
+];
+
+/// Returns `%LOCALAPPDATA%\vVault\models` on Windows (or XDG/HOME fallback).
+pub fn default_models_dir() -> PathBuf {
+    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local_app_data).join("vVault").join("models");
+    }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(xdg).join("vvault").join("models");
+    }
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        return PathBuf::from(home).join(".vvault").join("models");
+    }
+    std::env::temp_dir().join("vvault-models")
+}
+
+pub fn pack_dir(pack_id: &str) -> PathBuf {
+    default_models_dir().join(pack_id)
+}
+
+fn dir_size_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            total += p.metadata().map(|m| m.len()).unwrap_or(0);
+        } else if p.is_dir() {
+            total += dir_size_bytes(&p);
+        }
+    }
+    total
+}
+
+fn sha256_file_hex(path: &Path) -> Result<String, CoreError> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65_536];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn download_file_with_sha256(url: &str, dest: &Path) -> Result<(u64, String), CoreError> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|e| CoreError::Io(std::io::Error::other(e.to_string())))?;
+    let mut resp = client
+        .get(url)
+        .send()
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| CoreError::Io(std::io::Error::other(format!("download failed for {url}: {e}"))))?;
+
+    let tmp = dest.with_extension("part");
+    let mut out = File::create(&tmp)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65_536];
+    let mut total = 0u64;
+    loop {
+        let n = resp
+            .read(&mut buf)
+            .map_err(|e| CoreError::Io(std::io::Error::other(e.to_string())))?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n])?;
+        hasher.update(&buf[..n]);
+        total += n as u64;
+    }
+    out.flush()?;
+    drop(out);
+    if dest.exists() {
+        let _ = fs::remove_file(dest);
+    }
+    fs::rename(&tmp, dest)?;
+    Ok((total, format!("{:x}", hasher.finalize())))
+}
+
+#[cfg(windows)]
+fn extract_onnxruntime_dll(zip_path: &Path, dest_dir: &Path) -> Result<PathBuf, CoreError> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let extract_root = dest_dir.join("_ort_extract");
+    let _ = fs::remove_dir_all(&extract_root);
+    fs::create_dir_all(&extract_root)?;
+
+    let status = std::process::Command::new("tar.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "-xf",
+            &zip_path.to_string_lossy(),
+            "-C",
+            &extract_root.to_string_lossy(),
+        ])
+        .status();
+
+    let ok = status.map(|s| s.success()).unwrap_or(false);
+    if !ok {
+        let ps_cmd = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            zip_path.to_string_lossy().replace('\'', "''"),
+            extract_root.to_string_lossy().replace('\'', "''")
+        );
+        let ps_ok = std::process::Command::new("powershell.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps_cmd])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ps_ok {
+            let _ = fs::remove_dir_all(&extract_root);
+            return Err(CoreError::Io(std::io::Error::other(
+                "failed to extract onnxruntime.dll archive",
+            )));
+        }
+    }
+
+    let mut found: Option<PathBuf> = None;
+    let mut stack = vec![extract_root.clone()];
+    while let Some(dir) = stack.pop() {
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("onnxruntime.dll"))
+                {
+                    found = Some(p);
+                    break;
+                }
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+
+    let target = dest_dir.join("onnxruntime.dll");
+    if let Some(src_dll) = found {
+        fs::copy(&src_dll, &target)?;
+        let _ = fs::remove_dir_all(&extract_root);
+        let _ = fs::remove_file(zip_path);
+        Ok(target)
+    } else {
+        let _ = fs::remove_dir_all(&extract_root);
+        Err(CoreError::NotFound(
+            "onnxruntime.dll not found inside downloaded archive".into(),
+        ))
+    }
+}
+
+#[cfg(not(windows))]
+fn extract_onnxruntime_dll(_zip_path: &Path, _dest_dir: &Path) -> Result<PathBuf, CoreError> {
+    Err(CoreError::Validation(
+        "automatic ONNX Runtime DLL extraction currently targets Windows x64".into(),
+    ))
+}
+
+fn build_model_status(vault: &VaultDb) -> Value {
+    let models_dir = default_models_dir();
+    let mut packs_json = Vec::new();
+    let mut total_bytes = 0u64;
+    let mut any_installed = false;
+
+    for spec in MODEL_PACKS {
+        let dir = pack_dir(spec.id);
+        let mut present_files = Vec::new();
+        let mut missing_files = Vec::new();
+        for f in spec.files {
+            if f.extract_dll_from_zip && !cfg!(windows) {
+                continue;
+            }
+            if dir.join(f.name).is_file() {
+                present_files.push(f.name);
+            } else {
+                missing_files.push(f.name);
+            }
+        }
+        let installed = missing_files.is_empty();
+        let bytes = dir_size_bytes(&dir);
+        total_bytes += bytes;
+        if installed {
+            any_installed = true;
+        }
+        packs_json.push(json!({
+            "id": spec.id,
+            "label": spec.label,
+            "license": spec.license,
+            "approx_mb": spec.approx_mb,
+            "installed": installed,
+            "bytes": bytes,
+            "present_files": present_files,
+            "missing_files": missing_files,
+        }));
+    }
+
+    let total_embeddings: i64 = vault
+        .reader
+        .query_row("SELECT COUNT(*) FROM entry_embeddings", [], |r| r.get(0))
+        .unwrap_or(0);
+    let pending: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(*) FROM semantic_index_queue WHERE status = 'pending'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let done: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(*) FROM semantic_index_queue WHERE status = 'done'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let failed: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(*) FROM semantic_index_queue WHERE status = 'failed'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let ram_preset: String = vault
+        .reader
+        .query_row(
+            "SELECT value_json FROM settings WHERE key = 'semantic_ram_preset'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|s| serde_json::from_str::<String>(&s).ok())
+        .unwrap_or_else(|| "balanced_8gb".into());
+    let ocr_engine: String = vault
+        .reader
+        .query_row(
+            "SELECT value_json FROM settings WHERE key = 'ocr_engine'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|s| serde_json::from_str::<String>(&s).ok())
+        .unwrap_or_else(|| "winrt".into());
+
+    json!({
+        "models_dir": models_dir.to_string_lossy(),
+        "installed": any_installed,
+        "total_bytes": total_bytes,
+        "packs": packs_json,
+        "index_state": {
+            "running": INDEX_RUNNING.load(Ordering::Relaxed),
+            "paused": INDEX_PAUSED.load(Ordering::Relaxed),
+            "pending": pending,
+            "done": done,
+            "failed": failed,
+            "total_embeddings": total_embeddings,
+        },
+        "ram_preset": ram_preset,
+        "ocr_engine": ocr_engine,
+    })
+}
+
+/// Optional helper used by `handlers/search.rs` to compute a live text embedding via the
+/// ephemeral `vvault embed-worker --mode text` subprocess when the SigLIP 2 pack is installed.
+pub fn embed_text_via_worker(text: &str) -> Option<Vec<f32>> {
+    let dir = pack_dir(DEFAULT_SIGLIP_MODEL_ID);
+    if !dir.join("text_model_quantized.onnx").is_file() || !dir.join("tokenizer.json").is_file() {
+        return None;
+    }
+    let cli_bin = crate::ocr::find_vvault_cli_binary().ok()?;
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(cli_bin)
+        .args([
+            "embed-worker",
+            "--model-dir",
+            &dir.to_string_lossy(),
+            "--mode",
+            "text",
+            "--idle-timeout-secs",
+            "5",
+            "--threads",
+            "2",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    let _ = reader.read_line(&mut line);
+    let ready: Value = serde_json::from_str(line.trim()).ok()?;
+    if ready.get("engine_ready").and_then(Value::as_bool) != Some(true) {
+        let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+        let _ = child.wait();
+        return None;
+    }
+    let req = json!({ "op": "embed_text", "text": text });
+    let _ = writeln!(stdin, "{req}");
+    let _ = stdin.flush();
+    line.clear();
+    let _ = reader.read_line(&mut line);
+    let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+    let _ = child.wait();
+
+    let resp: Value = serde_json::from_str(line.trim()).ok()?;
+    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let arr = resp.get("vector")?.as_array()?;
+    let vec: Vec<f32> = arr
+        .iter()
+        .filter_map(|v| v.as_f64().map(|f| f as f32))
+        .collect();
+    if vec.is_empty() {
+        None
+    } else {
+        Some(vec)
+    }
+}
 
 fn compute_payload_hash(
     quick_hash: Option<&str>,
@@ -27,6 +445,105 @@ fn compute_payload_hash(
     hasher.finalize().to_hex()[..16].to_string()
 }
 
+fn enqueue_dirty_entries(
+    vault: &mut VaultDb,
+    entry_ids: Vec<i64>,
+    force: bool,
+    model_id: Option<String>,
+) -> Result<(usize, usize), CoreError> {
+    let filter_set: std::collections::HashSet<i64> = entry_ids.into_iter().collect();
+    let now = now_iso();
+    let rows: Vec<(i64, Option<String>, String, String)> = {
+        let mut stmt = vault.reader.prepare(
+            "SELECT id, quick_hash_blake3, title, note
+             FROM entries
+             WHERE deletion_date IS NULL
+             ORDER BY id",
+        )?;
+        let collected: Vec<(i64, Option<String>, String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|(id, _, _, _)| filter_set.is_empty() || filter_set.contains(id))
+            .collect();
+        collected
+    };
+
+    let mut enqueued = 0usize;
+    let mut unchanged = 0usize;
+    let tx = vault.writer.transaction()?;
+    let mut tag_stmt = tx.prepare(
+        "SELECT t.name FROM entry_tags et JOIN tags t ON t.id = et.tag_id WHERE et.entry_id = ?1 ORDER BY t.name",
+    )?;
+    let mut folder_stmt = tx.prepare(
+        "SELECT f.name FROM entry_folders ef JOIN folders f ON f.id = ef.folder_id WHERE ef.entry_id = ?1 AND f.deletion_date IS NULL ORDER BY f.name",
+    )?;
+
+    for (eid, qh, title, note) in rows {
+        let tags: Vec<String> = tag_stmt
+            .query_map(params![eid], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let folders: Vec<String> = folder_stmt
+            .query_map(params![eid], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let phash = compute_payload_hash(
+            qh.as_deref(),
+            &title,
+            &note,
+            &tags.join(","),
+            &folders.join(","),
+        );
+        let thumb_key = qh.clone().unwrap_or_else(|| eid.to_string());
+        let thumb_path = resolve_existing_thumb(&vault.vault_dir, &thumb_key)
+            .map(|p| p.to_string_lossy().to_string());
+
+        let existing: Option<(String, Option<String>, Option<String>)> = tx
+            .query_row(
+                "SELECT status, payload_hash, model_id FROM semantic_index_queue WHERE entry_id = ?1",
+                params![eid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .ok();
+
+        let needs_enqueue = if force {
+            true
+        } else {
+            match existing {
+                None => true,
+                Some((status, old_hash, old_model)) => {
+                    let model_mismatch = model_id
+                        .as_deref()
+                        .is_some_and(|m| old_model.as_deref() != Some(m));
+                    status == "failed" || old_hash.as_deref() != Some(&phash) || model_mismatch
+                }
+            }
+        };
+
+        if !needs_enqueue {
+            unchanged += 1;
+            continue;
+        }
+
+        tx.execute(
+            "INSERT INTO semantic_index_queue (entry_id, status, model_id, thumb_path, payload_hash, attempts, last_error, updated_at)
+             VALUES (?1, 'pending', ?2, ?3, ?4, 0, NULL, ?5)
+             ON CONFLICT(entry_id) DO UPDATE SET
+               status = 'pending',
+               model_id = COALESCE(excluded.model_id, semantic_index_queue.model_id),
+               thumb_path = COALESCE(excluded.thumb_path, semantic_index_queue.thumb_path),
+               payload_hash = excluded.payload_hash,
+               last_error = NULL,
+               updated_at = excluded.updated_at",
+            params![eid, model_id, thumb_path, phash, now],
+        )?;
+        enqueued += 1;
+    }
+    drop(tag_stmt);
+    drop(folder_stmt);
+    tx.commit()?;
+    Ok((enqueued, unchanged))
+}
+
 pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) -> HandlerResult {
     let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
     match action {
@@ -35,97 +552,7 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
             force,
             model_id,
         } => {
-            let filter_set: std::collections::HashSet<i64> = entry_ids.into_iter().collect();
-            let now = now_iso();
-            let rows: Vec<(i64, Option<String>, String, String)> = {
-                let mut stmt = vault.reader.prepare(
-                    "SELECT id, quick_hash_blake3, title, note
-                     FROM entries
-                     WHERE deletion_date IS NULL
-                     ORDER BY id",
-                )?;
-                let collected = stmt
-                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-                    .collect::<Result<Vec<_>, _>>()?
-                    .into_iter()
-                    .filter(|(id, _, _, _)| filter_set.is_empty() || filter_set.contains(id))
-                    .collect();
-                collected
-            };
-
-            let mut enqueued = 0usize;
-            let mut unchanged = 0usize;
-            let tx = vault.writer.transaction()?;
-            let mut tag_stmt = tx.prepare(
-                "SELECT t.name FROM entry_tags et JOIN tags t ON t.id = et.tag_id WHERE et.entry_id = ?1 ORDER BY t.name",
-            )?;
-            let mut folder_stmt = tx.prepare(
-                "SELECT f.name FROM entry_folders ef JOIN folders f ON f.id = ef.folder_id WHERE ef.entry_id = ?1 AND f.deletion_date IS NULL ORDER BY f.name",
-            )?;
-
-            for (eid, qh, title, note) in rows {
-                let tags: Vec<String> = tag_stmt
-                    .query_map(params![eid], |r| r.get(0))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                let folders: Vec<String> = folder_stmt
-                    .query_map(params![eid], |r| r.get(0))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                let phash = compute_payload_hash(
-                    qh.as_deref(),
-                    &title,
-                    &note,
-                    &tags.join(","),
-                    &folders.join(","),
-                );
-                let thumb_key = qh.clone().unwrap_or_else(|| eid.to_string());
-                let thumb_path = resolve_existing_thumb(&vault.vault_dir, &thumb_key)
-                    .map(|p| p.to_string_lossy().to_string());
-
-                let existing: Option<(String, Option<String>, Option<String>)> = tx
-                    .query_row(
-                        "SELECT status, payload_hash, model_id FROM semantic_index_queue WHERE entry_id = ?1",
-                        params![eid],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                    )
-                    .ok();
-
-                let needs_enqueue = if force {
-                    true
-                } else {
-                    match existing {
-                        None => true,
-                        Some((status, old_hash, old_model)) => {
-                            let model_mismatch = model_id
-                                .as_deref()
-                                .is_some_and(|m| old_model.as_deref() != Some(m));
-                            status == "failed" || old_hash.as_deref() != Some(&phash) || model_mismatch
-                        }
-                    }
-                };
-
-                if !needs_enqueue {
-                    unchanged += 1;
-                    continue;
-                }
-
-                tx.execute(
-                    "INSERT INTO semantic_index_queue (entry_id, status, model_id, thumb_path, payload_hash, attempts, last_error, updated_at)
-                     VALUES (?1, 'pending', ?2, ?3, ?4, 0, NULL, ?5)
-                     ON CONFLICT(entry_id) DO UPDATE SET
-                       status = 'pending',
-                       model_id = COALESCE(excluded.model_id, semantic_index_queue.model_id),
-                       thumb_path = COALESCE(excluded.thumb_path, semantic_index_queue.thumb_path),
-                       payload_hash = excluded.payload_hash,
-                       last_error = NULL,
-                       updated_at = excluded.updated_at",
-                    params![eid, model_id, thumb_path, phash, now],
-                )?;
-                enqueued += 1;
-            }
-            drop(tag_stmt);
-            drop(folder_stmt);
-            tx.commit()?;
-
+            let (enqueued, unchanged) = enqueue_dirty_entries(vault, entry_ids, force, model_id)?;
             Ok((
                 json!({
                     "enqueued_count": enqueued,
@@ -172,12 +599,211 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
                 None,
             ))
         }
+        SemanticAction::DownloadModel { pack_id } => {
+            let target_id = pack_id.as_deref().unwrap_or(DEFAULT_SIGLIP_MODEL_ID);
+            let spec = MODEL_PACKS
+                .iter()
+                .find(|p| p.id == target_id)
+                .ok_or_else(|| CoreError::Validation(format!("unknown model pack '{target_id}'")))?;
+            let dir = pack_dir(spec.id);
+            fs::create_dir_all(&dir)?;
+
+            let mut manifest_files = Vec::new();
+            for f in spec.files {
+                if f.extract_dll_from_zip && !cfg!(windows) {
+                    continue;
+                }
+                let final_path = dir.join(f.name);
+                if final_path.is_file() {
+                    let bytes = final_path.metadata().map(|m| m.len()).unwrap_or(0);
+                    let sha = sha256_file_hex(&final_path)?;
+                    manifest_files.push(json!({
+                        "name": f.name,
+                        "bytes": bytes,
+                        "sha256": sha,
+                        "cached": true
+                    }));
+                    continue;
+                }
+                if f.extract_dll_from_zip {
+                    let zip_path = dir.join("onnxruntime-win-x64.zip");
+                    let _ = download_file_with_sha256(f.url, &zip_path)?;
+                    let extracted = extract_onnxruntime_dll(&zip_path, &dir)?;
+                    let bytes = extracted.metadata().map(|m| m.len()).unwrap_or(0);
+                    let sha = sha256_file_hex(&extracted)?;
+                    manifest_files.push(json!({
+                        "name": f.name,
+                        "bytes": bytes,
+                        "sha256": sha,
+                        "cached": false
+                    }));
+                } else {
+                    let (bytes, sha) = download_file_with_sha256(f.url, &final_path)?;
+                    manifest_files.push(json!({
+                        "name": f.name,
+                        "bytes": bytes,
+                        "sha256": sha,
+                        "cached": false
+                    }));
+                }
+            }
+
+            let manifest = json!({
+                "id": spec.id,
+                "label": spec.label,
+                "license": spec.license,
+                "verified_at": now_iso(),
+                "files": manifest_files
+            });
+            fs::write(
+                dir.join("manifest.json"),
+                serde_json::to_string_pretty(&manifest).unwrap_or_default(),
+            )?;
+
+            Ok((
+                json!({
+                    "downloaded_pack": spec.id,
+                    "manifest": manifest,
+                    "status": build_model_status(vault),
+                }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        SemanticAction::RemoveModel { pack_id } => {
+            let target_id = pack_id.as_deref().unwrap_or(DEFAULT_SIGLIP_MODEL_ID);
+            let dir = pack_dir(target_id);
+            if dir.exists() {
+                fs::remove_dir_all(&dir)?;
+            }
+            Ok((
+                json!({
+                    "removed_pack": target_id,
+                    "status": build_model_status(vault),
+                }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        SemanticAction::IndexStart {
+            batch_size,
+            model_id,
+            ram_preset,
+        } => {
+            let eff_model = model_id
+                .clone()
+                .unwrap_or_else(|| DEFAULT_SIGLIP_MODEL_ID.to_string());
+            if let Some(ref preset) = ram_preset {
+                let _ = vault.writer.execute(
+                    "INSERT INTO settings (key, value_json) VALUES ('semantic_ram_preset', ?1)
+                     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                    params![serde_json::to_string(preset).unwrap_or_else(|_| "\"balanced_8gb\"".into())],
+                );
+            }
+            let (enqueued, unchanged) =
+                enqueue_dirty_entries(vault, vec![], false, Some(eff_model.clone()))?;
+            INDEX_PAUSED.store(false, Ordering::Relaxed);
+            INDEX_RUNNING.store(true, Ordering::Relaxed);
+            let _ = batch_size;
+            Ok((
+                json!({
+                    "started": true,
+                    "model_id": eff_model,
+                    "enqueued_count": enqueued,
+                    "unchanged_count": unchanged,
+                    "status": build_model_status(vault),
+                }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        SemanticAction::IndexPause => {
+            INDEX_PAUSED.store(true, Ordering::Relaxed);
+            INDEX_RUNNING.store(false, Ordering::Relaxed);
+            Ok((
+                json!({
+                    "paused": true,
+                    "status": build_model_status(vault),
+                }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        SemanticAction::StoreEmbeddings { model_id, items } => {
+            if items.is_empty() {
+                return Ok((
+                    json!({ "stored_count": 0 }),
+                    StateDelta::default(),
+                    vec![],
+                    None,
+                ));
+            }
+            let now = now_iso();
+            let tx = vault.writer.transaction()?;
+            let mut stored = 0usize;
+            for item in items {
+                if item.vector.is_empty() {
+                    continue;
+                }
+                let dim = item.vector.len();
+                let space = vvault_brain::RabitqSpace::from_model_id(dim, &model_id);
+                let enc = space.encode(&item.vector);
+                let vec_int8_bytes: Vec<u8> = enc.vec_int8.iter().map(|&v| v as u8).collect();
+                tx.execute(
+                    "INSERT INTO entry_embeddings (entry_id, model_id, dim, rabitq_bits, rabitq_norm, rabitq_corr, vec_int8, vec_scale, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     ON CONFLICT(entry_id) DO UPDATE SET
+                       model_id = excluded.model_id,
+                       dim = excluded.dim,
+                       rabitq_bits = excluded.rabitq_bits,
+                       rabitq_norm = excluded.rabitq_norm,
+                       rabitq_corr = excluded.rabitq_corr,
+                       vec_int8 = excluded.vec_int8,
+                       vec_scale = excluded.vec_scale,
+                       updated_at = excluded.updated_at",
+                    params![
+                        item.entry_id,
+                        model_id,
+                        dim as i64,
+                        enc.bits,
+                        enc.norm as f64,
+                        enc.corr as f64,
+                        vec_int8_bytes,
+                        enc.vec_scale as f64,
+                        now
+                    ],
+                )?;
+                tx.execute(
+                    "INSERT INTO semantic_index_queue (entry_id, status, model_id, attempts, last_error, updated_at)
+                     VALUES (?1, 'done', ?2, 1, NULL, ?3)
+                     ON CONFLICT(entry_id) DO UPDATE SET
+                       status = 'done',
+                       model_id = excluded.model_id,
+                       last_error = NULL,
+                       updated_at = excluded.updated_at",
+                    params![item.entry_id, model_id, now],
+                )?;
+                stored += 1;
+            }
+            tx.commit()?;
+            Ok((
+                json!({ "stored_count": stored, "model_id": model_id }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
     }
 }
 
 pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, CoreError> {
     let vault = db.ok_or(CoreError::VaultNotOpen)?;
     match q {
+        SemanticQuery::ModelStatus => Ok(build_model_status(vault)),
         SemanticQuery::QueueStatus => {
             let total_entries: i64 = vault
                 .reader
@@ -210,6 +836,10 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
             let models: Vec<String> = mstmt
                 .query_map([], |r| r.get(0))?
                 .collect::<Result<Vec<_>, _>>()?;
+            let total_embeddings: i64 = vault
+                .reader
+                .query_row("SELECT COUNT(*) FROM entry_embeddings", [], |r| r.get(0))
+                .unwrap_or(0);
             Ok(json!({
                 "total_entries": total_entries,
                 "queued_total": pending + processing + done + failed,
@@ -217,6 +847,7 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
                 "processing": processing,
                 "done": done,
                 "failed": failed,
+                "total_embeddings": total_embeddings,
                 "default_batch_size": 32,
                 "models": models
             }))

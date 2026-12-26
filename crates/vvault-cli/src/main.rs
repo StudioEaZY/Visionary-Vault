@@ -5,6 +5,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
+mod embed_worker;
 mod serve;
 use vvault_core::{
     op_catalog, parse_dot_op, Dispatcher, FieldQuery, FolderQuery, ParsedOp, TagQuery, VaultQuery,
@@ -44,6 +45,26 @@ enum Commands {
         /// Optional path to built SPA directory (auto-detects `<exe_dir>/web` if present)
         #[arg(long)]
         web_dir: Option<PathBuf>,
+    },
+    /// Ephemeral ONNX embedding / OCR worker (exits automatically when idle)
+    EmbedWorker {
+        #[arg(long)]
+        model_dir: PathBuf,
+        #[arg(long, default_value = "vision")]
+        mode: String,
+        #[arg(long, default_value_t = 30)]
+        idle_timeout_secs: u64,
+        #[arg(long, default_value_t = 2)]
+        threads: usize,
+    },
+    /// Generate one bounded thumbnail in an isolated subprocess and exit
+    ThumbOne {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 320)]
+        max_dim: u32,
     },
 }
 
@@ -86,6 +107,21 @@ fn main() -> Result<()> {
                     .filter(|d| d.join("index.html").is_file())
             });
             serve::run_http_server(dispatcher, port, resolved_web_dir)?;
+        }
+        Commands::EmbedWorker {
+            model_dir,
+            mode,
+            idle_timeout_secs,
+            threads,
+        } => {
+            embed_worker::run_embed_worker(&model_dir, &mode, idle_timeout_secs, threads)?;
+        }
+        Commands::ThumbOne {
+            input,
+            output,
+            max_dim,
+        } => {
+            embed_worker::run_thumb_one(&input, &output, max_dim)?;
         }
     }
 
@@ -397,6 +433,67 @@ mod tests {
         let tags_txt = tags_res["result"]["contents"][0]["text"].as_str().unwrap();
         assert!(tags_txt.contains("SciFi"));
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn embed_worker_pings_and_exits_cleanly_on_idle_timeout() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
+
+        let exe = std::env::current_exe().unwrap();
+        let bin_dir = exe.parent().unwrap().parent().unwrap();
+        let bin = if cfg!(windows) {
+            bin_dir.join("vvault.exe")
+        } else {
+            bin_dir.join("vvault")
+        };
+        if !bin.is_file() {
+            // In unit test runs where the binary isn't built alongside deps yet, skip gracefully.
+            return;
+        }
+        let tmp = std::env::temp_dir().join(format!("vvault_worker_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let mut child = Command::new(&bin)
+            .args([
+                "embed-worker",
+                "--model-dir",
+                &tmp.to_string_lossy(),
+                "--mode",
+                "vision",
+                "--idle-timeout-secs",
+                "1",
+                "--threads",
+                "1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut reader = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let ready: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(ready["event"], json!("ready"));
+
+        writeln!(stdin, r#"{{"id":7,"op":"ping"}}"#).unwrap();
+        stdin.flush().unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let pong: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(pong["ok"], json!(true));
+        assert_eq!(pong["id"], json!(7));
+
+        // Do not send anything else; worker must exit on idle timeout within ~1-2s.
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        let idle_evt: Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(idle_evt["event"], json!("idle_exit"));
+
+        let status = child.wait().unwrap();
+        assert!(status.success());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

@@ -101,3 +101,96 @@ $stream.Dispose();"#
         Ok(String::new())
     }
 }
+
+/// Optional PaddleOCR PP-OCRv4 Mobile ONNX adapter invoking the ephemeral `vvault embed-worker`
+/// subprocess when installed, falling back cleanly to `WinRtOcrEngine` on Windows.
+pub struct PaddleOcrOnnxEngine {
+    pub model_dir: std::path::PathBuf,
+}
+
+impl PaddleOcrOnnxEngine {
+    pub fn is_installed(&self) -> bool {
+        self.model_dir.join("ch_PP-OCRv4_det_infer.onnx").is_file()
+            && self.model_dir.join("ch_PP-OCRv4_rec_infer.onnx").is_file()
+    }
+}
+
+impl OcrEngine for PaddleOcrOnnxEngine {
+    fn engine_id(&self) -> &str {
+        "paddleocr-onnx"
+    }
+
+    fn extract_text(&self, path: &Path, max_edge_px: u32) -> Result<String, BrainError> {
+        if self.is_installed() {
+            if let Ok(cli_bin) = find_vvault_cli_binary() {
+                use std::io::{BufRead, BufReader, Write};
+                use std::process::{Command, Stdio};
+                let mut child = Command::new(cli_bin)
+                    .args([
+                        "embed-worker",
+                        "--model-dir",
+                        &self.model_dir.to_string_lossy(),
+                        "--mode",
+                        "ocr",
+                        "--idle-timeout-secs",
+                        "5",
+                        "--threads",
+                        "2",
+                    ])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| BrainError::Ocr(e.to_string()))?;
+
+                if let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
+                    let mut reader = BufReader::new(stdout);
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line);
+                    let req = serde_json::json!({
+                        "op": "ocr",
+                        "path": path.to_string_lossy(),
+                        "max_edge_px": max_edge_px
+                    });
+                    let _ = writeln!(stdin, "{req}");
+                    let _ = stdin.flush();
+                    line.clear();
+                    if reader.read_line(&mut line).is_ok() {
+                        if let Ok(resp) = serde_json::from_str::<serde_json::Value>(&line) {
+                            if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                                let text = resp
+                                    .get("text")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+                                let _ = child.wait();
+                                return Ok(text);
+                            }
+                        }
+                    }
+                    let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+                    let _ = child.wait();
+                }
+            }
+        }
+        // Clean fallback to zero-download built-in Windows OCR when PaddleOCR pack is not ready.
+        WinRtOcrEngine.extract_text(path, max_edge_px)
+    }
+}
+
+pub fn find_vvault_cli_binary() -> Result<std::path::PathBuf, BrainError> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidate = if cfg!(windows) {
+                dir.join("vvault.exe")
+            } else {
+                dir.join("vvault")
+            };
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(BrainError::Ocr("vvault CLI binary not found next to executable".into()))
+}

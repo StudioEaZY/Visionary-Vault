@@ -593,8 +593,16 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 |r| r.get(0),
             )?;
 
-            // Auto/Fuzzy rescue: if exact FTS returned 0 hits (or fuzzy mode requested) and we have plain text,
-            // run SymSpell typo expansion + FTS5 trigram substring lookup via AutoQueryRouter.
+            // Auto/Fuzzy/Semantic routing: check whether local RaBitQ embeddings exist.
+            let semantic_available: bool = vault
+                .reader
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM entry_embeddings LIMIT 1)",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+                != 0;
             let raw_text = text.as_deref().unwrap_or("").trim();
             let route = vvault_brain::route_query(
                 &tuning,
@@ -603,10 +611,94 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                     has_image: false,
                     has_structured_syntax: raw_text.contains(':'),
                     exact_hit_count: total_count as usize,
-                    semantic_available: false,
+                    semantic_available,
                     requested_mode: &req_mode,
                 },
             );
+
+            // Live RaBitQ hybrid fusion when semantic mode/routing is active and local text worker is installed.
+            if semantic_available
+                && !raw_text.is_empty()
+                && route.w_semantic > 0.0
+                && matches!(req_mode.as_str(), "semantic" | "hybrid" | "auto")
+                && group_expr.is_none()
+            {
+                if let Some(q_vec) = crate::handlers::semantic::embed_text_via_worker(raw_text) {
+                    let model_id = crate::handlers::semantic::DEFAULT_SIGLIP_MODEL_ID;
+                    let semantic_ids = run_rabitq_search(
+                        &vault.reader,
+                        &q_vec,
+                        model_id,
+                        None,
+                        &tuning,
+                        (capped_limit as usize + offset as usize).max(60),
+                    )?;
+                    if !semantic_ids.is_empty() {
+                        let exact_ids: Vec<i64> = if total_count > 0 {
+                            let esql = format!(
+                                "{cte_sql}SELECT e.id FROM entries e {join_sql} WHERE {where_sql} {order_sql} LIMIT 200"
+                            );
+                            vault
+                                .reader
+                                .prepare(&esql)
+                                .ok()
+                                .and_then(|mut s| {
+                                    s.query_map(rusqlite::params_from_iter(bind_params.iter()), |r| {
+                                        r.get::<_, i64>(0)
+                                    })
+                                    .ok()
+                                    .map(|rows| rows.flatten().collect())
+                                })
+                                .unwrap_or_default()
+                        } else {
+                            vec![]
+                        };
+                        let fuzzy_ids = if route.w_fuzzy > 0.0 {
+                            run_fuzzy_and_trigram_search(
+                                &vault.reader,
+                                raw_text,
+                                &tuning,
+                                120,
+                            )
+                            .unwrap_or_default()
+                        } else {
+                            vec![]
+                        };
+                        let mut fused = vvault_brain::fuse_rrf(
+                            &[
+                                (route.w_exact, exact_ids),
+                                (route.w_fuzzy, fuzzy_ids),
+                                (route.w_semantic, semantic_ids),
+                            ],
+                            tuning.rrf_k,
+                        );
+                        let seed_ids: Vec<i64> = fused.iter().take(12).map(|x| x.0).collect();
+                        let neighbors = load_entry_relation_neighbors(&vault.reader, &seed_ids);
+                        vvault_brain::apply_graph_boost(
+                            &mut fused,
+                            &neighbors,
+                            route.w_graph_boost,
+                            tuning.rrf_k,
+                        );
+                        let h_total = fused.len() as i64;
+                        let start = (offset as usize).min(fused.len());
+                        let end = (start + capped_limit as usize).min(fused.len());
+                        let slice: Vec<i64> = fused[start..end].iter().map(|x| x.0).collect();
+                        let mut h_cards = fetch_cards_ordered(&vault.reader, &slice)?;
+                        attach_top_colors(&vault.reader, &mut h_cards)?;
+                        return Ok(json!({
+                            "total_count": h_total,
+                            "query_seq": query_seq,
+                            "offset": offset,
+                            "limit": capped_limit,
+                            "window": h_cards,
+                            "route_profile": route.profile,
+                            "semantic_fused": true,
+                        }));
+                    }
+                }
+            }
+
             let should_fuzzy_rescue = !raw_text.is_empty()
                 && parsed.fts_expr.is_some()
                 && (req_mode == "fuzzy"
@@ -807,17 +899,62 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             let pdq_ids: Vec<i64> = pdq_hits.iter().map(|x| x.0).collect();
             let tile_ids: Vec<i64> = tile_hits.iter().map(|x| x.0).collect();
 
-            let fused = match search_mode.as_str() {
+            // Fuse RaBitQ semantic neighbors when the query entry already has a stored embedding.
+            let semantic_ids: Vec<i64> = if let Some(eid) = entry_id {
+                if search_mode == "all" {
+                    let stored: Option<(String, Vec<u8>, f64)> = vault
+                        .reader
+                        .query_row(
+                            "SELECT model_id, vec_int8, vec_scale FROM entry_embeddings WHERE entry_id = ?1",
+                            rusqlite::params![eid],
+                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                        )
+                        .ok();
+                    if let Some((model_id, raw_int8, scale)) = stored {
+                        let q_vec: Vec<f32> = raw_int8
+                            .into_iter()
+                            .map(|b| (b as i8 as f32) * (scale as f32))
+                            .collect();
+                        run_rabitq_search(
+                            &vault.reader,
+                            &q_vec,
+                            &model_id,
+                            Some(eid),
+                            &tuning,
+                            max_results,
+                        )
+                        .unwrap_or_default()
+                    } else {
+                        vec![]
+                    }
+                } else {
+                    vec![]
+                }
+            } else {
+                vec![]
+            };
+            let semantic_match_count = semantic_ids.len();
+
+            let mut fused = match search_mode.as_str() {
                 "duplicates" => vvault_brain::fuse_rrf(&[(tuning.w_pdq, pdq_ids)], tuning.rrf_k),
                 "cropped" => vvault_brain::fuse_rrf(&[(tuning.w_tile_dhash, tile_ids)], tuning.rrf_k),
                 _ => vvault_brain::fuse_rrf(
                     &[
                         (tuning.w_pdq, pdq_ids),
                         (tuning.w_tile_dhash, tile_ids),
+                        (tuning.w_semantic, semantic_ids),
                     ],
                     tuning.rrf_k,
                 ),
             };
+            let seed_ids: Vec<i64> = fused.iter().take(12).map(|x| x.0).collect();
+            let neighbors = load_entry_relation_neighbors(&vault.reader, &seed_ids);
+            vvault_brain::apply_graph_boost(
+                &mut fused,
+                &neighbors,
+                tuning.w_graph_boost * 0.5,
+                tuning.rrf_k,
+            );
             let top_ids: Vec<i64> = fused.iter().take(max_results).map(|x| x.0).collect();
             let mut cards = fetch_cards_ordered(&vault.reader, &top_ids)?;
             attach_top_colors(&vault.reader, &mut cards)?;
@@ -827,6 +964,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 "mode": search_mode,
                 "pdq_matches": pdq_hits.len(),
                 "tile_matches": tile_hits.len(),
+                "semantic_matches": semantic_match_count,
                 "window": cards,
             }))
         }
@@ -1056,6 +1194,118 @@ fn fetch_cards_ordered(
         }
     }
     Ok(out)
+}
+
+/// Two-stage RaBitQ vector search over `entry_embeddings`:
+/// Stage 1 scans compact 1-bit codes via 4-bit-plane POPCNT, Stage 2 rescores top
+/// candidates using exact `int8` vectors stored in SQLite.
+fn run_rabitq_search(
+    conn: &rusqlite::Connection,
+    query_vec: &[f32],
+    model_id: &str,
+    exclude_entry_id: Option<i64>,
+    tuning: &vvault_brain::BrainTuningConfig,
+    limit: usize,
+) -> Result<Vec<i64>, CoreError> {
+    if query_vec.is_empty() || limit == 0 {
+        return Ok(vec![]);
+    }
+    let dim = query_vec.len();
+    let space = vvault_brain::RabitqSpace::from_model_id(dim, model_id);
+    let q = space.prepare_query(query_vec);
+
+    let mut stmt = conn.prepare(
+        "SELECT emb.entry_id, emb.rabitq_bits, emb.rabitq_corr
+         FROM entry_embeddings emb
+         JOIN entries e ON e.id = emb.entry_id
+         WHERE emb.model_id = ?1 AND emb.dim = ?2 AND e.deletion_date IS NULL",
+    )?;
+    let mut ram_entries = Vec::new();
+    for row in stmt.query_map(rusqlite::params![model_id, dim as i64], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, Vec<u8>>(1)?,
+            r.get::<_, f64>(2)?,
+        ))
+    })? {
+        let (eid, bits, corr) = row?;
+        if exclude_entry_id == Some(eid) {
+            continue;
+        }
+        ram_entries.push(space.pack_ram_entry(eid, &bits, corr as f32));
+    }
+    if ram_entries.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let oversample = tuning.oversample_k.max(limit * 4).min(ram_entries.len());
+    let stage1 = space.stage1_top_k(&q, &ram_entries, oversample);
+
+    let mut vec_stmt = conn.prepare(
+        "SELECT vec_int8, vec_scale FROM entry_embeddings WHERE entry_id = ?1",
+    )?;
+    let mut rescored: Vec<(i64, f32)> = Vec::with_capacity(stage1.len());
+    for (eid, approx) in stage1 {
+        if let Ok((raw_bytes, scale)) = vec_stmt.query_row(rusqlite::params![eid], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, f64>(1)?))
+        }) {
+            let ints = vvault_brain::bytes_to_int8(&raw_bytes);
+            let exact = space.stage2_rescore_int8(&q.orig_unit, &ints, scale as f32);
+            if exact >= tuning.min_semantic_cosine {
+                rescored.push((eid, exact));
+            }
+        } else {
+            rescored.push((eid, approx));
+        }
+    }
+    rescored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(rescored.into_iter().take(limit).map(|x| x.0).collect())
+}
+
+fn load_entry_relation_neighbors(
+    conn: &rusqlite::Connection,
+    seed_ids: &[i64],
+) -> std::collections::HashMap<i64, Vec<i64>> {
+    let mut map: std::collections::HashMap<i64, Vec<i64>> = std::collections::HashMap::new();
+    if seed_ids.is_empty() {
+        return map;
+    }
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT subject_kind, subject_id, object_kind, object_id
+         FROM relations
+         WHERE (subject_kind = 'entry' AND subject_id = ?1)
+            OR (object_kind = 'entry' AND object_id = ?1)",
+    ) else {
+        return map;
+    };
+    for &seed in seed_ids {
+        let key = seed.to_string();
+        if let Ok(rows) = stmt.query_map(rusqlite::params![key], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        }) {
+            for (sk, sid, ok, oid) in rows.flatten() {
+                if sk == "entry" && sid == key && ok == "entry" {
+                    if let Ok(nid) = oid.parse::<i64>() {
+                        if nid != seed {
+                            map.entry(seed).or_default().push(nid);
+                        }
+                    }
+                } else if ok == "entry" && oid == key && sk == "entry" {
+                    if let Ok(nid) = sid.parse::<i64>() {
+                        if nid != seed {
+                            map.entry(seed).or_default().push(nid);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    map
 }
 
 fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
