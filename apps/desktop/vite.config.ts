@@ -84,9 +84,12 @@ export default defineConfig({
               return 'react-vendor';
             }
             if (id.includes('lucide-react')) return 'icons-vendor';
-            if (id.includes('motion')) return 'motion-vendor';
+            if (id.includes('@tanstack')) return 'tanstack-vendor';
+            if (id.includes('@tauri-apps')) return 'tauri-vendor';
           }
           if (id.includes('awe_main')) return 'awe-vendor';
+          if (id.includes('@astryxdesign') || id.includes('astryx')) return 'astryx-vendor';
+          if (id.includes('Praxis') || id.includes('@praxis')) return 'praxis-vendor';
           return undefined;
         },
       },

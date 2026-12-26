@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Visionary Vault",
+  "version": "0.1.0",
+  "identifier": "StudioEaZY.VisionaryVault",
+  "bundle": {
+    "active": true,
+    "targets": ["msi", "nsis"],
+    "publisher": "StudioEaZY",
+    "category": "GraphicsAndDesign",
+    "shortDescription": "Fast local-first media library with zero sidecars and zero forced copying.",
+    "longDescription": "Visionary Vault indexes your existing folders in place without sidecar clutter, preserves palettes in OKLab space, protects files with optional zero-KB hardlink shadows, and includes a built-in CLI, HTTP API, and MCP server.",
+    "windows": {
+      "wix": {
+        "language": "en-US"
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": null
+    },
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": true
+      },
+      "deb": {
+        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0"]
+      }
+    }
+  }
+}

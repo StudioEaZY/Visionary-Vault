@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
@@ -41,11 +41,21 @@ import {
 import { GalleryHeader } from '../components/gallery/GalleryHeader';
 import { RiverLayout } from '../components/gallery/RiverLayout';
 import { WaterfallLayout } from '../components/gallery/WaterfallLayout';
-import { RelationsGraphView } from '../views/RelationsGraphView';
-import { RelinkWorkbenchView } from '../views/RelinkWorkbenchView';
-import { SalvageYardView } from '../views/SalvageYardView';
-import { TagManagerView } from '../views/TagManagerView';
-import { TrashView } from '../views/TrashView';
+const RelationsGraphView = lazy(() =>
+  import('../views/RelationsGraphView').then((m) => ({ default: m.RelationsGraphView })),
+);
+const RelinkWorkbenchView = lazy(() =>
+  import('../views/RelinkWorkbenchView').then((m) => ({ default: m.RelinkWorkbenchView })),
+);
+const SalvageYardView = lazy(() =>
+  import('../views/SalvageYardView').then((m) => ({ default: m.SalvageYardView })),
+);
+const TagManagerView = lazy(() =>
+  import('../views/TagManagerView').then((m) => ({ default: m.TagManagerView })),
+);
+const TrashView = lazy(() =>
+  import('../views/TrashView').then((m) => ({ default: m.TrashView })),
+);
 import { vaultTransport, type EntryCardDto, type EntryDetailDto, type TrashPolicy } from '../transport';
 import {
   copySelectedFolders,
@@ -1039,15 +1049,65 @@ export const GalleryPanel: React.FC = () => {
             />
           </div>
         ) : activeView === 'tags' ? (
-          <TagManagerView />
+          <Suspense
+            fallback={
+              <div {...stylex.props(styles.emptyCenter)}>
+                <PraxisText size="sm" color="secondary">
+                  Loading Tag Manager...
+                </PraxisText>
+              </div>
+            }
+          >
+            <TagManagerView />
+          </Suspense>
         ) : activeView === 'relations' ? (
-          <RelationsGraphView />
+          <Suspense
+            fallback={
+              <div {...stylex.props(styles.emptyCenter)}>
+                <PraxisText size="sm" color="secondary">
+                  Loading Relationship Graph...
+                </PraxisText>
+              </div>
+            }
+          >
+            <RelationsGraphView />
+          </Suspense>
         ) : activeView === 'trash' ? (
-          <TrashView />
+          <Suspense
+            fallback={
+              <div {...stylex.props(styles.emptyCenter)}>
+                <PraxisText size="sm" color="secondary">
+                  Loading Trash...
+                </PraxisText>
+              </div>
+            }
+          >
+            <TrashView />
+          </Suspense>
         ) : activeView === 'salvage' ? (
-          <SalvageYardView />
+          <Suspense
+            fallback={
+              <div {...stylex.props(styles.emptyCenter)}>
+                <PraxisText size="sm" color="secondary">
+                  Loading Salvage Yard...
+                </PraxisText>
+              </div>
+            }
+          >
+            <SalvageYardView />
+          </Suspense>
         ) : activeView === 'relink' ? (
-          <RelinkWorkbenchView />
+          <Suspense
+            fallback={
+              <div {...stylex.props(styles.emptyCenter)}>
+                <PraxisText size="sm" color="secondary">
+                  Loading Relink Workbench...
+                </PraxisText>
+              </div>
+            }
+          >
+            <RelinkWorkbenchView />
+          </Suspense>
         ) : totalCount === 0 ? (
           <div {...stylex.props(styles.emptyCenter)}>
             <PraxisHeading level={5}>No matching assets in this view</PraxisHeading>
