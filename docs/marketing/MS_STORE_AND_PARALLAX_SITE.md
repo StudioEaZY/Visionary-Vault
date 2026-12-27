@@ -1,6 +1,6 @@
 # Visionary Vault: Microsoft Store & Parallax Marketing Blueprint
 
-> Status: **4 of 6 Partner Center sections Complete** for Submission 1 (`9NNQD7L8316D`, `0.1.0-alpha`). All visual assets are Upscayl 4K PNGs under `docs/marketing/ms-store/`.
+> Status: **5 of 6 Partner Center sections Complete** for Submission 1 (`9NNQD7L8316D`, `0.1.0-alpha`). All visual assets are Upscayl 4K PNGs under `docs/marketing/ms-store/`.
 
 ---
 
@@ -20,13 +20,12 @@
 | **Packages** | `Complete` | `VisionaryVault_0.1.0.0_x64.msix` (`19.0 MB`, `Validated`, 0 errors) |
 | **Store listings** | `Complete` | `English (United States)` copy, 7 SEO keywords (`vVault`, etc.), all 5 4K assets |
 | **Submission options** | `Complete` | `runFullTrust` restricted capability justification saved |
-| **Properties** | `Incomplete` | Category `Photo + video`, Website `https://vvault.studioeazy.com`, Support `vvault@studioeazy.com` saved. **Blocked on Privacy Policy** (`Based on the capabilities your submission declares, a privacy policy URL is required.`). |
+| **Properties** | `Complete` | Category `Photo + video`, Website `https://vvault.studioeazy.com`, Privacy Policy `https://vvault.studioeazy.com/privacy/`, Support `vvault@studioeazy.com` |
 | **Age ratings** | `Not started` | Requires completing the IARC age ratings questionnaire manually |
 
 ### Remaining Items Before Clicking **Submit for certification**
-1. **Website & Privacy Policy (`vvault.studioeazy.com`):** Build and deploy `https://vvault.studioeazy.com` (using `/nano-banana-parallax`) including a public privacy policy at `https://vvault.studioeazy.com/privacy` (local-first storage, optional cloud vision/AI routing only when configured, zero tracking by default). Alternatively, Partner Center offers a **Provide privacy policy text** radio button inside **Properties** if you want to submit before the site is live.
-2. **Age ratings (IARC):** Complete the short IARC questionnaire in Partner Center.
-3. **Click Submit for certification:** Microsoft signs `VisionaryVault_0.1.0.0_x64.msix` for free during review.
+1. **Age ratings (IARC):** Complete the short IARC questionnaire in Partner Center.
+2. **Click Submit for certification:** Microsoft signs `VisionaryVault_0.1.0.0_x64.msix` for free during review.
 
 ### Next Priority Roadmap Item (Documented Only)
 - **Translations / i18n:** Add multi-language UI strings and localized Microsoft Store listings (`Store listings -> Add/remove languages`) as a high-priority follow-up once the initial English (`en-us`) Store submission clears certification.
