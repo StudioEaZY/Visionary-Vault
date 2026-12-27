@@ -7,7 +7,7 @@
   <!-- Replace placeholders during CI MSIX packaging. Keep version at 0.1.x until semantic search reaches Beta. -->
   <Identity
     Name="StudioEaZY.VisionaryVault"
-    Publisher="CN={{MS_STORE_PUBLISHER_ID}}"
+    Publisher="CN=2F2D5E60-CB87-4C52-8FF6-18644E38D8F7"
     Version="0.1.0.0"
     ProcessorArchitecture="{{ARCH}}" />
 
@@ -39,7 +39,7 @@
         BackgroundColor="#111318"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
-        <uap:DefaultTile Wide310x150Logo="Assets\Square310x310Logo.png" />
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
       </uap:VisualElements>
     </Application>
   </Applications>

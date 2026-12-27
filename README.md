@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Status: Alpha](https://img.shields.io/badge/Status-Alpha%200.1.0-orange.svg)](FEATURE_TRACKER.md)
 [![GitHub Releases](https://img.shields.io/badge/Downloads-Win%20%7C%20ARM64%20%7C%20macOS%20%7C%20Linux%20%7C%20Web-24C8DB.svg)](https://github.com/StudioEaZY/Visionary-Vault/releases)
-[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Pending%20Review-0078D4.svg)](https://apps.microsoft.com/search?query=Visionary+Vault)
+[![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Pending%20Review-0078D4.svg)](https://apps.microsoft.com/detail/9NNQD7L8316D)
 
 <br />
 
@@ -34,7 +34,7 @@
 </details>
 
 > [!NOTE]
-> **Microsoft Store Listing:** Submitted / preparing for Store certification. Until the direct `apps.microsoft.com/detail/<id>` URL goes live, use the [Microsoft Store search link](https://apps.microsoft.com/search?query=Visionary+Vault) or grab the latest installers directly from [GitHub Releases](https://github.com/StudioEaZY/Visionary-Vault/releases).
+> **Microsoft Store Listing:** Reserved and preparing for Store certification at [`apps.microsoft.com/detail/9NNQD7L8316D`](https://apps.microsoft.com/detail/9NNQD7L8316D). While certification is pending, grab the latest installers directly from [GitHub Releases](https://github.com/StudioEaZY/Visionary-Vault/releases).
 
 > [!TIP]
 > **First-launch tip:** Open **Settings -> Appearance -> Palette Swatch Shape**, switch to **Material 3 Expressive**, select **Pixel**, and set randomization timing to **On Hover**! Hovering over any asset palette in the Inspector brings color exploration to life.
