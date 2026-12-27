@@ -24,13 +24,6 @@ impl OcrEngine for WinRtOcrEngine {
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if !matches!(
-            ext.as_str(),
-            "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff"
-        ) {
-            return Ok(String::new());
-        }
-
         let temp_png = std::env::temp_dir().join(format!(
             "vvault_ocr_{}_{}.png",
             std::process::id(),
@@ -39,34 +32,50 @@ impl OcrEngine for WinRtOcrEngine {
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));
-        let ocr_input_path = match image::open(path) {
-            Ok(img) => {
-                let target = max_edge_px.clamp(640, 3200);
-                let scaled = if img.width().max(img.height()) > target {
-                    img.resize(target, target, image::imageops::FilterType::Triangle)
-                } else {
-                    img
-                };
-                // Flatten RGBA onto opaque white so transparent screenshots OCR crisply.
-                let rgba = scaled.to_rgba8();
-                let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
-                for (x, y, px) in rgba.enumerate_pixels() {
-                    let a = px[3] as f32 / 255.0;
-                    let r = (px[0] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
-                    let g = (px[1] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
-                    let b = (px[2] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
-                    rgb.put_pixel(x, y, image::Rgb([r, g, b]));
-                }
-                if image::DynamicImage::ImageRgb8(rgb)
-                    .save_with_format(&temp_png, image::ImageFormat::Png)
-                    .is_ok()
-                {
-                    crate::storage::strip_windows_verbatim(&temp_png).replace('/', "\\")
-                } else {
-                    clean
-                }
+        let is_psd = matches!(ext.as_str(), "psd" | "psb");
+        let is_direct_raster = matches!(
+            ext.as_str(),
+            "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff"
+        );
+        if !is_direct_raster && !is_psd {
+            return Ok(String::new());
+        }
+
+        let ocr_input_path = if is_psd {
+            match crate::media::extract_psd_preview_png(path, &temp_png, max_edge_px) {
+                Ok(true) => crate::storage::strip_windows_verbatim(&temp_png).replace('/', "\\"),
+                _ => return Ok(String::new()),
             }
-            Err(_) => clean,
+        } else {
+            match image::open(path) {
+                Ok(img) => {
+                    let target = max_edge_px.clamp(640, 3200);
+                    let scaled = if img.width().max(img.height()) > target {
+                        img.resize(target, target, image::imageops::FilterType::Triangle)
+                    } else {
+                        img
+                    };
+                    // Flatten RGBA onto opaque white so transparent screenshots OCR crisply.
+                    let rgba = scaled.to_rgba8();
+                    let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
+                    for (x, y, px) in rgba.enumerate_pixels() {
+                        let a = px[3] as f32 / 255.0;
+                        let r = (px[0] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+                        let g = (px[1] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+                        let b = (px[2] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+                        rgb.put_pixel(x, y, image::Rgb([r, g, b]));
+                    }
+                    if image::DynamicImage::ImageRgb8(rgb)
+                        .save_with_format(&temp_png, image::ImageFormat::Png)
+                        .is_ok()
+                    {
+                        crate::storage::strip_windows_verbatim(&temp_png).replace('/', "\\")
+                    } else {
+                        clean
+                    }
+                }
+                Err(_) => clean,
+            }
         };
 
         let escaped = ocr_input_path.replace('\'', "''");

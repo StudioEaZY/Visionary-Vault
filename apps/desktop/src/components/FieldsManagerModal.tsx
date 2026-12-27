@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import {
   PraxisBadge,
   PraxisButton,
   PraxisIconButton,
+  PraxisSegmented,
   PraxisSelect,
   PraxisText,
   PraxisTextInput,
@@ -52,6 +53,14 @@ const styles = stylex.create({
   },
 });
 
+export function deriveFieldKey(label: string): string {
+  return label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
 export const RatingGlyph: React.FC<{ filled: boolean; size?: number }> = ({ filled, size = 14 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ display: 'block' }}>
     <path
@@ -69,24 +78,43 @@ export const FieldsManagerModal: React.FC<{
   onOpenChange: (open: boolean) => void;
 }> = ({ isOpen, onOpenChange }) => {
   const fieldDefs = useVaultStore((s) => s.fieldDefs);
+  const selectedIds = useVaultStore((s) => s.selectedIds);
+  const selectedDetail = useVaultStore((s) => s.selectedDetail);
   const defineField = useVaultStore((s) => s.defineField);
+  const setFieldVisibility = useVaultStore((s) => s.setFieldVisibility);
   const refreshSidebarSlice = useVaultStore((s) => s.refreshSidebarSlice);
   const addToast = useVaultStore((s) => s.addToast);
 
   const [label, setLabel] = useState('');
-  const [key, setKey] = useState('');
   const [fieldType, setFieldType] = useState<CustomFieldType>('text');
+  const [scope, setScope] = useState<'global' | 'local'>('global');
   const [optionsText, setOptionsText] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const derivedKey = deriveFieldKey(label);
+  const filteredDefs = useMemo(() => {
+    const q = label.trim().toLowerCase();
+    if (!q) return fieldDefs;
+    return fieldDefs.filter(
+      (d) => d.label.toLowerCase().includes(q) || d.key.toLowerCase().includes(q),
+    );
+  }, [fieldDefs, label]);
+  const exactExists = useMemo(() => {
+    if (!derivedKey) return false;
+    return fieldDefs.some(
+      (d) => d.key.toLowerCase() === derivedKey || d.label.toLowerCase() === label.trim().toLowerCase(),
+    );
+  }, [fieldDefs, derivedKey, label]);
+
+  const hiddenSet = useMemo(
+    () => new Set(selectedDetail?.hidden_field_ids ?? []),
+    [selectedDetail?.hidden_field_ids],
+  );
+
   const handleAdd = async () => {
     const cleanLabel = label.trim();
-    const cleanKey = (key.trim() || cleanLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_')).replace(
-      /^_+|_+$/g,
-      '',
-    );
-    if (!cleanLabel || !cleanKey) return;
+    if (!cleanLabel || !derivedKey || exactExists) return;
     setBusy(true);
     try {
       const options =
@@ -97,15 +125,21 @@ export const FieldsManagerModal: React.FC<{
               .filter(Boolean)
           : [];
       await defineField({
-        key: cleanKey,
+        key: derivedKey,
         label: cleanLabel,
         field_type: fieldType,
         options,
+        scope: selectedIds.length > 0 ? scope : 'global',
+        entry_ids: selectedIds,
       });
       setLabel('');
-      setKey('');
       setOptionsText('');
-      addToast(`Added global field "${cleanLabel}"`, 'success');
+      addToast(
+        scope === 'local' && selectedIds.length > 0
+          ? `Added local field "${cleanLabel}" to ${selectedIds.length} selected item(s)`
+          : `Added global field "${cleanLabel}"`,
+        'success',
+      );
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -132,34 +166,24 @@ export const FieldsManagerModal: React.FC<{
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       title="Custom Fields Manager"
-      subtitle="Define vault-wide searchable properties, dropdowns, dates, URLs, and 1-5 ratings."
-      width="min(580px, 94vw)"
+      subtitle="Search existing fields to toggle on your selection, or define a new field."
+      width="min(600px, 94vw)"
       footer={<PraxisButton label="Done" variant="primary" onClick={() => onOpenChange(false)} />}
     >
       <div {...stylex.props(styles.root)}>
         <div {...stylex.props(styles.warn)}>
           Fields are defined globally across this vault. Deleting a field definition removes all its
-          saved values on every asset. To hide a value on just one asset, clear it in the Inspector.
+          saved values on every asset. To hide a Field on just one asset, use the eye in the
+          Inspector.
         </div>
 
         <div {...stylex.props(styles.row)}>
-          <div style={{ flex: 1, minWidth: 140 }}>
+          <div style={{ flex: 1, minWidth: 180 }}>
             <PraxisTextInput
               value={label}
-              onChange={(v) => {
-                setLabel(v);
-                if (!key) setKey(v.toLowerCase().replace(/[^a-z0-9]+/g, '_'));
-              }}
-              placeholder="Field label (e.g. Rating, Client)"
-              ariaLabel="Field label"
-            />
-          </div>
-          <div style={{ width: 130 }}>
-            <PraxisTextInput
-              value={key}
-              onChange={setKey}
-              placeholder="field_key"
-              ariaLabel="Field key"
+              onChange={setLabel}
+              placeholder="Search or create field label (e.g. Rating, Client)"
+              ariaLabel="Search or create field label"
             />
           </div>
           <PraxisSelect
@@ -179,15 +203,34 @@ export const FieldsManagerModal: React.FC<{
             ]}
           />
           <PraxisButton
-            label="Add"
+            label={exactExists ? 'Exists' : 'Add'}
             variant="primary"
             icon={<Plus size={12} />}
-            isDisabled={busy || !label.trim()}
+            isDisabled={busy || !label.trim() || !derivedKey || exactExists}
             onClick={() => void handleAdd()}
           />
         </div>
 
-        {fieldType === 'dropdown' && (
+        {derivedKey && !exactExists && (
+          <div {...stylex.props(styles.row)} style={{ justifyContent: 'space-between' }}>
+            <PraxisText type="code" size="xs" color="secondary">
+              auto key: field:{derivedKey}
+            </PraxisText>
+            {selectedIds.length > 0 && (
+              <PraxisSegmented<'global' | 'local'>
+                ariaLabel="New field visibility scope"
+                value={scope}
+                onChange={setScope}
+                options={[
+                  { value: 'global', label: 'All Assets (Global)' },
+                  { value: 'local', label: `Selected Only (${selectedIds.length})` },
+                ]}
+              />
+            )}
+          </div>
+        )}
+
+        {fieldType === 'dropdown' && !exactExists && label.trim() && (
           <PraxisTextInput
             value={optionsText}
             onChange={setOptionsText}
@@ -197,60 +240,84 @@ export const FieldsManagerModal: React.FC<{
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 300, overflowY: 'auto' }}>
-          {fieldDefs.length === 0 ? (
+          {filteredDefs.length === 0 ? (
             <PraxisText size="xs" color="secondary">
-              No custom fields defined yet. Add a field above to organize and filter assets.
+              {fieldDefs.length === 0
+                ? 'No custom fields defined yet. Enter a label above to create one.'
+                : 'No existing fields match that label. Click Add to create it.'}
             </PraxisText>
           ) : (
-            fieldDefs.map((def) => (
-              <div key={def.id} {...stylex.props(styles.card)}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                  <SlidersHorizontal size={13} />
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <PraxisText size="xs" weight="semibold">
-                        {def.label}
+            filteredDefs.map((def) => {
+              const isHiddenHere =
+                selectedDetail !== null
+                  ? hiddenSet.has(def.id)
+                  : Boolean(def.default_hidden);
+              return (
+                <div key={def.id} {...stylex.props(styles.card)}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <SlidersHorizontal size={13} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <PraxisText size="xs" weight="semibold">
+                          {def.label}
+                        </PraxisText>
+                        <PraxisBadge label={def.field_type} variant="info" />
+                        {def.default_hidden && <PraxisBadge label="Local default" variant="neutral" />}
+                        {def.field_type === 'rating' && (
+                          <span style={{ display: 'inline-flex', gap: 1, color: '#f59e0b' }}>
+                            <RatingGlyph filled size={11} />
+                            <RatingGlyph filled size={11} />
+                            <RatingGlyph filled size={11} />
+                          </span>
+                        )}
+                      </div>
+                      <PraxisText type="code" size="xs" color="secondary">
+                        field:{def.key}
+                        {def.options.length > 0 ? ` · [${def.options.join(', ')}]` : ''}
                       </PraxisText>
-                      <PraxisBadge label={def.field_type} variant="info" />
-                      {def.field_type === 'rating' && (
-                        <span style={{ display: 'inline-flex', gap: 1, color: '#f59e0b' }}>
-                          <RatingGlyph filled size={11} />
-                          <RatingGlyph filled size={11} />
-                          <RatingGlyph filled size={11} />
-                        </span>
-                      )}
                     </div>
-                    <PraxisText type="code" size="xs" color="secondary">
-                      field:{def.key}
-                      {def.options.length > 0 ? ` · [${def.options.join(', ')}]` : ''}
-                    </PraxisText>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {selectedIds.length > 0 && (
+                      <PraxisIconButton
+                        size="sm"
+                        variant="ghost"
+                        icon={isHiddenHere ? <EyeOff size={13} /> : <Eye size={13} />}
+                        ariaLabel={
+                          isHiddenHere
+                            ? `Show ${def.label} on selected asset(s)`
+                            : `Hide ${def.label} on selected asset(s)`
+                        }
+                        onClick={() => void setFieldVisibility(selectedIds, def.id, !isHiddenHere)}
+                      />
+                    )}
+                    {confirmDeleteId === def.id ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <PraxisButton
+                          label="Delete Everywhere"
+                          variant="primary"
+                          isDisabled={busy}
+                          onClick={() => void handleGlobalDelete(def.id)}
+                        />
+                        <PraxisButton
+                          label="Cancel"
+                          variant="ghost"
+                          onClick={() => setConfirmDeleteId(null)}
+                        />
+                      </div>
+                    ) : (
+                      <PraxisIconButton
+                        size="sm"
+                        variant="ghost"
+                        icon={<Trash2 size={13} />}
+                        ariaLabel={`Delete global field ${def.label}`}
+                        onClick={() => setConfirmDeleteId(def.id)}
+                      />
+                    )}
                   </div>
                 </div>
-                {confirmDeleteId === def.id ? (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <PraxisButton
-                      label="Delete Everywhere"
-                      variant="primary"
-                      isDisabled={busy}
-                      onClick={() => void handleGlobalDelete(def.id)}
-                    />
-                    <PraxisButton
-                      label="Cancel"
-                      variant="ghost"
-                      onClick={() => setConfirmDeleteId(null)}
-                    />
-                  </div>
-                ) : (
-                  <PraxisIconButton
-                    size="sm"
-                    variant="ghost"
-                    icon={<Trash2 size={13} />}
-                    ariaLabel={`Delete global field ${def.label}`}
-                    onClick={() => setConfirmDeleteId(def.id)}
-                  />
-                )}
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>

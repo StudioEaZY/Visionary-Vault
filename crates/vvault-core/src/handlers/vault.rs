@@ -41,15 +41,21 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
         }
         VaultAction::Open { vault_dir } => {
             let path = Path::new(&vault_dir);
-            let opened = VaultDb::open(path)?;
+            let mut opened = VaultDb::open(path)?;
             let name = opened.vault_name()?;
             let dir_str = opened.vault_dir.to_string_lossy().to_string();
+            let (pruned_count, hygiene_conflicts) =
+                crate::fs_engine::reconcile_gallery_standards(&mut opened).unwrap_or((0, vec![]));
+            let is_gallery = crate::fs_engine::is_gallery_vault(&opened.reader);
             *db = Some(opened);
             Ok((
                 json!({
                     "opened": true,
                     "vault_dir": dir_str,
-                    "name": name
+                    "name": name,
+                    "vault_kind": if is_gallery { "gallery" } else { "standard" },
+                    "gallery_pruned_count": pruned_count,
+                    "gallery_hygiene_conflicts": hygiene_conflicts,
                 }),
                 StateDelta {
                     facets_dirty: true,
@@ -170,6 +176,15 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
             roots,
         } => {
             let (payload, delta) = provision_gallery_vault(&vault_dir, &name, &roots)?;
+            Ok((payload, delta, vec![], None))
+        }
+        VaultAction::ResolveGalleryConflict {
+            entry_id,
+            resolution,
+        } => {
+            let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+            let (payload, delta) =
+                crate::fs_engine::resolve_gallery_conflict(vault, entry_id, &resolution)?;
             Ok((payload, delta, vec![], None))
         }
         VaultAction::Ping { .. } => unreachable!("handled in dispatcher"),
@@ -496,6 +511,10 @@ fn provision_gallery_vault(
     } else {
         VaultDb::create(vault_path, name)?
     };
+    let _ = detached.writer.execute(
+        "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('vault_kind', 'gallery')",
+        [],
+    );
     let now = now_iso();
     let mut attached_roots = 0usize;
     let mut existing_roots = 0usize;
@@ -703,7 +722,17 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
             ))
         }
         RootAction::Scan { root_id } => {
-            let (payload, delta) = scan_roots(vault, root_id)?;
+            let (mut payload, mut delta) = scan_roots(vault, root_id)?;
+            if let Ok((pruned, conflicts)) = crate::fs_engine::reconcile_gallery_standards(vault) {
+                if pruned > 0 {
+                    delta.facets_dirty = true;
+                    delta.folders_dirty = true;
+                }
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert("gallery_pruned_count".into(), json!(pruned));
+                    obj.insert("gallery_hygiene_conflicts".into(), json!(conflicts));
+                }
+            }
             Ok((payload, delta, vec![], None))
         }
         RootAction::RelinkApply {
@@ -803,19 +832,22 @@ pub fn query_vault(
             Ok(serde_json::to_value(stats)?)
         }
         VaultQueryOp::Info => {
-            let (vault_open, vault_dir, vault_name) = if let Some(v) = db {
+            let (vault_open, vault_dir, vault_name, vault_kind) = if let Some(v) = db {
+                let is_gal = crate::fs_engine::is_gallery_vault(&v.reader);
                 (
                     true,
                     Some(v.vault_dir.to_string_lossy().to_string()),
                     Some(v.vault_name()?),
+                    if is_gal { "gallery" } else { "standard" },
                 )
             } else {
-                (false, None, None)
+                (false, None, None, "standard")
             };
             Ok(json!({
                 "vault_open": vault_open,
                 "vault_dir": vault_dir,
                 "vault_name": vault_name,
+                "vault_kind": vault_kind,
                 "zero_sidecars": true,
                 "min_asset_target": 10000
             }))
@@ -963,6 +995,11 @@ pub fn query_vault(
             let mut entry_ids: Vec<i64> = entry_ids.into_iter().collect();
             entry_ids.sort_unstable();
             Ok(json!({ "entry_ids": entry_ids, "unresolved": unresolved }))
+        }
+        VaultQueryOp::GalleryHygieneConflicts => {
+            let vault = db.ok_or(CoreError::VaultNotOpen)?;
+            let conflicts = crate::fs_engine::list_gallery_hygiene_conflicts(vault)?;
+            Ok(Value::Array(conflicts))
         }
     }
 }

@@ -1092,11 +1092,21 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             <div {...stylex.props(styles.badgeTopLeft)}>
               <PraxisBadge label={card.ext.toUpperCase()} />
               {card.is_animated && <PraxisBadge label="ANIM" variant="info" />}
+              {(card.duplicate_count ?? 0) > 1 && (
+                <span title={`${card.duplicate_count} duplicate copies in vault`}>
+                  <PraxisBadge label={`DUP ${card.duplicate_count}`} variant="warning" />
+                </span>
+              )}
             </div>
           )}
-          {extensionDisplay !== 'onImage' && card.is_animated && (
+          {extensionDisplay !== 'onImage' && (card.is_animated || (card.duplicate_count ?? 0) > 1) && (
             <div {...stylex.props(styles.badgeTopLeft)}>
-              <PraxisBadge label="ANIM" variant="info" />
+              {card.is_animated && <PraxisBadge label="ANIM" variant="info" />}
+              {(card.duplicate_count ?? 0) > 1 && (
+                <span title={`${card.duplicate_count} duplicate copies in vault`}>
+                  <PraxisBadge label={`DUP ${card.duplicate_count}`} variant="warning" />
+                </span>
+              )}
             </div>
           )}
           {isVideo && !videoHover && (

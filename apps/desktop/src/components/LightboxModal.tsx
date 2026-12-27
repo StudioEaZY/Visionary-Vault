@@ -165,6 +165,7 @@ const styles = stylex.create({
 
 export const LightboxModal: React.FC = () => {
   const lightboxEntryId = useVaultStore((s) => s.lightboxEntryId);
+  const lightboxDetail = useVaultStore((s) => s.lightboxDetail);
   const selectedDetail = useVaultStore((s) => s.selectedDetail);
   const cardsByIndex = useVaultStore((s) => s.cardsByIndex);
   const closeLightbox = useVaultStore((s) => s.closeLightbox);
@@ -402,7 +403,9 @@ export const LightboxModal: React.FC = () => {
   }, [lightboxEntryId, selectionMode, applyZoomAt]);
 
   if (lightboxEntryId === null) return null;
-  const detail = selectedDetail && selectedDetail.id === lightboxEntryId ? selectedDetail : null;
+  const detail =
+    (lightboxDetail && lightboxDetail.id === lightboxEntryId ? lightboxDetail : null) ??
+    (selectedDetail && selectedDetail.id === lightboxEntryId ? selectedDetail : null);
   const interactionMode = detail
     ? classifyViewerMode(detail.ext, detail.is_animated)
     : 'spatial-raster';

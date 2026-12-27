@@ -1,6 +1,6 @@
 # Visionary Vault: Microsoft Store & Parallax Marketing Blueprint
 
-> Status: Prep only (`0.1.0-alpha`). Do not trigger non-Windows builds or bump version to Beta until local CPU semantic search (8 GB to 16 GB RAM budget) is verified.
+> Status: Ready for Microsoft Partner Center submission (`0.1.0-alpha`). All visual assets are generated and staged under `docs/marketing/ms-store/`.
 
 ---
 
@@ -10,63 +10,48 @@
 Visionary Vault
 
 ### Subtitle
-Fast local-first media library with zero sidecars and zero forced copying.
+A faster, leaner, more beautiful visual organizer that lives alongside your file manager.
 
 ### Short Description (Store Summary)
-Organize tens of thousands of references, screenshots, videos, and design files without duplicating gigabytes of media or cluttering your folders with hidden sidecar files.
+Browse, tag, and rediscover tens of thousands of references, screenshots, videos, and design files without moving your folders or cluttering them with sidecar files.
 
 ### Full Store Description
-Visionary Vault indexes the folders you already own in place. Like Windows moving files on the same drive and copying across drives, attached folders stay untouched with optional zero-KB hardlink shadows, while loose clipboard pastes and browser drags are saved safely into your vault library.
+Visionary Vault is not a file manager replacement. It is the visual companion you open alongside File Explorer when you want somewhere genuinely beautiful to browse, curate, and look at your work.
+
+Built in native Rust and Tauri v2, Visionary Vault stays dramatically lighter and faster than traditional tagging managers like Eagle, TagStudio, Adobe Bridge, and DigiKam.
 
 Key features:
-- Index existing folders across drives with zero sidecar clutter.
-- Stay smooth at 10,000+ assets using virtualized Grid, Waterfall, River, Justified, Landscape, and List views.
-- Filter instantly by perceptual OKLab color similarity, hierarchical tags, dimensions, and full-text search.
-- Recover moved or renamed files in one click using the Missing & Relink workbench with BLAKE3 matching and batch folder prefix remapping.
-- Review videos and images with spatial region pins, frame-accurate timeline notes, and range annotations.
-- Explore hidden connections in your library with the multi-layer Relationship Graph (explicit links, shared tags, folders, dominant colors, and domains).
-- Back up your library brain as sorted, Git-friendly JSONL or RDF Turtle snapshots.
+- Index existing folders in place with zero forced copying and zero sidecar clutter.
+- Stay smooth at 10,000+ assets with virtualized Grid, Waterfall, River, Justified, Landscape, and List views.
+- Customize your Inspector palettes with Material 3 Expressive shapes (try Pixel with On Hover in Settings -> Appearance).
+- Filter instantly by perceptual OKLab color similarity (with drag/Shift/Ctrl swatch selection and right-click color search), flat tags, custom fields with per-asset eye toggles, and blended exact/fuzzy/semantic search.
+- Recover moved or renamed files with the Missing & Relink workbench, BLAKE3 fingerprinting, and optional zero-KB hardlink shadows.
+- Review images and videos with spatial region pins and frame-accurate timeline notes.
+- Explore connections in the interactive Relationship Graph.
 - Automate workflows with the built-in CLI, local HTTP API, and Model Context Protocol (MCP) server.
 
-### Store Visual Asset Checklist
-| Asset | Dimensions | Notes |
-|---|---|---|
-| Store Logo | `300x300` PNG | Dark canvas `#111318`, crisp Visionary Vault mark, zero text clutter. |
-| App Tile Icons | `44x44`, `150x150`, `310x310` PNG | Already exported under `apps/desktop/src-tauri/icons/`. |
-| Desktop Hero Banner | `3840x2160` PNG/JPG | Dark studio desk backdrop with sharp composited 3-pane gallery screenshot. |
-| Screenshot 1 (River Flow) | `1920x1080` | Mixed portrait and landscape UI references in River mode (offline Mobbin workflow). |
-| Screenshot 2 (Color DNA) | `1920x1080` | OKLab Color filter popover open over warm/cool matching references. |
-| Screenshot 3 (Relink Workbench) | `1920x1080` | KPI strip, Exact BLAKE3 badges, and Dry-Run Moved Folder remap preview. |
-| Screenshot 4 (Relations Graph) | `1920x1080` | Multi-layer graph showing tags, folders, colors, and domains glowing in dark mode. |
-| Screenshot 5 (Light Mode + Theme Editor) | `1920x1080` | Clean Light mode with the 5-group HSV+Alpha Theme Editor and live preview. |
-| Screenshot 6 (Timeline Lightbox) | `1920x1080` | Video frame in Lightbox with Timeline Notes range spans and Info metadata drawer. |
+### Staged Store Visual Assets (`docs/marketing/ms-store/`)
+| Asset | File | Dimensions | Source |
+|---|---|---|---|
+| Store Logo | `store-logo-300x300.png` | `300x300` PNG | Nano Banana generated mark tile (`#111318`) |
+| Desktop Hero Banner | `hero-3840x2160.png` | `3840x2160` PNG | Nano Banana studio backdrop + pixel-exact Waterfall capture |
+| Screenshot 1 (Waterfall Dark) | `screenshot-1-waterfall-dark-1920x1080.png` | `1920x1080` PNG | Real `01_INSPIRATION` (`2025-08` expanded, `2025-09` collapsed, multi-select Inspector) |
+| Screenshot 2 (River Dark) | `screenshot-2-river-dark-1920x1080.png` | `1920x1080` PNG | Real `01_INSPIRATION` River mixed-aspect flow |
+| Screenshot 3 (Light Mode) | `screenshot-3-river-light-1920x1080.png` | `1920x1080` PNG | Real Light Mode with redesigned multi-select Inspector |
+
+### Microsoft Partner Center Submission Steps
+1. Sign in to [Microsoft Partner Center](https://partner.microsoft.com/dashboard) and reserve/select **Visionary Vault**.
+2. Upload the Windows x64 + ARM64 installer (`.msi` or MSIX packaged from `apps/desktop/src-tauri/msix/AppxManifest.template.xml` and `tauri.msix.conf.json`).
+3. Upload the staged assets from `docs/marketing/ms-store/`:
+   - `store-logo-300x300.png`
+   - `hero-3840x2160.png`
+   - `screenshot-1-waterfall-dark-1920x1080.png`
+   - `screenshot-2-river-dark-1920x1080.png`
+   - `screenshot-3-river-light-1920x1080.png`
+4. Paste the Title, Subtitle, Short Description, and Full Store Description above.
+5. Once certification finishes and the direct `apps.microsoft.com/detail/<product-id>` URL is live, swap the pending search link in `README.md`.
 
 ### MSIX / MSI / ARM64 Build Readiness
 - Config: `apps/desktop/src-tauri/tauri.msix.conf.json`
 - Manifest template: `apps/desktop/src-tauri/msix/AppxManifest.template.xml`
-- Manual release workflow: `.github/workflows/release-matrix.yml` (`workflow_dispatch` only; Windows x64 + ARM64 enabled by default, macOS and Linux gated behind manual flags)
-
----
-
-## 2. Parallax Marketing Microsite Blueprint (`/nano-banana-parallax`)
-
-Follows the `nano-banana-parallax` 5-stage 4K multi-plane storytelling workflow:
-- **Opening Cover (`p = 0`)**: Hide all top chrome (`opacity: 0; visibility: hidden; pointer-events: none`) so the viewport opens like a cinema title card. Once scroll starts, reveal only a transparent bar-free corner header: wordmark top-left, 1 to 2 solid CTA buttons top-right (`Download Alpha`, `GitHub`).
-- **Monumental Z-Sandwiched Title**: Place `VISIONARY VAULT` (`clamp(3.5rem, min(11vw, 18dvh), 11rem)`) inside the shared `16:9` layer stack between `z-scene` (behind) and `z-mid` or `z-near` (in front) so a studio monitor frame or floating reference stack partially overlaps the lower edge of the letters.
-- **Style Anchor**: Crisp architectural dark-studio product photography, brushed anodized charcoal aluminum, subtle warm tungsten rim light, soft paper reference cards, calm deep-slate negative space, shot on 50mm lens, zero text baked into generated images.
-- **Accessibility & Contrast QA**: High-contrast ink directly over calm negative space (`text-shadow: none` default); verify every scene with Playwright contrast QA on both `16:10` and `16:9` viewports before shipping.
-
-### 5-Scene Shot, Sightline & Continuity Plan
-
-| Scene | Role & Headline | `z-scene` (Background) | `z-mid` (Midground) | `z-near` (Foreground Frame) | Transition Into Next |
-|---|---|---|---|---|---|
-| 1. Cover | Full-bleed cinema title card (`VISIONARY VAULT`) | Vast calm obsidian studio horizon with subtle slate light pool behind title pocket | Angled ultrawide glass frame displaying sharp composited dark-mode River gallery | Softly defocused brushed aluminum desk edge and translucent glass prism along bottom-left/right borders | Zoom smoothly forward through the glass gallery frame into the folder archive |
-| 2. Zero Sidecars | "Your folders stay yours." | Clean sunlit birch-and-slate shelving wall with open negative space on the right for copy | Two balanced floating archival folders showing the Windows analogy (attached stays put, loose paste copies in) | Foreground dark door jamb / shelf edge drifting 2.5x faster laterally | Track laterally past the solid vertical shelf pier (masked wipe, zero double exposure) |
-| 3. Speed & Color DNA | "Ten thousand images, zero stutter." | Deep twilight gradient studio sweep with calm upper-left copy pocket | Fan of floating frameless UI screenshot cards sorted diagonally by perceptual OKLab color spectrum | Subtle glass lens edge and warm amber light leak along bottom-right edge | Vertical tilt upward following the diagonal spectrum arc into the graph space |
-| 4. Connections & Recovery | "Nothing gets lost when folders move." | Calm charcoal architectural grid vault with generous bottom-third negative space | Floating linked nodes (tags, folders, colors, domains) bridging a moved file back to its glowing BLAKE3 anchor | Ultra-close frosted glass frame edge with subtle bokeh rack-focus | Rack focus smoothly through the glass plane into the closing studio desk |
-| 5. Finale | "Build your own private visual brain." | Quiet dawn-lit minimalist studio desk overlooking soft atmospheric fog, wide open center-top sky | Sharp composited light and dark Visionary Vault desktop frames resting side by side on dark slate | Low foreground desk lip and brass pen silhouette framing the bottom edge | Static finale resting cleanly with native `<dialog>` buttons for `Download Windows Alpha` and `Read Roadmap` |
-
-### Copy Tone Guidelines
-- Keep headlines between 4 and 8 plain words telling visitors why it matters.
-- Lead with concrete facts: 2 MB idle background footprint, 900 ms startup, zero sidecars, BLAKE3 relinking, MIT open-source stack.
-- Avoid hype words, em-dashes, and AI clichés.
+- Release workflow: `.github/workflows/release-matrix.yml` (Windows x64 + ARM64, macOS Universal, Linux AppImage + deb, Web zip, auto-upload to GitHub Releases)

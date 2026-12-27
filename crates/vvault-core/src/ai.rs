@@ -1206,11 +1206,11 @@ fn select_cloud_enrich_candidates(
     entry_ids: &[i64],
     only_sparse: bool,
     max_images: usize,
-) -> Result<Vec<(i64, String, std::path::PathBuf)>, CoreError> {
+) -> Result<Vec<(i64, String, String, std::path::PathBuf)>, CoreError> {
     let filter_set: HashSet<i64> = entry_ids.iter().copied().collect();
     let mut stmt = vault.reader.prepare(
         "SELECT e.id, e.title, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
-                COALESCE(ak.summary, ''), COALESCE(e.note, ''),
+                COALESCE(ak.summary, ''), COALESCE(ak.source_hash, ''), COALESCE(e.note, ''),
                 (SELECT COUNT(*) FROM entry_tags et WHERE et.entry_id = e.id)
          FROM entries e
          LEFT JOIN entry_ai_knowledge ak ON ak.entry_id = e.id
@@ -1225,18 +1225,23 @@ fn select_cloud_enrich_candidates(
             r.get::<_, String>(2)?,
             r.get::<_, String>(3)?,
             r.get::<_, String>(4)?,
-            r.get::<_, i64>(5)?,
+            r.get::<_, String>(5)?,
+            r.get::<_, i64>(6)?,
         ))
     })? {
-        let (eid, title, thumb_key, ai_summary, note, tag_count) = row?;
+        let (eid, title, thumb_key, ai_summary, source_hash, note, tag_count) = row?;
         if !filter_set.is_empty() && !filter_set.contains(&eid) {
+            continue;
+        }
+        // Strict idempotency: skip assets already enriched for this exact content hash.
+        if !ai_summary.trim().is_empty() && !source_hash.is_empty() && source_hash == thumb_key {
             continue;
         }
         if only_sparse && (!ai_summary.trim().is_empty() || (note.trim().len() >= 40 && tag_count >= 2)) {
             continue;
         }
         if let Some(p) = crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key) {
-            out.push((eid, title, p));
+            out.push((eid, title, thumb_key, p));
             if out.len() >= max_images {
                 break;
             }
@@ -1650,13 +1655,21 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             max_images,
             only_sparse,
         } => {
-            let cap = max_images.unwrap_or(32).clamp(1, 256) as usize;
-            let sparse = only_sparse.unwrap_or(true);
+            let cap = max_images.unwrap_or(10_000).clamp(1, 50_000) as usize;
+            let sparse = only_sparse.unwrap_or(false);
             let candidates = select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap)?;
             let image_count = candidates.len();
             let sheet_count = image_count.div_ceil(16);
             // ~70 tokens per thumbnail tile inside a 1024x1024 4x4 contact sheet + prompt overhead
             let estimated_tokens = image_count * 70 + sheet_count * 180;
+            let route_info = resolve_target(&config, true, None, None).ok().map(|t| {
+                json!({
+                    "local": t.local,
+                    "provider_id": t.provider.as_ref().map(|p| p.id.clone()).unwrap_or_else(|| "local".into()),
+                    "provider_label": t.provider.as_ref().map(|p| p.label.clone()).unwrap_or_else(|| "Local heuristics".into()),
+                    "model": t.model,
+                })
+            });
             Ok(json!({
                 "candidate_count": image_count,
                 "sheet_count": sheet_count,
@@ -1665,6 +1678,7 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 "tokens_per_image_est": 70,
                 "only_sparse": sparse,
                 "max_images": cap,
+                "route": route_info,
             }))
         }
         AiQuery::CloudEnrichBatch {
@@ -1675,26 +1689,25 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             provider_id,
             model,
         } => {
-            let cap = max_images.unwrap_or(32).clamp(1, 256) as usize;
-            let token_budget = max_tokens.unwrap_or(10_000).clamp(500, 200_000) as usize;
-            let sparse = only_sparse.unwrap_or(true);
+            let cap = max_images.unwrap_or(10_000).clamp(1, 50_000) as usize;
+            let token_budget = max_tokens.unwrap_or(50_000_000).clamp(500, 50_000_000) as usize;
+            let sparse = only_sparse.unwrap_or(false);
             let target = resolve_target(&config, true, provider_id.as_deref(), model.as_deref())?;
-            if target.local {
-                return Err(CoreError::Validation(
-                    "Cloud Handoff requires a configured remote vision provider in Settings -> AI Providers".into(),
-                ));
-            }
             let provider = target
                 .provider
                 .clone()
-                .ok_or_else(|| CoreError::Validation("resolved cloud vision provider is missing".into()))?;
+                .ok_or_else(|| {
+                    CoreError::Validation(
+                        "Batch Vision Handoff requires a configured cloud or local OpenAI-compatible vision provider in Settings -> AI Providers".into(),
+                    )
+                })?;
             let candidates = select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap)?;
             if candidates.is_empty() {
                 return Ok(json!({
                     "enriched_count": 0,
                     "sheets_sent": 0,
                     "estimated_tokens_used": 0,
-                    "message": "No eligible sparse assets with cached thumbnails found."
+                    "message": "All eligible assets with cached thumbnails are already enriched for their current content hash."
                 }));
             }
 
@@ -1706,12 +1719,16 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 if est_tokens_used + sheet_cost > token_budget && sheets_sent > 0 {
                     break;
                 }
-                let jpeg_bytes = build_contact_sheet_jpeg(chunk)?;
+                let sheet_inputs: Vec<(i64, String, std::path::PathBuf)> = chunk
+                    .iter()
+                    .map(|(eid, title, _, p)| (*eid, title.clone(), p.clone()))
+                    .collect();
+                let jpeg_bytes = build_contact_sheet_jpeg(&sheet_inputs)?;
                 let data_uri = format!("data:image/jpeg;base64,{}", base64_encode(&jpeg_bytes));
                 let legend = chunk
                     .iter()
                     .enumerate()
-                    .map(|(i, (_eid, title, _))| format!("#{}: {}", i + 1, trim_for_prompt(title, 48)))
+                    .map(|(i, (_eid, title, _, _))| format!("#{}: {}", i + 1, trim_for_prompt(title, 48)))
                     .collect::<Vec<_>>()
                     .join("; ");
                 let user_prompt = format!(
@@ -1751,7 +1768,7 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                             let Some(idx_1) = item.get("index").and_then(Value::as_u64) else {
                                 continue;
                             };
-                            let Some((eid, _, _)) = idx_1.checked_sub(1).and_then(|i| chunk.get(i as usize)) else {
+                            let Some((eid, _, src_hash, _)) = idx_1.checked_sub(1).and_then(|i| chunk.get(i as usize)) else {
                                 continue;
                             };
                             let summary = item
@@ -1776,8 +1793,8 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                                 .unwrap_or("")
                                 .trim();
                             let _ = tx.execute(
-                                "INSERT INTO entry_ai_knowledge (entry_id, summary, keywords_json, objects_json, style_mood, source, model_id, confidence, updated_at)
-                                 VALUES (?1, ?2, ?3, ?4, ?5, 'cloud_sheet', ?6, 0.9, ?7)
+                                "INSERT INTO entry_ai_knowledge (entry_id, summary, keywords_json, objects_json, style_mood, source, model_id, confidence, source_hash, updated_at)
+                                 VALUES (?1, ?2, ?3, ?4, ?5, 'cloud_sheet', ?6, 0.9, ?7, ?8)
                                  ON CONFLICT(entry_id) DO UPDATE SET
                                    summary = excluded.summary,
                                    keywords_json = excluded.keywords_json,
@@ -1786,8 +1803,9 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                                    source = excluded.source,
                                    model_id = excluded.model_id,
                                    confidence = excluded.confidence,
+                                   source_hash = excluded.source_hash,
                                    updated_at = excluded.updated_at",
-                                rusqlite::params![eid, summary, keywords_json, objects_json, style_mood, target.model, now],
+                                rusqlite::params![eid, summary, keywords_json, objects_json, style_mood, target.model, src_hash, now],
                             );
                             let _ = tx.execute(
                                 "UPDATE entries SET ai_description = ?1 WHERE id = ?2",

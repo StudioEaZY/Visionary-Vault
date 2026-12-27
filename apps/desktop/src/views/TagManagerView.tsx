@@ -6,7 +6,6 @@ import {
   FolderKanban,
   GitMerge,
   Layers,
-  Link2,
   Palette,
   Pencil,
   Plus,
@@ -234,7 +233,6 @@ export const TagManagerView: React.FC = () => {
   const deleteTag = useVaultStore((s) => s.deleteTag);
   const batchDeleteTags = useVaultStore((s) => s.batchDeleteTags);
   const mergeTags = useVaultStore((s) => s.mergeTags);
-  const linkTagParent = useVaultStore((s) => s.linkTagParent);
   const createTagGroup = useVaultStore((s) => s.createTagGroup);
   const updateTagGroup = useVaultStore((s) => s.updateTagGroup);
   const updateFilters = useVaultStore((s) => s.updateFilters);
@@ -254,8 +252,6 @@ export const TagManagerView: React.FC = () => {
   const [newGroupColor, setNewGroupColor] = useState('#38bdf8');
   const [mergeSource, setMergeSource] = useState('');
   const [mergeTarget, setMergeTarget] = useState('');
-  const [childTagId, setChildTagId] = useState('');
-  const [parentTagId, setParentTagId] = useState('');
 
   const [inlineRenameId, setInlineRenameId] = useState<number | null>(null);
   const [inlineRenameVal, setInlineRenameVal] = useState('');
@@ -663,7 +659,7 @@ export const TagManagerView: React.FC = () => {
               onClick={() => setQuickCreateOpen((v) => !v)}
             />
             <PraxisButton
-              label="Taxonomy Tools"
+              label="Tag Tools"
               variant="ghost"
               icon={showTools ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               onClick={() => setShowTools((v) => !v)}
@@ -789,39 +785,6 @@ export const TagManagerView: React.FC = () => {
                       void createTag(newTagName.trim(), newTagGroupId || null, null);
                       setNewTagName('');
                     }}
-                  />
-                </div>
-              </div>
-            </PraxisSurface>
-
-            <PraxisSurface variant="inset" padding="sm" noise={false}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <PraxisText size="xs" weight="semibold">
-                  Parent Inheritance
-                </PraxisText>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <PraxisSelect
-                    size="sm"
-                    ariaLabel="Child tag"
-                    value={childTagId}
-                    options={tagOptions}
-                    onChange={setChildTagId}
-                    fullWidth
-                  />
-                  <PraxisSelect
-                    size="sm"
-                    ariaLabel="Parent tag"
-                    value={parentTagId}
-                    options={tagOptions}
-                    onChange={setParentTagId}
-                    fullWidth
-                  />
-                  <PraxisButton
-                    label="Link"
-                    variant="secondary"
-                    icon={<Link2 size={12} />}
-                    isDisabled={!childTagId || !parentTagId || childTagId === parentTagId}
-                    onClick={() => void linkTagParent(Number(childTagId), Number(parentTagId))}
                   />
                 </div>
               </div>

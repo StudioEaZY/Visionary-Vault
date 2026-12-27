@@ -7,8 +7,8 @@ use rusqlite::{params, Connection, OpenFlags};
 use crate::CoreError;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "6";
-const USER_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: &str = "7";
+const USER_VERSION: i64 = 7;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -276,9 +276,22 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
     if !table_has_column(conn, "entry_comments", "fps")? {
         conn.execute_batch("ALTER TABLE entry_comments ADD COLUMN fps REAL;")?;
     }
+    if !table_has_column(conn, "field_defs", "default_hidden")? {
+        conn.execute_batch("ALTER TABLE field_defs ADD COLUMN default_hidden INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    if !table_has_column(conn, "entry_ai_knowledge", "source_hash")? {
+        conn.execute_batch("ALTER TABLE entry_ai_knowledge ADD COLUMN source_hash TEXT;")?;
+    }
     conn.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_entries_source_external_id ON entries(source_external_id);
-         CREATE INDEX IF NOT EXISTS idx_entries_shadow_missing ON entries(link_status, shadow_rel_path);",
+        "CREATE TABLE IF NOT EXISTS entry_field_visibility (
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            field_def_id INTEGER NOT NULL REFERENCES field_defs(id) ON DELETE CASCADE,
+            is_hidden INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (entry_id, field_def_id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_entries_source_external_id ON entries(source_external_id);
+         CREATE INDEX IF NOT EXISTS idx_entries_shadow_missing ON entries(link_status, shadow_rel_path);
+         CREATE INDEX IF NOT EXISTS idx_entries_dup_hash ON entries(quick_hash_blake3, size_bytes);",
     )?;
     Ok(())
 }

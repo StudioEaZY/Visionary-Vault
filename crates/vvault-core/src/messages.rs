@@ -48,6 +48,10 @@ pub enum VaultAction {
         #[serde(default)]
         roots: Vec<GalleryRootSpec>,
     },
+    ResolveGalleryConflict {
+        entry_id: i64,
+        resolution: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -229,10 +233,27 @@ pub enum RelationAction {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum FieldAction {
-    Define { key: String, label: String, field_type: String, #[serde(default)] options: Vec<String>, #[serde(default = "default_true")] searchable: bool },
+    Define {
+        key: String,
+        label: String,
+        field_type: String,
+        #[serde(default)]
+        options: Vec<String>,
+        #[serde(default = "default_true")]
+        searchable: bool,
+        #[serde(default)]
+        scope: Option<String>,
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+    },
     Update { field_id: i64, label: Option<String>, options: Option<Vec<String>> },
     Delete { field_id: i64 },
     SetValue { entry_id: i64, field_id: i64, value: Value },
+    SetVisibility {
+        entry_ids: Vec<i64>,
+        field_def_id: i64,
+        hidden: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -611,6 +632,7 @@ pub enum VaultQueryOp {
         #[serde(default)]
         paths: Vec<String>,
     },
+    GalleryHygieneConflicts,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
@@ -818,6 +840,8 @@ pub struct EntryCardDto {
     pub modified_at: String,
     #[serde(default)]
     pub primary_folder_id: Option<String>,
+    #[serde(default)]
+    pub duplicate_count: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -910,6 +934,8 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.import_paths", OpKind::Message, "Stage external dropped files and folders: copy files into the Library root, attach new roots, and return vault paths plus roots for the async scanner", serde_json::json!({"type":"object","required":["paths"]})),
         spec("vault.provision_gallery", OpKind::Message, "Create or attach roots to the Gallery Vault without changing the currently open vault", serde_json::json!({"type":"object","required":["vault_dir","name"]})),
         spec("vault.resolve_paths", OpKind::Query, "Resolve files or folders inside attached roots to active entry ids after an async scan", serde_json::json!({"type":"object","required":["paths"]})),
+        spec("vault.gallery_hygiene_conflicts", OpKind::Query, "List user-modified Gallery Vault entries matching new auto-ignore rules", serde_json::json!({"type":"object"})),
+        spec("vault.resolve_gallery_conflict", OpKind::Message, "Keep/whitelist or remove a flagged Gallery hygiene conflict entry", serde_json::json!({"type":"object","required":["entry_id","resolution"]})),
         // Roots
         spec("root.add", OpKind::Message, "Attach an additional filesystem root folder without copying files", serde_json::json!({"type":"object","required":["label","abs_path"]})),
         spec("root.update", OpKind::Message, "Update root label or watcher state", serde_json::json!({"type":"object","required":["root_id"]})),
@@ -980,6 +1006,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("field.update", OpKind::Message, "Update a custom field definition", serde_json::json!({"type":"object","required":["field_id"]})),
         spec("field.delete", OpKind::Message, "Delete a custom field definition", serde_json::json!({"type":"object","required":["field_id"]})),
         spec("field.set_value", OpKind::Message, "Set custom field value on an entry", serde_json::json!({"type":"object","required":["entry_id","field_id","value"]})),
+        spec("field.set_visibility", OpKind::Message, "Hide or reveal a global custom field on selected entries", serde_json::json!({"type":"object","required":["entry_ids","field_def_id","hidden"]})),
         spec("field.list_defs", OpKind::Query, "List custom field definitions", serde_json::json!({"type":"object"})),
         // Palettes, Trash, Salvage, Snapshots, Clipboard, AI, Settings, History
         spec("palette.extract", OpKind::Message, "Queue OKLab color palette extraction", serde_json::json!({"type":"object","required":["entry_id"]})),
@@ -1067,7 +1094,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
 
     // Query domains/ops check first
     let query_envelope = match (domain, action) {
-        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths")
+        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths" | "gallery_hygiene_conflicts")
         | ("search", "window" | "facets" | "reverse_image")
         | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
@@ -1091,7 +1118,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
 
     let is_unit_query = matches!(
         (domain, action),
-        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths")
+        ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "gallery_hygiene_conflicts")
             | ("search", "facets")
             | ("folder", "tree_with_counts")
             | ("smart_folder", "list")

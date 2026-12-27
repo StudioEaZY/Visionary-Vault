@@ -8,6 +8,7 @@ import {
   type VaultMenuItem,
   type VaultQuickAction,
 } from '../components/VaultContextMenu';
+import { usePaletteSwatchMenu } from '../hooks/usePaletteSwatchMenu';
 import { useVaultStore } from '../store/vaultStore';
 import { useAppPreferences } from '../store/preferencesStore';
 import { formatDateShort } from '../styles/shared';
@@ -278,6 +279,7 @@ export const SalvageYardView: React.FC = () => {
   const generateSalvageLore = useVaultStore((s) => s.generateSalvageLore);
   const setView = useVaultStore((s) => s.setView);
   const addToast = useVaultStore((s) => s.addToast);
+  const swatchMenu = usePaletteSwatchMenu();
 
   const [loreById, setLoreById] = useState<Record<number, string>>({});
   const [vizById, setVizById] = useState<Record<number, VisualizerMode>>({});
@@ -641,9 +643,12 @@ export const SalvageYardView: React.FC = () => {
                           <button
                             key={`${hex}-${sIdx}`}
                             type="button"
-                            title={`${hex} (click to copy · drag or Ctrl/Shift for range)`}
+                            title={`${hex} (click to copy · drag or Ctrl/Shift for range · right-click to search)`}
                             onPointerDown={(e) => beginSwatchPointer(item, sIdx, e)}
                             onPointerEnter={() => enterSwatchPointer(item.id, sIdx)}
+                            onContextMenu={(e) =>
+                              swatchMenu.openContextMenu(`salvage-${item.id}`, item.colors, sIdx, e)
+                            }
                             onClick={(e) => clickSwatch(item, sIdx, e)}
                             style={{
                               flex: 1,
@@ -666,9 +671,12 @@ export const SalvageYardView: React.FC = () => {
                           <button
                             key={`${hex}-${sIdx}`}
                             type="button"
-                            title={`${hex} (click to copy · drag or Ctrl/Shift for range)`}
+                            title={`${hex} (click to copy · drag or Ctrl/Shift for range · right-click to search)`}
                             onPointerDown={(e) => beginSwatchPointer(item, sIdx, e)}
                             onPointerEnter={() => enterSwatchPointer(item.id, sIdx)}
+                            onContextMenu={(e) =>
+                              swatchMenu.openContextMenu(`salvage-${item.id}`, item.colors, sIdx, e)
+                            }
                             onClick={(e) => clickSwatch(item, sIdx, e)}
                             {...stylex.props(styles.bubbleDot)}
                             style={{
@@ -690,9 +698,12 @@ export const SalvageYardView: React.FC = () => {
                           <button
                             key={`${hex}-${sIdx}`}
                             type="button"
-                            title={`${hex} (click to copy · drag or Ctrl/Shift for range)`}
+                            title={`${hex} (click to copy · drag or Ctrl/Shift for range · right-click to search)`}
                             onPointerDown={(e) => beginSwatchPointer(item, sIdx, e)}
                             onPointerEnter={() => enterSwatchPointer(item.id, sIdx)}
+                            onContextMenu={(e) =>
+                              swatchMenu.openContextMenu(`salvage-${item.id}`, item.colors, sIdx, e)
+                            }
                             onClick={(e) => clickSwatch(item, sIdx, e)}
                             style={{
                               borderRadius: 6,
@@ -792,6 +803,7 @@ export const SalvageYardView: React.FC = () => {
         quickActions={ctxQuick}
         items={ctxItems}
       />
+      {swatchMenu.contextMenuNode}
     </div>
   );
 };

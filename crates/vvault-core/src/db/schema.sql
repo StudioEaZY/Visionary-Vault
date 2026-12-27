@@ -152,7 +152,15 @@ CREATE TABLE IF NOT EXISTS field_defs (
     field_type TEXT NOT NULL,
     options_json TEXT NOT NULL DEFAULT '[]',
     searchable INTEGER NOT NULL DEFAULT 1,
-    sort_order INTEGER NOT NULL DEFAULT 0
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    default_hidden INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS entry_field_visibility (
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    field_def_id INTEGER NOT NULL REFERENCES field_defs(id) ON DELETE CASCADE,
+    is_hidden INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (entry_id, field_def_id)
 );
 
 CREATE TABLE IF NOT EXISTS entry_fields (

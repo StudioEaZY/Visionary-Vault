@@ -1899,6 +1899,10 @@ pub fn relink_purge_missing(
 }
 
 /// Atomically renames a physical file on disk AND updates SQLite + FTS5, with Undo support.
+/// - For virtual entries (`root_id IS NULL`), updates the DB title cleanly.
+/// - If an external file was already renamed/moved outside vVault and a shadow hardlink exists,
+///   keeps serving peacefully from the shadow and updates the DB title cleanly without failing.
+/// - Preserves the existing file extension if `new_filename` omits one.
 pub fn rename_entry_on_disk(
     vault: &mut VaultDb,
     entry_id: i64,
@@ -1919,20 +1923,79 @@ pub fn rename_entry_on_disk(
         )));
     }
 
-    let (root_id, rel_path, old_filename, old_title): (Option<i64>, Option<String>, String, String) =
-        vault
-            .reader
-            .query_row(
-                "SELECT root_id, rel_path, filename, title FROM entries WHERE id = ?1",
-                params![entry_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .map_err(|_| CoreError::NotFound(format!("entry {entry_id} not found")))?;
+    let (root_id, rel_path, old_filename, old_title, old_ext, shadow_rel_path): (
+        Option<i64>,
+        Option<String>,
+        String,
+        String,
+        String,
+        Option<String>,
+    ) = vault
+        .reader
+        .query_row(
+            "SELECT root_id, rel_path, filename, title, ext, shadow_rel_path FROM entries WHERE id = ?1",
+            params![entry_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .map_err(|_| CoreError::NotFound(format!("entry {entry_id} not found")))?;
 
+    let now = now_iso();
     let (Some(rid), Some(old_rel)) = (root_id, rel_path) else {
-        return Err(CoreError::Validation(
-            "virtual entries have no file on disk; use entry.update_meta".into(),
+        // Virtual entry: rename title cleanly without touching disk.
+        let next_title = trimmed.to_string();
+        let next_filename = if old_ext.is_empty() || trimmed.ends_with(&format!(".{old_ext}")) {
+            next_title.clone()
+        } else {
+            format!("{next_title}.{old_ext}")
+        };
+        vault.writer.execute(
+            "UPDATE entries SET title = ?1, filename = ?2, modified_at = ?3 WHERE id = ?4",
+            params![next_title, next_filename, now, entry_id],
+        )?;
+        let undo = UndoRecord {
+            label: format!("Rename '{old_title}' -> '{next_title}'"),
+            undo_msg: VaultMessage::Entry(EntryAction::UpdateMeta {
+                entry_id,
+                title: Some(old_title),
+                note: None,
+            }),
+            redo_msg: VaultMessage::Entry(EntryAction::UpdateMeta {
+                entry_id,
+                title: Some(next_title.clone()),
+                note: None,
+            }),
+        };
+        return Ok((
+            json!({
+                "entry_id": entry_id,
+                "old_filename": old_filename,
+                "new_filename": next_filename,
+                "title": next_title,
+                "virtual": true,
+            }),
+            StateDelta {
+                updated_entry_ids: vec![entry_id],
+                facets_dirty: true,
+                ..Default::default()
+            },
+            vec![VaultMessage::Internal(InternalAction::RefreshFts { entry_id })],
+            Some(undo),
         ));
+    };
+
+    let target_filename = if !old_ext.is_empty() && Path::new(trimmed).extension().is_none() {
+        format!("{trimmed}.{old_ext}")
+    } else {
+        trimmed.to_string()
     };
 
     let root_abs: String = vault.reader.query_row(
@@ -1941,7 +2004,52 @@ pub fn rename_entry_on_disk(
         |r| r.get(0),
     )?;
     let old_abs = Path::new(&root_abs).join(&old_rel);
+
     if !old_abs.exists() {
+        // If externally renamed/deleted and shadow exists, keep serving peacefully from shadow.
+        let has_shadow = shadow_rel_path
+            .as_deref()
+            .is_some_and(|sr| vault.vault_dir.join(sr).is_file());
+        if has_shadow {
+            let next_title = Path::new(&target_filename)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&target_filename)
+                .to_string();
+            vault.writer.execute(
+                "UPDATE entries SET title = ?1, modified_at = ?2 WHERE id = ?3",
+                params![next_title, now, entry_id],
+            )?;
+            let undo = UndoRecord {
+                label: format!("Rename '{old_title}' -> '{next_title}'"),
+                undo_msg: VaultMessage::Entry(EntryAction::UpdateMeta {
+                    entry_id,
+                    title: Some(old_title),
+                    note: None,
+                }),
+                redo_msg: VaultMessage::Entry(EntryAction::UpdateMeta {
+                    entry_id,
+                    title: Some(next_title.clone()),
+                    note: None,
+                }),
+            };
+            return Ok((
+                json!({
+                    "entry_id": entry_id,
+                    "old_filename": old_filename,
+                    "new_filename": old_filename,
+                    "title": next_title,
+                    "shadow_only": true,
+                }),
+                StateDelta {
+                    updated_entry_ids: vec![entry_id],
+                    facets_dirty: true,
+                    ..Default::default()
+                },
+                vec![VaultMessage::Internal(InternalAction::RefreshFts { entry_id })],
+                Some(undo),
+            ));
+        }
         return Err(CoreError::NotFound(format!(
             "source file missing on disk: {}",
             old_abs.display()
@@ -1950,56 +2058,49 @@ pub fn rename_entry_on_disk(
 
     let new_abs = old_abs
         .parent()
-        .map(|p| p.join(trimmed))
-        .unwrap_or_else(|| PathBuf::from(trimmed));
-    if new_abs.exists() {
+        .map(|p| p.join(&target_filename))
+        .unwrap_or_else(|| PathBuf::from(&target_filename));
+    if new_abs != old_abs && new_abs.exists() {
         return Err(CoreError::Validation(format!(
             "target file already exists on disk: {}",
             new_abs.display()
         )));
     }
 
-    fs::rename(&old_abs, &new_abs)?;
+    if new_abs != old_abs {
+        fs::rename(&old_abs, &new_abs)?;
+    }
 
     let new_rel = new_abs
         .strip_prefix(&root_abs)
         .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|_| trimmed.to_string());
+        .unwrap_or_else(|_| target_filename.clone());
     let new_ext = new_abs
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let old_stem = Path::new(&old_filename)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(&old_filename);
     let new_stem = new_abs
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or(trimmed);
-    let next_title = if old_title == old_filename || old_title == old_stem {
-        new_stem.to_string()
-    } else {
-        old_title
-    };
-    let now = now_iso();
+        .unwrap_or(&target_filename);
+    let next_title = new_stem.to_string();
 
     let last_known = strip_windows_verbatim(&new_abs);
     vault.writer.execute(
         "UPDATE entries SET rel_path = ?1, filename = ?2, ext = ?3, title = ?4, last_known_abs_path = ?5, modified_at = ?6 WHERE id = ?7",
-        params![new_rel, trimmed, new_ext, next_title, last_known, now, entry_id],
+        params![new_rel, target_filename, new_ext, next_title, last_known, now, entry_id],
     )?;
 
     let undo = UndoRecord {
-        label: format!("Rename '{old_filename}' -> '{trimmed}' on disk"),
+        label: format!("Rename '{old_filename}' -> '{target_filename}'"),
         undo_msg: VaultMessage::Entry(EntryAction::RenameOnDisk {
             entry_id,
             new_filename: old_filename.clone(),
         }),
         redo_msg: VaultMessage::Entry(EntryAction::RenameOnDisk {
             entry_id,
-            new_filename: trimmed.to_string(),
+            new_filename: target_filename.clone(),
         }),
     };
 
@@ -2007,7 +2108,7 @@ pub fn rename_entry_on_disk(
         json!({
             "entry_id": entry_id,
             "old_filename": old_filename,
-            "new_filename": trimmed,
+            "new_filename": target_filename,
             "new_rel_path": new_rel,
             "title": next_title
         }),
@@ -2019,6 +2120,232 @@ pub fn rename_entry_on_disk(
         vec![VaultMessage::Internal(InternalAction::RefreshFts { entry_id })],
         Some(undo),
     ))
+}
+
+pub fn is_gallery_vault(conn: &rusqlite::Connection) -> bool {
+    conn.query_row(
+        "SELECT value FROM vault_meta WHERE key = 'vault_kind'",
+        [],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+    .is_some_and(|v| v.eq_ignore_ascii_case("gallery"))
+}
+
+fn entry_has_user_modifications(conn: &rusqlite::Connection, entry_id: i64) -> bool {
+    let checks = [
+        "SELECT EXISTS(SELECT 1 FROM entries WHERE id = ?1 AND TRIM(COALESCE(note, '')) != '')",
+        "SELECT EXISTS(SELECT 1 FROM entry_tags WHERE entry_id = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM entry_links WHERE entry_id = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM entry_fields WHERE entry_id = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM relations WHERE (subject_kind = 'entry' AND subject_id = CAST(?1 AS TEXT)) OR (object_kind = 'entry' AND object_id = CAST(?1 AS TEXT)))",
+        "SELECT EXISTS(SELECT 1 FROM entry_comments WHERE entry_id = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM entry_folders WHERE entry_id = ?1)",
+    ];
+    checks.iter().any(|sql| {
+        conn.query_row(sql, params![entry_id], |r| r.get::<_, i64>(0))
+            .unwrap_or(0)
+            != 0
+    })
+}
+
+fn load_vault_ignore_globs(conn: &rusqlite::Connection) -> Vec<String> {
+    conn.query_row(
+        "SELECT value_json FROM settings WHERE key = 'vault_ignore_rules'",
+        [],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+    .unwrap_or_default()
+}
+
+fn load_gallery_whitelist(conn: &rusqlite::Connection) -> HashSet<i64> {
+    conn.query_row(
+        "SELECT value_json FROM settings WHERE key = 'gallery_hygiene_whitelist'",
+        [],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|raw| serde_json::from_str::<Vec<i64>>(&raw).ok())
+    .unwrap_or_default()
+    .into_iter()
+    .collect()
+}
+
+/// Strictly for managed Gallery Vault (`vault_meta.vault_kind = 'gallery'`):
+/// finds active entries matching `is_smart_auto_ignored`.
+/// - Unmodified entries are automatically pruned so Gallery self-heals to new standards.
+/// - User-modified entries are left 100% intact and returned as conflicts for one-click resolution.
+pub fn reconcile_gallery_standards(vault: &mut VaultDb) -> Result<(usize, Vec<Value>), CoreError> {
+    if !is_gallery_vault(&vault.reader) {
+        return Ok((0, vec![]));
+    }
+    let whitelist = load_gallery_whitelist(&vault.reader);
+    let extra_globs = load_vault_ignore_globs(&vault.reader);
+    let mut root_stmt = vault.reader.prepare("SELECT id, abs_path FROM roots")?;
+    let roots: Vec<(i64, PathBuf)> = root_stmt
+        .query_map([], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?))))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(root_stmt);
+
+    let mut root_eagle: std::collections::HashMap<i64, Vec<PathBuf>> =
+        std::collections::HashMap::new();
+    for (rid, rp) in &roots {
+        root_eagle.insert(*rid, detect_eagle_libraries_in_root(rp));
+    }
+    let root_map: std::collections::HashMap<i64, PathBuf> = roots.into_iter().collect();
+
+    let mut ent_stmt = vault.reader.prepare(
+        "SELECT id, root_id, rel_path, filename, title
+         FROM entries
+         WHERE deletion_date IS NULL AND root_id IS NOT NULL AND rel_path IS NOT NULL",
+    )?;
+    let rows: Vec<(i64, i64, String, String, String)> = ent_stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(ent_stmt);
+
+    let mut pruned_ids: Vec<i64> = Vec::new();
+    let mut conflicts: Vec<Value> = Vec::new();
+
+    for (eid, rid, rel_path, filename, title) in rows {
+        if whitelist.contains(&eid) {
+            continue;
+        }
+        let Some(root_path) = root_map.get(&rid) else {
+            continue;
+        };
+        let abs = root_path.join(&rel_path);
+        let eagle_libs = root_eagle.get(&rid).map(Vec::as_slice).unwrap_or(&[]);
+        if is_smart_auto_ignored(&abs, root_path, eagle_libs, &extra_globs) {
+            if entry_has_user_modifications(&vault.reader, eid) {
+                conflicts.push(json!({
+                    "entry_id": eid,
+                    "title": title,
+                    "filename": filename,
+                    "rel_path": rel_path,
+                    "reason": "Matches auto-ignore rule but has user edits/tags/folders",
+                }));
+            } else {
+                pruned_ids.push(eid);
+            }
+        }
+    }
+
+    if !pruned_ids.is_empty() {
+        let tx = vault.writer.transaction()?;
+        for eid in &pruned_ids {
+            let _ = tx.execute("DELETE FROM entries_fts WHERE rowid = ?1 OR entry_id = ?1", params![eid]);
+            let _ = tx.execute("DELETE FROM entries_trigram WHERE rowid = ?1 OR entry_id = ?1", params![eid]);
+            let _ = tx.execute("DELETE FROM entries WHERE id = ?1", params![eid]);
+        }
+        tx.commit()?;
+    }
+
+    Ok((pruned_ids.len(), conflicts))
+}
+
+pub fn list_gallery_hygiene_conflicts(vault: &VaultDb) -> Result<Vec<Value>, CoreError> {
+    if !is_gallery_vault(&vault.reader) {
+        return Ok(vec![]);
+    }
+    let whitelist = load_gallery_whitelist(&vault.reader);
+    let extra_globs = load_vault_ignore_globs(&vault.reader);
+    let mut root_stmt = vault.reader.prepare("SELECT id, abs_path FROM roots")?;
+    let roots: Vec<(i64, PathBuf)> = root_stmt
+        .query_map([], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?))))?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(root_stmt);
+    let mut root_eagle: std::collections::HashMap<i64, Vec<PathBuf>> =
+        std::collections::HashMap::new();
+    for (rid, rp) in &roots {
+        root_eagle.insert(*rid, detect_eagle_libraries_in_root(rp));
+    }
+    let root_map: std::collections::HashMap<i64, PathBuf> = roots.into_iter().collect();
+
+    let mut ent_stmt = vault.reader.prepare(
+        "SELECT id, root_id, rel_path, filename, title
+         FROM entries
+         WHERE deletion_date IS NULL AND root_id IS NOT NULL AND rel_path IS NOT NULL",
+    )?;
+    let mut conflicts: Vec<Value> = Vec::new();
+    for row in ent_stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+        ))
+    })? {
+        let (eid, rid, rel_path, filename, title) = row?;
+        if whitelist.contains(&eid) {
+            continue;
+        }
+        let Some(root_path) = root_map.get(&rid) else {
+            continue;
+        };
+        let abs = root_path.join(&rel_path);
+        let eagle_libs = root_eagle.get(&rid).map(Vec::as_slice).unwrap_or(&[]);
+        if is_smart_auto_ignored(&abs, root_path, eagle_libs, &extra_globs)
+            && entry_has_user_modifications(&vault.reader, eid)
+        {
+            conflicts.push(json!({
+                "entry_id": eid,
+                "title": title,
+                "filename": filename,
+                "rel_path": rel_path,
+                "reason": "Matches auto-ignore rule but has user edits/tags/folders",
+            }));
+        }
+    }
+    Ok(conflicts)
+}
+
+pub fn resolve_gallery_conflict(
+    vault: &mut VaultDb,
+    entry_id: i64,
+    resolution: &str,
+) -> Result<(Value, StateDelta), CoreError> {
+    match resolution.trim().to_ascii_lowercase().as_str() {
+        "whitelist" | "keep" => {
+            let mut list: Vec<i64> = load_gallery_whitelist(&vault.reader).into_iter().collect();
+            if !list.contains(&entry_id) {
+                list.push(entry_id);
+                list.sort_unstable();
+            }
+            let raw = serde_json::to_string(&list)?;
+            vault.writer.execute(
+                "INSERT INTO settings (key, value_json) VALUES ('gallery_hygiene_whitelist', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                params![raw],
+            )?;
+            Ok((
+                json!({ "entry_id": entry_id, "resolution": "whitelist" }),
+                StateDelta::default(),
+            ))
+        }
+        "remove" | "delete" => {
+            let tx = vault.writer.transaction()?;
+            let _ = tx.execute("DELETE FROM entries_fts WHERE rowid = ?1 OR entry_id = ?1", params![entry_id]);
+            let _ = tx.execute("DELETE FROM entries_trigram WHERE rowid = ?1 OR entry_id = ?1", params![entry_id]);
+            let _ = tx.execute("DELETE FROM entries WHERE id = ?1", params![entry_id]);
+            tx.commit()?;
+            Ok((
+                json!({ "entry_id": entry_id, "resolution": "remove" }),
+                StateDelta {
+                    removed_entry_ids: vec![entry_id],
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+            ))
+        }
+        other => Err(CoreError::Validation(format!(
+            "unsupported gallery conflict resolution '{other}' (use 'whitelist' or 'remove')"
+        ))),
+    }
 }
 
 pub fn resolve_entry_disk_path(vault: &VaultDb, entry_id: i64) -> Result<(PathBuf, String, String), CoreError> {

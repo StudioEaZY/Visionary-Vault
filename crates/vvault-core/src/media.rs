@@ -109,22 +109,25 @@ pub fn probe_dimensions(path: &Path, ext: &str) -> Option<(u32, u32)> {
 }
 
 /// Upgraded OKLab perceptual palette extraction:
-/// - Ignores transparent pixels (alpha < 200) and suppresses dominant solid border background
-///   colors when the image contains transparency.
-/// - Quantizes up to 100 candidates into OKLab space.
-/// - Deterministically selects maximally distinct hues first (min delta-E >= 0.14), then
-///   fills remaining dynamic slots up to `max_colors` with secondary shades.
+/// - Samples up to 24,000 pixels and computes mean RGB per bucket (no hard snapping artifacts).
+/// - Ignores transparent pixels (alpha < 200) and drops extreme fringe mat backgrounds when transparency exists.
+/// - Takes the union of top 120 buckets by pixel count and top 80 buckets by chroma salience so vivid
+///   minority accents (e.g. gold title text, red hair, deep blue sky on dark covers) survive truncation.
+/// - Caps neutral/dark slots when high-chroma accents (chroma >= 0.08) are present.
 pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> {
     if rgba.len() < 4 || max_colors == 0 {
         return vec![];
     }
     let pixel_count = rgba.len() / 4;
-    let step_pixels = (pixel_count / 6000).max(1);
+    let step_pixels = (pixel_count / 24_000).max(1);
     let step = step_pixels * 4;
 
     let mut transparent_pixels = 0usize;
-    let mut counts: HashMap<(u8, u8, u8), usize> = HashMap::new();
-    let bucket = 10.0f64;
+    let mut opaque_samples = 0usize;
+    type BucketKey = (u8, u8, u8);
+    type BucketAcc = (usize, u64, u64, u64);
+    let mut counts: HashMap<BucketKey, BucketAcc> = HashMap::new();
+    let bucket = 12.0f64;
 
     let mut i = 0usize;
     while i + 3 < rgba.len() {
@@ -132,38 +135,30 @@ pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> 
         if a < 200 {
             transparent_pixels += 1;
         } else {
+            opaque_samples += 1;
             let q = |v: u8| -> u8 {
                 (((v as f64) / bucket).round() * bucket)
                     .clamp(0.0, 255.0)
                     .round() as u8
             };
             let key = (q(rgba[i]), q(rgba[i + 1]), q(rgba[i + 2]));
-            *counts.entry(key).or_insert(0) += 1;
+            let entry = counts.entry(key).or_insert((0, 0, 0, 0));
+            entry.0 += 1;
+            entry.1 += rgba[i] as u64;
+            entry.2 += rgba[i + 1] as u64;
+            entry.3 += rgba[i + 2] as u64;
         }
         i += step;
     }
 
-    let mut candidates: Vec<((u8, u8, u8), usize)> = counts.into_iter().collect();
-    candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
-    candidates.truncate(100);
-    if candidates.is_empty() {
+    if counts.is_empty() {
         return vec![];
     }
 
-    // If image has notable transparency (>5% sampled pixels), drop near-white/near-black
-    // fringe mat if other colors exist.
-    let sampled_total = (pixel_count / step_pixels).max(1);
-    let has_transparency = transparent_pixels * 20 >= sampled_total;
-    if has_transparency && candidates.len() > 2 {
-        let top = candidates[0].0;
-        let is_extreme_bg = (top.0 >= 242 && top.1 >= 242 && top.2 >= 242)
-            || (top.0 <= 12 && top.1 <= 12 && top.2 <= 12);
-        if is_extreme_bg {
-            candidates.remove(0);
-        }
-    }
+    type Rgb = (u8, u8, u8);
+    type Oklab = (f64, f64, f64);
 
-    let to_oklab = |(r, g, b): (u8, u8, u8)| -> (f64, f64, f64) {
+    let to_oklab = |(r, g, b): Rgb| -> Oklab {
         let hex = format!("#{r:02x}{g:02x}{b:02x}");
         if let Ok((_, _, _, l, a, bv)) = crate::db::hex_to_rgb_oklab(&hex) {
             (l, a, bv)
@@ -171,9 +166,6 @@ pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> 
             (0.0, 0.0, 0.0)
         }
     };
-    type Rgb = (u8, u8, u8);
-    type Oklab = (f64, f64, f64);
-
     let ok_dist = |p: Oklab, q: Oklab| -> f64 {
         let dl = p.0 - q.0;
         let da = p.1 - q.1;
@@ -181,63 +173,134 @@ pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> 
         (dl * dl + da * da + db * db).sqrt()
     };
 
-    let cand_lab: Vec<(Rgb, usize, Oklab)> = candidates
-        .into_iter()
-        .map(|(rgb, cnt)| (rgb, cnt, to_oklab(rgb)))
+    let min_noise = (opaque_samples / 850).max(2);
+    let mut all_buckets: Vec<(Rgb, usize, Oklab, f64)> = counts
+        .into_values()
+        .filter(|(cnt, _, _, _)| *cnt >= min_noise || opaque_samples < 64)
+        .map(|(cnt, sr, sg, sb)| {
+            let r = (sr as f64 / cnt as f64).round().clamp(0.0, 255.0) as u8;
+            let g = (sg as f64 / cnt as f64).round().clamp(0.0, 255.0) as u8;
+            let b = (sb as f64 / cnt as f64).round().clamp(0.0, 255.0) as u8;
+            let rgb = (r, g, b);
+            let lab = to_oklab(rgb);
+            let chroma = (lab.1 * lab.1 + lab.2 * lab.2).sqrt();
+            (rgb, cnt, lab, chroma)
+        })
         .collect();
 
-    // Pass 1: pick maximally distinct hues first (OKLab delta-E >= 0.14).
-    let mut palette: Vec<(Rgb, Oklab)> = vec![(cand_lab[0].0, cand_lab[0].2)];
+    if all_buckets.is_empty() {
+        return vec![];
+    }
+
+    // Union of top 120 by raw frequency and top 80 by salience (chroma * sqrt(count)).
+    all_buckets.sort_by_key(|a| std::cmp::Reverse(a.1));
+    let mut selected_keys: HashSet<Rgb> = HashSet::new();
+    let mut cand_lab: Vec<(Rgb, usize, Oklab, f64)> = Vec::new();
+    for item in all_buckets.iter().take(120) {
+        if selected_keys.insert(item.0) {
+            cand_lab.push(*item);
+        }
+    }
+    let mut by_salience = all_buckets;
+    by_salience.sort_by(|a, b| {
+        let sa = a.3 * (a.1 as f64).sqrt();
+        let sb = b.3 * (b.1 as f64).sqrt();
+        sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for item in by_salience.into_iter().take(80) {
+        if selected_keys.insert(item.0) {
+            cand_lab.push(item);
+        }
+    }
+    cand_lab.sort_by_key(|a| std::cmp::Reverse(a.1));
+
+    // If image has notable transparency (>5% sampled pixels), drop extreme white/black fringe mat
+    // when other colors exist.
+    let sampled_total = (pixel_count / step_pixels).max(1);
+    let has_transparency = transparent_pixels * 20 >= sampled_total;
+    if has_transparency && cand_lab.len() > 2 {
+        let top = cand_lab[0].0;
+        let is_extreme_bg = (top.0 >= 242 && top.1 >= 242 && top.2 >= 242)
+            || (top.0 <= 12 && top.1 <= 12 && top.2 <= 12);
+        if is_extreme_bg {
+            cand_lab.remove(0);
+        }
+    }
+
+    let is_dark_or_neutral = |lab: Oklab, chroma: f64| -> bool {
+        chroma < 0.055 || lab.0 < 0.16
+    };
+    let has_vivid_accents = cand_lab.iter().any(|(_, _, _, c)| *c >= 0.08);
+    let max_neutral_slots = if has_vivid_accents { 2usize } else { max_colors };
+
+    // Seed with the strongest balanced anchor: dominant color, unless top is near-black and a
+    // vivid accent is strongly present (still allow neutral anchor in slot 1, capped at 2 total).
+    let mut palette: Vec<(Rgb, Oklab, f64)> = vec![(cand_lab[0].0, cand_lab[0].2, cand_lab[0].3)];
+    let mut neutral_used = usize::from(is_dark_or_neutral(cand_lab[0].2, cand_lab[0].3));
+
+    // Pass 1: distinct high-chroma accents and well-separated hues (min delta-E >= 0.15).
     while palette.len() < max_colors && palette.len() < cand_lab.len() {
-        let mut best: Option<(Rgb, Oklab)> = None;
+        let mut best: Option<(Rgb, Oklab, f64)> = None;
         let mut best_score = -1.0f64;
-        for &(rgb, count, lab) in &cand_lab {
-            if palette.iter().any(|(prgb, _)| *prgb == rgb) {
+        for &(rgb, count, lab, chroma) in &cand_lab {
+            if palette.iter().any(|(prgb, _, _)| *prgb == rgb) {
+                continue;
+            }
+            if is_dark_or_neutral(lab, chroma) && neutral_used >= max_neutral_slots {
                 continue;
             }
             let min_d = palette
                 .iter()
-                .map(|(_, plab)| ok_dist(lab, *plab))
+                .map(|(_, plab, _)| ok_dist(lab, *plab))
                 .fold(f64::MAX, f64::min);
-            if min_d < 0.14 {
+            if min_d < 0.15 {
                 continue;
             }
-            let chroma = (lab.1 * lab.1 + lab.2 * lab.2).sqrt();
-            let score = min_d * 2.5 + chroma * 1.4 + (count as f64).ln() * 0.04;
+            let vivid_boost = if chroma >= 0.08 { 0.85 } else { 0.0 };
+            let score = min_d * 2.4 + chroma * 3.1 + vivid_boost + (count as f64).ln() * 0.05;
             if score > best_score {
                 best_score = score;
-                best = Some((rgb, lab));
+                best = Some((rgb, lab, chroma));
             }
         }
         if let Some(chosen) = best {
+            if is_dark_or_neutral(chosen.1, chosen.2) {
+                neutral_used += 1;
+            }
             palette.push(chosen);
         } else {
             break;
         }
     }
 
-    // Pass 2: if still under dynamic limit, fill remaining slots with secondary distinct shades (>= 0.06).
+    // Pass 2: fill remaining dynamic slots with secondary distinct shades (min delta-E >= 0.07).
     while palette.len() < max_colors && palette.len() < cand_lab.len() {
-        let mut best: Option<(Rgb, Oklab)> = None;
+        let mut best: Option<(Rgb, Oklab, f64)> = None;
         let mut best_score = -1.0f64;
-        for &(rgb, count, lab) in &cand_lab {
-            if palette.iter().any(|(prgb, _)| *prgb == rgb) {
+        for &(rgb, count, lab, chroma) in &cand_lab {
+            if palette.iter().any(|(prgb, _, _)| *prgb == rgb) {
+                continue;
+            }
+            if is_dark_or_neutral(lab, chroma) && neutral_used >= max_neutral_slots && has_vivid_accents {
                 continue;
             }
             let min_d = palette
                 .iter()
-                .map(|(_, plab)| ok_dist(lab, *plab))
+                .map(|(_, plab, _)| ok_dist(lab, *plab))
                 .fold(f64::MAX, f64::min);
-            if min_d < 0.06 {
+            if min_d < 0.07 {
                 continue;
             }
-            let score = min_d * 1.5 + (count as f64).ln() * 0.08;
+            let score = min_d * 1.6 + chroma * 1.8 + (count as f64).ln() * 0.08;
             if score > best_score {
                 best_score = score;
-                best = Some((rgb, lab));
+                best = Some((rgb, lab, chroma));
             }
         }
         if let Some(chosen) = best {
+            if is_dark_or_neutral(chosen.1, chosen.2) {
+                neutral_used += 1;
+            }
             palette.push(chosen);
         } else {
             break;
@@ -246,8 +309,43 @@ pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> 
 
     palette
         .into_iter()
-        .map(|((r, g, b), _)| format!("#{r:02x}{g:02x}{b:02x}"))
+        .map(|((r, g, b), _, _)| format!("#{r:02x}{g:02x}{b:02x}"))
         .collect()
+}
+
+/// Extracts a fast flattened PNG preview from a PSD/PSB file for OCR or fallback inspection.
+pub fn extract_psd_preview_png(path: &Path, dest_png: &Path, max_edge_px: u32) -> Result<bool, CoreError> {
+    let bytes = std::fs::read(path)?;
+    let psd = Psd::from_bytes(&bytes).map_err(|e| CoreError::Validation(format!("psd decode failed: {e}")))?;
+    let w = psd.width();
+    let h = psd.height();
+    if w == 0 || h == 0 {
+        return Ok(false);
+    }
+    let rgba = psd.rgba();
+    let Some(img_buf) = RgbaImage::from_raw(w, h, rgba) else {
+        return Ok(false);
+    };
+    let target = max_edge_px.clamp(640, 2400);
+    let dyn_img = DynamicImage::ImageRgba8(img_buf);
+    let scaled = if w.max(h) > target {
+        dyn_img.resize(target, target, FilterType::Triangle)
+    } else {
+        dyn_img
+    };
+    let flat = scaled.to_rgba8();
+    let mut rgb = image::RgbImage::new(flat.width(), flat.height());
+    for (x, y, px) in flat.enumerate_pixels() {
+        let a = px[3] as f32 / 255.0;
+        let r = (px[0] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+        let g = (px[1] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+        let b = (px[2] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+        rgb.put_pixel(x, y, image::Rgb([r, g, b]));
+    }
+    DynamicImage::ImageRgb8(rgb)
+        .save_with_format(dest_png, ImageFormat::Png)
+        .map_err(|e| CoreError::Validation(format!("psd preview save failed: {e}")))?;
+    Ok(true)
 }
 
 /// Port of `vVaultNew/utils/colorParsing.ts` for `.colour` files.

@@ -343,4 +343,192 @@ mod tests {
         drop(disp);
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn oklab_extracts_vivid_accents_on_dark_cover() {
+        // Construct a 100x100 RGBA image: 80% dark charcoal (#121216), 8% vivid yellow (#c1c642),
+        // 6% red (#811615), 6% deep blue (#002e56).
+        let mut rgba = Vec::with_capacity(100 * 100 * 4);
+        for i in 0..10_000 {
+            let (r, g, b) = if i < 8_000 {
+                (0x12, 0x12, 0x16)
+            } else if i < 8_800 {
+                (0xc1, 0xc6, 0x42)
+            } else if i < 9_400 {
+                (0x81, 0x16, 0x15)
+            } else {
+                (0x00, 0x2e, 0x56)
+            };
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+        let pal = crate::media::extract_palette_from_rgba(&rgba, 6);
+        let dist = |h1: &str, h2: &str| -> f64 {
+            let (_, _, _, l1, a1, b1) = hex_to_rgb_oklab(h1).unwrap();
+            let (_, _, _, l2, a2, b2) = hex_to_rgb_oklab(h2).unwrap();
+            ((l1 - l2).powi(2) + (a1 - a2).powi(2) + (b1 - b2).powi(2)).sqrt()
+        };
+        assert!(
+            pal.iter().any(|c| dist(c, "#c1c642") < 0.08),
+            "expected yellow accent near #c1c642 in {pal:?}"
+        );
+        assert!(
+            pal.iter().any(|c| dist(c, "#811615") < 0.08),
+            "expected red accent near #811615 in {pal:?}"
+        );
+        assert!(
+            pal.iter().any(|c| dist(c, "#002e56") < 0.08),
+            "expected deep blue accent near #002e56 in {pal:?}"
+        );
+    }
+
+    #[test]
+    fn gallery_reconcile_prunes_unmodified_junk_and_preserves_user_edits() {
+        let tmp = std::env::temp_dir().join(format!("vvault_gal_heal_{}", uuid::Uuid::new_v4()));
+        let root_dir = tmp.join("root");
+        std::fs::create_dir_all(&root_dir).unwrap();
+        std::fs::write(root_dir.join("desktop.ini"), "[.ShellClassInfo]").unwrap();
+        std::fs::write(root_dir.join("History.json"), "{}").unwrap();
+        let vault_dir = tmp.join("vault");
+        let mut vdb = VaultDb::create(&vault_dir, "Gallery").unwrap();
+        vdb.writer
+            .execute(
+                "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('vault_kind', 'gallery')",
+                [],
+            )
+            .unwrap();
+        vdb.writer
+            .execute(
+                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at) VALUES ('R', ?1, 1, 0, '2026-01-01T00:00:00Z')",
+                rusqlite::params![root_dir.to_string_lossy().to_string()],
+            )
+            .unwrap();
+        let rid = vdb.writer.last_insert_rowid();
+        vdb.writer
+            .execute(
+                "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
+                 VALUES (?1, 'desktop.ini', 'desktop.ini', 'ini', 'desktop', '', 16, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                rusqlite::params![rid],
+            )
+            .unwrap();
+        vdb.writer
+            .execute(
+                "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
+                 VALUES (?1, 'History.json', 'History.json', 'json', 'History', 'User kept this note', 2, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                rusqlite::params![rid],
+            )
+            .unwrap();
+        let edited_id = vdb.writer.last_insert_rowid();
+
+        let (pruned, conflicts) = crate::fs_engine::reconcile_gallery_standards(&mut vdb).unwrap();
+        assert_eq!(pruned, 1, "unmodified desktop.ini must be pruned");
+        assert_eq!(conflicts.len(), 1, "user-modified History.json must be flagged");
+        assert_eq!(conflicts[0]["entry_id"].as_i64(), Some(edited_id));
+        drop(vdb);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn auto_search_blends_exact_and_fuzzy_hits() {
+        let tmp = std::env::temp_dir().join(format!("vvault_auto_blend_{}", uuid::Uuid::new_v4()));
+        let mut disp = Dispatcher::new();
+        disp.dispatch(VaultMessage::Vault(VaultAction::Create {
+            vault_dir: tmp.to_string_lossy().to_string(),
+            name: "Auto Blend".into(),
+        }))
+        .unwrap();
+        disp.dispatch(VaultMessage::Entry(EntryAction::CreateVirtual {
+            title: "Forest Cat Study".into(),
+            file_type: "md".into(),
+            note: Some("cat reference".into()),
+            folder_ids: vec![],
+        }))
+        .unwrap();
+        disp.dispatch(VaultMessage::Entry(EntryAction::CreateVirtual {
+            title: "Orange Kitty Sketch".into(),
+            file_type: "md".into(),
+            note: Some("kitten illustration".into()),
+            folder_ids: vec![],
+        }))
+        .unwrap();
+        let res = disp
+            .query(VaultQuery::Search(SearchQuery::Window(Box::new(
+                SearchWindowParams {
+                    text: Some("cat".into()),
+                    search_mode: Some("auto".into()),
+                    limit: 10,
+                    ..Default::default()
+                },
+            ))))
+            .unwrap();
+        assert_eq!(res["auto_blended"].as_bool(), Some(true));
+        let titles: Vec<String> = res["window"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["title"].as_str().unwrap_or("").to_string())
+            .collect();
+        assert!(titles.iter().any(|t| t.contains("Cat")), "missing exact hit: {titles:?}");
+        drop(disp);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn field_local_visibility_hides_on_other_entries() {
+        let tmp = std::env::temp_dir().join(format!("vvault_field_vis_{}", uuid::Uuid::new_v4()));
+        let mut disp = Dispatcher::new();
+        disp.dispatch(VaultMessage::Vault(VaultAction::Create {
+            vault_dir: tmp.to_string_lossy().to_string(),
+            name: "Field Vis".into(),
+        }))
+        .unwrap();
+        let e1 = disp
+            .dispatch(VaultMessage::Entry(EntryAction::CreateVirtual {
+                title: "A".into(),
+                file_type: "md".into(),
+                note: None,
+                folder_ids: vec![],
+            }))
+            .unwrap()
+            .payload["entry_id"]
+            .as_i64()
+            .unwrap();
+        let e2 = disp
+            .dispatch(VaultMessage::Entry(EntryAction::CreateVirtual {
+                title: "B".into(),
+                file_type: "md".into(),
+                note: None,
+                folder_ids: vec![],
+            }))
+            .unwrap()
+            .payload["entry_id"]
+            .as_i64()
+            .unwrap();
+        let fid = disp
+            .dispatch(VaultMessage::Field(FieldAction::Define {
+                key: "client_note".into(),
+                label: "Client Note".into(),
+                field_type: "text".into(),
+                options: vec![],
+                searchable: true,
+                scope: Some("local".into()),
+                entry_ids: vec![e1],
+            }))
+            .unwrap()
+            .payload["field_id"]
+            .as_i64()
+            .unwrap();
+
+        let d1 = disp
+            .query(VaultQuery::Entry(EntryQuery::GetDetail { entry_id: e1 }))
+            .unwrap();
+        let d2 = disp
+            .query(VaultQuery::Entry(EntryQuery::GetDetail { entry_id: e2 }))
+            .unwrap();
+        let h1 = d1["hidden_field_ids"].as_array().unwrap();
+        let h2 = d2["hidden_field_ids"].as_array().unwrap();
+        assert!(!h1.iter().any(|v| v.as_i64() == Some(fid)), "local field must be visible on e1");
+        assert!(h2.iter().any(|v| v.as_i64() == Some(fid)), "local field must be hidden on e2");
+        drop(disp);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

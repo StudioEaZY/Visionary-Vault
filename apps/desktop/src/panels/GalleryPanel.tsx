@@ -59,7 +59,7 @@ const TagManagerView = lazy(() =>
 const TrashView = lazy(() =>
   import('../views/TrashView').then((m) => ({ default: m.TrashView })),
 );
-import { vaultTransport, type EntryCardDto, type EntryDetailDto, type TrashPolicy } from '../transport';
+import { vaultTransport, type EntryCardDto, type EntryDetailDto } from '../transport';
 import {
   copySelectedFolders,
   copySelectedTags,
@@ -406,24 +406,6 @@ export const GalleryPanel: React.FC = () => {
     if (!ctxMenu) return [];
     const card = Object.values(cardsByIndex).find((c) => c.id === ctxMenu.entryId);
 
-    const trashPolicySubitems: VaultMenuItem[] = (
-      [
-        { policy: 'today', label: 'Keep Until End of Today' },
-        { policy: '7d', label: 'Keep 7 Days' },
-        { policy: '14d', label: 'Keep 14 Days' },
-        { policy: '30d', label: 'Keep 30 Days' },
-        { policy: '60d', label: 'Keep 60 Days' },
-        { policy: 'forever', label: 'Keep Forever in Trash' },
-      ] as ReadonlyArray<{ policy: TrashPolicy; label: string }>
-    ).map((opt) => ({
-      id: `trash-${opt.policy}`,
-      label: opt.label,
-      danger: true,
-      onClick: () => {
-        void useVaultStore.getState().requestTrashEntries(targetEntryIds, opt.policy);
-      },
-    }));
-
     return [
       {
         id: 'open-lightbox',
@@ -654,7 +636,6 @@ export const GalleryPanel: React.FC = () => {
         icon: <Trash2 size={13} />,
         danger: true,
         onClick: () => void useVaultStore.getState().requestTrashEntries(targetEntryIds),
-        subitems: trashPolicySubitems,
       },
       {
         id: 'recycle-bin',

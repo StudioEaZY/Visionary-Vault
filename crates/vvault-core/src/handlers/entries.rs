@@ -640,21 +640,23 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 .map(|c| c.sanitized().ocr_max_edge_px)
                 .unwrap_or(1800);
 
-            let targets: Vec<i64> = {
+            let targets: Vec<(i64, String, String)> = {
                 let mut stmt = vault.reader.prepare(
-                    "SELECT e.id
+                    "SELECT e.id, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)), lower(e.ext)
                      FROM entries e
                      WHERE e.deletion_date IS NULL
                        AND (?1 = 1 OR COALESCE(e.ocr_text, '') = '')
-                       AND lower(e.ext) IN ('png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff')
+                       AND lower(e.ext) IN ('png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff', 'psd', 'psb', 'afphoto', 'afdesign', 'af', 'ai', 'svg', 'pdf')
                      ORDER BY e.id",
                 )?;
                 let explicit = i64::from(!id_filter.is_empty());
                 let rows = stmt
-                    .query_map(params![explicit], |r| r.get::<_, i64>(0))?
+                    .query_map(params![explicit], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+                    })?
                     .collect::<Result<Vec<_>, _>>()?
                     .into_iter()
-                    .filter(|id| id_filter.is_empty() || id_filter.contains(id))
+                    .filter(|(id, _, _)| id_filter.is_empty() || id_filter.contains(id))
                     .take(max_items)
                     .collect();
                 rows
@@ -703,12 +705,23 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 "winrt".to_string()
             };
             let mut updated_ids = Vec::new();
-            for eid in targets {
-                let Some((src, _ext)) =
-                    crate::dispatcher::resolve_asset_file_for_db(vault, eid).ok().flatten()
-                else {
+            for (eid, thumb_key, ext) in targets {
+                let direct_ok = matches!(
+                    ext.as_str(),
+                    "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" | "psd" | "psb"
+                );
+                let resolved_src = if direct_ok {
+                    crate::dispatcher::resolve_asset_file_for_db(vault, eid)
+                        .ok()
+                        .flatten()
+                        .map(|(p, _)| p)
+                        .or_else(|| crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key))
+                } else {
+                    crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key)
+                };
+                let Some(src) = resolved_src else {
                     failed += 1;
-                    last_error = Some(format!("source file missing for entry {eid}"));
+                    last_error = Some(format!("no image or preview available for entry {eid}"));
                     continue;
                 };
                 processed += 1;
@@ -830,10 +843,12 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
                         created_at: r.get(10)?,
                         modified_at: r.get(11)?,
                         primary_folder_id: r.get(12)?,
+                        duplicate_count: 0,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             attach_top_colors(&vault.reader, &mut cards)?;
+            attach_duplicate_counts(&vault.reader, &mut cards)?;
             Ok(serde_json::to_value(cards)?)
         }
         EntryQuery::GetComments { entry_id } => {
@@ -1011,11 +1026,23 @@ fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreErro
 
     let subject_id_str = entry_id.to_string();
     let mut rel_stmt = vault.reader.prepare_cached(
-        "SELECT id, subject_kind, subject_id, predicate, object_kind, object_id
-         FROM relations
-         WHERE (subject_kind = 'entry' AND subject_id = ?1)
-            OR (object_kind = 'entry' AND object_id = ?1)
-         ORDER BY id",
+        "SELECT r.id, r.subject_kind, r.subject_id, r.predicate, r.object_kind, r.object_id,
+                CASE r.subject_kind
+                  WHEN 'entry' THEN (SELECT title FROM entries WHERE id = CAST(r.subject_id AS INTEGER))
+                  WHEN 'folder' THEN (SELECT name FROM folders WHERE id = r.subject_id)
+                  WHEN 'tag' THEN (SELECT name FROM tags WHERE id = CAST(r.subject_id AS INTEGER))
+                  ELSE NULL
+                END AS subject_label,
+                CASE r.object_kind
+                  WHEN 'entry' THEN (SELECT title FROM entries WHERE id = CAST(r.object_id AS INTEGER))
+                  WHEN 'folder' THEN (SELECT name FROM folders WHERE id = r.object_id)
+                  WHEN 'tag' THEN (SELECT name FROM tags WHERE id = CAST(r.object_id AS INTEGER))
+                  ELSE NULL
+                END AS object_label
+         FROM relations r
+         WHERE (r.subject_kind = 'entry' AND r.subject_id = ?1)
+            OR (r.object_kind = 'entry' AND r.object_id = ?1)
+         ORDER BY r.id",
     )?;
     let relations: Vec<Value> = rel_stmt
         .query_map(params![subject_id_str], |r| {
@@ -1026,9 +1053,23 @@ fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreErro
                 "predicate": r.get::<_, String>(3)?,
                 "object_kind": r.get::<_, String>(4)?,
                 "object_id": r.get::<_, String>(5)?,
+                "subject_label": r.get::<_, Option<String>>(6)?,
+                "object_label": r.get::<_, Option<String>>(7)?,
             }))
         })?
         .collect::<Result<Vec<_>, _>>()?;
+
+    let mut hidden_stmt = vault.reader.prepare_cached(
+        "SELECT fd.id
+         FROM field_defs fd
+         LEFT JOIN entry_field_visibility efv
+           ON efv.field_def_id = fd.id AND efv.entry_id = ?1
+         WHERE COALESCE(efv.is_hidden, fd.default_hidden) != 0",
+    )?;
+    let hidden_field_ids: Vec<i64> = hidden_stmt
+        .query_map(params![entry_id], |r| r.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap_or_default();
 
     let comments = fetch_comments(&vault.reader, entry_id)?;
 
@@ -1041,6 +1082,7 @@ fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreErro
         obj.insert("links".into(), json!(links));
         obj.insert("palette".into(), json!(palette));
         obj.insert("custom_fields".into(), Value::Array(custom_fields));
+        obj.insert("hidden_field_ids".into(), json!(hidden_field_ids));
         obj.insert("relations".into(), Value::Array(relations));
         obj.insert("comments".into(), Value::Array(comments));
     }
@@ -1118,6 +1160,48 @@ pub fn attach_top_colors(
     for card in cards {
         if let Some(colors) = map.remove(&card.id) {
             card.top_colors = colors;
+        }
+    }
+    Ok(())
+}
+
+/// Computes active duplicate counts (`quick_hash_blake3` + `size_bytes`) for cards in the window.
+pub fn attach_duplicate_counts(
+    conn: &rusqlite::Connection,
+    cards: &mut [EntryCardDto],
+) -> Result<(), CoreError> {
+    if cards.is_empty() {
+        return Ok(());
+    }
+    let mut keys: Vec<(String, u64)> = Vec::new();
+    let mut seen: std::collections::HashSet<(String, u64)> = std::collections::HashSet::new();
+    for card in cards.iter() {
+        // Real quick_hash_blake3 values are hex strings longer than simple entry IDs.
+        if card.thumb_key.len() >= 16 && seen.insert((card.thumb_key.clone(), card.size_bytes)) {
+            keys.push((card.thumb_key.clone(), card.size_bytes));
+        }
+    }
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let mut counts: std::collections::HashMap<(String, u64), u32> = std::collections::HashMap::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT COUNT(*) FROM entries
+         WHERE deletion_date IS NULL
+           AND quick_hash_blake3 = ?1
+           AND size_bytes = ?2",
+    )?;
+    for (hash, sz) in keys {
+        let cnt: i64 = stmt
+            .query_row(params![hash, sz as i64], |r| r.get(0))
+            .unwrap_or(1);
+        if cnt > 1 {
+            counts.insert((hash, sz), cnt as u32);
+        }
+    }
+    for card in cards.iter_mut() {
+        if let Some(&cnt) = counts.get(&(card.thumb_key.clone(), card.size_bytes)) {
+            card.duplicate_count = cnt;
         }
     }
     Ok(())

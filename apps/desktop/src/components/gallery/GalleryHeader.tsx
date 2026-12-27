@@ -37,7 +37,7 @@ const styles = stylex.create({
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
     borderBottomColor: praxisVars.borderSubtle,
-    backgroundColor: 'rgba(18, 20, 26, 0.55)',
+    backgroundColor: praxisVars.surfacePanel,
     backdropFilter: 'blur(12px)',
   },
   leftCluster: {

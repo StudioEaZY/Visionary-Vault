@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Cpu,
   ExternalLink,
+  EyeOff,
   FileText,
   Folder,
   GitBranch,
@@ -46,7 +47,8 @@ import {
   useAppPreferences,
 } from '../store/preferencesStore';
 import { pickExpressiveShape } from '../styles/materialExpressiveShapes';
-import { FieldsManagerModal, RatingGlyph } from '../components/FieldsManagerModal';
+import { deriveFieldKey, FieldsManagerModal, RatingGlyph } from '../components/FieldsManagerModal';
+import { usePaletteSwatchMenu } from '../hooks/usePaletteSwatchMenu';
 import { formatBytes, formatDateShort, sharedStyles, tagBadgeColor } from '../styles/shared';
 import { THUMBNAILABLE_EXTS } from '../components/GalleryCard';
 import { PaletteEyedropperModal } from '../components/PaletteEyedropperModal';
@@ -693,18 +695,30 @@ function tagSummaryList(details: EntryDetailDto[]) {
   );
 }
 
-function inheritedTagSummaryList(details: EntryDetailDto[]) {
-  const map = new Map<number, { tag: EntryDetailDto['inherited_tags'][number]; count: number }>();
-  for (const detail of details) {
-    for (const tag of detail.inherited_tags) {
-      const existing = map.get(tag.id);
-      if (existing) existing.count += 1;
-      else map.set(tag.id, { tag, count: 1 });
-    }
-  }
-  return Array.from(map.values()).sort(
-    (a, b) => b.count - a.count || a.tag.name.localeCompare(b.tag.name),
-  );
+function resolveRelationPeer(
+  rel: EntryDetailDto['relations'][number],
+  currentEntryId: number,
+): {
+  direction: 'out' | 'in';
+  peerKind: string;
+  peerId: string;
+  peerLabel: string;
+  peerEntryId: number | null;
+} {
+  const cur = String(currentEntryId);
+  const isOutgoing = rel.subject_kind === 'entry' && rel.subject_id === cur;
+  const peerKind = isOutgoing ? rel.object_kind : rel.subject_kind;
+  const peerId = isOutgoing ? rel.object_id : rel.subject_id;
+  const rawLabel = isOutgoing ? rel.object_label : rel.subject_label;
+  const peerLabel = rawLabel && rawLabel.trim() ? rawLabel.trim() : `${peerKind}:${peerId}`;
+  const numId = peerKind === 'entry' ? Number(peerId) : NaN;
+  return {
+    direction: isOutgoing ? 'out' : 'in',
+    peerKind,
+    peerId,
+    peerLabel,
+    peerEntryId: Number.isFinite(numId) ? numId : null,
+  };
 }
 
 function folderSummaryList(details: EntryDetailDto[]) {
@@ -739,6 +753,7 @@ export const InspectorPanelView: React.FC = () => {
   const unassignEntriesFromFolder = useVaultStore((s) => s.unassignEntriesFromFolder);
   const defineField = useVaultStore((s) => s.defineField);
   const setFieldValue = useVaultStore((s) => s.setFieldValue);
+  const setFieldVisibility = useVaultStore((s) => s.setFieldVisibility);
   const addRelation = useVaultStore((s) => s.addRelation);
   const removeRelation = useVaultStore((s) => s.removeRelation);
   const openLightbox = useVaultStore((s) => s.openLightbox);
@@ -781,11 +796,11 @@ export const InspectorPanelView: React.FC = () => {
   const [newLinkInput, setNewLinkInput] = useState('');
   const [showAddRelation, setShowAddRelation] = useState(false);
   const [paletteModalOpen, setPaletteModalOpen] = useState(false);
-  const [filenameDraft, setFilenameDraft] = useState('');
   const [showNewFieldForm, setShowNewFieldForm] = useState(false);
-  const [newFieldKey, setNewFieldKey] = useState('');
   const [newFieldLabel, setNewFieldLabel] = useState('');
   const [newFieldType, setNewFieldType] = useState<CustomFieldType>('text');
+  const [newFieldScope, setNewFieldScope] = useState<'global' | 'local'>('global');
+  const swatchMenu = usePaletteSwatchMenu();
   const [relPred, setRelPred] = useState('inspired_by');
   const [relObjId, setRelObjId] = useState('');
   const [imgErr, setImgErr] = useState(false);
@@ -832,7 +847,6 @@ export const InspectorPanelView: React.FC = () => {
     if (selectedIds.length === 1 && selectedDetail) {
       setTitleDraft(stripExtension(selectedDetail.title, selectedDetail.ext));
       setNoteDraft(selectedDetail.note);
-      setFilenameDraft(selectedDetail.filename);
     }
   }, [
     selectedIds.length,
@@ -921,7 +935,6 @@ export const InspectorPanelView: React.FC = () => {
   const d = !isMulti ? selectedDetail : null;
   const details = isMulti ? multiDetails : d ? [d] : [];
   const tags = useMemo(() => tagSummaryList(details), [details]);
-  const inheritedTags = useMemo(() => inheritedTagSummaryList(details), [details]);
   const folderList = useMemo(() => folderSummaryList(details), [details]);
   const combinedLinks = useMemo(
     () => Array.from(new Set(details.flatMap((detail) => detail.links))),
@@ -1149,6 +1162,7 @@ export const InspectorPanelView: React.FC = () => {
 
   const renderPaletteBar = (swatches: string[], canEdit: boolean) => {
     if (!canEdit && swatches.length === 0) return null;
+    const paletteKey = `inspector-${d?.id ?? selectedIds.join('-')}`;
     const seedBase = `${d?.id ?? selectedIds.join('-')}:${expressiveRandomizeTiming === 'on_hover' ? hoverTick : 0}`;
     return (
       <div
@@ -1168,6 +1182,7 @@ export const InspectorPanelView: React.FC = () => {
             }}
           >
             {swatches.map((hex, index) => {
+              const hot = swatchMenu.isHighlighted(paletteKey, index);
               if (paletteSwatchShape === 'expressive') {
                 const spec = pickExpressiveShape(
                   seedBase,
@@ -1178,11 +1193,11 @@ export const InspectorPanelView: React.FC = () => {
                   <button
                     key={`${hex}-${index}`}
                     type="button"
-                    title={`Copy ${hex} (${spec.label})`}
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(hex);
-                      addToast(`Copied ${hex}`, 'info');
-                    }}
+                    title={`${hex} (${spec.label}) · click copy, drag/Shift/Ctrl select, right-click search`}
+                    onPointerDown={(e) => swatchMenu.beginPointer(paletteKey, swatches, index, e)}
+                    onPointerEnter={() => swatchMenu.enterPointer(paletteKey, index)}
+                    onContextMenu={(e) => swatchMenu.openContextMenu(paletteKey, swatches, index, e)}
+                    onClick={(e) => swatchMenu.handleClick(paletteKey, swatches, index, e)}
                     style={{
                       width: 28,
                       height: 28,
@@ -1193,6 +1208,7 @@ export const InspectorPanelView: React.FC = () => {
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      transform: hot ? 'scale(1.16)' : undefined,
                       transition: expressiveAnimations ? 'transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1.3)' : undefined,
                     }}
                   >
@@ -1200,8 +1216,8 @@ export const InspectorPanelView: React.FC = () => {
                       <path
                         d={spec.path}
                         fill={hex}
-                        stroke={praxisVars.borderStrong}
-                        strokeWidth="4"
+                        stroke={hot ? praxisVars.accentPrimary : praxisVars.borderStrong}
+                        strokeWidth={hot ? '7' : '4'}
                       />
                     </svg>
                   </button>
@@ -1211,17 +1227,20 @@ export const InspectorPanelView: React.FC = () => {
                 <button
                   key={`${hex}-${index}`}
                   type="button"
-                  title={`Copy ${hex}`}
+                  title={`${hex} · click copy, drag/Shift/Ctrl select, right-click search`}
+                  onPointerDown={(e) => swatchMenu.beginPointer(paletteKey, swatches, index, e)}
+                  onPointerEnter={() => swatchMenu.enterPointer(paletteKey, index)}
+                  onContextMenu={(e) => swatchMenu.openContextMenu(paletteKey, swatches, index, e)}
+                  onClick={(e) => swatchMenu.handleClick(paletteKey, swatches, index, e)}
                   style={{
                     backgroundColor: hex,
-                    border: `1px solid ${praxisVars.borderStrong}`,
+                    border: hot
+                      ? `2px solid ${praxisVars.accentPrimary}`
+                      : `1px solid ${praxisVars.borderStrong}`,
+                    transform: hot ? 'scale(1.12)' : undefined,
                     ...swatchShapeStyle(paletteSwatchShape, index),
                   }}
                   {...stylex.props(styles.swatchBtn)}
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(hex);
-                    addToast(`Copied ${hex}`, 'info');
-                  }}
                 />
               );
             })}
@@ -1316,14 +1335,7 @@ export const InspectorPanelView: React.FC = () => {
               </button>
             </span>
           ))}
-          {inheritedTags.map(({ tag, count }) => (
-            <PraxisToken
-              key={`inh-${tag.id}`}
-              label={isMulti ? `^ ${tag.name} (${count})` : `^ ${tag.name}`}
-              color="purple"
-            />
-          ))}
-          {tags.length === 0 && inheritedTags.length === 0 && (
+          {tags.length === 0 && (
             <span {...stylex.props(styles.emptyHint)}>No tags</span>
           )}
         </div>
@@ -1686,7 +1698,9 @@ export const InspectorPanelView: React.FC = () => {
 
   const renderRelationsSummary = () => {
     if (!d) return null;
-    const entryRels = d.relations.filter((r) => r.object_kind === 'entry');
+    const peerThumbs = d.relations
+      .map((rel) => ({ rel, peer: resolveRelationPeer(rel, d.id) }))
+      .filter((x) => x.peer.peerEntryId !== null);
     return (
       <div {...stylex.props(styles.section)}>
         <div {...stylex.props(styles.sectionHead)}>
@@ -1696,21 +1710,18 @@ export const InspectorPanelView: React.FC = () => {
         </div>
         <div {...stylex.props(styles.relationsRow)}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {entryRels.length > 0 && (
+            {peerThumbs.length > 0 && (
               <div {...stylex.props(styles.thumbStrip)}>
-                {entryRels.slice(0, 3).map((rel) => {
-                  const numId = Number(rel.object_id);
-                  if (!Number.isFinite(numId)) return null;
-                  return (
-                    <img
-                      key={rel.id}
-                      src={vaultTransport.resolveThumbUrl(numId, '')}
-                      alt={rel.predicate}
-                      onClick={() => openLightbox(numId)}
-                      {...stylex.props(styles.miniThumb)}
-                    />
-                  );
-                })}
+                {peerThumbs.slice(0, 3).map(({ rel, peer }) => (
+                  <img
+                    key={rel.id}
+                    src={vaultTransport.resolveThumbUrl(peer.peerEntryId!, '')}
+                    alt={`${rel.predicate} ${peer.peerLabel}`}
+                    title={`${peer.direction === 'out' ? `${rel.predicate} ->` : `<- ${rel.predicate}`} ${peer.peerLabel}`}
+                    onClick={() => openLightbox(peer.peerEntryId!)}
+                    {...stylex.props(styles.miniThumb)}
+                  />
+                ))}
               </div>
             )}
             <PraxisText size="xs" color="secondary">
@@ -2011,14 +2022,18 @@ export const InspectorPanelView: React.FC = () => {
                 onChange={setTitleDraft}
                 autoFocus
                 onEnter={(value) => {
-                  if (value.trim()) {
-                    void updateEntryMeta(d.id, value.trim(), undefined);
+                  const next = value.trim();
+                  if (next && next !== displayName) {
+                    if (d.root_id !== null) void renameEntryOnDisk(d.id, next);
+                    else void updateEntryMeta(d.id, next, undefined);
                   }
                   setTitleEditing(false);
                 }}
                 onBlur={() => {
-                  if (titleDraft.trim() && titleDraft.trim() !== displayName) {
-                    void updateEntryMeta(d.id, titleDraft.trim(), undefined);
+                  const next = titleDraft.trim();
+                  if (next && next !== displayName) {
+                    if (d.root_id !== null) void renameEntryOnDisk(d.id, next);
+                    else void updateEntryMeta(d.id, next, undefined);
                   } else {
                     setTitleDraft(displayName);
                   }
@@ -2054,8 +2069,7 @@ export const InspectorPanelView: React.FC = () => {
     <div {...stylex.props(styles.section)}>
       <div {...stylex.props(styles.sectionHead)}>
         <span {...stylex.props(styles.sectionTitle)}>
-          Tags ({tags.length}
-          {inheritedTags.length > 0 ? ` + ${inheritedTags.length} inherited` : ''})
+          Tags ({tags.length})
         </span>
         <button
           type="button"
@@ -2073,13 +2087,6 @@ export const InspectorPanelView: React.FC = () => {
             label={isMulti ? `${tag.name} (${count})` : tag.name}
             color={tagBadgeColor(tag.color)}
             onRemove={() => void removeTagFromSelection(tag.id)}
-          />
-        ))}
-        {inheritedTags.map(({ tag, count }) => (
-          <PraxisToken
-            key={`inh-${tag.id}`}
-            label={isMulti ? `^ ${tag.name} (${count})` : `^ ${tag.name}`}
-            color="purple"
           />
         ))}
       </div>
@@ -2109,20 +2116,43 @@ export const InspectorPanelView: React.FC = () => {
       {d && (
         <div {...stylex.props(styles.section)}>
           {renderRelationsSummary()}
-          {d.relations.map((relation) => (
-            <div key={relation.id} {...stylex.props(styles.linkPillRow)}>
-              <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
-                <GitBranch size={11} /> {relation.predicate} {'->'} {relation.object_kind}:{relation.object_id}
-              </PraxisText>
-              <PraxisIconButton
-                size="sm"
-                variant="ghost"
-                icon={<Trash2 size={11} />}
-                ariaLabel="Remove relation"
-                onClick={() => void removeRelation(relation.id)}
-              />
-            </div>
-          ))}
+          {d.relations.map((relation) => {
+            const peer = resolveRelationPeer(relation, d.id);
+            const dirText =
+              peer.direction === 'out'
+                ? `${relation.predicate} -> ${peer.peerLabel}`
+                : `<- ${relation.predicate} ${peer.peerLabel}`;
+            return (
+              <div key={relation.id} {...stylex.props(styles.linkPillRow)}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (peer.peerEntryId !== null) openLightbox(peer.peerEntryId);
+                  }}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    padding: 0,
+                    cursor: peer.peerEntryId !== null ? 'pointer' : 'default',
+                    textAlign: 'left',
+                    minWidth: 0,
+                    flex: 1,
+                  }}
+                >
+                  <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
+                    <GitBranch size={11} /> {dirText}
+                  </PraxisText>
+                </button>
+                <PraxisIconButton
+                  size="sm"
+                  variant="ghost"
+                  icon={<Trash2 size={11} />}
+                  ariaLabel="Remove relation"
+                  onClick={() => void removeRelation(relation.id)}
+                />
+              </div>
+            );
+          })}
         </div>
       )}
       <div {...stylex.props(styles.section)}>
@@ -2153,17 +2183,16 @@ export const InspectorPanelView: React.FC = () => {
         {showNewFieldForm && (
           <div {...stylex.props(styles.recessedInset)}>
             <PraxisTextInput
-              value={newFieldKey}
-              onChange={setNewFieldKey}
-              placeholder="key (e.g. license)"
-              ariaLabel="Field key"
-            />
-            <PraxisTextInput
               value={newFieldLabel}
               onChange={setNewFieldLabel}
-              placeholder="Label (e.g. License)"
+              placeholder="Label (e.g. License, Client)"
               ariaLabel="Field label"
             />
+            {newFieldLabel.trim() && (
+              <PraxisText type="code" size="xs" color="secondary">
+                auto key: {deriveFieldKey(newFieldLabel)}
+              </PraxisText>
+            )}
             <PraxisSelect<CustomFieldType>
               size="sm"
               ariaLabel="Field type"
@@ -2181,17 +2210,33 @@ export const InspectorPanelView: React.FC = () => {
               onChange={setNewFieldType}
               fullWidth
             />
+            {selectedIds.length > 0 && (
+              <PraxisSelect<'global' | 'local'>
+                size="sm"
+                ariaLabel="Field visibility scope"
+                value={newFieldScope}
+                options={[
+                  { value: 'global', label: 'Global (all assets)' },
+                  { value: 'local', label: `Local (${selectedIds.length} selected)` },
+                ]}
+                onChange={setNewFieldScope}
+                fullWidth
+              />
+            )}
             <PraxisButton
               label="Create Field"
               variant="primary"
+              isDisabled={!deriveFieldKey(newFieldLabel)}
               onClick={() => {
-                if (newFieldKey.trim() && newFieldLabel.trim()) {
+                const autoKey = deriveFieldKey(newFieldLabel);
+                if (autoKey && newFieldLabel.trim()) {
                   void defineField({
-                    key: newFieldKey.trim(),
+                    key: autoKey,
                     label: newFieldLabel.trim(),
                     field_type: newFieldType,
+                    scope: selectedIds.length > 0 ? newFieldScope : 'global',
+                    entry_ids: selectedIds,
                   });
-                  setNewFieldKey('');
                   setNewFieldLabel('');
                   setShowNewFieldForm(false);
                 }
@@ -2199,54 +2244,75 @@ export const InspectorPanelView: React.FC = () => {
             />
           </div>
         )}
-        {fieldDefs.map((def) => {
-          const info = fieldValueInfo(details, def.id);
-          const mixedLabel = info.mixed ? `${def.label} · mixed` : def.label;
-          if (def.field_type === 'rating') {
-            const currentRating = info.mixed ? 0 : Number(info.value ?? 0);
-            return (
-              <div key={`${selectionKey}-${def.id}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <PraxisText size="xs" color="secondary">{mixedLabel}</PraxisText>
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      aria-label={`Set ${def.label} to ${n}`}
-                      onClick={() => void setFieldForSelection(def.id, currentRating === n ? 0 : n)}
-                      style={{ border: 'none', background: 'transparent', padding: 2, cursor: 'pointer', color: praxisVars.textMuted }}
-                    >
-                      <RatingGlyph filled={n <= currentRating} size={15} />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            );
-          }
-          if (def.field_type === 'boolean') {
-            return (
-              <PraxisSwitch
-                key={`${selectionKey}-${def.id}`}
-                label={mixedLabel}
-                checked={!info.mixed && Boolean(info.value)}
-                onChange={(next) => void setFieldForSelection(def.id, next)}
+        {fieldDefs
+          .filter((def) => {
+            if (d?.hidden_field_ids) return !d.hidden_field_ids.includes(def.id);
+            return !def.default_hidden;
+          })
+          .map((def) => {
+            const info = fieldValueInfo(details, def.id);
+            const mixedLabel = info.mixed ? `${def.label} · mixed` : def.label;
+            const hideBtn = (
+              <PraxisIconButton
+                size="sm"
+                variant="ghost"
+                icon={<EyeOff size={12} />}
+                ariaLabel={`Hide ${def.label} on selected asset(s)`}
+                onClick={() => void setFieldVisibility(selectedIds, def.id, true)}
               />
             );
-          }
-          return (
-            <FieldValueRow
-              key={`${selectionKey}-${def.id}`}
-              label={mixedLabel}
-              initial={info.mixed ? '' : info.value !== undefined && info.value !== null ? String(info.value) : ''}
-              placeholder={info.mixed ? 'Mixed: type to set all' : undefined}
-              isNumber={def.field_type === 'number'}
-              onCommit={(raw) => {
-                const value = def.field_type === 'number' ? Number(raw) : raw;
-                void setFieldForSelection(def.id, value);
-              }}
-            />
-          );
-        })}
+            if (def.field_type === 'rating') {
+              const currentRating = info.mixed ? 0 : Number(info.value ?? 0);
+              return (
+                <div key={`${selectionKey}-${def.id}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <PraxisText size="xs" color="secondary">{mixedLabel}</PraxisText>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        aria-label={`Set ${def.label} to ${n}`}
+                        onClick={() => void setFieldForSelection(def.id, currentRating === n ? 0 : n)}
+                        style={{ border: 'none', background: 'transparent', padding: 2, cursor: 'pointer', color: praxisVars.textMuted }}
+                      >
+                        <RatingGlyph filled={n <= currentRating} size={15} />
+                      </button>
+                    ))}
+                    {hideBtn}
+                  </div>
+                </div>
+              );
+            }
+            if (def.field_type === 'boolean') {
+              return (
+                <div key={`${selectionKey}-${def.id}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <PraxisSwitch
+                    label={mixedLabel}
+                    checked={!info.mixed && Boolean(info.value)}
+                    onChange={(next) => void setFieldForSelection(def.id, next)}
+                  />
+                  {hideBtn}
+                </div>
+              );
+            }
+            return (
+              <div key={`${selectionKey}-${def.id}`} style={{ display: 'flex', alignItems: 'flex-end', gap: 4 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <FieldValueRow
+                    label={mixedLabel}
+                    initial={info.mixed ? '' : info.value !== undefined && info.value !== null ? String(info.value) : ''}
+                    placeholder={info.mixed ? 'Mixed: type to set all' : undefined}
+                    isNumber={def.field_type === 'number'}
+                    onCommit={(raw) => {
+                      const value = def.field_type === 'number' ? Number(raw) : raw;
+                      void setFieldForSelection(def.id, value);
+                    }}
+                  />
+                </div>
+                {hideBtn}
+              </div>
+            );
+          })}
       </div>
     </>
   );
@@ -2340,32 +2406,6 @@ export const InspectorPanelView: React.FC = () => {
             </PraxisText>
           )}
         </div>
-        {d.root_id !== null && (
-          <div {...stylex.props(sharedStyles.rowCompact)}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <PraxisTextInput
-                value={filenameDraft}
-                onChange={setFilenameDraft}
-                onEnter={(value) => {
-                  if (value.trim() && value !== d.filename) {
-                    void renameEntryOnDisk(d.id, value.trim());
-                  }
-                }}
-                clearable={false}
-                ariaLabel="Physical filename on disk"
-              />
-            </div>
-            <PraxisButton
-              label="Rename on Disk"
-              variant="ghost"
-              onClick={() => {
-                if (filenameDraft.trim() && filenameDraft !== d.filename) {
-                  void renameEntryOnDisk(d.id, filenameDraft.trim());
-                }
-              }}
-            />
-          </div>
-        )}
       </div>
     );
   };
@@ -2516,6 +2556,7 @@ export const InspectorPanelView: React.FC = () => {
 
       <RevealTargetsModal entryId={revealEntryId} onClose={() => setRevealEntryId(null)} />
       <FieldsManagerModal isOpen={fieldsManagerOpen} onOpenChange={setFieldsManagerOpen} />
+      {swatchMenu.contextMenuNode}
     </div>
   );
 };

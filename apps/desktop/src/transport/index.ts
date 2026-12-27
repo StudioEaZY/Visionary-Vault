@@ -88,6 +88,10 @@ class TauriTransport implements VaultTransport {
     return invoke<void>('vvault_start_os_drag', { entryIds });
   }
 
+  copyFilesToOsClipboard(paths: string[]): Promise<number> {
+    return invoke<number>('copy_files_to_os_clipboard', { paths });
+  }
+
   openInOs(entryId: number): Promise<void> {
     return invoke<void>('vvault_open_in_os', { entryId });
   }
@@ -366,6 +370,10 @@ class HttpVaultTransport implements VaultTransport {
 
   async clearLastCrash(): Promise<void> {
     // no-op in web mode
+  }
+
+  async copyFilesToOsClipboard(): Promise<number> {
+    return 0;
   }
 
   async openCrashLog(): Promise<string | null> {

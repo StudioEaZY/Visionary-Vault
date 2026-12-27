@@ -106,23 +106,28 @@ function formatBytes(bytes: number): string {
 
 export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
   const vaultOpen = useVaultStore((s) => Boolean(s.stats?.vault_open));
+  const vaultKind = useVaultStore((s) => s.vaultInfo?.vault_kind ?? 'standard');
   const addToast = useVaultStore((s) => s.addToast);
 
   const [status, setStatus] = useState<SemanticModelStatusDto | null>(null);
   const [busyPack, setBusyPack] = useState<string | null>(null);
   const [indexBusy, setIndexBusy] = useState(false);
-  const [clearHashes, setClearHashes] = useState(false);
+  const [clearHashes, setClearHashes] = useState(true);
   const [autoIndex, setAutoIndex] = useState(true);
-  const [cloudMaxImages, setCloudMaxImages] = useState(32);
-  const [cloudMaxTokens, setCloudMaxTokens] = useState(10000);
+  const [cloudMaxImages, setCloudMaxImages] = useState(1000);
+  const [cloudMaxTokens, setCloudMaxTokens] = useState(5000000);
   const [cloudEstimate, setCloudEstimate] = useState<{
     candidate_count: number;
     sheet_count: number;
     grid: string;
     estimated_tokens: number;
     tokens_per_image_est: number;
+    route?: { local: boolean; provider_id: string; provider_label: string; model: string } | null;
   } | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [hygieneConflicts, setHygieneConflicts] = useState<
+    Array<{ entry_id: number; title: string; filename: string; rel_path: string; reason: string }>
+  >([]);
   const [ramPreset, setRamPreset] = useState<RamPreset>('balanced_8gb');
   const [ocrEngine, setOcrEngine] = useState<OcrEngineId>('winrt');
   const [dlProgress, setDlProgress] = useState<{
@@ -325,6 +330,37 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
     }
   };
 
+  useEffect(() => {
+    if (!active || !vaultOpen || vaultKind !== 'gallery') {
+      setHygieneConflicts([]);
+      return;
+    }
+    void vaultTransport
+      .query<Array<{ entry_id: number; title: string; filename: string; rel_path: string; reason: string }>>(
+        'vault.gallery_hygiene_conflicts',
+      )
+      .then((list) => setHygieneConflicts(Array.isArray(list) ? list : []))
+      .catch(() => setHygieneConflicts([]));
+  }, [active, vaultOpen, vaultKind]);
+
+  const handleResolveConflict = async (entryId: number, resolution: 'whitelist' | 'remove') => {
+    try {
+      await vaultTransport.dispatch('vault.resolve_gallery_conflict', {
+        entry_id: entryId,
+        resolution,
+      });
+      setHygieneConflicts((prev) => prev.filter((c) => c.entry_id !== entryId));
+      addToast(
+        resolution === 'whitelist'
+          ? 'Kept and whitelisted item in Gallery Vault'
+          : 'Removed junk item from Gallery Vault',
+        'success',
+      );
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
   const handleCloudEstimate = async () => {
     setCloudBusy(true);
     try {
@@ -334,9 +370,10 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
         grid: string;
         estimated_tokens: number;
         tokens_per_image_est: number;
+        route?: { local: boolean; provider_id: string; provider_label: string; model: string } | null;
       }>('ai.cloud_enrich_estimate', {
-        max_images: Math.max(1, Math.min(256, cloudMaxImages)),
-        only_sparse: true,
+        max_images: Math.max(1, Math.min(50000, cloudMaxImages)),
+        only_sparse: false,
       });
       setCloudEstimate(res);
     } catch (err) {
@@ -354,9 +391,9 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
         sheets_sent?: number;
         estimated_tokens_used?: number;
       }>('ai.cloud_enrich_batch', {
-        max_images: Math.max(1, Math.min(256, cloudMaxImages)),
-        max_tokens: Math.max(500, Math.min(200000, cloudMaxTokens)),
-        only_sparse: true,
+        max_images: Math.max(1, Math.min(50000, cloudMaxImages)),
+        max_tokens: Math.max(500, Math.min(50000000, cloudMaxTokens)),
+        only_sparse: false,
       });
       addToast(
         `Enriched ${res.enriched_count ?? 0} asset(s) across ${res.sheets_sent ?? 0} sheet(s) (~${res.estimated_tokens_used ?? 0} tokens)`,
@@ -585,13 +622,26 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
       >
         <div {...stylex.props(styles.rowBetween)}>
           <PraxisText size="xs" weight="semibold">
-            Optional Cloud Handoff (4x4 Contact Sheets)
+            Batch Vision Handoff (4x4 Contact Sheets)
           </PraxisText>
-          <PraxisBadge label="~70 tok / image" variant="neutral" />
+          <div {...stylex.props(styles.rowCompact)}>
+            {cloudEstimate?.route && (
+              <PraxisBadge
+                label={
+                  cloudEstimate.route.local
+                    ? `Local: ${cloudEstimate.route.model}`
+                    : `Cloud: ${cloudEstimate.route.provider_label}`
+                }
+                variant={cloudEstimate.route.local ? 'success' : 'info'}
+              />
+            )}
+            <PraxisBadge label="~70 tok / image" variant="neutral" />
+          </div>
         </div>
         <PraxisText size="xs" color="secondary">
-          Packs up to 16 sparse thumbnails into one 1024x1024 contact sheet and writes structured
-          searchable knowledge without touching your personal Notes.
+          Packs up to 16 cached thumbnails per 1024x1024 contact sheet using your configured Vision
+          route (cloud API or local Ollama/LM Studio). Already-enriched files are skipped until
+          modified or cleared.
         </PraxisText>
         <div {...stylex.props(styles.rowCompact)}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5 }}>
@@ -599,11 +649,11 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
             <input
               type="number"
               min={1}
-              max={256}
+              max={50000}
               value={cloudMaxImages}
-              onChange={(e) => setCloudMaxImages(Number(e.target.value) || 32)}
+              onChange={(e) => setCloudMaxImages(Number(e.target.value) || 1000)}
               style={{
-                width: 68,
+                width: 78,
                 padding: '3px 6px',
                 borderRadius: 6,
                 border: `1px solid ${praxisVars.borderSubtle}`,
@@ -618,12 +668,12 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
             <input
               type="number"
               min={500}
-              max={200000}
-              step={500}
+              max={50000000}
+              step={10000}
               value={cloudMaxTokens}
-              onChange={(e) => setCloudMaxTokens(Number(e.target.value) || 10000)}
+              onChange={(e) => setCloudMaxTokens(Number(e.target.value) || 5000000)}
               style={{
-                width: 82,
+                width: 96,
                 padding: '3px 6px',
                 borderRadius: 6,
                 border: `1px solid ${praxisVars.borderSubtle}`,
@@ -633,6 +683,12 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
               }}
             />
           </label>
+          <PraxisButton label="64" variant="ghost" onClick={() => setCloudMaxImages(64)} />
+          <PraxisButton label="256" variant="ghost" onClick={() => setCloudMaxImages(256)} />
+          <PraxisButton label="1k" variant="ghost" onClick={() => setCloudMaxImages(1000)} />
+          <PraxisButton label="Full Vault" variant="ghost" onClick={() => setCloudMaxImages(50000)} />
+        </div>
+        <div {...stylex.props(styles.rowCompact)}>
           <PraxisButton
             label={cloudBusy ? 'Working...' : 'Estimate'}
             variant="secondary"
@@ -640,7 +696,7 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
             onClick={() => void handleCloudEstimate()}
           />
           <PraxisButton
-            label="Run Cloud Enrich"
+            label="Run Vision Enrich"
             variant="primary"
             isDisabled={!vaultOpen || cloudBusy || (cloudEstimate !== null && cloudEstimate.candidate_count === 0)}
             onClick={() => void handleCloudEnrich()}
@@ -648,11 +704,56 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
         </div>
         {cloudEstimate && (
           <PraxisText size="xs" color="secondary">
-            Ready: {cloudEstimate.candidate_count} sparse asset(s) across {cloudEstimate.sheet_count}{' '}
-            sheet(s) ({cloudEstimate.grid}), estimated ~{cloudEstimate.estimated_tokens} tokens.
+            Ready: {cloudEstimate.candidate_count} unenriched asset(s) across{' '}
+            {cloudEstimate.sheet_count} sheet(s) ({cloudEstimate.grid}), estimated ~
+            {cloudEstimate.estimated_tokens.toLocaleString()} tokens.
           </PraxisText>
         )}
       </div>
+
+      {vaultKind === 'gallery' && hygieneConflicts.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            padding: '9px 10px',
+            borderRadius: 8,
+            border: '1px solid rgba(245, 158, 11, 0.4)',
+            backgroundColor: 'rgba(245, 158, 11, 0.08)',
+          }}
+        >
+          <div {...stylex.props(styles.rowBetween)}>
+            <PraxisText size="xs" weight="semibold">
+              Gallery Hygiene Conflicts ({hygieneConflicts.length})
+            </PraxisText>
+            <PraxisBadge label="Needs Review" variant="warning" />
+          </div>
+          <PraxisText size="xs" color="secondary">
+            These Gallery items match a newer auto-ignore rule but contain your tags, notes, or
+            folders, so they were kept intact.
+          </PraxisText>
+          {hygieneConflicts.slice(0, 8).map((c) => (
+            <div key={c.entry_id} {...stylex.props(styles.rowBetween)}>
+              <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
+                {c.rel_path || c.filename}
+              </PraxisText>
+              <div {...stylex.props(styles.rowCompact)}>
+                <PraxisButton
+                  label="Keep & Whitelist"
+                  variant="secondary"
+                  onClick={() => void handleResolveConflict(c.entry_id, 'whitelist')}
+                />
+                <PraxisButton
+                  label="Remove Junk"
+                  variant="ghost"
+                  onClick={() => void handleResolveConflict(c.entry_id, 'remove')}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {failedOpen && failedItems && (
         <div

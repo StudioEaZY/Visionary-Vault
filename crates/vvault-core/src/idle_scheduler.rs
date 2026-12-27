@@ -193,10 +193,11 @@ impl IdleHeavyScheduler {
     }
 }
 
-/// Processes at most one pending item from `heavy_thumb_queue`. Returns `Some(entry_id)` if a thumb finished.
+/// Processes at most one pending item from `heavy_thumb_queue`, then falls through to
+/// idle palette / OCR enrichment when no heavy thumb jobs remain.
 pub fn process_one_heavy_job(vault_dir: &std::path::Path) -> Option<i64> {
     if !HEAVY_QUEUE_DIRTY.load(Ordering::Relaxed) {
-        return None;
+        return process_one_idle_enrichment(vault_dir);
     }
     let db = VaultDb::open(vault_dir).ok()?;
     let job: Option<(i64, String, String, String, String)> = db
@@ -215,7 +216,7 @@ pub fn process_one_heavy_job(vault_dir: &std::path::Path) -> Option<i64> {
         .ok();
     let Some((entry_id, root_abs, rel_path, ext, thumb_key)) = job else {
         HEAVY_QUEUE_DIRTY.store(false, Ordering::Relaxed);
-        return None;
+        return process_one_idle_enrichment(vault_dir);
     };
     let path = join_normalized_path(&root_abs, &rel_path);
     let now = now_iso();
@@ -260,4 +261,112 @@ pub fn process_one_heavy_job(vault_dir: &std::path::Path) -> Option<i64> {
             None
         }
     }
+}
+
+/// Idle backfill: extracts missing OKLab palettes from cached thumbnails and optionally runs
+/// one OCR item when auto-OCR is enabled, keeping indexing automatic without UI stalls.
+fn process_one_idle_enrichment(vault_dir: &std::path::Path) -> Option<i64> {
+    type IdleAssetRow = (i64, String, Option<String>, Option<String>, String);
+    let db = VaultDb::open(vault_dir).ok()?;
+
+    // 1. Backfill one missing OKLab palette using cached thumbnail fallback first.
+    let missing_pal: Option<IdleAssetRow> = db
+        .reader
+        .query_row(
+            "SELECT e.id, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
+                    r.abs_path, e.rel_path, lower(e.ext)
+             FROM entries e
+             LEFT JOIN roots r ON r.id = e.root_id
+             WHERE e.deletion_date IS NULL
+               AND lower(e.ext) IN ('png','jpg','jpeg','webp','gif','bmp','tif','tiff','psd','psb','afphoto','afdesign','af','ai','svg','pdf')
+               AND NOT EXISTS (SELECT 1 FROM entry_palettes ep WHERE ep.entry_id = e.id)
+             ORDER BY e.id DESC
+             LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .ok();
+    if let Some((eid, thumb_key, root_abs, rel_path, ext)) = missing_pal {
+        let img_opt = crate::storage::resolve_existing_thumb(vault_dir, &thumb_key)
+            .and_then(|p| image::open(p).ok())
+            .or_else(|| {
+                let (ra, rp) = (root_abs?, rel_path?);
+                if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff") {
+                    let src = join_normalized_path(&ra, &rp);
+                    image::open(src).ok()
+                } else {
+                    None
+                }
+            });
+        if let Some(img) = img_opt {
+            let scaled = if img.width().max(img.height()) > 512 {
+                img.resize(512, 512, image::imageops::FilterType::Triangle)
+            } else {
+                img
+            };
+            let palette = crate::media::extract_palette_from_rgba(&scaled.to_rgba8(), 7);
+            if !palette.is_empty() {
+                crate::handlers::entries::save_entry_palette_rows(&db.writer, eid, &palette);
+                return Some(eid);
+            }
+        }
+    }
+
+    // 2. Auto-run OCR on one unindexed entry when enabled (default enabled on Windows).
+    let auto_ocr: bool = db
+        .reader
+        .query_row(
+            "SELECT value_json FROM settings WHERE key = 'ocr_auto_index'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|raw| serde_json::from_str::<bool>(&raw).ok())
+        .unwrap_or(cfg!(windows));
+    if auto_ocr {
+        let missing_ocr: Option<IdleAssetRow> = db
+            .reader
+            .query_row(
+                "SELECT e.id, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
+                        r.abs_path, e.rel_path, lower(e.ext)
+                 FROM entries e
+                 LEFT JOIN roots r ON r.id = e.root_id
+                 WHERE e.deletion_date IS NULL
+                   AND COALESCE(e.ocr_text, '') = ''
+                   AND lower(e.ext) IN ('png','jpg','jpeg','webp','bmp','tif','tiff','psd','psb','afphoto','afdesign','af','ai','svg','pdf')
+                 ORDER BY e.id DESC
+                 LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .ok();
+        if let Some((eid, thumb_key, root_abs, rel_path, ext)) = missing_ocr {
+            let source_opt = if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" | "psd" | "psb") {
+                root_abs
+                    .zip(rel_path)
+                    .map(|(ra, rp)| join_normalized_path(&ra, &rp))
+                    .filter(|p| p.is_file())
+                    .or_else(|| crate::storage::resolve_existing_thumb(vault_dir, &thumb_key))
+            } else {
+                crate::storage::resolve_existing_thumb(vault_dir, &thumb_key)
+            };
+            if let Some(src) = source_opt {
+                use vvault_brain::OcrEngine;
+                let text = crate::ocr::WinRtOcrEngine
+                    .extract_text(&src, 1800)
+                    .unwrap_or_default();
+                let marker = if text.trim().is_empty() { " " } else { text.trim() };
+                let _ = db.writer.execute(
+                    "UPDATE entries SET ocr_text = ?1 WHERE id = ?2",
+                    params![marker, eid],
+                );
+                if !text.trim().is_empty() {
+                    let _ = crate::db::refresh_entry_fts(&db.writer, eid);
+                }
+                return Some(eid);
+            }
+        }
+    }
+
+    None
 }

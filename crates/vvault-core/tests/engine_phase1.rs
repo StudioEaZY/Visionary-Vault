@@ -201,6 +201,8 @@ fn full_relational_lifecycle_fields_tags_trash_salvage_and_undo() {
             field_type: "dropdown".into(),
             options: vec!["Draft".into(), "Approved".into()],
             searchable: true,
+            scope: None,
+            entry_ids: vec![],
         }))
         .unwrap()
         .payload["field_id"]

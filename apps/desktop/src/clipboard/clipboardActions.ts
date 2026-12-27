@@ -41,12 +41,50 @@ export function copySelection(mode: 'copy' | 'cut') {
   }
   const entries = selectedEntryIds();
   if (entries.length === 0) return false;
+  const sourceVaultDir = st.vaultInfo?.vault_dir ?? null;
+  const sourceVaultName = st.vaultInfo?.vault_name ?? 'Source Vault';
   clipboard.setPayload({
     kind: 'entries',
     mode,
     entryIds: entries,
     sourceFolderId: mode === 'cut' && st.activeView === 'folder' ? st.activeFolderId : null,
+    sourceVaultDir,
+    sourceVaultName,
+    resolvedPaths: [],
   });
+  void (async () => {
+    try {
+      const details = await vaultTransport.query<EntryDetailDto[]>('entry.get_details_batch', {
+        entry_ids: entries,
+      });
+      const resolvedPaths = details
+        .map((d) => {
+          if (d.root_abs_path && d.rel_path) {
+            const sep = d.root_abs_path.includes('\\') ? '\\' : '/';
+            const base = d.root_abs_path.replace(/[\\/]+$/, '');
+            const rel = d.rel_path.replace(/^[\\/]+/, '').replace(/\//g, sep);
+            return `${base}${sep}${rel}`;
+          }
+          return d.last_known_abs_path ?? null;
+        })
+        .filter((p): p is string => Boolean(p && p.trim()));
+      const cur = useClipboardStore.getState().payload;
+      if (
+        cur &&
+        cur.kind === 'entries' &&
+        cur.sourceVaultDir === sourceVaultDir &&
+        cur.entryIds.length === entries.length &&
+        cur.entryIds.every((id, idx) => id === entries[idx])
+      ) {
+        useClipboardStore.getState().setPayload({ ...cur, resolvedPaths });
+      }
+      if (mode === 'copy' && resolvedPaths.length > 0) {
+        await vaultTransport.copyFilesToOsClipboard(resolvedPaths);
+      }
+    } catch {
+      // Non-fatal: internal clipboard copy still works.
+    }
+  })();
   toast(`${mode === 'cut' ? 'Cut' : 'Copied'} ${entries.length} item(s)`);
   return true;
 }
@@ -107,6 +145,51 @@ async function pasteEntries(
 ): Promise<void> {
   const st = useVaultStore.getState();
   const target = targetFolderId();
+  const currentVaultDir = st.vaultInfo?.vault_dir ?? null;
+  if (
+    payload.sourceVaultDir &&
+    currentVaultDir &&
+    payload.sourceVaultDir !== currentVaultDir
+  ) {
+    const srcName = payload.sourceVaultName || 'another vault';
+    const curName = st.vaultInfo?.vault_name || 'this vault';
+    const paths = payload.resolvedPaths ?? [];
+    if (paths.length === 0) {
+      toast('Selected items have no resolvable disk paths to copy across vaults', 'error');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Import ${paths.length} copied asset(s) from "${srcName}" into "${curName}"?\n\nFiles will be copied into this vault's managed library so both vaults stay independent.`,
+    );
+    if (!confirmed) return;
+    try {
+      const outcome = await vaultTransport.dispatch<{
+        imported_files?: number;
+        roots_to_scan?: number[];
+        vault_paths?: string[];
+      }>('vault.import_paths', { paths });
+      await st.applyDelta(outcome.delta);
+      const scanRoots = outcome.payload.roots_to_scan ?? [];
+      for (const rid of scanRoots) {
+        await vaultTransport.startScan(rid);
+      }
+      if (target && (outcome.payload.vault_paths?.length ?? 0) > 0) {
+        const resolved = await vaultTransport.query<{ entry_ids: number[] }>(
+          'vault.resolve_paths',
+          { paths: outcome.payload.vault_paths },
+        );
+        if (resolved.entry_ids.length > 0) {
+          await st.assignEntriesToFolder(target, resolved.entry_ids);
+        }
+      }
+      await st.fetchWindow(0, true);
+      toast(`Imported ${paths.length} asset(s) from "${srcName}"`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+    return;
+  }
+
   if (payload.mode === 'cut') {
     if (!target) {
       toast('Choose a destination folder before pasting', 'info');

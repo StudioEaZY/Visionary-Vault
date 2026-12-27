@@ -493,6 +493,7 @@ export interface VaultStoreState {
   customizerFolder: FolderTreeNodeDto | null;
   folderDeleteModal: { open: boolean; folderId: string | null; folderIds: string[]; folderName: string };
   lightboxEntryId: number | null;
+  lightboxDetail: EntryDetailDto | null;
   praxisPlatform: 'desktop' | 'web' | 'mobile';
   colorMode: 'dark' | 'light';
   aweVisualizer: DomVisualizerId;
@@ -640,7 +641,10 @@ export interface VaultStoreState {
     label: string;
     field_type: CustomFieldType;
     options?: string[];
+    scope?: 'global' | 'local';
+    entry_ids?: number[];
   }) => Promise<void>;
+  setFieldVisibility: (entryIds: number[], fieldDefId: number, hidden: boolean) => Promise<void>;
   setFieldValue: (entryId: number, fieldId: number, value: unknown) => Promise<void>;
   addRelation: (params: {
     subject_kind: string;
@@ -951,6 +955,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   customizerFolder: null,
   folderDeleteModal: { open: false, folderId: null, folderIds: [], folderName: '' },
   lightboxEntryId: null,
+  lightboxDetail: null,
   praxisPlatform:
     INITIAL_SESSION.praxisPlatform ??
     (vaultTransport.runtimeKind === 'tauri' ? 'desktop' : 'web'),
@@ -1085,10 +1090,12 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     notifyAweDocumentChange();
   },
   openLightbox: (entryId) => {
-    set({ lightboxEntryId: entryId });
+    const sel = get().selectedDetail;
+    const seeded = sel && sel.id === entryId ? sel : null;
+    set({ lightboxEntryId: entryId, lightboxDetail: seeded });
     void get().loadEntryDetail(entryId);
   },
-  closeLightbox: () => set({ lightboxEntryId: null }),
+  closeLightbox: () => set({ lightboxEntryId: null, lightboxDetail: null }),
   setPraxisPlatform: (praxisPlatform) => {
     set({ praxisPlatform });
     persistSessionStateFromStore(get());
@@ -1760,11 +1767,15 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       const detail = await vaultTransport.query<EntryDetailDto>('entry.get_detail', {
         entry_id: entryId,
       });
-      if (get().selectedIds.length === 1 && get().selectedIds[0] === entryId) {
-        set({ selectedDetail: detail, detailLoading: false });
-      } else {
-        set({ detailLoading: false });
+      const st = get();
+      const patch: Partial<VaultStoreState> = { detailLoading: false };
+      if (st.selectedIds.length === 1 && st.selectedIds[0] === entryId) {
+        patch.selectedDetail = detail;
       }
+      if (st.lightboxEntryId === entryId) {
+        patch.lightboxDetail = detail;
+      }
+      set(patch);
     } catch (err) {
       set({ detailLoading: false });
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -2670,9 +2681,33 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         field_type: def.field_type,
         options: def.options ?? [],
         searchable: true,
+        scope: def.scope ?? 'global',
+        entry_ids: def.entry_ids ?? [],
       });
       await get().applyDelta(outcome.delta);
+      const sel = get().selectedIds;
+      if (sel.length === 1) {
+        await get().loadEntryDetail(sel[0]);
+      }
       get().addToast(`Defined field "${def.label}"`, 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  setFieldVisibility: async (entryIds, fieldDefId, hidden) => {
+    if (entryIds.length === 0) return;
+    try {
+      const outcome = await vaultTransport.dispatch('field.set_visibility', {
+        entry_ids: entryIds,
+        field_def_id: fieldDefId,
+        hidden,
+      });
+      await get().applyDelta(outcome.delta);
+      if (entryIds.length === 1 || get().selectedIds.length === 1) {
+        const target = get().selectedIds[0] ?? entryIds[0];
+        if (target) await get().loadEntryDetail(target);
+      }
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }

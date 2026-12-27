@@ -387,6 +387,8 @@ fn deterministic_jsonl_and_turtle_snapshot_roundtrip() {
             field_type: "text".into(),
             options: vec![],
             searchable: true,
+            scope: None,
+            entry_ids: vec![],
         }))
         .unwrap()
         .payload["field_id"]

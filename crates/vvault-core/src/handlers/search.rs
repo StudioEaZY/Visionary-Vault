@@ -3,7 +3,7 @@ use rusqlite::types::Value as SqlValue;
 use serde_json::{json, Value};
 
 use crate::db::{hex_to_rgb_oklab, VaultDb};
-use crate::handlers::entries::attach_top_colors;
+use crate::handlers::entries::{attach_duplicate_counts, attach_top_colors};
 use crate::messages::{EntryCardDto, SearchQuery, SearchWindowParams};
 use crate::CoreError;
 
@@ -648,6 +648,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                             created_at: r.get(10)?,
                             modified_at: r.get(11)?,
                             primary_folder_id: r.get(12)?,
+                            duplicate_count: 0,
                         },
                         r.get::<_, String>(13)?,
                         r.get::<_, String>(14)?,
@@ -670,6 +671,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 let end = (start + capped_limit as usize).min(matched.len());
                 let mut window = matched[start..end].to_vec();
                 attach_top_colors(&vault.reader, &mut window)?;
+                attach_duplicate_counts(&vault.reader, &mut window)?;
                 return Ok(json!({
                     "total_count": total_count,
                     "query_seq": query_seq,
@@ -880,6 +882,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                         let slice: Vec<i64> = fused[start..end].iter().map(|x| x.0).collect();
                         let mut h_cards = fetch_cards_ordered(&vault.reader, &slice)?;
                         attach_top_colors(&vault.reader, &mut h_cards)?;
+                        attach_duplicate_counts(&vault.reader, &mut h_cards)?;
                         return Ok(json!({
                             "total_count": h_total,
                             "query_seq": query_seq,
@@ -890,6 +893,87 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                             "semantic_fused": true,
                         }));
                     }
+                }
+            }
+
+            // Always blend Exact (FTS5) + Fuzzy (Levenshtein/trigram/synonym/phoneme/color/notes/knowledge)
+            // in Auto / Hybrid mode when exact hits fit within the blend window (< 200),
+            // so small exact result sets are enriched with fuzzy/synonym/color matches without
+            // truncating large paginated exact queries (e.g. 1,000 hits in a 10k vault).
+            let should_auto_blend = !raw_text.is_empty()
+                && parsed.fts_expr.is_some()
+                && matches!(req_mode.as_str(), "auto" | "hybrid")
+                && group_expr.is_none()
+                && total_count < 200;
+            if should_auto_blend {
+                let allowed_ids = load_allowed_ids();
+                let exact_ids: Vec<i64> = if total_count > 0 {
+                    let esql = format!(
+                        "{cte_sql}SELECT e.id FROM entries e {join_sql} WHERE {where_sql} {order_sql} LIMIT 200"
+                    );
+                    vault
+                        .reader
+                        .prepare(&esql)
+                        .ok()
+                        .and_then(|mut s| {
+                            s.query_map(rusqlite::params_from_iter(bind_params.iter()), |r| {
+                                r.get::<_, i64>(0)
+                            })
+                            .ok()
+                            .map(|rows| rows.flatten().collect())
+                        })
+                        .unwrap_or_default()
+                } else {
+                    vec![]
+                };
+                let mut fuzzy_ids = run_fuzzy_and_trigram_search(
+                    &vault.reader,
+                    &vault.vault_dir,
+                    raw_text,
+                    &tuning,
+                    if allowed_ids.is_some() { 260 } else { 140 },
+                )
+                .unwrap_or_default();
+                if let Some(ref allowed) = allowed_ids {
+                    fuzzy_ids.retain(|id| allowed.contains(id));
+                }
+                if !exact_ids.is_empty() || !fuzzy_ids.is_empty() {
+                    let w_ex = route.w_exact.max(0.6);
+                    let w_fz = route.w_fuzzy.max(0.45);
+                    let mut fused = vvault_brain::fuse_rrf(
+                        &[(w_ex, exact_ids), (w_fz, fuzzy_ids)],
+                        tuning.rrf_k,
+                    );
+                    let seed_ids: Vec<i64> = fused.iter().take(12).map(|x| x.0).collect();
+                    let neighbors = load_entry_relation_neighbors(&vault.reader, &seed_ids);
+                    vvault_brain::apply_graph_boost(
+                        &mut fused,
+                        &neighbors,
+                        route.w_graph_boost,
+                        tuning.rrf_k,
+                    );
+                    if fused.len() > 20 {
+                        let top_score = fused[0].1;
+                        let floor = top_score * 0.32;
+                        let keep = fused.iter().take_while(|x| x.1 >= floor).count().max(20);
+                        fused.truncate(keep);
+                    }
+                    let b_total = fused.len() as i64;
+                    let start = (offset as usize).min(fused.len());
+                    let end = (start + capped_limit as usize).min(fused.len());
+                    let slice: Vec<i64> = fused[start..end].iter().map(|x| x.0).collect();
+                    let mut b_cards = fetch_cards_ordered(&vault.reader, &slice)?;
+                    attach_top_colors(&vault.reader, &mut b_cards)?;
+                    attach_duplicate_counts(&vault.reader, &mut b_cards)?;
+                    return Ok(json!({
+                        "total_count": b_total,
+                        "query_seq": query_seq,
+                        "offset": offset,
+                        "limit": capped_limit,
+                        "window": b_cards,
+                        "route_profile": route.profile,
+                        "auto_blended": true,
+                    }));
                 }
             }
 
@@ -916,6 +1000,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                     let slice = &fuzzy_ids[start..end];
                     let mut f_cards = fetch_cards_ordered(&vault.reader, slice)?;
                     attach_top_colors(&vault.reader, &mut f_cards)?;
+                    attach_duplicate_counts(&vault.reader, &mut f_cards)?;
                     return Ok(json!({
                         "total_count": f_total,
                         "query_seq": query_seq,
@@ -999,11 +1084,13 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                         created_at: r.get(10)?,
                         modified_at: r.get(11)?,
                         primary_folder_id: r.get(12)?,
+                        duplicate_count: 0,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
 
             attach_top_colors(&vault.reader, &mut cards)?;
+            attach_duplicate_counts(&vault.reader, &mut cards)?;
 
             Ok(json!({
                 "total_count": total_count,
@@ -1609,6 +1696,7 @@ fn fetch_cards_ordered(
                 created_at: r.get(10)?,
                 modified_at: r.get(11)?,
                 primary_folder_id: r.get(12)?,
+                duplicate_count: 0,
             })
         }) {
             out.push(card);

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   FileType,
   Folder,
+  ListPlus,
   Maximize2,
   Palette,
   RectangleHorizontal,
@@ -41,23 +42,24 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     gap: '8px',
     paddingInline: '12px',
-    paddingBlock: '6px',
+    paddingBlock: '5px',
     borderBottomWidth: '1px',
     borderBottomStyle: 'solid',
     borderBottomColor: praxisVars.borderSubtle,
-    backgroundColor: 'rgba(18, 20, 26, 0.42)',
+    backgroundColor: praxisVars.surfacePanel,
     fontFamily: praxisVars.fontUi,
   },
   pillsScroll: {
     display: 'flex',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
     gap: '6px',
     minWidth: 0,
     flex: 1,
+    overflowX: 'auto',
     paddingBlock: '2px',
   },
   pill: {
@@ -70,7 +72,7 @@ const styles = stylex.create({
     borderWidth: '1px',
     borderStyle: 'solid',
     borderColor: praxisVars.borderSubtle,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    backgroundColor: praxisVars.surfaceInset,
     color: praxisVars.textSecondary,
     fontSize: '12px',
     fontWeight: 500,
@@ -78,7 +80,8 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
     flexShrink: 0,
     ':hover': {
-      backgroundColor: 'rgba(255, 255, 255, 0.08)',
+      backgroundColor: praxisVars.surfaceElevated,
+      borderColor: praxisVars.borderStrong,
       color: praxisVars.textPrimary,
     },
   },
@@ -91,13 +94,16 @@ const styles = stylex.create({
     width: '9px',
     height: '9px',
     borderRadius: '999px',
-    border: '1px solid rgba(255,255,255,0.4)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: praxisVars.borderStrong,
     flexShrink: 0,
   },
   countPill: {
     paddingInline: '5px',
     borderRadius: '999px',
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    backgroundColor: praxisVars.accentSoft,
+    color: praxisVars.textPrimary,
     fontSize: '10.5px',
     fontWeight: 600,
     lineHeight: '15px',
@@ -141,6 +147,7 @@ export const FilterBar: React.FC = () => {
   const tags = useVaultStore((s) => s.tags);
   const tagGroups = useVaultStore((s) => s.tagGroups);
   const folders = useVaultStore((s) => s.folders);
+  const fieldDefs = useVaultStore((s) => s.fieldDefs);
   const selectedFolderIds = useVaultStore((s) => s.selectedFolderIds);
   const selectFolders = useVaultStore((s) => s.selectFolders);
   const updateFilters = useVaultStore((s) => s.updateFilters);
@@ -166,6 +173,9 @@ export const FilterBar: React.FC = () => {
     (filters.hasNote !== 'any' ? 1 : 0) +
     (filters.hasLinks !== 'any' ? 1 : 0) +
     (filters.hasComments !== 'any' ? 1 : 0);
+  const fieldCount = (filters.customFields ?? []).filter(
+    (cf) => cf.op === 'exists' || cf.value.trim() !== '',
+  ).length;
 
   const hasAnyActive =
     hasColor ||
@@ -174,6 +184,7 @@ export const FilterBar: React.FC = () => {
     hasDims ||
     hasSize ||
     contentCount > 0 ||
+    fieldCount > 0 ||
     filters.shape !== DEFAULT_FILTERS.shape;
 
   return (
@@ -376,6 +387,58 @@ export const FilterBar: React.FC = () => {
             <ChevronDown size={11} />
           </button>
         </Popover>
+
+        {fieldDefs.length > 0 && (
+          <Popover
+            isOpen={openPop === 'fields'}
+            onOpenChange={(open) => setOpenPop(open ? 'fields' : null)}
+            label="Custom fields filter"
+            placement="below"
+            alignment="start"
+            padding={3}
+            content={
+              <div {...stylex.props(styles.popWrap)} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {fieldDefs.map((def) => {
+                  const existing = (filters.customFields ?? []).find((cf) => cf.key === def.key);
+                  const currentVal = existing?.value ?? '';
+                  return (
+                    <div key={def.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: praxisVars.textSecondary }}>
+                        {def.label}
+                      </span>
+                      <PraxisTextInput
+                        value={currentVal}
+                        placeholder={def.field_type === 'rating' ? 'Min 1-5' : `Filter ${def.label}...`}
+                        ariaLabel={`Filter by ${def.label}`}
+                        onChange={(val) => {
+                          const rest = (filters.customFields ?? []).filter((cf) => cf.key !== def.key);
+                          if (val.trim()) {
+                            rest.push({
+                              key: def.key,
+                              value: val,
+                              op: def.field_type === 'rating' || def.field_type === 'number' ? 'gte' : 'contains',
+                            });
+                          }
+                          void updateFilters({ customFields: rest });
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            }
+          >
+            <button
+              type="button"
+              {...stylex.props(styles.pill, fieldCount > 0 && styles.pillActive)}
+            >
+              <ListPlus size={12} />
+              <span>Fields</span>
+              {fieldCount > 0 && <span {...stylex.props(styles.countPill)}>{fieldCount}</span>}
+              <ChevronDown size={11} />
+            </button>
+          </Popover>
+        )}
       </div>
 
       <div {...stylex.props(styles.rightControls)}>

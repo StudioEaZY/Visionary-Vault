@@ -448,28 +448,33 @@ export const RelationsGraphView: React.FC = () => {
       const alpha = alphaRef.current;
       const elapsed = Math.min(1, (now - animStartRef.current) / 900);
 
-      // Gentle force-directed physics while alpha > 0.015
+      // Stabilized degree-normalized force-directed physics while alpha > 0.015.
+      // Prevents high-degree tag hubs from overshooting to Infinity/NaN and crashing WebView2 GPU.
       if (alpha > 0.015 && nodes.length > 0) {
-        const repulsion = 2200;
+        const repulsion = 3400;
+        const maxSpeed = 28;
+        const maxCoord = 4000;
         for (let i = 0; i < nodes.length; i++) {
           const a = nodes[i];
-          if (a.pinned) continue;
-          // Center gravity
-          a.vx -= a.x * 0.008 * alpha;
-          a.vy -= a.y * 0.008 * alpha;
-          const stride = nodes.length > 180 ? 2 : 1;
-          for (let j = i + 1; j < nodes.length; j += stride) {
+          if (!a.pinned) {
+            a.vx -= a.x * 0.006 * alpha;
+            a.vy -= a.y * 0.006 * alpha;
+          }
+          for (let j = i + 1; j < nodes.length; j++) {
             const b = nodes[j];
             let dx = b.x - a.x;
             let dy = b.y - a.y;
-            let d2 = dx * dx + dy * dy + 25;
-            if (d2 > 90000) continue;
-            const f = (repulsion * alpha) / d2;
+            let d2 = dx * dx + dy * dy + 36;
+            if (d2 > 220000) continue;
             const d = Math.sqrt(d2);
+            const degWeight = 1 + Math.min(3.0, Math.sqrt((a.degree + b.degree) * 0.15));
+            const f = (repulsion * degWeight * alpha) / d2;
             dx /= d;
             dy /= d;
-            a.vx -= dx * f;
-            a.vy -= dy * f;
+            if (!a.pinned) {
+              a.vx -= dx * f;
+              a.vy -= dy * f;
+            }
             if (!b.pinned) {
               b.vx += dx * f;
               b.vy += dy * f;
@@ -483,8 +488,10 @@ export const RelationsGraphView: React.FC = () => {
           const dx = t.x - s.x;
           const dy = t.y - s.y;
           const d = Math.sqrt(dx * dx + dy * dy) || 1;
-          const targetLen = e.implicit ? 95 : 68;
-          const pull = (d - targetLen) * 0.04 * alpha;
+          const hubScale = Math.max(1, Math.sqrt(Math.max(1, s.degree, t.degree)));
+          const targetLen = (e.implicit ? 115 : 86) + Math.min(60, hubScale * 14);
+          // Degree-normalized spring pull avoids explosive overshoot on high-degree tag hubs.
+          const pull = ((d - targetLen) * 0.032 * alpha) / hubScale;
           const fx = (dx / d) * pull;
           const fy = (dy / d) * pull;
           if (!s.pinned) {
@@ -498,42 +505,102 @@ export const RelationsGraphView: React.FC = () => {
         }
         for (const n of nodes) {
           if (n.pinned) continue;
-          n.vx *= 0.82;
-          n.vy *= 0.82;
-          n.x += n.vx;
-          n.y += n.vy;
+          if (!Number.isFinite(n.vx)) n.vx = 0;
+          if (!Number.isFinite(n.vy)) n.vy = 0;
+          n.vx = Math.max(-maxSpeed, Math.min(maxSpeed, n.vx * 0.78));
+          n.vy = Math.max(-maxSpeed, Math.min(maxSpeed, n.vy * 0.78));
+          n.x = Math.max(-maxCoord, Math.min(maxCoord, n.x + n.vx));
+          n.y = Math.max(-maxCoord, Math.min(maxCoord, n.y + n.vy));
+          if (!Number.isFinite(n.x)) n.x = 0;
+          if (!Number.isFinite(n.y)) n.y = 0;
         }
-        alphaRef.current *= 0.985;
+        // Two-pass hard circle collision separation to eliminate overlapping clusters.
+        for (let pass = 0; pass < 2; pass++) {
+          for (let i = 0; i < nodes.length; i++) {
+            const a = nodes[i];
+            for (let j = i + 1; j < nodes.length; j++) {
+              const b = nodes[j];
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const minDist = a.r + b.r + 10;
+              const d2 = dx * dx + dy * dy;
+              if (d2 >= minDist * minDist) continue;
+              const d = Math.sqrt(d2) || 0.01;
+              const overlap = (minDist - d) * 0.5;
+              const ox = (dx / d) * overlap;
+              const oy = (dy / d) * overlap;
+              if (!a.pinned) {
+                a.x -= ox;
+                a.y -= oy;
+              }
+              if (!b.pinned) {
+                b.x += ox;
+                b.y += oy;
+              }
+            }
+          }
+        }
+        alphaRef.current *= 0.982;
       }
 
       ctx.clearRect(0, 0, w, h);
       const cam = camRef.current;
+      if (!Number.isFinite(cam.k) || cam.k <= 0.01) cam.k = 1;
       ctx.save();
       ctx.translate(w / 2 + cam.x, h / 2 + cam.y);
       ctx.scale(cam.k, cam.k);
 
       const focusKey = hoveredKeyRef.current || selectedKeyRef.current;
 
-      // Draw edges
+      // Batch solid/dashed non-highlighted edges into 2 strokes for high FPS.
+      ctx.beginPath();
+      ctx.setLineDash([]);
+      ctx.lineWidth = 0.9;
+      ctx.strokeStyle = 'rgba(56,189,248,0.44)';
       for (const e of edges) {
+        if (e.implicit) continue;
+        const isHi = focusKey && (e.subject === focusKey || e.object === focusKey);
+        if (isHi) continue;
         const s = nm.get(e.subject);
         const t = nm.get(e.object);
-        if (!s || !t) continue;
-        const vis = Math.min(elapsed >= s.birth ? 1 : 0, elapsed >= t.birth ? 1 : 0);
-        if (vis <= 0) continue;
-        const isHi = focusKey && (e.subject === focusKey || e.object === focusKey);
-        ctx.beginPath();
+        if (!s || !t || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(t.x) || !Number.isFinite(t.y)) continue;
+        if (elapsed < s.birth || elapsed < t.birth) continue;
         ctx.moveTo(s.x, s.y);
         ctx.lineTo(t.x, t.y);
-        ctx.lineWidth = isHi ? 1.8 : 0.9;
-        if (e.implicit) {
-          ctx.setLineDash([4, 4]);
-          ctx.strokeStyle = isHi ? 'rgba(56,189,248,0.85)' : 'rgba(148,163,184,0.22)';
-        } else {
-          ctx.setLineDash([]);
-          ctx.strokeStyle = isHi ? 'rgba(56,189,248,0.95)' : 'rgba(56,189,248,0.52)';
+      }
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 0.85;
+      ctx.strokeStyle = 'rgba(148,163,184,0.22)';
+      for (const e of edges) {
+        if (!e.implicit) continue;
+        const isHi = focusKey && (e.subject === focusKey || e.object === focusKey);
+        if (isHi) continue;
+        const s = nm.get(e.subject);
+        const t = nm.get(e.object);
+        if (!s || !t || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(t.x) || !Number.isFinite(t.y)) continue;
+        if (elapsed < s.birth || elapsed < t.birth) continue;
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(t.x, t.y);
+      }
+      ctx.stroke();
+
+      if (focusKey) {
+        for (const e of edges) {
+          if (e.subject !== focusKey && e.object !== focusKey) continue;
+          const s = nm.get(e.subject);
+          const t = nm.get(e.object);
+          if (!s || !t || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(t.x) || !Number.isFinite(t.y)) continue;
+          ctx.beginPath();
+          ctx.setLineDash(e.implicit ? [4, 4] : []);
+          ctx.lineWidth = 1.9;
+          ctx.strokeStyle = e.implicit ? 'rgba(56,189,248,0.85)' : 'rgba(56,189,248,0.96)';
+          ctx.moveTo(s.x, s.y);
+          ctx.lineTo(t.x, t.y);
+          ctx.stroke();
         }
-        ctx.stroke();
       }
       ctx.setLineDash([]);
 
@@ -550,12 +617,15 @@ export const RelationsGraphView: React.FC = () => {
         ctx.setLineDash([]);
       }
 
-      // Draw nodes
+      // Draw nodes + screen-space label collision culling.
+      const labelBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
       for (const n of nodes) {
+        if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) continue;
         const localT = Math.max(0, Math.min(1, (elapsed - n.birth) / 0.28));
         if (localT <= 0) continue;
         const popScale = 1 + Math.sin(localT * Math.PI) * 0.12 * (1 - localT);
         const rr = n.r * localT * popScale;
+        if (!Number.isFinite(rr) || rr <= 0.1) continue;
         const isSelected = n.key === selectedKeyRef.current;
         const isHovered = n.key === hoveredKeyRef.current;
 
@@ -584,12 +654,25 @@ export const RelationsGraphView: React.FC = () => {
           ctx.restore();
         }
 
-        if (cam.k > 0.7 || isHovered || isSelected || n.degree >= 3) {
-          ctx.font = '10px system-ui, -apple-system, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = isHovered || isSelected ? '#f8fafc' : 'rgba(203,213,225,0.82)';
+        if (isHovered || isSelected || cam.k > 0.65 || n.degree >= 4) {
           const short = n.label.length > 20 ? `${n.label.slice(0, 19)}…` : n.label;
-          ctx.fillText(short, n.x, n.y + rr + 11);
+          const lw = short.length * 5.6 + 8;
+          const lh = 13;
+          const lx = n.x - lw / 2;
+          const ly = n.y + rr + 2;
+          const collides =
+            !isHovered &&
+            !isSelected &&
+            labelBoxes.some(
+              (b) => !(lx + lw < b.x1 || lx > b.x2 || ly + lh < b.y1 || ly > b.y2),
+            );
+          if (!collides) {
+            labelBoxes.push({ x1: lx, y1: ly, x2: lx + lw, y2: ly + lh });
+            ctx.font = '10px system-ui, -apple-system, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = isHovered || isSelected ? '#f8fafc' : 'rgba(203,213,225,0.86)';
+            ctx.fillText(short, n.x, n.y + rr + 11);
+          }
         }
       }
 

@@ -16,6 +16,7 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type EntryDetailDto } from '../../transport';
 import { formatBytes, sharedStyles } from '../../styles/shared';
+import { usePaletteSwatchMenu } from '../../hooks/usePaletteSwatchMenu';
 import { OdtViewer, RtfViewer } from './RichTextViewer';
 
 const styles = stylex.create({
@@ -257,7 +258,16 @@ export const OfflineAssetViewer: React.FC<{
   }
 
   if (ext === 'psd' || ext === 'psb') {
-    return <PsdViewer assetUrl={assetUrl} entryId={detail.id} filename={detail.filename} />;
+    return (
+      <PsdViewer
+        assetUrl={assetUrl}
+        entryId={detail.id}
+        filename={detail.filename}
+        sizeBytes={detail.size_bytes}
+        width={detail.width}
+        height={detail.height}
+      />
+    );
   }
 
   if (ext === 'pdf' || ext === 'ai') {
@@ -381,19 +391,14 @@ const ColourViewer: React.FC<{
   const [palette, setPalette] = useState<string[]>(detail.palette);
   const [selectedIndex, setSelectedIndex] = useState(detail.palette.length > 0 ? 0 : -1);
   const [current, setCurrent] = useState(detail.palette[0] ?? '#0C8CE9');
+  const swatchMenu = usePaletteSwatchMenu();
+  const paletteKey = `colour-viewer-${detail.id}`;
 
   useEffect(() => {
     setPalette(detail.palette);
     setSelectedIndex(detail.palette.length > 0 ? 0 : -1);
     setCurrent(detail.palette[0] ?? '#0C8CE9');
   }, [detail.id]);
-
-  const chooseColor = (hex: string, index: number) => {
-    setSelectedIndex(index);
-    setCurrent(hex);
-    void navigator.clipboard?.writeText(hex);
-    onToast?.(`Copied ${hex}`);
-  };
 
   return (
     <div {...stylex.props(styles.stage)}>
@@ -467,22 +472,37 @@ const ColourViewer: React.FC<{
         </div>
 
         <div {...stylex.props(styles.colorGrid)}>
-          {palette.map((hex, index) => (
-            <button
-              key={`${hex}-${index}`}
-              type="button"
-              style={{
-                backgroundColor: hex,
-                outline: index === selectedIndex ? `2px solid ${praxisVars.accentPrimary}` : 'none',
-                outlineOffset: 2,
-              }}
-              {...stylex.props(styles.swatchCard)}
-              onClick={() => chooseColor(hex, index)}
-            >
-              <PraxisBadge label={hex} variant="neutral" />
-            </button>
-          ))}
+          {palette.map((hex, index) => {
+            const hot = swatchMenu.isHighlighted(paletteKey, index);
+            return (
+              <button
+                key={`${hex}-${index}`}
+                type="button"
+                title={`${hex} (click to copy · drag/Shift/Ctrl select · right-click to search)`}
+                style={{
+                  backgroundColor: hex,
+                  outline:
+                    hot || index === selectedIndex
+                      ? `2px solid ${praxisVars.accentPrimary}`
+                      : 'none',
+                  outlineOffset: 2,
+                }}
+                {...stylex.props(styles.swatchCard)}
+                onPointerDown={(e) => swatchMenu.beginPointer(paletteKey, palette, index, e)}
+                onPointerEnter={() => swatchMenu.enterPointer(paletteKey, index)}
+                onContextMenu={(e) => swatchMenu.openContextMenu(paletteKey, palette, index, e)}
+                onClick={(e) => {
+                  setSelectedIndex(index);
+                  setCurrent(hex);
+                  swatchMenu.handleClick(paletteKey, palette, index, e);
+                }}
+              >
+                <PraxisBadge label={hex} variant="neutral" />
+              </button>
+            );
+          })}
         </div>
+        {swatchMenu.contextMenuNode}
         {palette.length === 0 && (
           <PraxisText size="sm" color="secondary">
             No palette yet. Use the picker and add a swatch.
@@ -591,20 +611,44 @@ const UrlViewer: React.FC<{ detail: EntryDetailDto; assetUrl: string | null }> =
   );
 };
 
-const PsdViewer: React.FC<{ assetUrl: string; entryId: number; filename: string }> = ({
-  assetUrl,
-  entryId,
-  filename,
-}) => {
+const PSD_AUTO_DECODE_MAX_BYTES = 25 * 1024 * 1024;
+const PSD_AUTO_DECODE_MAX_DIM = 4096;
+
+const PsdViewer: React.FC<{
+  assetUrl: string;
+  entryId: number;
+  filename: string;
+  sizeBytes?: number;
+  width?: number;
+  height?: number;
+}> = ({ assetUrl, entryId, filename, sizeBytes = 0, width = 0, height = 0 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const isHeavy =
+    sizeBytes > PSD_AUTO_DECODE_MAX_BYTES ||
+    Math.max(width, height) > PSD_AUTO_DECODE_MAX_DIM;
+  const [decodeRequested, setDecodeRequested] = useState(!isHeavy);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!isHeavy);
   const [layers, setLayers] = useState<PsdLayerInfo[]>([]);
   const [compositeCanvas, setCompositeCanvas] = useState<HTMLCanvasElement | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null);
   const [showLayers, setShowLayers] = useState(false);
 
   useEffect(() => {
+    const heavy =
+      sizeBytes > PSD_AUTO_DECODE_MAX_BYTES ||
+      Math.max(width, height) > PSD_AUTO_DECODE_MAX_DIM;
+    setDecodeRequested(!heavy);
+    setLoading(!heavy);
+    setError(null);
+    setLayers([]);
+    setCompositeCanvas(null);
+    setDims(null);
+    setShowLayers(false);
+  }, [assetUrl, sizeBytes, width, height]);
+
+  useEffect(() => {
+    if (!decodeRequested) return;
     let alive = true;
     const ac = new AbortController();
     setLoading(true);
@@ -641,7 +685,7 @@ const PsdViewer: React.FC<{ assetUrl: string; entryId: number; filename: string 
       alive = false;
       ac.abort();
     };
-  }, [assetUrl]);
+  }, [assetUrl, decodeRequested]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -664,7 +708,47 @@ const PsdViewer: React.FC<{ assetUrl: string; entryId: number; filename: string 
     }
   }, [dims, layers, compositeCanvas, showLayers]);
 
-  if (loading) return <PraxisText size="sm">Decoding PSD offline...</PraxisText>;
+  if (!decodeRequested) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        <img
+          src={vaultTransport.resolveThumbUrl(entryId, filename)}
+          alt={filename}
+          style={{ maxWidth: '84%', maxHeight: '72vh', objectFit: 'contain', borderRadius: 8 }}
+        />
+        <div {...stylex.props(sharedStyles.rowCompact)}>
+          <PraxisText size="xs" color="secondary">
+            Fast preview ({width > 0 && height > 0 ? `${width}x${height} · ` : ''}{formatBytes(sizeBytes)})
+          </PraxisText>
+          <PraxisButton
+            label="Load Interactive Layers (Heavy)"
+            variant="secondary"
+            icon={<Layers size={13} />}
+            onClick={() => setDecodeRequested(true)}
+          />
+          <PraxisButton
+            label="Open in OS"
+            variant="ghost"
+            icon={<ExternalLink size={13} />}
+            onClick={() => void vaultTransport.openInOs(entryId)}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        <img
+          src={vaultTransport.resolveThumbUrl(entryId, filename)}
+          alt={filename}
+          style={{ maxWidth: '75%', maxHeight: '65vh', objectFit: 'contain', borderRadius: 8, opacity: 0.7 }}
+        />
+        <PraxisText size="sm">Decoding PSD layers offline...</PraxisText>
+      </div>
+    );
+  }
   if (error) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>

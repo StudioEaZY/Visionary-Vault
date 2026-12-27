@@ -359,6 +359,112 @@ async fn vvault_dispatch(
 }
 
 #[tauri::command]
+async fn copy_files_to_os_clipboard(paths: Vec<String>) -> Result<usize, String> {
+    if paths.is_empty() {
+        return Ok(0);
+    }
+    let existing: Vec<String> = paths
+        .into_iter()
+        .map(|p| strip_windows_verbatim(Path::new(&p)).replace('/', "\\"))
+        .filter(|p| Path::new(p).exists())
+        .collect();
+    if existing.is_empty() {
+        return Ok(0);
+    }
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            use std::ffi::OsStr;
+            use std::os::windows::ffi::OsStrExt;
+            use std::ptr;
+
+            const CF_HDROP: u32 = 15;
+            const GMEM_MOVEABLE: u32 = 0x0002;
+            const GMEM_ZEROINIT: u32 = 0x0040;
+
+            #[repr(C)]
+            struct DropFiles {
+                p_files: u32,
+                pt_x: i32,
+                pt_y: i32,
+                f_nc: i32,
+                f_wide: i32,
+            }
+
+            #[link(name = "user32")]
+            extern "system" {
+                fn OpenClipboard(hwnd: *mut std::ffi::c_void) -> i32;
+                fn EmptyClipboard() -> i32;
+                fn SetClipboardData(u_format: u32, h_mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+                fn CloseClipboard() -> i32;
+            }
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GlobalAlloc(u_flags: u32, dw_bytes: usize) -> *mut std::ffi::c_void;
+                fn GlobalLock(h_mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+                fn GlobalUnlock(h_mem: *mut std::ffi::c_void) -> i32;
+                fn GlobalFree(h_mem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+            }
+
+            let mut wide_chars: Vec<u16> = Vec::new();
+            for p in &existing {
+                wide_chars.extend(OsStr::new(p).encode_wide());
+                wide_chars.push(0);
+            }
+            wide_chars.push(0);
+
+            let header_size = std::mem::size_of::<DropFiles>();
+            let total_bytes = header_size + wide_chars.len() * std::mem::size_of::<u16>();
+
+            unsafe {
+                let h_mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total_bytes);
+                if h_mem.is_null() {
+                    return Err("GlobalAlloc failed for CF_HDROP".to_string());
+                }
+                let ptr = GlobalLock(h_mem) as *mut u8;
+                if ptr.is_null() {
+                    GlobalFree(h_mem);
+                    return Err("GlobalLock failed for CF_HDROP".to_string());
+                }
+                let df = DropFiles {
+                    p_files: header_size as u32,
+                    pt_x: 0,
+                    pt_y: 0,
+                    f_nc: 0,
+                    f_wide: 1,
+                };
+                ptr::write(ptr as *mut DropFiles, df);
+                ptr::copy_nonoverlapping(
+                    wide_chars.as_ptr() as *const u8,
+                    ptr.add(header_size),
+                    wide_chars.len() * std::mem::size_of::<u16>(),
+                );
+                GlobalUnlock(h_mem);
+
+                if OpenClipboard(ptr::null_mut()) == 0 {
+                    GlobalFree(h_mem);
+                    return Err("OpenClipboard failed".to_string());
+                }
+                EmptyClipboard();
+                let res = SetClipboardData(CF_HDROP, h_mem);
+                CloseClipboard();
+                if res.is_null() {
+                    GlobalFree(h_mem);
+                    return Err("SetClipboardData(CF_HDROP) failed".to_string());
+                }
+            }
+            Ok(existing.len())
+        })
+        .await
+        .map_err(|e| format!("task join error: {e}"))?
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(0)
+    }
+}
+
+#[tauri::command]
 async fn vvault_query(
     state: State<'_, AppEngineState>,
     op: String,
@@ -1837,7 +1943,8 @@ pub fn run() {
             vvault_ai_secret_status,
             vvault_export_entries,
             vvault_check_update,
-            vvault_download_install_update
+            vvault_download_install_update,
+            copy_files_to_os_clipboard
         ])
         .run(tauri::generate_context!())
         .expect("error while running Visionary Vault Tauri application");

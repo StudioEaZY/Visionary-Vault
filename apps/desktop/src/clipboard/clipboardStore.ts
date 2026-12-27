@@ -8,6 +8,9 @@ export type ClipboardPayload =
       mode: 'copy' | 'cut';
       entryIds: number[];
       sourceFolderId: string | null;
+      sourceVaultDir?: string | null;
+      sourceVaultName?: string | null;
+      resolvedPaths?: string[];
     }
   | { kind: 'folders'; mode: 'copy' | 'cut'; folderIds: string[] }
   | { kind: 'tags'; tagIds: number[] }

@@ -29,6 +29,7 @@ export interface VaultInfoDto {
   vault_open: boolean;
   vault_dir: string | null;
   vault_name: string | null;
+  vault_kind?: 'standard' | 'gallery';
   zero_sidecars: boolean;
   min_asset_target: number;
 }
@@ -56,6 +57,7 @@ export interface EntryCardDto {
   created_at: string;
   modified_at: string;
   primary_folder_id: string | null;
+  duplicate_count?: number;
 }
 
 export interface TagSummaryDto {
@@ -177,6 +179,7 @@ export interface CustomFieldDefDto {
   options: string[];
   searchable: boolean;
   sort_order: number;
+  default_hidden?: boolean;
 }
 
 export interface EntryCustomFieldDto {
@@ -194,6 +197,8 @@ export interface RelationDto {
   predicate: string;
   object_kind: string;
   object_id: string;
+  subject_label?: string | null;
+  object_label?: string | null;
 }
 
 export interface EntryCommentDto {
@@ -250,6 +255,7 @@ export interface EntryDetailDto {
   links: string[];
   palette: string[];
   custom_fields: EntryCustomFieldDto[];
+  hidden_field_ids?: number[];
   relations: RelationDto[];
   comments: EntryCommentDto[];
 }
@@ -417,6 +423,7 @@ export interface VaultTransport {
   revealPath(path: string): Promise<void>;
   restoreToLastPath(entryId: number): Promise<{ restored: boolean; path: string }>;
   startOsDrag(entryIds: number[]): Promise<void>;
+  copyFilesToOsClipboard(paths: string[]): Promise<number>;
   openInOs(entryId: number): Promise<void>;
   startScan(
     rootId?: number,

@@ -840,6 +840,8 @@ pub fn handle_field_action(db: &mut Option<VaultDb>, action: FieldAction) -> Han
             field_type,
             options,
             searchable,
+            scope,
+            entry_ids,
         } => {
             let clean_key = key.trim();
             let clean_type = field_type.trim().to_ascii_lowercase();
@@ -852,13 +854,35 @@ pub fn handle_field_action(db: &mut Option<VaultDb>, action: FieldAction) -> Han
                     VALID_FIELD_TYPES.join(", ")
                 )));
             }
+            let is_local = scope
+                .as_deref()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("local"));
             let opts_json = serde_json::to_string(&options)?;
-            vault.writer.execute(
-                "INSERT INTO field_defs (key, label, field_type, options_json, searchable)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![clean_key, label.trim(), clean_type, opts_json, i64::from(searchable)],
+            let tx = vault.writer.transaction()?;
+            tx.execute(
+                "INSERT INTO field_defs (key, label, field_type, options_json, searchable, default_hidden)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    clean_key,
+                    label.trim(),
+                    clean_type,
+                    opts_json,
+                    i64::from(searchable),
+                    i64::from(is_local)
+                ],
             )?;
-            let field_id = vault.writer.last_insert_rowid();
+            let field_id = tx.last_insert_rowid();
+            if is_local {
+                for eid in &entry_ids {
+                    tx.execute(
+                        "INSERT INTO entry_field_visibility (entry_id, field_def_id, is_hidden)
+                         VALUES (?1, ?2, 0)
+                         ON CONFLICT(entry_id, field_def_id) DO UPDATE SET is_hidden = 0",
+                        params![eid, field_id],
+                    )?;
+                }
+            }
+            tx.commit()?;
             Ok((
                 json!({
                     "field_id": field_id,
@@ -867,8 +891,10 @@ pub fn handle_field_action(db: &mut Option<VaultDb>, action: FieldAction) -> Han
                     "field_type": clean_type,
                     "options": options,
                     "searchable": searchable,
+                    "default_hidden": is_local,
                 }),
                 StateDelta {
+                    updated_entry_ids: if is_local { entry_ids } else { vec![] },
                     facets_dirty: true,
                     ..Default::default()
                 },
@@ -1014,6 +1040,47 @@ pub fn handle_field_action(db: &mut Option<VaultDb>, action: FieldAction) -> Han
                 None,
             ))
         }
+        FieldAction::SetVisibility {
+            entry_ids,
+            field_def_id,
+            hidden,
+        } => {
+            if entry_ids.is_empty() {
+                return Ok((json!({ "updated": 0 }), StateDelta::default(), vec![], None));
+            }
+            let exists: bool = vault.reader.query_row(
+                "SELECT EXISTS(SELECT 1 FROM field_defs WHERE id = ?1)",
+                params![field_def_id],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                return Err(CoreError::NotFound(format!("field_def {field_def_id} not found")));
+            }
+            let tx = vault.writer.transaction()?;
+            let flag = i64::from(hidden);
+            for eid in &entry_ids {
+                tx.execute(
+                    "INSERT INTO entry_field_visibility (entry_id, field_def_id, is_hidden)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT(entry_id, field_def_id) DO UPDATE SET is_hidden = excluded.is_hidden",
+                    params![eid, field_def_id, flag],
+                )?;
+            }
+            tx.commit()?;
+            Ok((
+                json!({
+                    "field_def_id": field_def_id,
+                    "hidden": hidden,
+                    "updated": entry_ids.len(),
+                }),
+                StateDelta {
+                    updated_entry_ids: entry_ids,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
     }
 }
 
@@ -1022,7 +1089,7 @@ pub fn query_field(db: Option<&VaultDb>, q: FieldQuery) -> Result<Value, CoreErr
     match q {
         FieldQuery::ListDefs => {
             let mut stmt = vault.reader.prepare(
-                "SELECT id, key, label, field_type, options_json, searchable, sort_order
+                "SELECT id, key, label, field_type, options_json, searchable, sort_order, default_hidden
                  FROM field_defs
                  ORDER BY sort_order, label",
             )?;
@@ -1038,6 +1105,7 @@ pub fn query_field(db: Option<&VaultDb>, q: FieldQuery) -> Result<Value, CoreErr
                         "options": opts,
                         "searchable": r.get::<_, i64>(5)? != 0,
                         "sort_order": r.get::<_, i64>(6)?,
+                        "default_hidden": r.get::<_, i64>(7)? != 0,
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
