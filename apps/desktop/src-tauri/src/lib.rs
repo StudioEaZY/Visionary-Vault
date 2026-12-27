@@ -921,6 +921,31 @@ async fn vvault_start_os_drag(
     window
         .run_on_main_thread(move || {
             let preview_img = drag::Image::File(preview_png);
+            let options = drag::Options {
+                skip_animatation_on_cancel_or_failure: false,
+                mode: drag::DragMode::Copy,
+            };
+            #[cfg(target_os = "linux")]
+            let res = drag_win
+                .gtk_window()
+                .map_err(|e| e.to_string())
+                .and_then(|gtk_win| {
+                    let app_ok = app_cb.clone();
+                    drag::start_drag(
+                        &gtk_win,
+                        drag::DragItem::Files(paths),
+                        preview_img,
+                        move |drag_res, _cursor| {
+                            let _ = app_ok.emit(
+                                "vvault://os-drag-end",
+                                json!({ "result": format!("{drag_res:?}") }),
+                            );
+                        },
+                        options,
+                    )
+                    .map_err(|e| e.to_string())
+                });
+            #[cfg(not(target_os = "linux"))]
             let res = drag::start_drag(
                 &drag_win,
                 drag::DragItem::Files(paths),
@@ -931,10 +956,7 @@ async fn vvault_start_os_drag(
                         json!({ "result": format!("{drag_res:?}") }),
                     );
                 },
-                drag::Options {
-                    skip_animatation_on_cancel_or_failure: false,
-                    mode: drag::DragMode::Copy,
-                },
+                options,
             );
             if res.is_err() {
                 let _ = app_err.emit("vvault://os-drag-end", json!({ "result": "error" }));
