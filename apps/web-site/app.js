@@ -88,8 +88,12 @@
     });
   }
 
-  // Interactive Dark vs Light workspace split scrubber + layout tabs
+  // Pixel-aligned Dark vs Light Waterfall & River split scrubber + single-view tabs
   const splitStage = document.getElementById("splitStage");
+  const splitBaseImg = document.getElementById("splitBaseImg");
+  const splitTopImg = document.getElementById("splitTopImg");
+  const capLeft = document.getElementById("capLeft");
+  const capRight = document.getElementById("capRight");
   const singleStage = document.getElementById("singleStage");
   const singleStageImg = document.getElementById("singleStageImg");
   const splitDivider = document.getElementById("splitDivider");
@@ -122,11 +126,25 @@
     });
   }
 
-  const MODE_IMG = {
-    "waterfall-dark": "/assets/app/screenshot-waterfall-dark-2560.webp",
-    "river-dark": "/assets/app/screenshot-river-dark-2560.webp",
-    "river-light": "/assets/app/screenshot-river-light-2560.webp",
+  const SPLITS = {
+    "waterfall-split": {
+      dark: "/assets/app/waterfall-dark-2560.webp",
+      light: "/assets/app/waterfall-light-2560.webp",
+      left: "Waterfall Dark",
+      right: "Waterfall Light",
+    },
+    "river-split": {
+      dark: "/assets/app/river-dark-2560.webp",
+      light: "/assets/app/river-light-2560.webp",
+      left: "River Dark",
+      right: "River Light",
+    },
   };
+  const SINGLES = {
+    "waterfall-dark": "/assets/app/waterfall-dark-2560.webp",
+    "river-light": "/assets/app/river-light-2560.webp",
+  };
+
   document.querySelectorAll("[data-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const m = btn.dataset.mode;
@@ -135,18 +153,23 @@
         b.classList.toggle("is-active", active);
         b.setAttribute("aria-selected", String(active));
       });
-      if (m === "split") {
+      if (SPLITS[m]) {
+        const s = SPLITS[m];
+        if (splitTopImg) splitTopImg.src = s.dark;
+        if (splitBaseImg) splitBaseImg.src = s.light;
+        if (capLeft) capLeft.textContent = s.left;
+        if (capRight) capRight.textContent = s.right;
         splitStage.hidden = false;
         singleStage.hidden = true;
-      } else {
+      } else if (SINGLES[m]) {
+        if (singleStageImg) singleStageImg.src = SINGLES[m];
         splitStage.hidden = true;
         singleStage.hidden = false;
-        if (singleStageImg && MODE_IMG[m]) singleStageImg.src = MODE_IMG[m];
       }
     });
   });
 
-  // Beat 4: Full-bleed ambient tint + Material 3 Expressive swatch shape morph + waterfall filter
+  // Color, Shape & Mood wall (full-bleed ambient tint + Material 3 Expressive morph)
   const colorBand = document.getElementById("colors");
   const swatchStrip = document.getElementById("swatchStrip");
   const hexNote = document.getElementById("hexNote");
@@ -155,10 +178,10 @@
   const TINTS = {
     default: "217, 154, 78",
     amber: "217, 154, 78",
-    crimson: "185, 74, 72",
-    teal: "80, 135, 138",
-    earth: "138, 114, 89",
-    mono: "160, 172, 192",
+    plum: "138, 75, 145",
+    teal: "62, 110, 120",
+    indigo: "92, 104, 166",
+    mono: "176, 186, 204",
   };
 
   let lockedTint = "default";

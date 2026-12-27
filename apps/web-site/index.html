@@ -4,11 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Visionary Vault | Your references, organized and effortless to find</title>
-  <meta name="description" content="Keep your folders where they live, browse thousands of images, videos, and design files without lag, and rediscover anything by color, tag, or mood. Free and open source by studioEaZY." />
+  <meta name="description" content="Keep your files anywhere on your drive, search even on 4 GB of RAM, map relationships instead of nested tags, and browse thousands of references without lag. Free and open source by studioEaZY." />
   <link rel="icon" type="image/png" href="/assets/brand/vvault-favicon.png" />
   <meta property="og:title" content="Visionary Vault" />
-  <meta property="og:description" content="A fast, calm, genuinely beautiful visual organizer that lives alongside your file manager." />
-  <meta property="og:image" content="/assets/app/mockup-dark.jpg" />
+  <meta property="og:description" content="A fast, bloat-free visual organizer built alongside your file manager. Free forever, open source." />
+  <meta property="og:image" content="/assets/app/waterfall-dark-1440.webp" />
   <meta name="theme-color" content="#0b0d11" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -26,6 +26,7 @@
     </a>
     <nav class="corner-actions" aria-label="Header actions">
       <a class="hdr-link" href="#features">Features</a>
+      <a class="hdr-link" href="#roadmap">Roadmap</a>
       <a class="hdr-link" href="/privacy">Privacy</a>
       <a class="btn-amber" href="#download">Download Free</a>
     </nav>
@@ -51,9 +52,8 @@
         <div class="cover-plane plane-app" data-speed="-0.06">
           <div class="cover-window">
             <picture>
-              <source media="(min-width: 1920px)" srcset="/assets/app/screenshot-waterfall-dark-3840.webp" type="image/webp" />
-              <source media="(min-width: 1024px)" srcset="/assets/app/screenshot-waterfall-dark-2560.webp" type="image/webp" />
-              <img src="/assets/app/screenshot-waterfall-dark-1440.webp" alt="Visionary Vault workspace showing Waterfall layout, folder tree, and multi-select Inspector" width="1440" height="810" />
+              <source media="(min-width: 1440px)" srcset="/assets/app/waterfall-dark-2560.webp" type="image/webp" />
+              <img src="/assets/app/waterfall-dark-1440.webp" alt="Visionary Vault Waterfall Dark workspace with folder tree and Inspector" width="1440" height="810" />
             </picture>
           </div>
         </div>
@@ -66,68 +66,60 @@
           </a>
           <a class="btn-clear btn-lg" href="#features">Explore Visionary Vault</a>
         </div>
-        <p class="cover-trust">Free forever, open source. Windows, macOS, Linux &amp; Web.</p>
+        <p class="cover-trust">Free forever, bloat-free, open source. Windows, macOS, Linux &amp; Web.</p>
       </div>
     </section>
 
-    <!-- BEAT 1: WHAT YOU DO EVERY DAY (open editorial columns, zero box soup) -->
+    <!-- BEAT 1: FOUR EVERYDAY VERBS (open editorial columns, zero box soup) -->
     <section class="band band-everyday" id="features">
       <div class="wrap">
         <div class="editorial-intro">
-          <h2>Everything you save, ready when the next project starts.</h2>
-          <p>Collect inspiration, sort it the way you think, preview every file in place, and stay smooth even when your library passes ten thousand references.</p>
+          <h2>Built to stay out of your way until you need it.</h2>
+          <p>Lightweight, fast, and customizable down to the dock layout and keybindings. Collect inspiration from anywhere, find anything in seconds, and keep full ownership of your files in open SQL and JSON databases.</p>
         </div>
 
         <div class="four-verbs">
           <div class="verb-col">
-            <h3>Collect</h3>
-            <p>Add whole project folders without moving them, paste screenshots or links straight from your clipboard, or preview an existing Eagle library before switching.</p>
+            <h3>Collect anything</h3>
+            <p>Paste literally anything from your clipboard with live preview: images, links, colors, text, code, or HTML. Keep your existing folders untouched or preview an Eagle library safely before moving.</p>
           </div>
           <div class="verb-col">
-            <h3>Organize</h3>
-            <p>Keep things clear with flat tags, color-coded folders, quick batch folder creation, custom notes, and a visual graph showing how ideas connect.</p>
+            <h3>Organize flat</h3>
+            <p>No tangled nested tag trees. Use flat tags, color-coded folders, custom fields, links per file, and flat relationships to build a vault shaped exactly like your work.</p>
           </div>
           <div class="verb-col">
-            <h3>Search</h3>
-            <p>Find what you remember even if you never named it. Search by keyword, pick a color swatch, match look-alikes, or describe the mood in plain words.</p>
+            <h3>Search smarter</h3>
+            <p>Find files by keyword, painted text inside images, color palette, or visual similarity. Download optional search models and run smoothly even on 4 GB of RAM.</p>
           </div>
           <div class="verb-col">
-            <h3>Browse</h3>
-            <p>Look at images, videos, fonts, PDFs, and layered design files side by side with zero awkward cropping and instant full-size preview on spacebar.</p>
+            <h3>Preview &amp; review</h3>
+            <p>Hover to play and seek videos or GIFs right in the gallery. Drop annotations, frame-by-frame video notes, or crops to review later or share with a teammate or AI agent.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- BEAT 2: INTERACTIVE REAL 4K WORKSPACE EXPLORER -->
+    <!-- BEAT 2: PIXEL-ALIGNED DARK / LIGHT WORKSPACE EXPLORER -->
     <section class="band band-showcase" id="workspace">
       <div class="wrap-wide">
         <div class="showcase-header">
           <div>
             <h2>See your work as it actually looks.</h2>
-            <p>Drag across the window to compare Dark and Light modes on a real creative library, or switch layouts below.</p>
+            <p>Drag smoothly between pixel-aligned Dark and Light captures of both Waterfall and River layouts. Dock panels anywhere, switch themes, and bind every shortcut your way.</p>
           </div>
           <div class="mode-links" role="tablist" aria-label="Workspace layout">
-            <button class="mode-tab is-active" type="button" role="tab" aria-selected="true" data-mode="split">Dark / Light</button>
-            <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="waterfall-dark">Waterfall</button>
-            <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="river-dark">River Dark</button>
-            <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="river-light">Light Mode</button>
+            <button class="mode-tab is-active" type="button" role="tab" aria-selected="true" data-mode="waterfall-split">Waterfall Split</button>
+            <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="river-split">River Split</button>
+            <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="waterfall-dark">Waterfall Dark</button>
+            <button class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="river-light">River Light</button>
           </div>
         </div>
 
         <div class="cinema-frame">
           <div class="split-stage" id="splitStage">
-            <picture>
-              <source media="(min-width: 1920px)" srcset="/assets/app/screenshot-river-light-3840.webp" type="image/webp" />
-              <source media="(min-width: 1024px)" srcset="/assets/app/screenshot-river-light-2560.webp" type="image/webp" />
-              <img src="/assets/app/screenshot-river-light-1440.webp" alt="Visionary Vault Light Mode workspace" width="1440" height="810" loading="lazy" />
-            </picture>
+            <img id="splitBaseImg" src="/assets/app/waterfall-light-2560.webp" alt="Visionary Vault Light Mode workspace" width="1440" height="810" loading="lazy" />
             <div class="split-clip" id="splitClip">
-              <picture>
-                <source media="(min-width: 1920px)" srcset="/assets/app/screenshot-river-dark-3840.webp" type="image/webp" />
-                <source media="(min-width: 1024px)" srcset="/assets/app/screenshot-river-dark-2560.webp" type="image/webp" />
-                <img src="/assets/app/screenshot-river-dark-1440.webp" alt="Visionary Vault Dark Mode workspace" width="1440" height="810" loading="lazy" />
-              </picture>
+              <img id="splitTopImg" src="/assets/app/waterfall-dark-2560.webp" alt="Visionary Vault Dark Mode workspace" width="1440" height="810" loading="lazy" />
             </div>
             <div class="split-divider" id="splitDivider" role="slider" tabindex="0" aria-label="Compare Dark and Light mode" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
               <span class="split-grip" aria-hidden="true">
@@ -135,24 +127,65 @@
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
               </span>
             </div>
-            <span class="stage-caption cap-left">Dark River</span>
-            <span class="stage-caption cap-right">Light River</span>
+            <span class="stage-caption cap-left" id="capLeft">Waterfall Dark</span>
+            <span class="stage-caption cap-right" id="capRight">Waterfall Light</span>
           </div>
 
           <div class="single-stage" id="singleStage" hidden>
-            <img id="singleStageImg" src="/assets/app/screenshot-waterfall-dark-2560.webp" alt="Visionary Vault workspace preview" width="1440" height="810" loading="lazy" />
+            <img id="singleStageImg" src="/assets/app/waterfall-dark-2560.webp" alt="Visionary Vault workspace preview" width="1440" height="810" loading="lazy" />
           </div>
         </div>
 
         <div class="micro-notes">
-          <span><strong>Spacebar Preview:</strong> Open any image or video immediately and tap arrows to move on.</span>
-          <span><strong>Pure Focus:</strong> Hide filenames and metadata whenever you just want a clean visual wall.</span>
-          <span><strong>Pins &amp; Notes:</strong> Drop feedback pins on images and timestamped notes on video frames.</span>
+          <span><strong>Every layout you want:</strong> Waterfall, River, Justified, Landscape, Grid, and List with Windows-style Sort and Group By.</span>
+          <span><strong>Fully dockable UI:</strong> Tear panels out, rearrange your workspace, undo layout moves, and save custom themes.</span>
+          <span><strong>Custom keybindings:</strong> Rebind shortcuts in Settings and move across thousands of files without touching the mouse.</span>
         </div>
       </div>
     </section>
 
-    <!-- BEAT 3: KEEP YOUR FOLDERS (Nano Banana storytelling backdrop s2-folders) -->
+    <!-- BEAT 3: REAL FEATURE PROOFS (alternating open editorial showcases) -->
+    <section class="band band-proofs" id="proofs">
+      <div class="wrap-wide">
+        <!-- Proof 1: Search -->
+        <article class="proof-row">
+          <div class="proof-media">
+            <img src="/assets/app/search-proof-2560.webp" alt="Searching angel across 1,532 assets surfaces a 204 MB 19304x13816 PSD instantly" width="1440" height="810" loading="lazy" />
+          </div>
+          <div class="proof-copy">
+            <h3>Find the file you forgot the name of.</h3>
+            <p>Search <strong>"angel"</strong> across 1,500+ assets and Visionary Vault pulls up a 204 MB, 19,304 x 13,816 Photoshop master straight from the lettering inside the artwork.</p>
+            <p>Combine keyword search, color matching, reverse image search, and saved Smart Filters that automatically gather every file matching your rules. Optional local AI search downloads stay light enough to run comfortably even on 4 GB of RAM.</p>
+          </div>
+        </article>
+
+        <!-- Proof 2: Flat Relationships -->
+        <article class="proof-row proof-reverse">
+          <div class="proof-media">
+            <img src="/assets/app/relations-graph-2560.webp" alt="Visionary Vault Relations Graph showing 265 nodes and 75 connected asset links" width="1440" height="810" loading="lazy" />
+          </div>
+          <div class="proof-copy">
+            <h3>No nested tags. Real relationships.</h3>
+            <p>Nested tag hierarchies turn messy fast. Visionary Vault keeps tags flat and gives you actual relationships instead, right inside the Inspector and across an interactive visual graph.</p>
+            <p>Connect concepts, variations, source files, and inspirations directly. Add per-file links and your own custom fields to track clients, licenses, BPM, camera gear, or anything else your studio cares about.</p>
+          </div>
+        </article>
+
+        <!-- Proof 3: Batch Folders & Actions -->
+        <article class="proof-row">
+          <div class="proof-media">
+            <img src="/assets/app/batch-folders-2560.webp" alt="Unified Create Folders modal building nested folder structures in one expression" width="1440" height="810" loading="lazy" />
+          </div>
+          <div class="proof-copy">
+            <h3>Batch everything in seconds.</h3>
+            <p>Spin up an entire project folder hierarchy in one line, assign folders or tags across dozens of selected assets at once, batch rename, sort, and jump straight to the original file on disk.</p>
+            <p>Bring your own local or cloud AI models when you want help naming, tagging, or describing batches, with zero lock-in and plain SQL and JSON files you can always take with you.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- BEAT 4: TWO DOORS, SAME ROOM (Nano Banana s2-folders backdrop) -->
     <section class="band band-parallax band-folders" id="folders">
       <div class="band-bg" data-parallax="0.14">
         <picture>
@@ -164,47 +197,47 @@
 
       <div class="wrap folders-content">
         <div class="folders-copy">
-          <h2>Keep your folders where they already live.</h2>
-          <p class="lead-p">Visionary Vault is not trying to replace File Explorer or Finder. It behaves the same way Windows moves a file on one drive and copies it to another.</p>
+          <h2>Two doors. One room. Zero duplicate storage.</h2>
+          <p class="lead-p">Most asset apps force a bad choice: copy everything into their locked folder, or break links the second you reorganize on disk. Visionary Vault uses hardlinks like two doors opening into the exact same room.</p>
 
           <div class="analogy-rows">
             <div class="analogy-row">
-              <h3>Folders you already organize</h3>
-              <p>Stay right where you put them. No forced copying into locked folders, no extra clutter files left inside your project directories. If you rename or move a file later, Visionary Vault finds it again automatically.</p>
+              <h3>Move it, rename it, keep working normally</h3>
+              <p>Keep your files anywhere on your drive. Because the second door points to the same physical file, it takes zero extra disk space and there are no duplicates to clean up. For cloud-synced folders, seamless fallbacks kick in quietly so you never notice.</p>
             </div>
             <div class="analogy-row">
-              <h3>Screenshots, pastes, and web drops</h3>
-              <p>Loose items from your clipboard or browser get copied safely into your vault, so clearing your Downloads folder never breaks a moodboard.</p>
+              <h3>Accidental deletes stop being scary</h3>
+              <p>Delete a file in File Explorer by mistake and your second door holds the fort. Next time you open Visionary Vault, decide whether to restore it or let it go for good.</p>
             </div>
             <div class="analogy-row">
-              <h3>Coming from Eagle?</h3>
-              <p>Open your existing <code>.library</code> in read-only Ghost Mode to inspect every folder, tag, and preview safely before you move a single file.</p>
+              <h3>Contextual privacy you can inspect</h3>
+              <p>Zero silent tracking. If a feature ever benefits from optional anonymous feedback, Visionary Vault asks only at the moment you touch it and links straight to the exact open-source file on GitHub.</p>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- BEAT 4: COLOR, SHAPE & MOOD (Full-bleed ambient tint stage + true varied-aspect waterfall) -->
+    <!-- BEAT 5: COLOR, SHAPE & MOOD (10 uncropped original artworks!) -->
     <section class="band band-color" id="colors" data-tint="amber">
       <div class="color-ambient" id="colorAmbient" aria-hidden="true"></div>
       <div class="wrap-wide color-inner">
         <div class="color-header">
           <div class="color-intro">
             <h2>Rediscover work by color, shape, and mood.</h2>
-            <p>Click a swatch to tint the whole wall and surface matching references. Try <strong>Pixel</strong> and hover over the palette to feel how colors come alive in the Inspector.</p>
+            <p>Click a swatch to tint the whole wall and surface matching full-frame references. Try <strong>Pixel</strong> and hover over the palette to feel how color exploration works inside the Inspector.</p>
           </div>
 
           <div class="color-controls">
             <div class="swatch-strip" id="swatchStrip" data-shape="pixel" role="group" aria-label="Color mood filter">
-              <button class="mood-swatch is-active" type="button" data-family="all" data-tint="default" style="--sw:#d8dde6" aria-label="Show all artworks" title="All colors">
+              <button class="mood-swatch is-active" type="button" data-family="all" data-tint="default" style="--sw:#e6eaf0" aria-label="Show all artworks" title="All colors">
                 <span class="swatch-label">All</span>
               </button>
               <button class="mood-swatch" type="button" data-family="amber" data-tint="amber" data-hex="#d99a4e" style="--sw:#d99a4e" aria-label="Warm amber #d99a4e" title="Filter amber #d99a4e"></button>
-              <button class="mood-swatch" type="button" data-family="crimson" data-tint="crimson" data-hex="#b94a48" style="--sw:#b94a48" aria-label="Crimson #b94a48" title="Filter crimson #b94a48"></button>
-              <button class="mood-swatch" type="button" data-family="teal" data-tint="teal" data-hex="#50878a" style="--sw:#50878a" aria-label="Teal #50878a" title="Filter teal #50878a"></button>
-              <button class="mood-swatch" type="button" data-family="earth" data-tint="earth" data-hex="#8a7259" style="--sw:#8a7259" aria-label="Warm earth #8a7259" title="Filter earth #8a7259"></button>
-              <button class="mood-swatch" type="button" data-family="mono" data-tint="mono" data-hex="#b8c1cf" style="--sw:#b8c1cf" aria-label="Monochrome #b8c1cf" title="Filter monochrome #b8c1cf"></button>
+              <button class="mood-swatch" type="button" data-family="plum" data-tint="plum" data-hex="#8a4b91" style="--sw:#8a4b91" aria-label="Violet plum #8a4b91" title="Filter violet plum #8a4b91"></button>
+              <button class="mood-swatch" type="button" data-family="teal" data-tint="teal" data-hex="#3e6e78" style="--sw:#3e6e78" aria-label="Deep teal #3e6e78" title="Filter deep teal #3e6e78"></button>
+              <button class="mood-swatch" type="button" data-family="indigo" data-tint="indigo" data-hex="#5c68a6" style="--sw:#5c68a6" aria-label="Cool indigo #5c68a6" title="Filter cool indigo #5c68a6"></button>
+              <button class="mood-swatch" type="button" data-family="mono" data-tint="mono" data-hex="#c9ced6" style="--sw:#c9ced6" aria-label="Ink &amp; paper #c9ced6" title="Filter ink &amp; paper #c9ced6"></button>
             </div>
 
             <div class="shape-links" role="group" aria-label="Palette swatch shape">
@@ -217,90 +250,118 @@
           </div>
         </div>
 
-        <!-- True varied-aspect masonry waterfall wall (zero bordered card boxes!) -->
+        <!-- 10 full-frame, uncropped original artworks preserving exact natural aspect ratios -->
         <div class="masonry-wall" id="masonryWall">
-          <figure class="masonry-item" data-families="amber earth">
-            <img src="/assets/cards/mood-logo-wide.webp" alt="Logo explorations" loading="lazy" width="680" height="488" />
-            <figcaption>Logo explorations</figcaption>
+          <figure class="masonry-item" data-families="amber">
+            <img src="/assets/cards/art-gold-wide.webp" alt="Warm golden concept illustration" loading="lazy" />
           </figure>
-          <figure class="masonry-item" data-families="crimson mono">
-            <img src="/assets/cards/mood-pagoda-tall.webp" alt="Pagoda concept sheet" loading="lazy" width="520" height="640" />
-            <figcaption>Pagoda study</figcaption>
-          </figure>
-          <figure class="masonry-item" data-families="teal mono">
-            <img src="/assets/cards/mood-chameleon-sq.webp" alt="Chameleon ink drawing" loading="lazy" width="600" height="545" />
-            <figcaption>Ink study</figcaption>
-          </figure>
-          <figure class="masonry-item" data-families="amber earth">
-            <img src="/assets/cards/mood-salon-tall.webp" alt="Warm editorial poster" loading="lazy" width="440" height="690" />
-            <figcaption>Editorial series</figcaption>
-          </figure>
-          <figure class="masonry-item" data-families="crimson amber">
-            <img src="/assets/cards/mood-sunset-wide.webp" alt="Twilight illustration" loading="lazy" width="720" height="493" />
-            <figcaption>Twilight scene</figcaption>
+          <figure class="masonry-item" data-families="amber">
+            <img src="/assets/cards/art-rust-tall.webp" alt="Tall warm rust portrait artwork" loading="lazy" />
           </figure>
           <figure class="masonry-item" data-families="mono">
-            <img src="/assets/cards/mood-wolf-tall.webp" alt="Monochrome wolf lineart" loading="lazy" width="460" height="604" />
-            <figcaption>Linework draft</figcaption>
+            <img src="/assets/cards/art-warrior-sq.webp" alt="Monochrome warrior ink illustration" loading="lazy" />
           </figure>
-          <figure class="masonry-item" data-families="earth mono">
-            <img src="/assets/cards/mood-badger-wide.webp" alt="Badger character painting" loading="lazy" width="720" height="406" />
-            <figcaption>Character study</figcaption>
+          <figure class="masonry-item" data-families="plum">
+            <img src="/assets/cards/art-plum-wide.webp" alt="Violet plum atmospheric scene" loading="lazy" />
           </figure>
-          <figure class="masonry-item" data-families="crimson amber">
-            <img src="/assets/cards/mood-moon-sq.webp" alt="Amber night scene" loading="lazy" width="580" height="460" />
-            <figcaption>Night palette</figcaption>
+          <figure class="masonry-item" data-families="teal">
+            <img src="/assets/cards/art-teal-land.webp" alt="Deep teal twilight landscape" loading="lazy" />
+          </figure>
+          <figure class="masonry-item" data-families="amber">
+            <img src="/assets/cards/art-boy-sq.webp" alt="Warm gold character illustration" loading="lazy" />
+          </figure>
+          <figure class="masonry-item" data-families="indigo">
+            <img src="/assets/cards/art-indigo-wide.webp" alt="Cool indigo horizon scene" loading="lazy" />
+          </figure>
+          <figure class="masonry-item" data-families="mono">
+            <img src="/assets/cards/art-paper-tall.webp" alt="Soft paper ink portrait study" loading="lazy" />
+          </figure>
+          <figure class="masonry-item" data-families="amber">
+            <img src="/assets/cards/art-earth-tall.webp" alt="Warm earth tone portrait study" loading="lazy" />
+          </figure>
+          <figure class="masonry-item" data-families="plum mono">
+            <img src="/assets/cards/art-rose-tall.webp" alt="Soft rose studio portrait" loading="lazy" />
           </figure>
         </div>
 
-        <p class="salvage-line"><strong>The Salvage Yard:</strong> Delete an image you no longer need, and its color palette stays behind so a great color direction is never wasted.</p>
+        <p class="salvage-line"><strong>The Salvage Yard:</strong> Delete an image you no longer need and keep its color palette alive so a great mood direction is never lost.</p>
       </div>
     </section>
 
-    <!-- BEAT 5: BUILT FOR REAL CREATIVE LIBRARIES (open editorial, zero box walls) -->
+    <!-- BEAT 6: FORMATS & OPEN OWNERSHIP -->
     <section class="band band-formats" id="formats">
       <div class="wrap">
         <div class="editorial-intro">
           <h2>Works with the files you actually make.</h2>
-          <p>Images, videos, layered design masters, fonts, notes, and web bookmarks live side by side in one calm library.</p>
+          <p>Broad format support today and growing with every release, stored cleanly in plain open formats with zero proprietary lock-in.</p>
         </div>
 
         <p class="format-line">
           <span>Photoshop (PSD / PSB)</span>
           <span>Affinity Photo &amp; Design</span>
+          <span>Illustrator &amp; PDF</span>
           <span>SVG &amp; Vector</span>
           <span>PNG, JPG, WebP, GIF, TIFF</span>
-          <span>Illustrator &amp; PDF</span>
           <span>MP4 &amp; Video</span>
           <span>Fonts (TTF / OTF)</span>
-          <span>Markdown &amp; Text</span>
-          <span>Web Bookmarks</span>
+          <span>Markdown, Code &amp; Text</span>
+          <span>HTML &amp; Web Bookmarks</span>
           <span>Eagle Libraries</span>
         </p>
 
         <div class="three-points">
           <div class="point-col">
-            <h3>Fast past 10,000 files</h3>
-            <p>Built from the ground up to stay light on memory and smooth to scroll, even with high-resolution layered artwork.</p>
+            <h3>Zero lock-in</h3>
+            <p>Your library lives in open SQL and JSON files alongside your real media folders. Leave anytime and every tag, note, and custom field stays readable.</p>
           </div>
           <div class="point-col">
-            <h3>Private by default</h3>
-            <p>No forced accounts, no hidden uploads, no tracking. Optional smart search runs on your own machine or with your own API key.</p>
+            <h3>Annotation &amp; cropping</h3>
+            <p>Pin notes directly on images, mark frame-accurate video timelines, and crop references for quick reviews or sharing context back to an assistant.</p>
           </div>
           <div class="point-col">
-            <h3>Ready for automation</h3>
-            <p>Power users and studios can connect scripts, local tools, and AI assistants directly to their library whenever they want.</p>
+            <h3>Local or cloud AI</h3>
+            <p>Use on-device models for full offline privacy, or connect your own cloud provider whenever you want extra speed and depth.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- BEAT 6: CLEAN HAIRLINE COMPARISON -->
+    <!-- BEAT 7: ON THE ROADMAP (no fake timelines, calm and ambitious) -->
+    <section class="band band-roadmap" id="roadmap">
+      <div class="wrap">
+        <div class="editorial-intro">
+          <h2>On the roadmap.</h2>
+          <p>What we are building next, shipped as each piece earns its place. No hype, no arbitrary deadlines.</p>
+        </div>
+
+        <div class="roadmap-hero-row">
+          <h3>Your files already exist. Why not arrange them on an infinite canvas?</h3>
+          <p>Pin any reference straight from your vault onto a freeform, always-on-top reference board with zero duplicate files and zero separate app to juggle. Keep moodboards alive right beside Photoshop, Blender, Figma, or your editor.</p>
+        </div>
+
+        <div class="roadmap-list">
+          <div class="roadmap-item">
+            <h4>Browser extension</h4>
+            <p>Save full-resolution images, color palettes, and visual bookmarks from anywhere on the web in one click.</p>
+          </div>
+          <div class="roadmap-item">
+            <h4>Password &amp; passkey locking</h4>
+            <p>Lock sensitive client folders or entire vaults behind a password, with passkey support on the table.</p>
+          </div>
+          <div class="roadmap-item">
+            <h4>More creative disciplines</h4>
+            <p>Deeper tailored tools for 3D artists, DJs and audio producers, and UI/UX teams managing shared inspiration.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BEAT 8: CLEAN HAIRLINE COMPARISON -->
     <section class="band band-compare" id="compare">
       <div class="wrap">
         <div class="editorial-intro">
           <h2>How it compares.</h2>
-          <p>Made for creatives who love fast visual tools without paying for subscriptions or locking files inside proprietary folders.</p>
+          <p>Built for creatives who want fast, calm visual tools without subscriptions or locked libraries.</p>
         </div>
 
         <div class="compare-scroll">
@@ -325,41 +386,41 @@
                 <td>Free, open source</td>
               </tr>
               <tr>
-                <td>Keeps existing folders intact</td>
-                <td class="col-main">Yes</td>
+                <td>Files stay anywhere on disk</td>
+                <td class="col-main">Yes (zero duplicates)</td>
                 <td>No, copies into library</td>
                 <td>Yes</td>
                 <td>Yes</td>
                 <td>Yes</td>
               </tr>
               <tr>
-                <td>Zero sidecar clutter</td>
-                <td class="col-main">Yes</td>
-                <td>No (.info folders)</td>
-                <td>Yes</td>
-                <td>No (.xmp files)</td>
-                <td>Optional</td>
+                <td>Search on 4 GB RAM + reverse image</td>
+                <td class="col-main">Yes (optional models)</td>
+                <td>Basic / plugin</td>
+                <td>Filename &amp; tags</td>
+                <td>Metadata only</td>
+                <td>Basic similarity</td>
               </tr>
               <tr>
-                <td>Color palettes &amp; Salvage Yard</td>
+                <td>Flat relationships &amp; visual graph</td>
                 <td class="col-main">Yes</td>
-                <td>Basic color search</td>
                 <td>No</td>
                 <td>No</td>
                 <td>No</td>
+                <td>No</td>
               </tr>
               <tr>
-                <td>Speed &amp; footprint</td>
-                <td class="col-main">Native, 19 MB app</td>
-                <td>Heavy web wrapper</td>
-                <td>Desktop Python</td>
-                <td>Heavy desktop suite</td>
-                <td>Large legacy suite</td>
-              </tr>
-              <tr>
-                <td>Modern Dark &amp; Light workspace</td>
+                <td>Custom fields &amp; keybindings</td>
                 <td class="col-main">Yes</td>
-                <td>Yes</td>
+                <td>Limited</td>
+                <td>Fields only</td>
+                <td>Partial</td>
+                <td>Partial</td>
+              </tr>
+              <tr>
+                <td>Fully dockable Dark &amp; Light UI</td>
+                <td class="col-main">Yes</td>
+                <td>Fixed panels</td>
                 <td>Basic</td>
                 <td>Dark focused</td>
                 <td>Legacy UI</td>
@@ -370,7 +431,7 @@
       </div>
     </section>
 
-    <!-- BEAT 7: CLOSING FINALE (Nano Banana twilight horizon s3-finale) -->
+    <!-- BEAT 9: CLOSING FINALE (Nano Banana twilight horizon s3-finale) -->
     <section class="band band-parallax band-finale" id="download">
       <div class="band-bg" data-parallax="0.12">
         <picture>
@@ -383,7 +444,7 @@
       <div class="wrap finale-content">
         <img class="finale-logo" src="/assets/brand/vvault-logo.webp" alt="Visionary Vault logo" width="84" height="84" loading="lazy" />
         <h2>Start organizing your next project.</h2>
-        <p>Free forever, open source, built by an independent creative studio. Pick your platform below.</p>
+        <p>Free forever, bloat-free, open source, built by an independent creative studio. Pick your platform below.</p>
 
         <div class="finale-ctas">
           <a class="btn-amber btn-lg" href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_x64-setup.exe" target="_blank" rel="noreferrer" id="finalePrimaryBtn">
@@ -418,9 +479,10 @@
         <h4>Product</h4>
         <a href="#features">What you do every day</a>
         <a href="#workspace">Dark &amp; Light workspace</a>
-        <a href="#folders">Keep your folders</a>
+        <a href="#proofs">Search, graph &amp; batch</a>
+        <a href="#folders">Two doors, one room</a>
         <a href="#colors">Color &amp; mood</a>
-        <a href="#compare">How it compares</a>
+        <a href="#roadmap">Roadmap</a>
       </div>
 
       <div class="footer-col">
@@ -444,7 +506,7 @@
     </div>
   </footer>
 
-  <!-- Compact corner badge (never spans full width on desktop or mobile; reveals more on hover) -->
+  <!-- Compact corner badge (never spans full width on desktop or mobile; expands on hover) -->
   <a class="eazy-corner" href="https://studioeazy.com" target="_blank" rel="noreferrer" aria-label="vVault powered by studioEaZY. Visit studioeazy.com">
     <span class="eazy-label">powered by</span>
     <img class="eazy-wordmark" src="/assets/brand/studioeazy-wordmark.webp" alt="studioEaZY" height="15" />
