@@ -5,6 +5,7 @@
     params.get("reducedMotion") === "1" ||
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const coarsePointer = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -63,6 +64,115 @@
     });
   }
 
+  // Restraint-Gated Gyroscope Tilt ONLY on the 2.5D hero depth stage (platform-native-webdev)
+  const tiltBtn = document.getElementById("tiltToggleBtn");
+  const tiltText = document.getElementById("tiltToggleText");
+  let stopGyro = null;
+
+  function attachGyro() {
+    if (reducedMotion || !heroLayers) return null;
+    let baseBeta = null, baseGamma = null;
+    let targetX = 0, targetY = 0, curX = 0, curY = 0, rafId = 0;
+    const maxAngle = 18;
+
+    const onOrient = (e) => {
+      if (e.beta == null || e.gamma == null) return;
+      if (baseBeta === null) { baseBeta = e.beta; baseGamma = e.gamma; }
+      baseBeta += (e.beta - baseBeta) * 0.005;
+      baseGamma += (e.gamma - baseGamma) * 0.005;
+      targetX = clamp((e.gamma - baseGamma) / maxAngle, -1, 1);
+      targetY = clamp((e.beta - baseBeta) / maxAngle, -1, 1);
+    };
+
+    const tick = () => {
+      if (!document.hidden) {
+        curX += (targetX - curX) * 0.08;
+        curY += (targetY - curY) * 0.08;
+        heroLayers.style.setProperty("--tilt-x", curX.toFixed(4));
+        heroLayers.style.setProperty("--tilt-y", curY.toFixed(4));
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    window.addEventListener("deviceorientation", onOrient, { passive: true });
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      window.removeEventListener("deviceorientation", onOrient);
+      if (rafId) cancelAnimationFrame(rafId);
+      heroLayers.style.setProperty("--tilt-x", "0");
+      heroLayers.style.setProperty("--tilt-y", "0");
+    };
+  }
+
+  if (coarsePointer && !reducedMotion && "DeviceOrientationEvent" in window && tiltBtn) {
+    tiltBtn.hidden = false;
+    tiltBtn.addEventListener("click", async () => {
+      if (stopGyro) {
+        stopGyro();
+        stopGyro = null;
+        tiltBtn.classList.remove("is-active");
+        if (tiltText) tiltText.textContent = "Enable Tilt";
+        return;
+      }
+      if (typeof DeviceOrientationEvent.requestPermission === "function") {
+        try {
+          const res = await DeviceOrientationEvent.requestPermission();
+          if (res !== "granted") return;
+        } catch {
+          return;
+        }
+      }
+      stopGyro = attachGyro();
+      tiltBtn.classList.add("is-active");
+      if (tiltText) tiltText.textContent = "Tilt Active";
+    });
+  }
+
+  // Zero-re-render pointerless gaze hover (80ms dwell filter)
+  if (coarsePointer && !reducedMotion) {
+    const cards = Array.from(document.querySelectorAll(".interactive-card"));
+    const dwellTimers = new WeakMap();
+    let gazeRaf = 0;
+
+    const evalGaze = () => {
+      gazeRaf = 0;
+      const vh = window.innerHeight || 1;
+      const anchor = vh * 0.42;
+      const band = vh * 0.34;
+      for (const el of cards) {
+        const r = el.getBoundingClientRect();
+        if (r.bottom < -40 || r.top > vh + 40) {
+          el.style.setProperty("--hs-strength", "0");
+          el.style.setProperty("--hs-scale", "1");
+          el.style.setProperty("--hs-translate-y", "0px");
+          el.removeAttribute("data-hs-engaged");
+          continue;
+        }
+        const center = (r.top + r.bottom) * 0.5;
+        const s = clamp(1 - Math.abs(center - anchor) / band, 0, 1);
+        el.style.setProperty("--hs-strength", s.toFixed(3));
+        el.style.setProperty("--hs-scale", (1 + s * 0.015).toFixed(4));
+        el.style.setProperty("--hs-translate-y", `${(-s * 2).toFixed(2)}px`);
+
+        if (s > 0.72) {
+          if (!dwellTimers.has(el)) {
+            dwellTimers.set(el, setTimeout(() => {
+              el.setAttribute("data-hs-engaged", "true");
+            }, 80));
+          }
+        } else {
+          const t = dwellTimers.get(el);
+          if (t) { clearTimeout(t); dwellTimers.delete(el); }
+          el.removeAttribute("data-hs-engaged");
+        }
+      }
+    };
+
+    const scheduleGaze = () => { if (!gazeRaf) gazeRaf = requestAnimationFrame(evalGaze); };
+    window.addEventListener("scroll", scheduleGaze, { passive: true });
+    scheduleGaze();
+  }
+
   // Workspace view switcher & Dark/Light split scrubber
   const splitViewer = document.getElementById("splitViewer");
   const singleViewer = document.getElementById("singleViewer");
@@ -110,6 +220,7 @@
   document.querySelectorAll("[data-split-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
       setSplitPct(Number(btn.dataset.splitPreset));
+      if (navigator.vibrate) try { navigator.vibrate(8); } catch {}
     });
   });
 
@@ -180,6 +291,7 @@
       if (hex && hexReadout) {
         if (navigator.clipboard) navigator.clipboard.writeText(hex).catch(() => {});
         hexReadout.textContent = `Filtered & copied ${hex}`;
+        if (navigator.vibrate) try { navigator.vibrate(10); } catch {}
       } else if (hexReadout) {
         hexReadout.textContent = "Showing all artworks";
       }
