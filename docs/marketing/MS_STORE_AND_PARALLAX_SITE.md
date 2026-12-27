@@ -34,10 +34,10 @@ Key features:
 | Asset | File | Dimensions | Source |
 |---|---|---|---|
 | Store Logo | `store-logo-300x300.png` | `300x300` PNG | Nano Banana generated mark tile (`#111318`) |
-| Desktop Hero Banner | `hero-3840x2160.png` | `3840x2160` PNG | Nano Banana studio backdrop + pixel-exact Waterfall capture |
-| Screenshot 1 (Waterfall Dark) | `screenshot-1-waterfall-dark-1920x1080.png` | `1920x1080` PNG | Real `01_INSPIRATION` (`2025-08` expanded, `2025-09` collapsed, multi-select Inspector) |
-| Screenshot 2 (River Dark) | `screenshot-2-river-dark-1920x1080.png` | `1920x1080` PNG | Real `01_INSPIRATION` River mixed-aspect flow |
-| Screenshot 3 (Light Mode) | `screenshot-3-river-light-1920x1080.png` | `1920x1080` PNG | Real Light Mode with redesigned multi-select Inspector |
+| Desktop Hero Banner | `hero-3840x2160.png` | `3840x2160` PNG | 4K Nano Banana studio backdrop + 4K Lanczos-upscaled Waterfall capture |
+| Screenshot 1 (Waterfall Dark) | `screenshot-1-waterfall-dark-3840x2160.png` | `3840x2160` PNG | 4K upscaled real `01_INSPIRATION` (`2025-08` expanded, `2025-09` collapsed, multi-select Inspector) |
+| Screenshot 2 (River Dark) | `screenshot-2-river-dark-3840x2160.png` | `3840x2160` PNG | 4K upscaled real `01_INSPIRATION` River mixed-aspect flow |
+| Screenshot 3 (Light Mode) | `screenshot-3-river-light-3840x2160.png` | `3840x2160` PNG | 4K upscaled real Light Mode with redesigned multi-select Inspector |
 
 ### Microsoft Partner Center Submission Steps
 1. Sign in to [Microsoft Partner Center](https://partner.microsoft.com/dashboard) and reserve/select **Visionary Vault**.
@@ -45,9 +45,9 @@ Key features:
 3. Upload the staged assets from `docs/marketing/ms-store/`:
    - `store-logo-300x300.png`
    - `hero-3840x2160.png`
-   - `screenshot-1-waterfall-dark-1920x1080.png`
-   - `screenshot-2-river-dark-1920x1080.png`
-   - `screenshot-3-river-light-1920x1080.png`
+   - `screenshot-1-waterfall-dark-3840x2160.png`
+   - `screenshot-2-river-dark-3840x2160.png`
+   - `screenshot-3-river-light-3840x2160.png`
 4. Paste the Title, Subtitle, Short Description, and Full Store Description above.
 5. Once certification finishes and the direct `apps.microsoft.com/detail/<product-id>` URL is live, swap the pending search link in `README.md`.
 
