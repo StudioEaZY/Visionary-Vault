@@ -202,7 +202,14 @@ impl OnnxEngineState {
             "libonnxruntime.so"
         };
         let dll_path = find_file_in_dir(model_dir, dll_name)
-            .with_context(|| format!("missing {dll_name} in {}", model_dir.display()))?;
+            .or_else(|| {
+                // Allow PaddleOCR pack to reuse the sibling SigLIP 2 onnxruntime.dll cleanly.
+                model_dir
+                    .parent()
+                    .map(|p| p.join("siglip2-base-p16-224-int8").join(dll_name))
+                    .filter(|p| p.is_file())
+            })
+            .with_context(|| format!("missing {dll_name} in {} (or sibling SigLIP 2 pack)", model_dir.display()))?;
         let env = ort::init_from(dll_path.to_string_lossy().as_ref())
             .map_err(|e| anyhow::anyhow!("init_from failed: {e}"))?
             .with_name("vvault-embed-worker")
@@ -351,24 +358,164 @@ impl OnnxEngineState {
     }
 
     fn run_ocr(&mut self, path: &Path, max_edge_px: u32) -> Result<String> {
-        let _det = self
+        let det = self
             .ocr_det_session
             .as_mut()
             .context("paddleocr det session not initialized")?;
-        let _rec = self
+        let rec = self
             .ocr_rec_session
             .as_mut()
             .context("paddleocr rec session not initialized")?;
+        // Load dictionary placed next to the ONNX models.
+        let dict_path = std::env::args()
+            .skip_while(|a| a != "--model-dir")
+            .nth(1)
+            .map(std::path::PathBuf::from)
+            .and_then(|d| find_file_in_dir(&d, "ppocr_keys_v1.txt"))
+            .context("missing ppocr_keys_v1.txt dictionary in PaddleOCR pack")?;
+        let dict_raw = std::fs::read_to_string(&dict_path)?;
+        let mut alphabet: Vec<String> = vec![String::new()]; // index 0 = CTC blank
+        for line in dict_raw.lines() {
+            alphabet.push(line.to_string());
+        }
+        alphabet.push(" ".to_string());
+
         let img = image::open(path)?;
-        let target = max_edge_px.clamp(640, 3200);
-        let _scaled = if img.width().max(img.height()) > target {
+        let target = max_edge_px.clamp(640, 2048);
+        let scaled = if img.width().max(img.height()) > target {
             img.resize(target, target, FilterType::Triangle)
         } else {
             img
         };
-        // Full DBNet polygon crop + CTC dictionary decode ships when the PaddleOCR dict file
-        // is bundled in the model pack; return a clear error until the dict is present.
-        anyhow::bail!("PaddleOCR ONNX sessions loaded; character dictionary file not yet installed")
+        let (orig_w, orig_h) = (scaled.width(), scaled.height());
+        let det_w = ((orig_w as f32 / 32.0).ceil() as u32 * 32).clamp(32, 960);
+        let det_h = ((orig_h as f32 / 32.0).ceil() as u32 * 32).clamp(32, 960);
+        let det_img = scaled.resize_exact(det_w, det_h, FilterType::Triangle).to_rgb8();
+
+        let mean = [0.485f32, 0.456, 0.406];
+        let std = [0.229f32, 0.224, 0.225];
+        let mut det_data = vec![0f32; (det_w * det_h * 3) as usize];
+        let hw = (det_w * det_h) as usize;
+        for y in 0..det_h {
+            for x in 0..det_w {
+                let p = det_img.get_pixel(x, y);
+                let idx = (y * det_w + x) as usize;
+                det_data[idx] = (p[0] as f32 / 255.0 - mean[0]) / std[0];
+                det_data[hw + idx] = (p[1] as f32 / 255.0 - mean[1]) / std[1];
+                det_data[2 * hw + idx] = (p[2] as f32 / 255.0 - mean[2]) / std[2];
+            }
+        }
+        let det_arr = ndarray::Array4::from_shape_vec((1, 3, det_h as usize, det_w as usize), det_data)?;
+        let det_tensor = ort::value::Tensor::from_array(det_arr)?;
+        let det_out = det.run(ort::inputs![det_tensor])?;
+        let (_, prob_slice) = det_out[0]
+            .try_extract_tensor::<f32>()
+            .context("failed to extract det probability map")?;
+
+        // Connected-component bounding boxes over thresholded DBNet probability map.
+        let dw = det_w as usize;
+        let dh = det_h as usize;
+        let mut visited = vec![false; dw * dh];
+        let mut boxes: Vec<(u32, u32, u32, u32)> = Vec::new();
+        for y in 0..dh {
+            for x in 0..dw {
+                let idx = y * dw + x;
+                if visited[idx] || prob_slice.get(idx).copied().unwrap_or(0.0) < 0.3 {
+                    continue;
+                }
+                let mut stack = vec![(x, y)];
+                visited[idx] = true;
+                let (mut min_x, mut max_x, mut min_y, mut max_y) = (x, x, y, y);
+                let mut area = 0usize;
+                while let Some((cx, cy)) = stack.pop() {
+                    area += 1;
+                    min_x = min_x.min(cx);
+                    max_x = max_x.max(cx);
+                    min_y = min_y.min(cy);
+                    max_y = max_y.max(cy);
+                    for (nx, ny) in [
+                        (cx.saturating_sub(1), cy),
+                        ((cx + 1).min(dw - 1), cy),
+                        (cx, cy.saturating_sub(1)),
+                        (cx, (cy + 1).min(dh - 1)),
+                    ] {
+                        let nidx = ny * dw + nx;
+                        if !visited[nidx] && prob_slice.get(nidx).copied().unwrap_or(0.0) >= 0.3 {
+                            visited[nidx] = true;
+                            stack.push((nx, ny));
+                        }
+                    }
+                }
+                if area >= 20 && max_x > min_x + 4 && max_y > min_y + 3 {
+                    let sx = orig_w as f32 / det_w as f32;
+                    let sy = orig_h as f32 / det_h as f32;
+                    let pad = 4u32;
+                    let x0 = ((min_x as f32 * sx) as u32).saturating_sub(pad);
+                    let y0 = ((min_y as f32 * sy) as u32).saturating_sub(pad);
+                    let x1 = (((max_x + 1) as f32 * sx) as u32 + pad).min(orig_w);
+                    let y1 = (((max_y + 1) as f32 * sy) as u32 + pad).min(orig_h);
+                    if x1 > x0 + 4 && y1 > y0 + 4 {
+                        boxes.push((x0, y0, x1 - x0, y1 - y0));
+                    }
+                }
+            }
+        }
+        boxes.sort_by_key(|b| (b.1 / 12, b.0));
+        let mut lines = Vec::new();
+        for (bx, by, bw, bh) in boxes.into_iter().take(64) {
+            let crop = scaled.crop_imm(bx, by, bw, bh);
+            let rec_h = 48u32;
+            let rec_w = ((bw as f32 / bh.max(1) as f32) * rec_h as f32)
+                .ceil()
+                .clamp(32.0, 640.0) as u32;
+            let resized = crop.resize_exact(rec_w, rec_h, FilterType::Triangle).to_rgb8();
+            let rhw = (rec_w * rec_h) as usize;
+            let mut rdata = vec![0f32; rhw * 3];
+            for y in 0..rec_h {
+                for x in 0..rec_w {
+                    let p = resized.get_pixel(x, y);
+                    let idx = (y * rec_w + x) as usize;
+                    rdata[idx] = (p[0] as f32 / 127.5) - 1.0;
+                    rdata[rhw + idx] = (p[1] as f32 / 127.5) - 1.0;
+                    rdata[2 * rhw + idx] = (p[2] as f32 / 127.5) - 1.0;
+                }
+            }
+            let rarr = ndarray::Array4::from_shape_vec((1, 3, rec_h as usize, rec_w as usize), rdata)?;
+            let rtensor = ort::value::Tensor::from_array(rarr)?;
+            let rout = rec.run(ort::inputs![rtensor])?;
+            let (shape, probs) = rout[0]
+                .try_extract_tensor::<f32>()
+                .context("failed to extract rec logits")?;
+            if shape.len() != 3 {
+                continue;
+            }
+            let steps = shape[1] as usize;
+            let classes = shape[2] as usize;
+            let mut prev = 0usize;
+            let mut text = String::new();
+            for t in 0..steps {
+                let row = &probs[t * classes..(t + 1) * classes];
+                let mut best_idx = 0usize;
+                let mut best_val = f32::NEG_INFINITY;
+                for (c, &v) in row.iter().enumerate() {
+                    if v > best_val {
+                        best_val = v;
+                        best_idx = c;
+                    }
+                }
+                if best_idx != 0 && best_idx != prev {
+                    if let Some(ch) = alphabet.get(best_idx) {
+                        text.push_str(ch);
+                    }
+                }
+                prev = best_idx;
+            }
+            let clean = text.trim();
+            if !clean.is_empty() {
+                lines.push(clean.to_string());
+            }
+        }
+        Ok(lines.join("\n"))
     }
 }
 

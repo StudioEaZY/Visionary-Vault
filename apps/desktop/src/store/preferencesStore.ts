@@ -2,6 +2,10 @@ import { create } from 'zustand';
 import type { AnchorPoint } from '@praxis/core';
 import { DEFAULT_SHORTCUTS } from '../keyboard/shortcuts';
 import type { TrashPolicy } from '../transport';
+import {
+  ALL_MATERIAL_SHAPE_IDS,
+  type MaterialShapeId,
+} from '../styles/materialExpressiveShapes';
 
 export type PasteBehavior = 'default' | 'uncategorized' | 'ask';
 export type DensityPreference = 'comfortable' | 'compact';
@@ -10,6 +14,19 @@ export type HoverPreviewMode = 'off' | 'near-card' | 'anchored';
 export type HoverPreviewAnchor = AnchorPoint;
 export type InspectorTab = 'details' | 'tags' | 'folders' | 'ai' | 'fields' | 'properties';
 export type PaletteSwatchShape = 'pill' | 'circle' | 'rounded' | 'expressive';
+export type ExpressiveRandomizeTiming = 'per_asset' | 'per_swatch' | 'on_hover';
+
+export interface ThemeVisualOptions {
+  colorMode?: 'dark' | 'light';
+  density?: DensityPreference;
+  atmosphereEnabled?: boolean;
+  paletteSwatchShape?: PaletteSwatchShape;
+  expressiveSelectedShapes?: MaterialShapeId[];
+  expressiveRandomizeTiming?: ExpressiveRandomizeTiming;
+  expressiveAnimations?: boolean;
+  popupAlpha?: number;
+  popupBlur?: number;
+}
 
 export interface CustomThemeTokens {
   accentPrimary?: string;
@@ -42,6 +59,7 @@ export interface CustomThemeDef {
   colorMode: 'dark' | 'light';
   isAi?: boolean;
   tokens: CustomThemeTokens;
+  visualOptions?: ThemeVisualOptions;
 }
 
 export const BUILT_IN_THEMES: CustomThemeDef[] = [
@@ -144,6 +162,9 @@ interface AppPreferences {
   hoverPreviewAnchor: HoverPreviewAnchor;
   inspectorTabs: InspectorTab[];
   paletteSwatchShape: PaletteSwatchShape;
+  expressiveSelectedShapes: MaterialShapeId[];
+  expressiveRandomizeTiming: ExpressiveRandomizeTiming;
+  expressiveAnimations: boolean;
   activeThemeId: string | null;
   customThemes: CustomThemeDef[];
   shortcuts: Record<string, string>;
@@ -168,6 +189,9 @@ const DEFAULT_APP_PREFERENCES: AppPreferences = {
   hoverPreviewAnchor: 'bottom-right',
   inspectorTabs: ['details'],
   paletteSwatchShape: 'pill',
+  expressiveSelectedShapes: [...ALL_MATERIAL_SHAPE_IDS],
+  expressiveRandomizeTiming: 'per_swatch',
+  expressiveAnimations: true,
   activeThemeId: 'visionary-dark',
   customThemes: [],
   shortcuts: { ...DEFAULT_SHORTCUTS },
@@ -229,6 +253,19 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
       value.paletteSwatchShape === 'expressive'
         ? value.paletteSwatchShape
         : 'pill',
+    expressiveSelectedShapes: (() => {
+      if (!Array.isArray(value.expressiveSelectedShapes)) return [...ALL_MATERIAL_SHAPE_IDS];
+      const valid = value.expressiveSelectedShapes.filter((id): id is MaterialShapeId =>
+        ALL_MATERIAL_SHAPE_IDS.includes(id as MaterialShapeId),
+      );
+      return valid.length > 0 ? Array.from(new Set(valid)) : [...ALL_MATERIAL_SHAPE_IDS];
+    })(),
+    expressiveRandomizeTiming:
+      value.expressiveRandomizeTiming === 'per_asset' ||
+      value.expressiveRandomizeTiming === 'on_hover'
+        ? value.expressiveRandomizeTiming
+        : 'per_swatch',
+    expressiveAnimations: value.expressiveAnimations !== false,
     activeThemeId: typeof value.activeThemeId === 'string' ? value.activeThemeId : 'visionary-dark',
     customThemes: Array.isArray(value.customThemes)
       ? value.customThemes.filter(

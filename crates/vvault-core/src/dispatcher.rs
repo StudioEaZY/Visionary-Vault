@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::params;
 use serde_json::{json, Value};
 
-use crate::db::{refresh_entry_fts, VaultDb};
+use crate::db::{refresh_entries_fts_batch, refresh_entry_fts, VaultDb};
 use crate::eagle::{
     audit_eagle_cleanup, execute_eagle_cleanup, inspect_eagle_library, port_eagle_library,
 };
@@ -301,6 +301,20 @@ impl Dispatcher {
                     None,
                 ))
             }
+            VaultMessage::Internal(InternalAction::RefreshFtsBatch { entry_ids }) => {
+                if let Some(ref vault) = self.db {
+                    refresh_entries_fts_batch(&vault.writer, &entry_ids)?;
+                }
+                Ok((
+                    json!({ "fts_refreshed_count": entry_ids.len() }),
+                    StateDelta {
+                        updated_entry_ids: entry_ids,
+                        ..Default::default()
+                    },
+                    vec![],
+                    None,
+                ))
+            }
             VaultMessage::Internal(InternalAction::BatchIndexed { root_id, count }) => Ok((
                 json!({ "root_id": root_id, "indexed": count }),
                 StateDelta {
@@ -424,7 +438,7 @@ pub fn resolve_asset_file_for_db(
         return Ok(None);
     };
     if let (Some(abs), Some(rel)) = (abs_path, rel_path) {
-        let full = PathBuf::from(abs).join(rel);
+        let full = crate::storage::join_normalized_path(&abs, &rel);
         if full.is_file() {
             return Ok(Some((full, ext)));
         }
@@ -436,6 +450,23 @@ pub fn resolve_asset_file_for_db(
         }
     }
     Ok(None)
+}
+
+/// Fast cache-only thumbnail lookup (zero image decoding, zero shell COM calls).
+/// Used by `THUMB_SERVE_POOL` so uncached heavy assets never starve cached thumbnails.
+pub fn resolve_thumb_cached_only_for_db(
+    vault: &VaultDb,
+    entry_id: i64,
+) -> Result<Option<PathBuf>, CoreError> {
+    let thumb_key: Option<String> = vault
+        .reader
+        .query_row(
+            "SELECT COALESCE(quick_hash_blake3, CAST(id AS TEXT)) FROM entries WHERE id = ?1",
+            params![entry_id],
+            |r| r.get(0),
+        )
+        .ok();
+    Ok(thumb_key.and_then(|k| crate::storage::resolve_existing_thumb(&vault.vault_dir, &k)))
 }
 
 pub fn resolve_asset_file_for_dir(
@@ -470,7 +501,7 @@ pub fn resolve_thumb_file_for_db(
 
     let disk_candidate = root_abs
         .zip(rel_path)
-        .map(|(abs, rel)| PathBuf::from(abs).join(rel))
+        .map(|(abs, rel)| crate::storage::join_normalized_path(&abs, &rel))
         .filter(|p| p.is_file())
         .or_else(|| {
             shadow_rel

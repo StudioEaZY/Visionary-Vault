@@ -112,6 +112,25 @@ class TauriTransport implements VaultTransport {
     return invoke<string>('vvault_open_crash_log');
   }
 
+  checkUpdate(includePrerelease = true): Promise<import('./types').UpdateCheckResultDto> {
+    return invoke<import('./types').UpdateCheckResultDto>('vvault_check_update', {
+      includePrerelease,
+    });
+  }
+
+  downloadInstallUpdate(
+    downloadUrl: string,
+    expectedSha256?: string | null,
+  ): Promise<{ launched: boolean; path: string; bytes: number; sha256: string }> {
+    return invoke<{ launched: boolean; path: string; bytes: number; sha256: string }>(
+      'vvault_download_install_update',
+      {
+        downloadUrl,
+        expectedSha256: expectedSha256 ?? null,
+      },
+    );
+  }
+
   async startScan(
     rootId?: number,
     onProgress?: (status: ScanJobStatusDto) => void,
@@ -351,6 +370,27 @@ class HttpVaultTransport implements VaultTransport {
 
   async openCrashLog(): Promise<string | null> {
     return null;
+  }
+
+  async checkUpdate(): Promise<import('./types').UpdateCheckResultDto> {
+    return {
+      channel: 'github',
+      is_msix: false,
+      update_available: false,
+      current_version: '0.1.0',
+      latest_version: '0.1.0',
+      release_notes: 'Update checks run in Desktop mode.',
+      html_url: 'https://github.com/StudioEaZY/Visionary-Vault/releases',
+    };
+  }
+
+  async downloadInstallUpdate(): Promise<{
+    launched: boolean;
+    path: string;
+    bytes: number;
+    sha256: string;
+  }> {
+    throw new Error('Installer download is available in Desktop mode');
   }
 }
 

@@ -121,6 +121,7 @@ const styles = stylex.create({
 
 export interface TimelineAnnotationBarProps {
   durationMs: number;
+  liveCurrentMs?: number;
   comments: EntryCommentDto[];
   onAdd: (payload: {
     text: string;
@@ -131,14 +132,17 @@ export interface TimelineAnnotationBarProps {
   }) => Promise<void>;
   onDelete: (commentId: string) => Promise<void>;
   onJumpToMs?: (ms: number) => void;
+  onTogglePlay?: () => void;
 }
 
 export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
   durationMs,
+  liveCurrentMs,
   comments,
   onAdd,
   onDelete,
   onJumpToMs,
+  onTogglePlay,
 }) => {
   const effectiveDuration = Math.max(durationMs || 60_000, 1_000);
   const [fps, setFps] = useState(24);
@@ -147,6 +151,59 @@ export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
   const [outMs, setOutMs] = useState<number | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+
+  React.useEffect(() => {
+    if (typeof liveCurrentMs === 'number' && Number.isFinite(liveCurrentMs)) {
+      setCurrentMs(Math.max(0, Math.min(effectiveDuration, liveCurrentMs)));
+    }
+  }, [liveCurrentMs, effectiveDuration]);
+
+  React.useEffect(() => {
+    const stepMs = Math.round(1000 / fps);
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      if (e.key === 'j' || e.key === 'J') {
+        const next = Math.max(0, currentMs - 5000);
+        setCurrentMs(next);
+        onJumpToMs?.(next);
+      } else if (e.key === 'l' || e.key === 'L') {
+        const next = Math.min(effectiveDuration, currentMs + 5000);
+        setCurrentMs(next);
+        onJumpToMs?.(next);
+      } else if (e.key === 'k' || e.key === 'K') {
+        onTogglePlay?.();
+      } else if (e.key === ',') {
+        const next = Math.max(0, currentMs - stepMs);
+        setCurrentMs(next);
+        onJumpToMs?.(next);
+      } else if (e.key === '.') {
+        const next = Math.min(effectiveDuration, currentMs + stepMs);
+        setCurrentMs(next);
+        onJumpToMs?.(next);
+      } else if (e.key === 'i' || e.key === 'I') {
+        setInMs(currentMs);
+      } else if (e.key === 'o' || e.key === 'O') {
+        setOutMs(currentMs);
+      } else if (e.key === 'm' || e.key === 'M') {
+        setDraft((d) => d || 'Marker');
+      } else if (e.shiftKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const next = Math.max(0, currentMs - 1000);
+        setCurrentMs(next);
+        onJumpToMs?.(next);
+      } else if (e.shiftKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        const next = Math.min(effectiveDuration, currentMs + 1000);
+        setCurrentMs(next);
+        onJumpToMs?.(next);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [currentMs, effectiveDuration, fps, onJumpToMs, onTogglePlay]);
 
   const timelineComments = useMemo(
     () => comments.filter((c) => typeof c.time_start_ms === 'number'),

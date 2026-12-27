@@ -124,10 +124,12 @@ fn parse_hybrid_query(input: &str) -> Result<ParsedHybridQuery, CoreError> {
                     }
                     "field" => {
                         if let Some((fk, fv)) = clean_val.split_once('=') {
-                            parsed
-                                .field_filters
-                                .push((fk.trim().to_string(), fv.trim().to_string()));
-                            continue;
+                            let clean_k = fk.trim().trim_matches('"').to_string();
+                            let clean_v = fv.trim().trim_matches('"').to_string();
+                            if !clean_k.is_empty() && !clean_v.is_empty() {
+                                parsed.field_filters.push((clean_k, clean_v));
+                                continue;
+                            }
                         }
                     }
                     _ => {}
@@ -202,6 +204,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 group_by,
                 search_mode,
                 skip_semantic,
+                custom_fields,
             } = *params;
             let capped_limit = limit.clamp(1, 500) as i64;
             let req_mode = search_mode
@@ -372,6 +375,92 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 ));
             }
 
+            if let Some(ref cf_list) = custom_fields {
+                for cf in cf_list {
+                    let key = cf.key.trim();
+                    let val = cf.value.trim();
+                    if key.is_empty() {
+                        continue;
+                    }
+                    let op = cf
+                        .op
+                        .as_deref()
+                        .unwrap_or("contains")
+                        .trim()
+                        .to_ascii_lowercase();
+                    if op == "exists" {
+                        let k_idx = bind_params.len() + 1;
+                        bind_params.push(SqlValue::Text(key.to_string()));
+                        wheres.push(format!(
+                            "EXISTS (
+                                SELECT 1 FROM entry_fields ef
+                                JOIN field_defs fd ON fd.id = ef.field_def_id
+                                WHERE ef.entry_id = e.id
+                                  AND (LOWER(fd.key) = LOWER(?{k_idx}) OR LOWER(fd.label) = LOWER(?{k_idx}))
+                                  AND TRIM(ef.value_json) NOT IN ('', '\"\"', 'null')
+                            )"
+                        ));
+                        continue;
+                    }
+                    if val.is_empty() {
+                        continue;
+                    }
+                    if matches!(op.as_str(), "gt" | "gte" | "lt" | "lte") {
+                        if let Ok(num) = val.parse::<f64>() {
+                            let cmp = match op.as_str() {
+                                "gt" => ">",
+                                "gte" => ">=",
+                                "lt" => "<",
+                                _ => "<=",
+                            };
+                            let k_idx = bind_params.len() + 1;
+                            let v_idx = bind_params.len() + 2;
+                            bind_params.push(SqlValue::Text(key.to_string()));
+                            bind_params.push(SqlValue::Real(num));
+                            wheres.push(format!(
+                                "EXISTS (
+                                    SELECT 1 FROM entry_fields ef
+                                    JOIN field_defs fd ON fd.id = ef.field_def_id
+                                    WHERE ef.entry_id = e.id
+                                      AND (LOWER(fd.key) = LOWER(?{k_idx}) OR LOWER(fd.label) = LOWER(?{k_idx}))
+                                      AND CAST(REPLACE(ef.value_json, '\"', '') AS REAL) {cmp} ?{v_idx}
+                                )"
+                            ));
+                            continue;
+                        }
+                    }
+                    let k_idx = bind_params.len() + 1;
+                    let v_idx = bind_params.len() + 2;
+                    bind_params.push(SqlValue::Text(key.to_string()));
+                    if op == "eq" {
+                        let json_like = format!("\"{val}\"");
+                        bind_params.push(SqlValue::Text(json_like));
+                        let raw_idx = bind_params.len() + 1;
+                        bind_params.push(SqlValue::Text(val.to_string()));
+                        wheres.push(format!(
+                            "EXISTS (
+                                SELECT 1 FROM entry_fields ef
+                                JOIN field_defs fd ON fd.id = ef.field_def_id
+                                WHERE ef.entry_id = e.id
+                                  AND (LOWER(fd.key) = LOWER(?{k_idx}) OR LOWER(fd.label) = LOWER(?{k_idx}))
+                                  AND (LOWER(ef.value_json) = LOWER(?{v_idx}) OR LOWER(ef.value_json) = LOWER(?{raw_idx}))
+                            )"
+                        ));
+                    } else {
+                        bind_params.push(SqlValue::Text(format!("%{val}%")));
+                        wheres.push(format!(
+                            "EXISTS (
+                                SELECT 1 FROM entry_fields ef
+                                JOIN field_defs fd ON fd.id = ef.field_def_id
+                                WHERE ef.entry_id = e.id
+                                  AND (LOWER(fd.key) = LOWER(?{k_idx}) OR LOWER(fd.label) = LOWER(?{k_idx}))
+                                  AND LOWER(ef.value_json) LIKE LOWER(?{v_idx})
+                            )"
+                        ));
+                    }
+                }
+            }
+
             // Perceptual OKLab color tolerance filter
             if let Some(ref hex) = color_hex {
                 let (_, _, _, tl, ta, tb) = hex_to_rgb_oklab(hex)?;
@@ -505,6 +594,10 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                     "ASC"
                 };
                 format!("ORDER BY ({g_key_sql}) {g_dir}, {order_col} {order_dir}, e.id {order_dir}")
+            } else if parsed.fts_expr.is_some()
+                && matches!(sort_field.as_deref(), None | Some("") | Some("relevance"))
+            {
+                "ORDER BY bm25(entries_fts) ASC, e.modified_at DESC, e.id DESC".to_string()
             } else if sort_field.as_deref() == Some("random") {
                 let seed = (sort_seed.unwrap_or(1) % 2_147_483_647).max(1);
                 format!(
@@ -617,6 +710,88 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 },
             );
 
+            // Compute allowed entry set for non-text filters so fuzzy and semantic lanes respect active filters.
+            let has_non_text_filters = special_view.is_some()
+                || !target_folder_ids.is_empty()
+                || !all_inc_tags.is_empty()
+                || !parsed.exclude_tags.is_empty()
+                || !all_exts.is_empty()
+                || !parsed.path_globs.is_empty()
+                || !parsed.field_filters.is_empty()
+                || custom_fields.as_ref().is_some_and(|v| !v.is_empty())
+                || color_hex.is_some()
+                || shape.is_some()
+                || min_width.is_some()
+                || max_width.is_some()
+                || min_height.is_some()
+                || max_height.is_some()
+                || min_size_bytes.is_some()
+                || max_size_bytes.is_some()
+                || has_note.is_some()
+                || has_links.is_some()
+                || has_comments.is_some();
+
+            let load_allowed_ids = || -> Option<std::collections::HashSet<i64>> {
+                if !has_non_text_filters {
+                    return None;
+                }
+                let base_joins = joins
+                    .iter()
+                    .filter(|j| !j.contains("entries_fts"))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let base_wheres = wheres
+                    .iter()
+                    .filter(|w| !w.contains("entries_fts"))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                // Rebuild bind params without FTS bindings by stripping leading MATCH params.
+                let fts_bind_count = usize::from(parsed.fts_expr.is_some()) + parsed.excluded_fts_terms.len();
+                let mut f_params: Vec<SqlValue> = Vec::new();
+                let mut adjusted_wheres = base_wheres.clone();
+                if fts_bind_count > 0 && bind_params.len() >= fts_bind_count {
+                    f_params.extend_from_slice(&bind_params[fts_bind_count..]);
+                    // Shift placeholder indices ?N -> ?(N - fts_bind_count)
+                    let mut shifted = String::with_capacity(adjusted_wheres.len());
+                    let bytes = adjusted_wheres.as_bytes();
+                    let mut i = 0;
+                    while i < bytes.len() {
+                        if bytes[i] == b'?' {
+                            let start = i + 1;
+                            let mut end = start;
+                            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                                end += 1;
+                            }
+                            if end > start {
+                                if let Ok(n) = adjusted_wheres[start..end].parse::<usize>() {
+                                    if n > fts_bind_count {
+                                        shifted.push('?');
+                                        shifted.push_str(&(n - fts_bind_count).to_string());
+                                        i = end;
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        shifted.push(bytes[i] as char);
+                        i += 1;
+                    }
+                    adjusted_wheres = shifted;
+                } else {
+                    f_params.clone_from(&bind_params);
+                }
+                let f_sql = format!("{cte_sql}SELECT e.id FROM entries e {base_joins} WHERE {adjusted_wheres}");
+                let mut stmt = vault.reader.prepare(&f_sql).ok()?;
+                let set: std::collections::HashSet<i64> = stmt
+                    .query_map(rusqlite::params_from_iter(f_params.iter()), |r| r.get::<_, i64>(0))
+                    .ok()?
+                    .flatten()
+                    .collect();
+                Some(set)
+            };
+
             // Live RaBitQ hybrid fusion when semantic mode/routing is active and local text worker is installed.
             if !skip_semantic.unwrap_or(false)
                 && semantic_available
@@ -626,15 +801,20 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 && group_expr.is_none()
             {
                 if let Some(q_vec) = crate::handlers::semantic::embed_text_via_worker(raw_text) {
+                    let allowed_ids = load_allowed_ids();
                     let model_id = crate::handlers::semantic::DEFAULT_SIGLIP_MODEL_ID;
-                    let semantic_ids = run_rabitq_search(
+                    let raw_sem_limit = if allowed_ids.is_some() { 260 } else { (capped_limit as usize + offset as usize).max(60) };
+                    let mut semantic_ids = run_rabitq_search(
                         &vault.reader,
                         &q_vec,
                         model_id,
                         None,
                         &tuning,
-                        (capped_limit as usize + offset as usize).max(60),
+                        raw_sem_limit,
                     )?;
+                    if let Some(ref allowed) = allowed_ids {
+                        semantic_ids.retain(|id| allowed.contains(id));
+                    }
                     if !semantic_ids.is_empty() {
                         let exact_ids: Vec<i64> = if total_count > 0 {
                             let esql = format!(
@@ -655,17 +835,21 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                         } else {
                             vec![]
                         };
-                        let fuzzy_ids = if route.w_fuzzy > 0.0 {
+                        let mut fuzzy_ids = if route.w_fuzzy > 0.0 {
                             run_fuzzy_and_trigram_search(
                                 &vault.reader,
+                                &vault.vault_dir,
                                 raw_text,
                                 &tuning,
-                                120,
+                                if allowed_ids.is_some() { 260 } else { 120 },
                             )
                             .unwrap_or_default()
                         } else {
                             vec![]
                         };
+                        if let Some(ref allowed) = allowed_ids {
+                            fuzzy_ids.retain(|id| allowed.contains(id));
+                        }
                         let mut fused = vvault_brain::fuse_rrf(
                             &[
                                 (route.w_exact, exact_ids),
@@ -682,6 +866,14 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                             route.w_graph_boost,
                             tuning.rrf_k,
                         );
+                        // Confidence drop-off cutoff: prune tail noise below 32% of top fused score
+                        // when we already have enough strong matches.
+                        if fused.len() > 24 {
+                            let top_score = fused[0].1;
+                            let floor = top_score * 0.32;
+                            let keep = fused.iter().take_while(|x| x.1 >= floor).count().max(24);
+                            fused.truncate(keep);
+                        }
                         let h_total = fused.len() as i64;
                         let start = (offset as usize).min(fused.len());
                         let end = (start + capped_limit as usize).min(fused.len());
@@ -706,12 +898,17 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 && (req_mode == "fuzzy"
                     || (req_mode != "exact" && total_count == 0 && route.w_fuzzy > 0.0));
             if should_fuzzy_rescue {
-                let fuzzy_ids = run_fuzzy_and_trigram_search(
+                let allowed_ids = load_allowed_ids();
+                let mut fuzzy_ids = run_fuzzy_and_trigram_search(
                     &vault.reader,
+                    &vault.vault_dir,
                     raw_text,
                     &tuning,
-                    capped_limit as usize + offset as usize,
+                    if allowed_ids.is_some() { 300 } else { capped_limit as usize + offset as usize },
                 )?;
+                if let Some(ref allowed) = allowed_ids {
+                    fuzzy_ids.retain(|id| allowed.contains(id));
+                }
                 if !fuzzy_ids.is_empty() {
                     let f_total = fuzzy_ids.len() as i64;
                     let start = (offset as usize).min(fuzzy_ids.len());
@@ -1034,16 +1231,25 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 .collect::<Result<Vec<_>, _>>()?;
 
             let mut color_stmt = vault.reader.prepare(
-                "SELECT ep.hex
+                "SELECT ep.hex, ep.l, ep.a, ep.b_ok, COUNT(*) AS cnt
                  FROM entry_palettes ep
                  JOIN entries e ON e.id = ep.entry_id AND e.deletion_date IS NULL
-                 GROUP BY ep.hex
-                 ORDER BY COUNT(*) DESC
-                 LIMIT 16",
+                 GROUP BY LOWER(ep.hex)
+                 ORDER BY cnt DESC
+                 LIMIT 240",
             )?;
-            let common_colors: Vec<String> = color_stmt
-                .query_map([], |r| r.get::<_, String>(0))?
+            let raw_colors: Vec<(String, f64, f64, f64, i64)> = color_stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, f64>(1)?,
+                        r.get::<_, f64>(2)?,
+                        r.get::<_, f64>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                })?
                 .collect::<Result<Vec<_>, _>>()?;
+            let common_colors = cluster_common_colors_oklab(&raw_colors, 16, 0.11);
 
             Ok(json!({
                 "total_active": total_active,
@@ -1072,23 +1278,65 @@ fn load_brain_tuning(conn: &rusqlite::Connection) -> vvault_brain::BrainTuningCo
     .unwrap_or_default()
 }
 
-fn run_fuzzy_and_trigram_search(
+struct CachedFuzzyVocab {
+    vault_key: String,
+    max_edit_distance: usize,
+    counts: (i64, i64, i64),
+    built_at: std::time::Instant,
+    vocab: vvault_brain::FuzzyVocab,
+}
+
+static FUZZY_VOCAB_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<CachedFuzzyVocab>>> =
+    std::sync::OnceLock::new();
+
+fn build_or_get_fuzzy_vocab(
     conn: &rusqlite::Connection,
-    raw_query: &str,
-    tuning: &vvault_brain::BrainTuningConfig,
-    limit: usize,
-) -> Result<Vec<i64>, CoreError> {
-    let mut vocab = vvault_brain::FuzzyVocab::new(tuning.max_edit_distance);
-    if let Ok(mut stmt) = conn.prepare("SELECT title, filename, COALESCE(note, ''), COALESCE(ocr_text, '') FROM entries WHERE deletion_date IS NULL LIMIT 20000") {
+    vault_dir: &std::path::Path,
+    max_edit_distance: usize,
+) -> vvault_brain::FuzzyVocab {
+    let vault_key = vault_dir.to_string_lossy().to_string();
+    let e_cnt: i64 = conn
+        .query_row("SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL", [], |r| r.get(0))
+        .unwrap_or(0);
+    let t_cnt: i64 = conn
+        .query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0))
+        .unwrap_or(0);
+    let f_cnt: i64 = conn
+        .query_row("SELECT COUNT(*) FROM folders WHERE deletion_date IS NULL", [], |r| r.get(0))
+        .unwrap_or(0);
+    let counts = (e_cnt, t_cnt, f_cnt);
+
+    let cache = FUZZY_VOCAB_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(ref c) = *guard {
+            if c.vault_key == vault_key
+                && c.max_edit_distance == max_edit_distance
+                && c.counts == counts
+                && c.built_at.elapsed() < std::time::Duration::from_secs(60)
+            {
+                return c.vocab.clone();
+            }
+        }
+    }
+
+    let mut vocab = vvault_brain::FuzzyVocab::new(max_edit_distance);
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT e.title, e.filename, COALESCE(e.note, ''), COALESCE(e.ocr_text, ''), COALESCE(ak.summary, '')
+         FROM entries e
+         LEFT JOIN entry_ai_knowledge ak ON ak.entry_id = e.id
+         WHERE e.deletion_date IS NULL
+         LIMIT 20000",
+    ) {
         if let Ok(rows) = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
             ))
         }) {
-            for (t, f, n, o) in rows.flatten() {
+            for (t, f, n, o, a) in rows.flatten() {
                 vocab.insert_text(&t);
                 vocab.insert_text(&f);
                 if !n.is_empty() {
@@ -1096,6 +1344,9 @@ fn run_fuzzy_and_trigram_search(
                 }
                 if !o.is_empty() {
                     vocab.insert_text(&o);
+                }
+                if !a.is_empty() {
+                    vocab.insert_text(&a);
                 }
             }
         }
@@ -1114,6 +1365,108 @@ fn run_fuzzy_and_trigram_search(
             }
         }
     }
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(CachedFuzzyVocab {
+            vault_key,
+            max_edit_distance,
+            counts,
+            built_at: std::time::Instant::now(),
+            vocab: vocab.clone(),
+        });
+    }
+    vocab
+}
+
+pub fn cluster_common_colors_oklab(
+    raw: &[(String, f64, f64, f64, i64)],
+    max_colors: usize,
+    min_dist: f64,
+) -> Vec<String> {
+    if raw.is_empty() || max_colors == 0 {
+        return vec![];
+    }
+    let min_sq = min_dist * min_dist;
+    struct Cluster {
+        hex: String,
+        l: f64,
+        a: f64,
+        b: f64,
+        count: i64,
+    }
+    let mut clusters: Vec<Cluster> = Vec::new();
+    for (hex, l, a, b, cnt) in raw {
+        if let Some(c) = clusters.iter_mut().find(|c| {
+            let dl = c.l - l;
+            let da = c.a - a;
+            let db = c.b - b;
+            dl * dl + da * da + db * db <= min_sq
+        }) {
+            c.count += *cnt;
+        } else {
+            clusters.push(Cluster {
+                hex: hex.clone(),
+                l: *l,
+                a: *a,
+                b: *b,
+                count: *cnt,
+            });
+        }
+    }
+    // Sort by frequency first, take top pool, then pick most contrasty/diverse start.
+    clusters.sort_by_key(|x| std::cmp::Reverse(x.count));
+    clusters.truncate(max_colors * 2);
+    if clusters.is_empty() {
+        return vec![];
+    }
+    // Start with the highest-chroma frequent color so neutrals do not dominate slot 1.
+    let mut remaining = clusters;
+    let first_idx = remaining
+        .iter()
+        .enumerate()
+        .max_by(|(_, x), (_, y)| {
+            let cx = (x.a * x.a + x.b * x.b).sqrt() * (x.count as f64).ln_1p();
+            let cy = (y.a * y.a + y.b * y.b).sqrt() * (y.count as f64).ln_1p();
+            cx.partial_cmp(&cy).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let mut picked: Vec<Cluster> = vec![remaining.remove(first_idx)];
+    while picked.len() < max_colors && !remaining.is_empty() {
+        // Greedy farthest-point weighted gently by log count for visual contrast across the bar.
+        let next_idx = remaining
+            .iter()
+            .enumerate()
+            .max_by(|(_, x), (_, y)| {
+                let dx = picked
+                    .iter()
+                    .map(|p| (p.l - x.l).powi(2) + (p.a - x.a).powi(2) + (p.b - x.b).powi(2))
+                    .fold(f64::MAX, f64::min)
+                    .sqrt();
+                let dy = picked
+                    .iter()
+                    .map(|p| (p.l - y.l).powi(2) + (p.a - y.a).powi(2) + (p.b - y.b).powi(2))
+                    .fold(f64::MAX, f64::min)
+                    .sqrt();
+                let sx = dx * (1.0 + 0.12 * (x.count as f64).ln_1p());
+                let sy = dy * (1.0 + 0.12 * (y.count as f64).ln_1p());
+                sx.partial_cmp(&sy).unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        picked.push(remaining.remove(next_idx));
+    }
+    picked.into_iter().map(|c| c.hex).collect()
+}
+
+fn run_fuzzy_and_trigram_search(
+    conn: &rusqlite::Connection,
+    vault_dir: &std::path::Path,
+    raw_query: &str,
+    tuning: &vvault_brain::BrainTuningConfig,
+    limit: usize,
+) -> Result<Vec<i64>, CoreError> {
+    let vocab = build_or_get_fuzzy_vocab(conn, vault_dir, tuning.max_edit_distance);
 
     let mut expanded_terms: Vec<String> = Vec::new();
     let mut color_query_hexes: Vec<String> = Vec::new();
@@ -1149,9 +1502,9 @@ fn run_fuzzy_and_trigram_search(
                 "SELECT DISTINCT e.id FROM entries e
                  JOIN entry_palettes ep ON ep.entry_id = e.id
                  WHERE e.deletion_date IS NULL
-                   AND ((ep.oklab_l - ?1)*(ep.oklab_l - ?1)
-                      + (ep.oklab_a - ?2)*(ep.oklab_a - ?2)
-                      + (ep.oklab_b - ?3)*(ep.oklab_b - ?3)) <= ?4
+                   AND ((ep.l - ?1)*(ep.l - ?1)
+                      + (ep.a - ?2)*(ep.a - ?2)
+                      + (ep.b_ok - ?3)*(ep.b_ok - ?3)) <= ?4
                  LIMIT ?5",
             ) {
                 if let Ok(rows) = stmt.query_map(rusqlite::params![tl, ta, tb, max_sq, limit as i64], |r| r.get::<_, i64>(0)) {

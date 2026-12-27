@@ -111,6 +111,18 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
   const [status, setStatus] = useState<SemanticModelStatusDto | null>(null);
   const [busyPack, setBusyPack] = useState<string | null>(null);
   const [indexBusy, setIndexBusy] = useState(false);
+  const [clearHashes, setClearHashes] = useState(false);
+  const [autoIndex, setAutoIndex] = useState(true);
+  const [cloudMaxImages, setCloudMaxImages] = useState(32);
+  const [cloudMaxTokens, setCloudMaxTokens] = useState(10000);
+  const [cloudEstimate, setCloudEstimate] = useState<{
+    candidate_count: number;
+    sheet_count: number;
+    grid: string;
+    estimated_tokens: number;
+    tokens_per_image_est: number;
+  } | null>(null);
+  const [cloudBusy, setCloudBusy] = useState(false);
   const [ramPreset, setRamPreset] = useState<RamPreset>('balanced_8gb');
   const [ocrEngine, setOcrEngine] = useState<OcrEngineId>('winrt');
   const [dlProgress, setDlProgress] = useState<{
@@ -264,7 +276,7 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
     }
   };
 
-  const handleSaveSetting = async (key: string, value: string) => {
+  const handleSaveSetting = async (key: string, value: string | boolean) => {
     if (!vaultOpen) return;
     try {
       await vaultTransport.dispatch('settings.set', {
@@ -273,6 +285,88 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
       });
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleReindexAll = async () => {
+    setIndexBusy(true);
+    try {
+      const out = await vaultTransport.dispatch<{
+        enqueued_count?: number;
+        status?: SemanticModelStatusDto;
+      }>('semantic.reindex_all', { include_visual_hashes: clearHashes });
+      if (out.payload.status) setStatus(out.payload.status);
+      addToast(`Cleared old vectors and queued ${out.payload.enqueued_count ?? 0} asset(s)`, 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setIndexBusy(false);
+    }
+  };
+
+  const handleClearIndex = async () => {
+    setIndexBusy(true);
+    try {
+      const out = await vaultTransport.dispatch<{
+        embeddings_deleted?: number;
+        queue_deleted?: number;
+        visual_hashes_deleted?: number;
+        status?: SemanticModelStatusDto;
+      }>('semantic.clear_index', { include_visual_hashes: clearHashes });
+      if (out.payload.status) setStatus(out.payload.status);
+      addToast(
+        `Deleted ${out.payload.embeddings_deleted ?? 0} vectors and ${out.payload.queue_deleted ?? 0} queue rows`,
+        'info',
+      );
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setIndexBusy(false);
+    }
+  };
+
+  const handleCloudEstimate = async () => {
+    setCloudBusy(true);
+    try {
+      const res = await vaultTransport.query<{
+        candidate_count: number;
+        sheet_count: number;
+        grid: string;
+        estimated_tokens: number;
+        tokens_per_image_est: number;
+      }>('ai.cloud_enrich_estimate', {
+        max_images: Math.max(1, Math.min(256, cloudMaxImages)),
+        only_sparse: true,
+      });
+      setCloudEstimate(res);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCloudEnrich = async () => {
+    setCloudBusy(true);
+    try {
+      const res = await vaultTransport.query<{
+        enriched_count?: number;
+        sheets_sent?: number;
+        estimated_tokens_used?: number;
+      }>('ai.cloud_enrich_batch', {
+        max_images: Math.max(1, Math.min(256, cloudMaxImages)),
+        max_tokens: Math.max(500, Math.min(200000, cloudMaxTokens)),
+        only_sparse: true,
+      });
+      addToast(
+        `Enriched ${res.enriched_count ?? 0} asset(s) across ${res.sheets_sent ?? 0} sheet(s) (~${res.estimated_tokens_used ?? 0} tokens)`,
+        'success',
+      );
+      setCloudEstimate(null);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setCloudBusy(false);
     }
   };
 
@@ -435,7 +529,129 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
               onClick={() => void handleStartIndex()}
             />
           )}
+          <PraxisButton
+            label="Re-index All"
+            variant="secondary"
+            icon={<RefreshCw size={12} />}
+            isDisabled={!vaultOpen || indexBusy}
+            onClick={() => void handleReindexAll()}
+          />
+          <PraxisButton
+            label="Delete Index Data"
+            variant="ghost"
+            icon={<Trash2 size={12} />}
+            isDisabled={!vaultOpen || indexBusy}
+            onClick={() => void handleClearIndex()}
+          />
         </div>
+      </div>
+
+      <div {...stylex.props(styles.rowBetween)}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={autoIndex}
+            onChange={(e) => {
+              setAutoIndex(e.target.checked);
+              void handleSaveSetting('semantic_auto_index', e.target.checked);
+            }}
+          />
+          <PraxisText size="xs" color="secondary">
+            Auto-index when models are ready and files change
+          </PraxisText>
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={clearHashes}
+            onChange={(e) => setClearHashes(e.target.checked)}
+          />
+          <PraxisText size="xs" color="secondary">
+            Include visual PDQ hashes when clearing/re-indexing
+          </PraxisText>
+        </label>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+          padding: '9px 10px',
+          borderRadius: 8,
+          border: `1px solid ${praxisVars.borderSubtle}`,
+          backgroundColor: praxisVars.surfacePanel,
+        }}
+      >
+        <div {...stylex.props(styles.rowBetween)}>
+          <PraxisText size="xs" weight="semibold">
+            Optional Cloud Handoff (4x4 Contact Sheets)
+          </PraxisText>
+          <PraxisBadge label="~70 tok / image" variant="neutral" />
+        </div>
+        <PraxisText size="xs" color="secondary">
+          Packs up to 16 sparse thumbnails into one 1024x1024 contact sheet and writes structured
+          searchable knowledge without touching your personal Notes.
+        </PraxisText>
+        <div {...stylex.props(styles.rowCompact)}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5 }}>
+            <span style={{ color: praxisVars.textSecondary }}>Max Images</span>
+            <input
+              type="number"
+              min={1}
+              max={256}
+              value={cloudMaxImages}
+              onChange={(e) => setCloudMaxImages(Number(e.target.value) || 32)}
+              style={{
+                width: 68,
+                padding: '3px 6px',
+                borderRadius: 6,
+                border: `1px solid ${praxisVars.borderSubtle}`,
+                background: praxisVars.surfaceInset,
+                color: praxisVars.textPrimary,
+                fontSize: 11.5,
+              }}
+            />
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5 }}>
+            <span style={{ color: praxisVars.textSecondary }}>Token Cap</span>
+            <input
+              type="number"
+              min={500}
+              max={200000}
+              step={500}
+              value={cloudMaxTokens}
+              onChange={(e) => setCloudMaxTokens(Number(e.target.value) || 10000)}
+              style={{
+                width: 82,
+                padding: '3px 6px',
+                borderRadius: 6,
+                border: `1px solid ${praxisVars.borderSubtle}`,
+                background: praxisVars.surfaceInset,
+                color: praxisVars.textPrimary,
+                fontSize: 11.5,
+              }}
+            />
+          </label>
+          <PraxisButton
+            label={cloudBusy ? 'Working...' : 'Estimate'}
+            variant="secondary"
+            isDisabled={!vaultOpen || cloudBusy}
+            onClick={() => void handleCloudEstimate()}
+          />
+          <PraxisButton
+            label="Run Cloud Enrich"
+            variant="primary"
+            isDisabled={!vaultOpen || cloudBusy || (cloudEstimate !== null && cloudEstimate.candidate_count === 0)}
+            onClick={() => void handleCloudEnrich()}
+          />
+        </div>
+        {cloudEstimate && (
+          <PraxisText size="xs" color="secondary">
+            Ready: {cloudEstimate.candidate_count} sparse asset(s) across {cloudEstimate.sheet_count}{' '}
+            sheet(s) ({cloudEstimate.grid}), estimated ~{cloudEstimate.estimated_tokens} tokens.
+          </PraxisText>
+        )}
       </div>
 
       {failedOpen && failedItems && (

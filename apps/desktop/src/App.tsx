@@ -657,6 +657,16 @@ export default function App() {
 
       if (isInput) return;
 
+      // Shift+Delete schedules selected entries for OS Recycle Bin (always undoable, never permanent unlink)
+      if (e.shiftKey && e.key === 'Delete') {
+        const stShift = useVaultStore.getState();
+        if (stShift.selectedIds.length > 0 && !stShift.lightboxEntryId) {
+          e.preventDefault();
+          void stShift.requestTrashEntries(stShift.selectedIds, undefined, 'recycle_bin');
+          return;
+        }
+      }
+
       const st = useVaultStore.getState();
       const confirmSt = useConfirmStore.getState();
       const modalOpen =

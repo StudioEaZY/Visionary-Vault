@@ -281,3 +281,15 @@ CREATE TABLE IF NOT EXISTS entry_embeddings (
     vec_scale REAL NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS entry_ai_knowledge (
+    entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    summary TEXT NOT NULL DEFAULT '',
+    keywords_json TEXT NOT NULL DEFAULT '[]',
+    objects_json TEXT NOT NULL DEFAULT '[]',
+    style_mood TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'local',
+    model_id TEXT NOT NULL DEFAULT '',
+    confidence REAL NOT NULL DEFAULT 0.0,
+    updated_at TEXT NOT NULL
+);

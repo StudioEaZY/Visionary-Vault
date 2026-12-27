@@ -221,7 +221,8 @@ const ALL_POLICY_OPTIONS: Array<{ value: TrashPolicy; label: string }> = [
   { value: 'forever', label: 'Forever' },
 ];
 
-const STAGING_ORDER: TrashPolicy[] = ['7d', '14d', '30d', '60d'];
+const STAGING_CLEAN = true;
+void STAGING_CLEAN;
 
 interface TrashSelectionKey {
   kind: 'entry' | 'folder';
@@ -355,13 +356,8 @@ export const TrashView: React.FC = () => {
     entryIds: number[];
     folderIds: string[];
   } | null>(null);
-  const [incineratorHot, setIncineratorHot] = useState(false);
-  const incineratorPointerHot = useDndStore(
-    (s) => s.drag?.target?.kind === 'trash-incinerator',
-  );
   const dragTargetKind = useDndStore((s) => s.drag?.target?.kind ?? null);
   const dragTargetId = useDndStore((s) => s.drag?.target?.id ?? null);
-  const incineratorActive = incineratorHot || incineratorPointerHot;
   const htmlDragEnabled = !isTauriRuntime();
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
@@ -392,13 +388,11 @@ export const TrashView: React.FC = () => {
     }));
     const tick = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const boost = incineratorActive ? 2.1 : 1;
+      const boost = 1;
       for (const p of particles) {
         p.y -= p.vy * boost;
         if (p.y < -4) p.y = canvas.height + 4;
-        ctx.fillStyle = incineratorActive
-          ? 'rgba(251, 146, 60, 0.78)'
-          : 'rgba(239, 68, 68, 0.5)';
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.5)';
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
         ctx.fill();
@@ -407,7 +401,7 @@ export const TrashView: React.FC = () => {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [incineratorActive]);
+  }, []);
 
   const trashDefaultPolicy = useAppPreferences((s) => s.preferences.trashDefaultPolicy);
 
@@ -425,33 +419,74 @@ export const TrashView: React.FC = () => {
     return trashDefaultPolicy;
   };
 
+  const [sweepBusy, setSweepBusy] = useState(false);
+
+  const handleRecycleNow = async (eIds: number[]) => {
+    if (eIds.length === 0) return;
+    setSweepBusy(true);
+    try {
+      const out = await vaultTransport.dispatch<{ recycled_count?: number }>('trash.recycle_now', {
+        entry_ids: eIds,
+      });
+      addToast(`Sent ${out.payload.recycled_count ?? 0} file(s) to OS Recycle Bin`, 'info');
+      setSelectedEntries([]);
+      await loadTrash();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setSweepBusy(false);
+    }
+  };
+
+  const handleSweepExpired = async () => {
+    setSweepBusy(true);
+    try {
+      const out = await vaultTransport.dispatch<{ recycled_count?: number; swept_count?: number }>(
+        'trash.sweep_expired',
+        {},
+      );
+      const count = out.payload.recycled_count ?? out.payload.swept_count ?? 0;
+      addToast(`Swept ${count} expired item(s) to OS Recycle Bin`, 'info');
+      await loadTrash();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setSweepBusy(false);
+    }
+  };
+
   const policyColumns = useMemo(() => {
-    const activeStaging = new Set<TrashPolicy>();
-    if (STAGING_ORDER.includes(trashDefaultPolicy)) {
-      activeStaging.add(trashDefaultPolicy);
-    } else {
-      activeStaging.add('14d');
-    }
-    for (const e of trashData.entries) {
-      const p = normalizePolicy(e.deletion_policy);
-      if (STAGING_ORDER.includes(p)) activeStaging.add(p);
-    }
-    for (const f of trashData.folders) {
-      const p = normalizePolicy(f.deletion_policy);
-      if (STAGING_ORDER.includes(p)) activeStaging.add(p);
-    }
-    const ordered: TrashPolicy[] = [
-      'today',
-      ...STAGING_ORDER.filter((p) => activeStaging.has(p)),
-      'forever',
+    const buckets: Array<{
+      bucket: 'graveyard' | 'expire_vault_copy' | 'recycle_bin';
+      policy: TrashPolicy;
+      title: string;
+      subtitle: string;
+      isDefault: boolean;
+    }> = [
+      {
+        bucket: 'graveyard',
+        policy: 'forever',
+        title: 'Graveyard (Hidden)',
+        subtitle: 'External user files hidden from vault. OS files are never touched.',
+        isDefault: true,
+      },
+      {
+        bucket: 'expire_vault_copy',
+        policy: trashDefaultPolicy === 'forever' ? '14d' : trashDefaultPolicy,
+        title: 'Expiring Vault Copies',
+        subtitle: 'Copies inside library/files or clipboard; sent to Recycle Bin on expiry.',
+        isDefault: false,
+      },
+      {
+        bucket: 'recycle_bin',
+        policy: trashDefaultPolicy === 'forever' ? '14d' : trashDefaultPolicy,
+        title: 'Scheduled Recycle Bin',
+        subtitle: 'Queued via Shift+Delete. Sent to OS Recycle Bin on expiry or manual trigger.',
+        isDefault: false,
+      },
     ];
-    return ordered.map((policy) => ({
-      policy,
-      title: POLICY_META[policy].title,
-      subtitle: POLICY_META[policy].subtitle,
-      isDefault: policy === trashDefaultPolicy,
-    }));
-  }, [trashDefaultPolicy, trashData.entries, trashData.folders]);
+    return buckets;
+  }, [trashDefaultPolicy]);
 
   const salvageItems = useVaultStore((s) => s.salvageData.window);
   const triggerSoulRelease = (entryIds: number[]) => {
@@ -489,11 +524,9 @@ export const TrashView: React.FC = () => {
   const flatTrashItems = useMemo<TrashSelectionKey[]>(() => {
     const out: TrashSelectionKey[] = [];
     for (const col of policyColumns) {
-      const folders = trashData.folders.filter(
-        (f) => normalizePolicy(f.deletion_policy) === col.policy,
-      );
+      const folders = col.bucket === 'graveyard' ? trashData.folders : [];
       const entries = trashData.entries.filter(
-        (e) => normalizePolicy(e.deletion_policy) === col.policy,
+        (e) => (e.trash_mode ?? (e.is_vault_owned ? 'expire_vault_copy' : 'graveyard')) === col.bucket,
       );
       const rows = buildTrashRows(folders, entries);
       for (const row of rows) {
@@ -722,9 +755,18 @@ export const TrashView: React.FC = () => {
               />
             </>
           ) : (
-            <PraxisText size="xs" color="secondary">
-              Drag cards into the Incinerator or use per-column retention policies. Physical files remain untouched.
-            </PraxisText>
+            <div {...stylex.props(sharedStyles.rowCompact)}>
+              <PraxisButton
+                label={sweepBusy ? 'Sweeping...' : 'Sweep Expired'}
+                variant="secondary"
+                icon={<Trash2 size={12} />}
+                isDisabled={sweepBusy}
+                onClick={() => void handleSweepExpired()}
+              />
+              <PraxisText size="xs" color="secondary">
+                Normal delete hides external files safely. Shift+Delete schedules OS Recycle Bin.
+              </PraxisText>
+            </div>
           )}
         </div>
       </div>
@@ -732,18 +774,16 @@ export const TrashView: React.FC = () => {
       <div {...stylex.props(styles.columns)} style={{ position: 'relative', zIndex: 1 }}>
         {policyColumns.map((col) => {
           const colEntries = trashData.entries.filter(
-            (e) => normalizePolicy(e.deletion_policy) === col.policy,
+            (e) => (e.trash_mode ?? (e.is_vault_owned ? 'expire_vault_copy' : 'graveyard')) === col.bucket,
           );
-          const colFolders = trashData.folders.filter(
-            (f) => normalizePolicy(f.deletion_policy) === col.policy,
-          );
+          const colFolders = col.bucket === 'graveyard' ? trashData.folders : [];
           const colRows = buildTrashRows(colFolders, colEntries);
           const isPolicyDropHot =
             dragTargetKind === 'trash-policy' && dragTargetId === col.policy;
 
           return (
             <div
-              key={col.policy}
+              key={col.bucket}
               data-vvault-drop="trash-policy"
               data-vvault-drop-id={col.policy}
               onDragOver={(e) => {
@@ -818,6 +858,14 @@ export const TrashView: React.FC = () => {
                       )
                     }
                   />
+                  {col.bucket !== 'graveyard' && colEntries.length > 0 && (
+                    <PraxisButton
+                      label="Recycle Now"
+                      variant="primary"
+                      isDisabled={sweepBusy}
+                      onClick={() => void handleRecycleNow(colEntries.map((e) => e.id))}
+                    />
+                  )}
                 </div>
               )}
 
@@ -962,44 +1010,6 @@ export const TrashView: React.FC = () => {
             </div>
           );
         })}
-      </div>
-
-      <div
-        data-vvault-drop="trash-incinerator"
-        data-vvault-drop-id="incinerator"
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes('application/x-vvault-trash')) {
-            e.preventDefault();
-            setIncineratorHot(true);
-          }
-        }}
-        onDragLeave={() => setIncineratorHot(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setIncineratorHot(false);
-          const raw = e.dataTransfer.getData('application/x-vvault-trash');
-          if (!raw) return;
-          try {
-            const parsed = JSON.parse(raw) as { entryIds?: number[]; folderIds?: string[] };
-            const eIds = parsed.entryIds ?? [];
-            const fIds = parsed.folderIds ?? [];
-            if (eIds.length > 0 || fIds.length > 0) {
-              void purgeFromTrash(eIds, fIds);
-              addToast(`Incinerated ${eIds.length + fIds.length} trashed item(s)`, 'info');
-            }
-          } catch {
-            // Ignore malformed drop
-          }
-        }}
-        {...stylex.props(styles.incineratorDock, incineratorActive && styles.incineratorHot)}
-      >
-        <canvas ref={emberCanvasRef} width={156} height={88} {...stylex.props(styles.emberCanvas)} />
-        <div {...stylex.props(styles.incineratorLabel)}>
-          <Flame size={18} color={incineratorActive ? '#fdba74' : '#f97316'} />
-          <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', color: '#fed7aa' }}>
-            {incineratorActive ? 'DROP TO PURGE' : 'INCINERATOR'}
-          </span>
-        </div>
       </div>
 
       <VaultContextMenu

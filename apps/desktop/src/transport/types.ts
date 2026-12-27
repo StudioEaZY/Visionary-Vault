@@ -166,7 +166,8 @@ export type CustomFieldType =
   | 'number'
   | 'date'
   | 'url'
-  | 'boolean';
+  | 'boolean'
+  | 'rating';
 
 export interface CustomFieldDefDto {
   id: number;
@@ -216,6 +217,17 @@ export interface EntryDetailDto {
   original_missing_since?: string | null;
   last_known_abs_path?: string | null;
   ai_description?: string | null;
+  ocr_text?: string | null;
+  ai_knowledge?: {
+    summary: string;
+    keywords: string[];
+    objects: string[];
+    style_mood: string;
+    source: string;
+    model_id: string;
+    confidence: number;
+    updated_at: string;
+  } | null;
   filename: string;
   ext: string;
   title: string;
@@ -270,6 +282,7 @@ export interface SearchWindowParams {
   has_note?: string | null;
   has_links?: string | null;
   has_comments?: string | null;
+  custom_fields?: CustomFieldFilterDto[] | null;
   special_view?: string | null;
   sort_field?: string | null;
   sort_order?: string | null;
@@ -414,6 +427,11 @@ export interface VaultTransport {
   getLastCrash(): Promise<CrashReportDto | null>;
   clearLastCrash(): Promise<void>;
   openCrashLog(): Promise<string | null>;
+  checkUpdate(includePrerelease?: boolean): Promise<UpdateCheckResultDto>;
+  downloadInstallUpdate(
+    downloadUrl: string,
+    expectedSha256?: string | null,
+  ): Promise<{ launched: boolean; path: string; bytes: number; sha256: string }>;
 }
 
 export type TrashPolicy = 'today' | '7d' | '14d' | '30d' | '60d' | 'forever';
@@ -424,6 +442,8 @@ export interface TrashEntryDto {
   ext: string;
   deletion_date: string;
   deletion_policy: TrashPolicy;
+  trash_mode?: TrashBucketMode;
+  is_vault_owned?: boolean;
   /** Optional cache key; previews fall back to the entry id when absent. */
   thumb_key?: string;
   folder_ids: string[];
@@ -648,4 +668,27 @@ export interface EagleCleanupAuditDto {
     shadow_mode: string;
     info_dir: string;
   }>;
+}
+
+export type TrashBucketMode = 'graveyard' | 'expire_vault_copy' | 'recycle_bin';
+
+export interface UpdateCheckResultDto {
+  channel: 'github' | 'ms_store';
+  is_msix: boolean;
+  update_available: boolean;
+  current_version: string;
+  latest_version: string;
+  tag_name?: string;
+  is_prerelease?: boolean;
+  release_notes?: string;
+  html_url?: string;
+  update_url?: string;
+  download_url?: string | null;
+  sha256_url?: string | null;
+}
+
+export interface CustomFieldFilterDto {
+  key: string;
+  value: string;
+  op?: 'contains' | 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'exists';
 }

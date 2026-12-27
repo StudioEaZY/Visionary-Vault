@@ -459,6 +459,52 @@ export const GalleryPanel: React.FC = () => {
         onClick: () => void regenEntryThumbs(targetEntryIds, [], true),
       },
       {
+        id: 'refresh-palette',
+        label:
+          targetEntryIds.length > 1
+            ? `Refresh OKLab Palette (${targetEntryIds.length})`
+            : 'Refresh OKLab Palette',
+        icon: <RefreshCw size={13} />,
+        onClick: () => {
+          void vaultTransport
+            .dispatch<{ updated?: number }>('entry.refresh_palettes', {
+              entry_ids: targetEntryIds,
+              force: true,
+            })
+            .then((out) => {
+              addToast(`Refreshed OKLab palette for ${out.payload.updated ?? 0} item(s)`, 'success');
+              void useVaultStore.getState().applyDelta(out.delta);
+            })
+            .catch((err) => addToast(String(err), 'error'));
+        },
+      },
+      {
+        id: 'ignore-pattern',
+        label: 'Ignore File / Pattern...',
+        onClick: () => {
+          const suggested = card ? card.title : '';
+          const pat = window.prompt(
+            'Add filename or glob pattern to vault ignore rules (e.g. *.tmp, config.json):',
+            suggested,
+          );
+          if (!pat || !pat.trim()) return;
+          void vaultTransport
+            .query<Record<string, unknown>>('vault.settings')
+            .then((settings) => {
+              const cur = Array.isArray(settings.vault_ignore_rules)
+                ? (settings.vault_ignore_rules as string[])
+                : [];
+              const next = Array.from(new Set([...cur, pat.trim()]));
+              return vaultTransport.dispatch('settings.set', {
+                key: 'vault_ignore_rules',
+                value: next,
+              });
+            })
+            .then(() => addToast(`Added ignore rule "${pat.trim()}"`, 'success'))
+            .catch((err) => addToast(String(err), 'error'));
+        },
+      },
+      {
         id: 'manage-tags',
         label: `Manage Tags (${targetEntryIds.length})`,
         icon: <Tag size={13} />,
@@ -609,6 +655,14 @@ export const GalleryPanel: React.FC = () => {
         danger: true,
         onClick: () => void useVaultStore.getState().requestTrashEntries(targetEntryIds),
         subitems: trashPolicySubitems,
+      },
+      {
+        id: 'recycle-bin',
+        label: `Send ${targetEntryIds.length > 1 ? `${targetEntryIds.length} Items ` : ''}to Recycle Bin (Shift+Del)`,
+        icon: <Trash2 size={13} />,
+        danger: true,
+        onClick: () =>
+          void useVaultStore.getState().requestTrashEntries(targetEntryIds, undefined, 'recycle_bin'),
       },
     ];
   }, [

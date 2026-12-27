@@ -1023,6 +1023,8 @@ fn normalize_theme_tokens(data: &Value) -> Result<Value, CoreError> {
         .ok_or_else(|| CoreError::Validation("AI theme response did not contain tokens".into()))?;
     let allowed = [
         "accentPrimary",
+        "accentSecondary",
+        "accentHover",
         "accentSoft",
         "accentContrast",
         "surfaceCanvas",
@@ -1030,11 +1032,17 @@ fn normalize_theme_tokens(data: &Value) -> Result<Value, CoreError> {
         "surfaceStage",
         "surfaceElevated",
         "surfaceInset",
+        "surfaceOverlay",
         "borderSubtle",
         "borderStrong",
+        "borderFocus",
         "textPrimary",
         "textSecondary",
         "textMuted",
+        "statusSuccess",
+        "statusWarning",
+        "statusDanger",
+        "statusInfo",
     ];
     let mut safe = serde_json::Map::new();
     for key in allowed {
@@ -1058,19 +1066,183 @@ fn normalize_theme_tokens(data: &Value) -> Result<Value, CoreError> {
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or("AI Theme");
-    Ok(json!({ "name": name, "color_mode": color_mode, "tokens": Value::Object(safe) }))
+    let mut out = json!({ "name": name, "color_mode": color_mode, "tokens": Value::Object(safe) });
+    if let Some(vis) = data.get("visual_options").or_else(|| data.get("visualOptions")) {
+        if let Some(vo) = vis.as_object() {
+            let mut safe_vis = serde_json::Map::new();
+            for vk in [
+                "colorMode",
+                "density",
+                "treeLineStyle",
+                "atmosphere",
+                "paletteShapeMode",
+                "expressiveRandomizeTiming",
+                "expressiveAnimations",
+                "popupBackdropBlur",
+                "popupSurfaceAlpha",
+            ] {
+                if let Some(val) = vo.get(vk) {
+                    safe_vis.insert(vk.to_string(), val.clone());
+                }
+            }
+            if !safe_vis.is_empty() {
+                out.as_object_mut()
+                    .unwrap()
+                    .insert("visual_options".into(), Value::Object(safe_vis));
+            }
+        }
+    }
+    Ok(out)
 }
 
-fn persist_ai_description(vault_dir: &std::path::Path, entry_id: i64, description: &str) {
+fn persist_ai_description(
+    vault_dir: &std::path::Path,
+    entry_id: i64,
+    description: &str,
+    source: &str,
+    model_id: &str,
+) {
     if let Ok(conn) = rusqlite::Connection::open(vault_dir.join("vault.sqlite")) {
         let _ = conn.busy_timeout(Duration::from_secs(3));
+        let now = crate::db::now_iso();
         if let Err(err) = conn.execute(
             "UPDATE entries SET ai_description = ?1 WHERE id = ?2",
             rusqlite::params![description, entry_id],
         ) {
             eprintln!("vvault-core failed to persist ai_description for {entry_id}: {err}");
         }
+        let _ = conn.execute(
+            "INSERT INTO entry_ai_knowledge (entry_id, summary, source, model_id, confidence, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 0.85, ?5)
+             ON CONFLICT(entry_id) DO UPDATE SET
+               summary = excluded.summary,
+               source = excluded.source,
+               model_id = excluded.model_id,
+               confidence = excluded.confidence,
+               updated_at = excluded.updated_at",
+            rusqlite::params![entry_id, description, source, model_id, now],
+        );
+        let _ = crate::db::refresh_entry_fts(&conn, entry_id);
     }
+}
+
+fn draw_cell_badge(canvas: &mut image::RgbImage, ox: u32, oy: u32, num: usize) {
+    // Minimal 3x5 bitmap digits painted into a crisp dark pill at top-left of each 256x256 cell
+    const FONT: [[u8; 5]; 10] = [
+        [0b111, 0b101, 0b101, 0b101, 0b111],
+        [0b010, 0b110, 0b010, 0b010, 0b111],
+        [0b111, 0b001, 0b111, 0b100, 0b111],
+        [0b111, 0b001, 0b111, 0b001, 0b111],
+        [0b101, 0b101, 0b111, 0b001, 0b001],
+        [0b111, 0b100, 0b111, 0b001, 0b111],
+        [0b111, 0b100, 0b111, 0b101, 0b111],
+        [0b111, 0b001, 0b001, 0b010, 0b010],
+        [0b111, 0b101, 0b111, 0b101, 0b111],
+        [0b111, 0b101, 0b111, 0b001, 0b111],
+    ];
+    let digits = num.to_string();
+    let scale = 3u32;
+    let badge_w = (digits.len() as u32) * (4 * scale) + 10;
+    let badge_h = 5 * scale + 10;
+    for y in oy + 4..(oy + 4 + badge_h).min(canvas.height()) {
+        for x in ox + 4..(ox + 4 + badge_w).min(canvas.width()) {
+            canvas.put_pixel(x, y, image::Rgb([12, 14, 20]));
+        }
+    }
+    let mut cx = ox + 9;
+    let cy = oy + 9;
+    for ch in digits.bytes() {
+        let d = (ch.saturating_sub(b'0') as usize).min(9);
+        for (ry, row_bits) in FONT[d].iter().enumerate() {
+            for rx in 0..3u32 {
+                if (row_bits >> (2 - rx)) & 1 == 1 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let px = cx + rx * scale + sx;
+                            let py = cy + (ry as u32) * scale + sy;
+                            if px < canvas.width() && py < canvas.height() {
+                                canvas.put_pixel(px, py, image::Rgb([255, 255, 255]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        cx += 4 * scale;
+    }
+}
+
+fn build_contact_sheet_jpeg(items: &[(i64, String, std::path::PathBuf)]) -> Result<Vec<u8>, CoreError> {
+    use image::imageops::FilterType;
+    let cell = 256u32;
+    let mut sheet = image::RgbImage::from_pixel(cell * 4, cell * 4, image::Rgb([20, 22, 28]));
+    for (idx, (_eid, _title, path)) in items.iter().take(16).enumerate() {
+        let col = (idx % 4) as u32;
+        let row = (idx / 4) as u32;
+        let ox = col * cell;
+        let oy = row * cell;
+        if let Ok(img) = image::open(path) {
+            let resized = img.resize(cell - 8, cell - 8, FilterType::Triangle).to_rgb8();
+            let dx = ox + (cell - resized.width()) / 2;
+            let dy = oy + (cell - resized.height()) / 2;
+            for y in 0..resized.height() {
+                for x in 0..resized.width() {
+                    sheet.put_pixel(dx + x, dy + y, *resized.get_pixel(x, y));
+                }
+            }
+        }
+        draw_cell_badge(&mut sheet, ox, oy, idx + 1);
+    }
+    let mut out = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut out);
+    image::DynamicImage::ImageRgb8(sheet)
+        .write_to(&mut cursor, image::ImageFormat::Jpeg)
+        .map_err(|e| CoreError::Validation(format!("failed to encode contact sheet: {e}")))?;
+    Ok(out)
+}
+
+fn select_cloud_enrich_candidates(
+    vault: &VaultDb,
+    entry_ids: &[i64],
+    only_sparse: bool,
+    max_images: usize,
+) -> Result<Vec<(i64, String, std::path::PathBuf)>, CoreError> {
+    let filter_set: HashSet<i64> = entry_ids.iter().copied().collect();
+    let mut stmt = vault.reader.prepare(
+        "SELECT e.id, e.title, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
+                COALESCE(ak.summary, ''), COALESCE(e.note, ''),
+                (SELECT COUNT(*) FROM entry_tags et WHERE et.entry_id = e.id)
+         FROM entries e
+         LEFT JOIN entry_ai_knowledge ak ON ak.entry_id = e.id
+         WHERE e.deletion_date IS NULL
+         ORDER BY e.id DESC",
+    )?;
+    let mut out = Vec::new();
+    for row in stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, i64>(5)?,
+        ))
+    })? {
+        let (eid, title, thumb_key, ai_summary, note, tag_count) = row?;
+        if !filter_set.is_empty() && !filter_set.contains(&eid) {
+            continue;
+        }
+        if only_sparse && (!ai_summary.trim().is_empty() || (note.trim().len() >= 40 && tag_count >= 2)) {
+            continue;
+        }
+        if let Some(p) = crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key) {
+            out.push((eid, title, p));
+            if out.len() >= max_images {
+                break;
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn persist_salvage_lore(vault_dir: &std::path::Path, salvage_id: i64, lore: &str) {
@@ -1215,7 +1387,8 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             if description.chars().count() > 5000 {
                 description = description.chars().take(5000).collect();
             }
-            persist_ai_description(&vault.vault_dir, entry_id, &description);
+            let src_label = if target.local { "local" } else { "cloud" };
+            persist_ai_description(&vault.vault_dir, entry_id, &description, src_label, &target.model);
             Ok(with_engine(
                 json!({
                     "entry_id": entry_id,
@@ -1393,7 +1566,7 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
         } => {
             let original_prompt = prompt.clone();
             let prompt = format!(
-                "Create a coherent {original_prompt} visual theme for a dark or light desktop asset manager. Return JSON: {{\"name\":\"...\",\"color_mode\":\"dark\",\"tokens\":{{\"accentPrimary\":\"#RRGGBB\",\"surfaceCanvas\":\"#RRGGBB\",\"surfacePanel\":\"#RRGGBB\"}}}}. Use valid hex colors and include only theme tokens."
+                "Create a coherent {original_prompt} visual theme for a dark or light desktop asset manager. Return JSON: {{\"name\":\"...\",\"color_mode\":\"dark\",\"tokens\":{{\"accentPrimary\":\"#RRGGBB\",\"accentSecondary\":\"#RRGGBB\",\"accentHover\":\"#RRGGBB\",\"accentSoft\":\"rgba(...)\",\"accentContrast\":\"#RRGGBB\",\"surfaceCanvas\":\"#RRGGBB\",\"surfacePanel\":\"#RRGGBB\",\"surfaceStage\":\"#RRGGBB\",\"surfaceElevated\":\"#RRGGBB\",\"surfaceInset\":\"#RRGGBB\",\"surfaceOverlay\":\"rgba(...)\",\"borderSubtle\":\"rgba(...)\",\"borderStrong\":\"rgba(...)\",\"borderFocus\":\"#RRGGBB\",\"textPrimary\":\"#RRGGBB\",\"textSecondary\":\"#RRGGBB\",\"textMuted\":\"#RRGGBB\",\"statusSuccess\":\"#RRGGBB\",\"statusWarning\":\"#RRGGBB\",\"statusDanger\":\"#RRGGBB\",\"statusInfo\":\"#RRGGBB\"}},\"visual_options\":{{\"colorMode\":\"dark\",\"density\":\"comfortable\",\"treeLineStyle\":\"classic\",\"atmosphere\":true,\"paletteShapeMode\":\"pill\"}}}}. Use valid hex/rgba colors and ensure strong readable contrast."
             );
             let (payload, target) = run_remote_or_local(
                 vault,
@@ -1468,6 +1641,174 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                         "existing_count": analysis.existing_count,
                         "total_count": analysis.total_count,
                     }
+                }),
+                &target,
+            ))
+        }
+        AiQuery::CloudEnrichEstimate {
+            entry_ids,
+            max_images,
+            only_sparse,
+        } => {
+            let cap = max_images.unwrap_or(32).clamp(1, 256) as usize;
+            let sparse = only_sparse.unwrap_or(true);
+            let candidates = select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap)?;
+            let image_count = candidates.len();
+            let sheet_count = image_count.div_ceil(16);
+            // ~70 tokens per thumbnail tile inside a 1024x1024 4x4 contact sheet + prompt overhead
+            let estimated_tokens = image_count * 70 + sheet_count * 180;
+            Ok(json!({
+                "candidate_count": image_count,
+                "sheet_count": sheet_count,
+                "grid": "4x4 (1024x1024 JPEG)",
+                "estimated_tokens": estimated_tokens,
+                "tokens_per_image_est": 70,
+                "only_sparse": sparse,
+                "max_images": cap,
+            }))
+        }
+        AiQuery::CloudEnrichBatch {
+            entry_ids,
+            max_images,
+            max_tokens,
+            only_sparse,
+            provider_id,
+            model,
+        } => {
+            let cap = max_images.unwrap_or(32).clamp(1, 256) as usize;
+            let token_budget = max_tokens.unwrap_or(10_000).clamp(500, 200_000) as usize;
+            let sparse = only_sparse.unwrap_or(true);
+            let target = resolve_target(&config, true, provider_id.as_deref(), model.as_deref())?;
+            if target.local {
+                return Err(CoreError::Validation(
+                    "Cloud Handoff requires a configured remote vision provider in Settings -> AI Providers".into(),
+                ));
+            }
+            let provider = target
+                .provider
+                .clone()
+                .ok_or_else(|| CoreError::Validation("resolved cloud vision provider is missing".into()))?;
+            let candidates = select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap)?;
+            if candidates.is_empty() {
+                return Ok(json!({
+                    "enriched_count": 0,
+                    "sheets_sent": 0,
+                    "estimated_tokens_used": 0,
+                    "message": "No eligible sparse assets with cached thumbnails found."
+                }));
+            }
+
+            let mut enriched_ids: Vec<i64> = Vec::new();
+            let mut sheets_sent = 0usize;
+            let mut est_tokens_used = 0usize;
+            for chunk in candidates.chunks(16) {
+                let sheet_cost = chunk.len() * 70 + 180;
+                if est_tokens_used + sheet_cost > token_budget && sheets_sent > 0 {
+                    break;
+                }
+                let jpeg_bytes = build_contact_sheet_jpeg(chunk)?;
+                let data_uri = format!("data:image/jpeg;base64,{}", base64_encode(&jpeg_bytes));
+                let legend = chunk
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (_eid, title, _))| format!("#{}: {}", i + 1, trim_for_prompt(title, 48)))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let user_prompt = format!(
+                    "Analyze each numbered tile (#1 to #{}) in this 4x4 contact sheet. Legend: {legend}.\n\
+                     Return ONLY valid JSON: {{\"items\":[{{\"index\":1,\"summary\":\"concise visual description\",\"keywords\":[\"word\"],\"objects\":[\"obj\"],\"style_mood\":\"mood\"}}]}}.\n\
+                     Do not invent unreadable details.",
+                    chunk.len()
+                );
+                let messages = vec![
+                    json!({
+                        "role": "system",
+                        "content": "You enrich visual library assets with concise, searchable structured metadata. Return strictly valid JSON."
+                    }),
+                    json!({
+                        "role": "user",
+                        "content": [
+                            { "type": "text", "text": user_prompt },
+                            { "type": "image_url", "image_url": { "url": data_uri } }
+                        ]
+                    }),
+                ];
+                let text = complete_text(&provider, &target.model, &messages)?;
+                let parsed = extract_json(&text)?;
+                let items = parsed
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                sheets_sent += 1;
+                est_tokens_used += sheet_cost;
+
+                if let Ok(mut conn) = rusqlite::Connection::open(vault.vault_dir.join("vault.sqlite")) {
+                    let _ = conn.busy_timeout(Duration::from_secs(3));
+                    let now = crate::db::now_iso();
+                    if let Ok(tx) = conn.transaction() {
+                        for item in items {
+                            let Some(idx_1) = item.get("index").and_then(Value::as_u64) else {
+                                continue;
+                            };
+                            let Some((eid, _, _)) = idx_1.checked_sub(1).and_then(|i| chunk.get(i as usize)) else {
+                                continue;
+                            };
+                            let summary = item
+                                .get("summary")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim();
+                            if summary.is_empty() {
+                                continue;
+                            }
+                            let keywords_json = serde_json::to_string(
+                                item.get("keywords").unwrap_or(&json!([])),
+                            )
+                            .unwrap_or_else(|_| "[]".into());
+                            let objects_json = serde_json::to_string(
+                                item.get("objects").unwrap_or(&json!([])),
+                            )
+                            .unwrap_or_else(|_| "[]".into());
+                            let style_mood = item
+                                .get("style_mood")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim();
+                            let _ = tx.execute(
+                                "INSERT INTO entry_ai_knowledge (entry_id, summary, keywords_json, objects_json, style_mood, source, model_id, confidence, updated_at)
+                                 VALUES (?1, ?2, ?3, ?4, ?5, 'cloud_sheet', ?6, 0.9, ?7)
+                                 ON CONFLICT(entry_id) DO UPDATE SET
+                                   summary = excluded.summary,
+                                   keywords_json = excluded.keywords_json,
+                                   objects_json = excluded.objects_json,
+                                   style_mood = excluded.style_mood,
+                                   source = excluded.source,
+                                   model_id = excluded.model_id,
+                                   confidence = excluded.confidence,
+                                   updated_at = excluded.updated_at",
+                                rusqlite::params![eid, summary, keywords_json, objects_json, style_mood, target.model, now],
+                            );
+                            let _ = tx.execute(
+                                "UPDATE entries SET ai_description = ?1 WHERE id = ?2",
+                                rusqlite::params![summary, eid],
+                            );
+                            enriched_ids.push(*eid);
+                        }
+                        let _ = tx.commit();
+                    }
+                    if !enriched_ids.is_empty() {
+                        let _ = crate::db::refresh_entries_fts_batch(&conn, &enriched_ids);
+                    }
+                }
+            }
+            Ok(with_engine(
+                json!({
+                    "enriched_count": enriched_ids.len(),
+                    "enriched_entry_ids": enriched_ids,
+                    "sheets_sent": sheets_sent,
+                    "estimated_tokens_used": est_tokens_used,
+                    "token_budget": token_budget,
                 }),
                 &target,
             ))

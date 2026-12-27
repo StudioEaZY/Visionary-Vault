@@ -249,6 +249,7 @@ export const TagManagerView: React.FC = () => {
 
   const [newTagName, setNewTagName] = useState('');
   const [newTagGroupId, setNewTagGroupId] = useState('');
+  const [quickCreateOpen, setQuickCreateOpen] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [newGroupColor, setNewGroupColor] = useState('#38bdf8');
   const [mergeSource, setMergeSource] = useState('');
@@ -656,20 +657,66 @@ export const TagManagerView: React.FC = () => {
               {filteredTags.length} Tags
             </PraxisText>
             <PraxisButton
+              label="New Tag"
+              variant="primary"
+              icon={<Plus size={12} />}
+              onClick={() => setQuickCreateOpen((v) => !v)}
+            />
+            <PraxisButton
               label="Taxonomy Tools"
               variant="ghost"
               icon={showTools ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
               onClick={() => setShowTools((v) => !v)}
             />
           </div>
-          <div style={{ width: 240 }}>
-            <PraxisTextInput
-              type="search"
-              value={filterText}
-              onChange={setFilterText}
-              placeholder="Filter tags or aliases..."
-              ariaLabel="Filter tags"
-            />
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            {quickCreateOpen && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ width: 170 }}>
+                  <PraxisTextInput
+                    value={newTagName}
+                    onChange={setNewTagName}
+                    onEnter={() => {
+                      const clean = newTagName.trim();
+                      if (clean) {
+                        void createTag(clean, newTagGroupId || selectedCollections[0]?.replace('__uncategorized__', '') || null, null);
+                        setNewTagName('');
+                      }
+                    }}
+                    placeholder="Tag name + Enter..."
+                    ariaLabel="Quick create tag name"
+                  />
+                </div>
+                <PraxisSelect
+                  size="sm"
+                  ariaLabel="Quick create tag group"
+                  value={newTagGroupId}
+                  options={groupOptions}
+                  onChange={setNewTagGroupId}
+                />
+                <PraxisButton
+                  label="Add"
+                  variant="secondary"
+                  isDisabled={!newTagName.trim()}
+                  onClick={() => {
+                    const clean = newTagName.trim();
+                    if (clean) {
+                      void createTag(clean, newTagGroupId || selectedCollections[0]?.replace('__uncategorized__', '') || null, null);
+                      setNewTagName('');
+                    }
+                  }}
+                />
+              </div>
+            )}
+            <div style={{ width: 220 }}>
+              <PraxisTextInput
+                type="search"
+                value={filterText}
+                onChange={setFilterText}
+                placeholder="Filter tags or aliases..."
+                ariaLabel="Filter tags"
+              />
+            </div>
           </div>
         </div>
 

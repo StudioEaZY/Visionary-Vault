@@ -5,9 +5,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::params;
 
-use crate::db::{now_iso, VaultDb};
+use crate::db::{hex_to_rgb_oklab, now_iso, VaultDb};
 use crate::media::{generate_entry_thumbnail_and_palette, store_visual_hash_for_thumb};
+use crate::storage::join_normalized_path;
 use crate::CoreError;
+
+static HEAVY_QUEUE_DIRTY: AtomicBool = AtomicBool::new(true);
+
+pub fn mark_heavy_queue_dirty() {
+    HEAVY_QUEUE_DIRTY.store(true, Ordering::Relaxed);
+}
 
 /// Returns available physical OS memory in megabytes.
 pub fn available_ram_mb() -> u64 {
@@ -55,6 +62,7 @@ pub fn enqueue_heavy_thumb(
            updated_at = excluded.updated_at",
         params![entry_id, pixel_count as i64, now],
     )?;
+    mark_heavy_queue_dirty();
     Ok(())
 }
 
@@ -187,6 +195,9 @@ impl IdleHeavyScheduler {
 
 /// Processes at most one pending item from `heavy_thumb_queue`. Returns `Some(entry_id)` if a thumb finished.
 pub fn process_one_heavy_job(vault_dir: &std::path::Path) -> Option<i64> {
+    if !HEAVY_QUEUE_DIRTY.load(Ordering::Relaxed) {
+        return None;
+    }
     let db = VaultDb::open(vault_dir).ok()?;
     let job: Option<(i64, String, String, String, String)> = db
         .reader
@@ -202,13 +213,31 @@ pub fn process_one_heavy_job(vault_dir: &std::path::Path) -> Option<i64> {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .ok();
-    let (entry_id, root_abs, rel_path, ext, thumb_key) = job?;
-    let path = PathBuf::from(root_abs).join(rel_path);
+    let Some((entry_id, root_abs, rel_path, ext, thumb_key)) = job else {
+        HEAVY_QUEUE_DIRTY.store(false, Ordering::Relaxed);
+        return None;
+    };
+    let path = join_normalized_path(&root_abs, &rel_path);
     let now = now_iso();
 
     let res = generate_entry_thumbnail_and_palette(&path, &ext, vault_dir, &thumb_key, 320);
     match res {
         Ok(meta) if meta.thumb_written => {
+            if !meta.palette.is_empty() {
+                let _ = db.writer.execute(
+                    "DELETE FROM entry_palettes WHERE entry_id = ?1",
+                    params![entry_id],
+                );
+                for (rank, hex) in meta.palette.iter().enumerate() {
+                    if let Ok((r, g, b, l, a, b_ok)) = hex_to_rgb_oklab(hex) {
+                        let _ = db.writer.execute(
+                            "INSERT INTO entry_palettes (entry_id, rank, hex, r, g, b, l, a, b_ok)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                            params![entry_id, rank as i64, hex, r, g, b, l, a, b_ok],
+                        );
+                    }
+                }
+            }
             let _ = db.writer.execute(
                 "UPDATE heavy_thumb_queue SET status = 'done', attempts = attempts + 1, last_error = NULL, updated_at = ?1 WHERE entry_id = ?2",
                 params![now, entry_id],

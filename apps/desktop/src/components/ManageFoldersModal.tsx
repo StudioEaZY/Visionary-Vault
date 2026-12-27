@@ -185,10 +185,17 @@ function FolderTreeRows({
   );
 }
 
+const EMMET_TEMPLATES: Array<{ label: string; expr: string }> = [
+  { label: 'Client Kit', expr: 'Brand>(Logo+Palette+Typography+Mockups)' },
+  { label: 'Shot List', expr: 'Scenes>Shot$$*4>(Ref+WIP+Final)' },
+  { label: 'Quarterly', expr: '2026>Q$*4>(Briefs+Assets+Exports)' },
+  { label: 'UI Study', expr: 'Flows>(Onboarding+Dashboard+Settings+Modals)' },
+];
+
 export const ManageFoldersModal: React.FC = () => {
   const open = useVaultStore((s) => s.manageFoldersModalOpen);
   const setOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
-  const setEmmetModalOpen = useVaultStore((s) => s.setEmmetModalOpen);
+  const defaultParentId = useVaultStore((s) => s.emmetParentId);
   const folders = useVaultStore((s) => s.folders);
   const selectedIds = useVaultStore((s) => s.selectedIds);
   const applyFolderAssignments = useVaultStore((s) => s.applyFolderAssignments);
@@ -202,6 +209,8 @@ export const ManageFoldersModal: React.FC = () => {
   const [createParentId, setCreateParentId] = useState('');
   const [parentPickerOpen, setParentPickerOpen] = useState(false);
   const [emmetPreview, setEmmetPreview] = useState<EmmetPreview | null>(null);
+  const [emmetError, setEmmetError] = useState<string | null>(null);
+  const [nlBusy, setNlBusy] = useState(false);
   const [aiSuggestions, setAiSuggestions] = useState<
     Array<{ folder_id: string | null; name: string; path?: string; is_new?: boolean }>
   >([]);
@@ -219,9 +228,10 @@ export const ManageFoldersModal: React.FC = () => {
   useEffect(() => {
     if (!open) return;
     setQuery('');
-    setCreateParentId('');
+    setCreateParentId(defaultParentId ?? '');
     setParentPickerOpen(false);
     setEmmetPreview(null);
+    setEmmetError(null);
     setAiSuggestions([]);
     setBusy(true);
     const seq = ++loadSeq.current;
@@ -248,21 +258,53 @@ export const ManageFoldersModal: React.FC = () => {
         if (seq === loadSeq.current) setBusy(false);
       }
     })();
-  }, [open, selectedIds, addToast]);
+  }, [open, selectedIds, addToast, defaultParentId]);
 
   useEffect(() => {
     if (!open || !query.trim() || !isEmmetExpression(query)) {
       setEmmetPreview(null);
+      setEmmetError(null);
       return;
     }
     const timer = window.setTimeout(() => {
       void vaultTransport
         .query<EmmetPreview>('folder.emmet_preview', { expr: query.trim() })
-        .then(setEmmetPreview)
-        .catch(() => setEmmetPreview(null));
-    }, 240);
+        .then((res) => {
+          setEmmetPreview(res);
+          setEmmetError(null);
+        })
+        .catch((err) => {
+          setEmmetPreview(null);
+          setEmmetError(err instanceof Error ? err.message : String(err));
+        });
+    }, 200);
     return () => window.clearTimeout(timer);
   }, [open, query]);
+
+  const handleNlToEmmet = async () => {
+    const prompt = query.trim();
+    if (!prompt) {
+      addToast('Describe the folder structure you want first', 'info');
+      return;
+    }
+    setNlBusy(true);
+    setEmmetError(null);
+    try {
+      const res = await vaultTransport.query<{ emmet: string }>('ai.emmet_from_prompt', {
+        prompt,
+      });
+      if (res.emmet) {
+        setQuery(res.emmet);
+        addToast('Generated Emmet expression from natural language', 'success');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setEmmetError(msg);
+      addToast(msg, 'error');
+    } finally {
+      setNlBusy(false);
+    }
+  };
 
   const toggleFolder = (id: string) => {
     setSelected((prev) => {
@@ -418,11 +460,18 @@ export const ManageFoldersModal: React.FC = () => {
               value={query}
               onChange={setQuery}
               onEnter={() => void handleCreate()}
-              placeholder="Search full paths or type a path / Emmet expression (e.g. Projects>2026>Client)"
-              ariaLabel="Search folders or create expression"
+              placeholder="Search folders, type Emmet (Brand>(Logo+Web)), or describe in plain English..."
+              ariaLabel="Search folders, Emmet expression, or natural language prompt"
               leadingIcon={<Search size={13} />}
             />
           </div>
+          <PraxisButton
+            label={nlBusy ? 'Drafting...' : 'AI Emmet'}
+            variant="ghost"
+            icon={<Cpu size={12} />}
+            isDisabled={nlBusy || !query.trim()}
+            onClick={() => void handleNlToEmmet()}
+          />
           <PraxisButton
             label={
               emmetPreview
@@ -437,6 +486,28 @@ export const ManageFoldersModal: React.FC = () => {
             onClick={() => void handleCreate()}
           />
         </div>
+
+        <div {...stylex.props(styles.hint)}>
+          Syntax: {'>'} (child), + (sibling), *N (repeat), $/$$ (index), and (...) grouping.
+        </div>
+
+        <div {...stylex.props(styles.suggestions)}>
+          {EMMET_TEMPLATES.map((tpl) => (
+            <PraxisButton
+              key={tpl.label}
+              label={tpl.label}
+              variant="ghost"
+              icon={<Plus size={11} />}
+              onClick={() => setQuery(tpl.expr)}
+            />
+          ))}
+        </div>
+
+        {emmetError && (
+          <PraxisText size="xs" color="accent">
+            {emmetError}
+          </PraxisText>
+        )}
 
         <div {...stylex.props(styles.between)}>
           <div {...stylex.props(styles.row)}>
@@ -454,14 +525,13 @@ export const ManageFoldersModal: React.FC = () => {
               onClick={() => setParentPickerOpen((value) => !value)}
             />
           </div>
-          <PraxisButton
-            label="Full Emmet Studio..."
-            variant="ghost"
-            onClick={() => {
-              setOpen(false);
-              setEmmetModalOpen(true, createParentId || null);
-            }}
-          />
+          {createParentId && (
+            <PraxisButton
+              label="Clear parent"
+              variant="ghost"
+              onClick={() => setCreateParentId('')}
+            />
+          )}
         </div>
         {parentPickerOpen && (
           <FolderGridPicker

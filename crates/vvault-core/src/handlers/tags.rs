@@ -88,10 +88,13 @@ pub fn handle_tag_action(db: &mut Option<VaultDb>, action: TagAction) -> Handler
             let affected_entries = entries_with_tag_or_descendant(&tx, tag_id)?;
             tx.commit()?;
 
-            let followups = affected_entries
-                .iter()
-                .map(|&entry_id| VaultMessage::Internal(InternalAction::RefreshFts { entry_id }))
-                .collect();
+            let followups = if affected_entries.is_empty() {
+                vec![]
+            } else {
+                vec![VaultMessage::Internal(InternalAction::RefreshFtsBatch {
+                    entry_ids: affected_entries.clone(),
+                })]
+            };
 
             Ok((
                 json!({ "tag_id": tag_id, "name": next_name, "slug": next_slug }),
@@ -112,10 +115,13 @@ pub fn handle_tag_action(db: &mut Option<VaultDb>, action: TagAction) -> Handler
             if deleted == 0 {
                 return Err(CoreError::NotFound(format!("tag {tag_id} not found")));
             }
-            let followups = affected_entries
-                .iter()
-                .map(|&entry_id| VaultMessage::Internal(InternalAction::RefreshFts { entry_id }))
-                .collect();
+            let followups = if affected_entries.is_empty() {
+                vec![]
+            } else {
+                vec![VaultMessage::Internal(InternalAction::RefreshFtsBatch {
+                    entry_ids: affected_entries.clone(),
+                })]
+            };
             Ok((
                 json!({ "deleted_tag_id": tag_id }),
                 StateDelta {
@@ -189,10 +195,13 @@ pub fn handle_tag_action(db: &mut Option<VaultDb>, action: TagAction) -> Handler
             }
             tx.commit()?;
 
-            let followups = entry_ids
-                .iter()
-                .map(|&entry_id| VaultMessage::Internal(InternalAction::RefreshFts { entry_id }))
-                .collect();
+            let followups = if entry_ids.is_empty() {
+                vec![]
+            } else {
+                vec![VaultMessage::Internal(InternalAction::RefreshFtsBatch {
+                    entry_ids: entry_ids.clone(),
+                })]
+            };
             let undo = UndoRecord {
                 label: "Assign tags".into(),
                 undo_msg: VaultMessage::Tag(TagAction::Unassign {
@@ -227,10 +236,13 @@ pub fn handle_tag_action(db: &mut Option<VaultDb>, action: TagAction) -> Handler
             }
             tx.commit()?;
 
-            let followups = entry_ids
-                .iter()
-                .map(|&entry_id| VaultMessage::Internal(InternalAction::RefreshFts { entry_id }))
-                .collect();
+            let followups = if entry_ids.is_empty() {
+                vec![]
+            } else {
+                vec![VaultMessage::Internal(InternalAction::RefreshFtsBatch {
+                    entry_ids: entry_ids.clone(),
+                })]
+            };
             let undo = UndoRecord {
                 label: "Unassign tags".into(),
                 undo_msg: VaultMessage::Tag(TagAction::Assign {
@@ -350,10 +362,13 @@ pub fn handle_tag_action(db: &mut Option<VaultDb>, action: TagAction) -> Handler
                 params![child_tag_id, parent_tag_id],
             )?;
             let affected_entries = entries_with_tag_or_descendant(&vault.reader, child_tag_id)?;
-            let followups = affected_entries
-                .iter()
-                .map(|&entry_id| VaultMessage::Internal(InternalAction::RefreshFts { entry_id }))
-                .collect();
+            let followups = if affected_entries.is_empty() {
+                vec![]
+            } else {
+                vec![VaultMessage::Internal(InternalAction::RefreshFtsBatch {
+                    entry_ids: affected_entries.clone(),
+                })]
+            };
             Ok((
                 json!({ "child_tag_id": child_tag_id, "parent_tag_id": parent_tag_id }),
                 StateDelta {

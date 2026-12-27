@@ -388,6 +388,7 @@ export interface ActiveFiltersState {
   hasNote: TriFlag;
   hasLinks: TriFlag;
   hasComments: TriFlag;
+  customFields: Array<{ key: string; value: string; op?: 'contains' | 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'exists' }>;
 }
 
 export interface ToastItem {
@@ -400,7 +401,7 @@ export const DEFAULT_FILTERS: ActiveFiltersState = {
   tags: [],
   fileTypes: [],
   colorHex: null,
-  colorTolerance: 0.2,
+  colorTolerance: 0.335, // 33% match strictness default
   shape: 'any',
   minWidth: null,
   maxWidth: null,
@@ -411,6 +412,7 @@ export const DEFAULT_FILTERS: ActiveFiltersState = {
   hasNote: 'any',
   hasLinks: 'any',
   hasComments: 'any',
+  customFields: [],
 };
 
 const PAGE_SIZE = 100;
@@ -580,6 +582,7 @@ export interface VaultStoreState {
 
   bootstrap: () => Promise<void>;
   refreshSidebarData: (skipStatsInfo?: boolean) => Promise<void>;
+  refreshSidebarSlice: (slice: 'tags' | 'folders' | 'fields' | 'relink' | 'all') => Promise<void>;
   fetchWindow: (offset: number, reset?: boolean) => Promise<void>;
   ensureRangeLoaded: (startIndex: number, endIndex: number) => void;
   applyDelta: (delta: StateDelta) => Promise<void>;
@@ -647,8 +650,16 @@ export interface VaultStoreState {
     object_id: string;
   }) => Promise<void>;
   removeRelation: (relationId: number) => Promise<void>;
-  requestTrashEntries: (entryIds: number[], explicitPolicy?: TrashPolicy) => Promise<boolean>;
-  softDeleteEntries: (entryIds: number[], policy?: TrashPolicy) => Promise<void>;
+  requestTrashEntries: (
+    entryIds: number[],
+    explicitPolicy?: TrashPolicy,
+    trashMode?: import('../transport').TrashBucketMode,
+  ) => Promise<boolean>;
+  softDeleteEntries: (
+    entryIds: number[],
+    policy?: TrashPolicy,
+    trashMode?: import('../transport').TrashBucketMode,
+  ) => Promise<void>;
   restoreEntries: (entryIds: number[]) => Promise<void>;
   loadTrash: () => Promise<void>;
   setTrashPolicy: (entryIds: number[], folderIds: string[], policy: TrashPolicy) => Promise<void>;
@@ -769,6 +780,7 @@ function buildSearchParams(
     has_note: filters.hasNote === 'any' ? null : filters.hasNote,
     has_links: filters.hasLinks === 'any' ? null : filters.hasLinks,
     has_comments: filters.hasComments === 'any' ? null : filters.hasComments,
+    custom_fields: filters.customFields.length > 0 ? filters.customFields : null,
     special_view:
       activeView === 'uncategorized' || activeView === 'untagged' ? activeView : null,
     sort_field: sortField,
@@ -1393,6 +1405,38 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         connected: false,
         connectionError: err instanceof Error ? err.message : String(err),
       });
+    }
+  },
+
+  refreshSidebarSlice: async (slice) => {
+    const { stats } = get();
+    if (!stats?.vault_open) return;
+    if (slice === 'all') {
+      await get().refreshSidebarData();
+      return;
+    }
+    try {
+      if (slice === 'tags') {
+        const [tags, tagGroups] = await Promise.all([
+          vaultTransport.query<TagDetailDto[]>('tag.list_all'),
+          vaultTransport.query<TagGroupDto[]>('tag.list_groups'),
+        ]);
+        set({ tags, tagGroups });
+      } else if (slice === 'folders') {
+        const [folders, smartFolders] = await Promise.all([
+          vaultTransport.query<FolderTreeNodeDto[]>('folder.tree_with_counts'),
+          vaultTransport.query<SmartFolderDto[]>('smart_folder.list').catch(() => [] as SmartFolderDto[]),
+        ]);
+        set({ folders, smartFolders });
+      } else if (slice === 'fields') {
+        const fieldDefs = await vaultTransport.query<CustomFieldDefDto[]>('field.list_defs');
+        set({ fieldDefs });
+      } else if (slice === 'relink') {
+        const relinkQueue = await vaultTransport.query<RelinkItemDto[]>('root.relink_queue');
+        set({ relinkQueue });
+      }
+    } catch {
+      // ignore transient slice refresh errors
     }
   },
 
@@ -2593,13 +2637,27 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   },
 
   unassignTags: async (entryIds, tagIds) => {
+    const prevDetail = get().selectedDetail;
+    const tagIdSet = new Set(tagIds);
+    // Optimistic UI update so tag removal feels instant (<16ms).
+    if (prevDetail && entryIds.includes(prevDetail.id)) {
+      set({
+        selectedDetail: {
+          ...prevDetail,
+          tags: prevDetail.tags.filter((t) => !tagIdSet.has(t.id)),
+        },
+      });
+    }
     try {
-      const outcome = await vaultTransport.dispatch('tag.unassign', {
+      await vaultTransport.dispatch('tag.unassign', {
         entry_ids: entryIds,
         tag_ids: tagIds,
       });
-      await get().applyDelta(outcome.delta);
+      void get().refreshSidebarSlice('tags');
     } catch (err) {
+      if (prevDetail && entryIds.includes(prevDetail.id)) {
+        set({ selectedDetail: prevDetail });
+      }
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
   },
@@ -2658,11 +2716,11 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  requestTrashEntries: async (entryIds, explicitPolicy) => {
+  requestTrashEntries: async (entryIds, explicitPolicy, trashMode) => {
     if (entryIds.length === 0) return false;
     const prefs = useAppPreferences.getState().preferences;
     const resolvedPolicy = explicitPolicy ?? prefs.trashDefaultPolicy;
-    if (prefs.confirmDeletions) {
+    if (prefs.confirmDeletions && !trashMode) {
       let folderGroups: Array<{ folderNames: string[]; count: number }> | undefined;
       try {
         const folderNameById = new Map<string, string>();
@@ -2711,21 +2769,27 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         .askTrashConfirm(entryIds.length, resolvedPolicy, entryIds, folderGroups);
       if (!ok) return false;
     }
-    await get().softDeleteEntries(entryIds, resolvedPolicy);
+    await get().softDeleteEntries(entryIds, resolvedPolicy, trashMode);
     return true;
   },
 
-  softDeleteEntries: async (entryIds, policy) => {
+  softDeleteEntries: async (entryIds, policy, trashMode) => {
     if (entryIds.length === 0) return;
     const effectivePolicy = policy ?? useAppPreferences.getState().preferences.trashDefaultPolicy;
     try {
       const outcome = await vaultTransport.dispatch('trash.soft_delete_entries', {
         entry_ids: entryIds,
         policy: effectivePolicy,
+        trash_mode: trashMode ?? null,
       });
       get().notifyDocumentEdit();
       await get().applyDelta(outcome.delta);
-      get().addToast(`Moved ${entryIds.length} item(s) to Trash (${effectivePolicy})`, 'info');
+      get().addToast(
+        trashMode === 'recycle_bin'
+          ? `Scheduled ${entryIds.length} item(s) for OS Recycle Bin (${effectivePolicy})`
+          : `Moved ${entryIds.length} item(s) to Trash (${effectivePolicy})`,
+        'info',
+      );
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -2950,13 +3014,12 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   createTag: async (name, groupId = null, color = null) => {
     try {
-      const outcome = await vaultTransport.dispatch('tag.create', {
+      await vaultTransport.dispatch('tag.create', {
         name,
         group_id: groupId,
         color,
       });
-      await get().applyDelta(outcome.delta);
-      await get().refreshSidebarData();
+      await get().refreshSidebarSlice('tags');
       get().addToast(`Created tag "${name}"`, 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -2964,6 +3027,20 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   },
 
   updateTag: async (tagId, patch) => {
+    const prevTags = get().tags;
+    // Optimistic local update for crisp rename/recolor feedback.
+    set({
+      tags: prevTags.map((t) =>
+        t.id === tagId
+          ? {
+              ...t,
+              ...(patch.name !== undefined ? { name: patch.name } : {}),
+              ...(patch.color !== undefined ? { color: patch.color } : {}),
+              ...(patch.group_id !== undefined ? { group_id: patch.group_id } : {}),
+            }
+          : t,
+      ),
+    });
     try {
       const payload: Record<string, unknown> = {
         tag_id: tagId,
@@ -2972,48 +3049,60 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       if (patch.group_id === null) {
         payload.group_id = '';
       }
-      const outcome = await vaultTransport.dispatch('tag.update', payload);
-      await get().applyDelta(outcome.delta);
-      await get().refreshSidebarData();
+      await vaultTransport.dispatch('tag.update', payload);
+      void get().refreshSidebarSlice('tags');
       get().addToast('Updated tag', 'success');
     } catch (err) {
+      set({ tags: prevTags });
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
   },
 
   deleteTag: async (tagId) => {
+    const prevTags = get().tags;
+    const prevDetail = get().selectedDetail;
+    // Optimistic removal so deleting tags feels instant (<16ms).
+    set({
+      tags: prevTags.filter((t) => t.id !== tagId),
+      ...(prevDetail
+        ? { selectedDetail: { ...prevDetail, tags: prevDetail.tags.filter((t) => t.id !== tagId) } }
+        : {}),
+    });
     try {
-      const outcome = await vaultTransport.dispatch('tag.delete', { tag_id: tagId });
-      await get().applyDelta(outcome.delta);
-      await get().refreshSidebarData();
+      await vaultTransport.dispatch('tag.delete', { tag_id: tagId });
+      void get().refreshSidebarSlice('tags');
       get().addToast('Deleted tag', 'info');
     } catch (err) {
+      set({ tags: prevTags, selectedDetail: prevDetail });
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
   },
 
   batchDeleteTags: async (tagIds) => {
     if (tagIds.length === 0) return;
+    const prevTags = get().tags;
+    const idSet = new Set(tagIds);
+    set({ tags: prevTags.filter((t) => !idSet.has(t.id)) });
     try {
-      for (const tid of tagIds) {
-        await vaultTransport.dispatch('tag.delete', { tag_id: tid });
-      }
-      await get().refreshSidebarData();
-      await get().fetchWindow(0, true);
+      await Promise.all(
+        tagIds.map((tid) => vaultTransport.dispatch('tag.delete', { tag_id: tid })),
+      );
+      void get().refreshSidebarSlice('tags');
       get().addToast(`Deleted ${tagIds.length} tag(s)`, 'info');
     } catch (err) {
+      set({ tags: prevTags });
+      void get().refreshSidebarSlice('tags');
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
   },
 
   updateTagGroup: async (groupId, patch) => {
     try {
-      const outcome = await vaultTransport.dispatch('tag.update_group', {
+      await vaultTransport.dispatch('tag.update_group', {
         group_id: groupId,
         ...patch,
       });
-      await get().applyDelta(outcome.delta);
-      await get().refreshSidebarData();
+      await get().refreshSidebarSlice('tags');
       get().addToast('Updated tag collection', 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -3022,12 +3111,11 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   mergeTags: async (sourceTagId, targetTagId) => {
     try {
-      const outcome = await vaultTransport.dispatch('tag.merge', {
+      await vaultTransport.dispatch('tag.merge', {
         source_tag_id: sourceTagId,
         target_tag_id: targetTagId,
       });
-      await get().applyDelta(outcome.delta);
-      await get().refreshSidebarData();
+      await get().refreshSidebarSlice('tags');
       get().addToast('Merged tags', 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -3036,12 +3124,11 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   linkTagParent: async (childTagId, parentTagId) => {
     try {
-      const outcome = await vaultTransport.dispatch('tag.link_parent', {
+      await vaultTransport.dispatch('tag.link_parent', {
         child_tag_id: childTagId,
         parent_tag_id: parentTagId,
       });
-      await get().applyDelta(outcome.delta);
-      await get().refreshSidebarData();
+      await get().refreshSidebarSlice('tags');
       get().addToast('Linked compositional parent tag', 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
@@ -3050,9 +3137,8 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   createTagGroup: async (name, color) => {
     try {
-      const outcome = await vaultTransport.dispatch('tag.create_group', { name, color });
-      await get().applyDelta(outcome.delta);
-      await get().refreshSidebarData();
+      await vaultTransport.dispatch('tag.create_group', { name, color });
+      await get().refreshSidebarSlice('tags');
       get().addToast(`Created group "${name}"`, 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');

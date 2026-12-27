@@ -121,6 +121,21 @@ pub fn strip_windows_verbatim(path: &Path) -> String {
     }
 }
 
+/// Joins a root directory (which may carry a Windows `\\?\` verbatim prefix) with a
+/// forward-slash relative path, normalizing separators so Win32 APIs (`is_file()`,
+/// `StorageFile::GetFileFromPathAsync`, `SHCreateItemFromParsingName`) always resolve it.
+pub fn join_normalized_path(root_abs: &str, rel_path: &str) -> PathBuf {
+    let clean_root = strip_windows_verbatim(Path::new(root_abs));
+    let mut base = PathBuf::from(clean_root);
+    let norm_rel = rel_path.replace('\\', "/");
+    for seg in norm_rel.split('/') {
+        if !seg.is_empty() && seg != "." {
+            base.push(seg);
+        }
+    }
+    base
+}
+
 /// Looks up an existing thumbnail for `thumb_key` in the sharded `library/thumbs/<2-char>/` layout.
 pub fn resolve_existing_thumb(vault_dir: &Path, thumb_key: &str) -> Option<PathBuf> {
     let path = entry_thumb_path(vault_dir, thumb_key);

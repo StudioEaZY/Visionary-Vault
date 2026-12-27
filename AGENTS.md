@@ -25,3 +25,5 @@ Consult `.afwe/docs/TUTORIAL.md` for complete protocol instructions and `.afwe/d
 
 ## Iconography Rule (Mandatory)
 NEVER use Sparkles, Star, or AI-cliché star/magic icons (`✨`, `★`, `✦`, `Sparkles`, `Star`, `Wand`) anywhere in Praxis components, UI views, docs, templates, or demos. Always use concrete, domain-relevant icons (`Play`, `Plus`, `Layers`, `SlidersHorizontal`, `Terminal`, `Cpu`, `Command`, `Palette`, `Boxes`, `SunMedium`, `Contrast`, `FolderInput`, `FolderTree`, `GitBranch`, etc.).
+
+**Scoped Exception (Rating Custom Field Only):** A dedicated inline SVG 5-point rating glyph is permitted ONLY inside the 1-5 `rating` custom field control and its field-type preview. `lucide-react` `Star`/`Sparkles`/`Wand` imports and Unicode `✨`/`★`/`✦` characters remain strictly banned everywhere in the codebase.

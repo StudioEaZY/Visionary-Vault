@@ -437,7 +437,8 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 rows
             };
 
-            let targets: Vec<RegenRow> = targets.into_iter().take(200).collect();
+    // Remove the 200-item cap on RegenThumbs when running in background
+    let targets: Vec<RegenRow> = targets;
             if targets.len() > 8 {
                 let queued = targets.len();
                 let vdir = vault.vault_dir.clone();
@@ -448,7 +449,7 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                             return;
                         };
                         for (eid, root_abs, rel_path, ext, thumb_key) in targets {
-                            let src = std::path::PathBuf::from(root_abs).join(rel_path);
+                            let src = crate::storage::join_normalized_path(&root_abs, &rel_path);
                             if !src.is_file() {
                                 continue;
                             }
@@ -463,6 +464,7 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                             if let Ok(meta) = crate::media::generate_entry_thumbnail_and_palette(
                                 &src, &ext, &vdir, &thumb_key, 320,
                             ) {
+                                save_entry_palette_rows(&bg_db.writer, eid, &meta.palette);
                                 if meta.thumb_written {
                                     let _ = crate::media::store_visual_hash_for_thumb(
                                         &bg_db.writer,
@@ -492,7 +494,7 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
             let mut failed = 0usize;
             let mut updated_ids = Vec::new();
             for (eid, root_abs, rel_path, ext, thumb_key) in targets {
-                let src = std::path::PathBuf::from(root_abs).join(rel_path);
+                let src = crate::storage::join_normalized_path(&root_abs, &rel_path);
                 if !src.is_file() {
                     continue;
                 }
@@ -512,6 +514,7 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                     320,
                 ) {
                     Ok(meta) if meta.thumb_written => {
+                        save_entry_palette_rows(&vault.writer, eid, &meta.palette);
                         let _ = crate::media::store_visual_hash_for_thumb(
                             &vault.writer,
                             &vault.vault_dir,
@@ -534,6 +537,87 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 }),
                 StateDelta {
                     updated_entry_ids: updated_ids,
+                    facets_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        EntryAction::RefreshPalettes { entry_ids, force } => {
+            let id_filter: std::collections::HashSet<i64> = entry_ids.into_iter().collect();
+            type PalRow = (i64, Option<String>, Option<String>, String, String);
+            let rows: Vec<PalRow> = vault
+                .reader
+                .prepare(
+                    "SELECT e.id, r.abs_path, e.rel_path, e.ext, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT))
+                     FROM entries e
+                     LEFT JOIN roots r ON r.id = e.root_id
+                     WHERE e.deletion_date IS NULL
+                     ORDER BY e.id",
+                )?
+                .query_map([], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .filter(|(id, _, _, _, _)| id_filter.is_empty() || id_filter.contains(id))
+                .collect();
+
+            let mut updated_ids = Vec::new();
+            for (eid, root_abs, rel_path, ext, thumb_key) in rows {
+                if !force {
+                    let has_pal: bool = vault
+                        .reader
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM entry_palettes WHERE entry_id = ?1)",
+                            params![eid],
+                            |r| r.get(0),
+                        )
+                        .unwrap_or(false);
+                    if has_pal {
+                        continue;
+                    }
+                }
+                // Always prefer existing cached .webp thumbnail first so >24 MP / >160 MP files stay instant!
+                let palette = if let Some(thumb) =
+                    crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key)
+                {
+                    image::open(&thumb)
+                        .ok()
+                        .map(|img| {
+                            let rgba = img.to_rgba8();
+                            crate::media::extract_palette_from_rgba(rgba.as_raw(), 7)
+                        })
+                        .unwrap_or_default()
+                } else if let (Some(abs), Some(rel)) = (root_abs, rel_path) {
+                    let src = crate::storage::join_normalized_path(&abs, &rel);
+                    if src.is_file() {
+                        crate::media::generate_entry_thumbnail_and_palette(
+                            &src,
+                            &ext,
+                            &vault.vault_dir,
+                            &thumb_key,
+                            320,
+                        )
+                        .map(|m| m.palette)
+                        .unwrap_or_default()
+                    } else {
+                        vec![]
+                    }
+                } else {
+                    vec![]
+                };
+                if !palette.is_empty() {
+                    save_entry_palette_rows(&vault.writer, eid, &palette);
+                    updated_ids.push(eid);
+                }
+            }
+            Ok((
+                json!({ "updated": updated_ids.len(), "entry_ids": updated_ids }),
+                StateDelta {
+                    updated_entry_ids: updated_ids,
+                    facets_dirty: true,
                     ..Default::default()
                 },
                 vec![],
@@ -556,25 +640,21 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 .map(|c| c.sanitized().ocr_max_edge_px)
                 .unwrap_or(1800);
 
-            type OcrRow = (i64, String, String, String);
-            let targets: Vec<OcrRow> = {
+            let targets: Vec<i64> = {
                 let mut stmt = vault.reader.prepare(
-                    "SELECT e.id, r.abs_path, e.rel_path, e.ext
+                    "SELECT e.id
                      FROM entries e
-                     JOIN roots r ON r.id = e.root_id
-                     WHERE e.deletion_date IS NULL AND e.rel_path IS NOT NULL
+                     WHERE e.deletion_date IS NULL
                        AND (?1 = 1 OR COALESCE(e.ocr_text, '') = '')
                        AND lower(e.ext) IN ('png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff')
                      ORDER BY e.id",
                 )?;
                 let explicit = i64::from(!id_filter.is_empty());
                 let rows = stmt
-                    .query_map(params![explicit], |r| {
-                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                    })?
+                    .query_map(params![explicit], |r| r.get::<_, i64>(0))?
                     .collect::<Result<Vec<_>, _>>()?
                     .into_iter()
-                    .filter(|(id, _, _, _)| id_filter.is_empty() || id_filter.contains(id))
+                    .filter(|id| id_filter.is_empty() || id_filter.contains(id))
                     .take(max_items)
                     .collect();
                 rows
@@ -613,38 +693,64 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 engine_choice.trim().to_ascii_lowercase().as_str(),
                 "paddleocr-onnx" | "paddle_onnx"
             );
-            let engine: &dyn OcrEngine = if use_paddle {
-                &paddle_engine
-            } else {
-                &crate::ocr::WinRtOcrEngine
-            };
             let mut processed = 0usize;
             let mut with_text = 0usize;
+            let mut failed = 0usize;
+            let mut last_error: Option<String> = None;
+            let mut used_engine = if use_paddle {
+                "paddleocr-onnx".to_string()
+            } else {
+                "winrt".to_string()
+            };
             let mut updated_ids = Vec::new();
-            for (eid, root_abs, rel_path, _ext) in targets {
-                let src = std::path::PathBuf::from(root_abs).join(rel_path);
-                if !src.is_file() {
+            for eid in targets {
+                let Some((src, _ext)) =
+                    crate::dispatcher::resolve_asset_file_for_db(vault, eid).ok().flatten()
+                else {
+                    failed += 1;
+                    last_error = Some(format!("source file missing for entry {eid}"));
                     continue;
-                }
+                };
                 processed += 1;
-                if let Ok(text) = engine.extract_text(&src, max_edge_px) {
-                    let trimmed = text.trim();
-                    let _ = vault.writer.execute(
-                        "UPDATE entries SET ocr_text = ?1 WHERE id = ?2",
-                        params![trimmed, eid],
-                    );
-                    let _ = refresh_entry_fts(&vault.writer, eid);
-                    if !trimmed.is_empty() {
-                        with_text += 1;
+                let res = if use_paddle {
+                    match paddle_engine.try_extract_paddle(&src, max_edge_px) {
+                        Ok(t) => Ok(t),
+                        Err(perr) => {
+                            used_engine = format!("winrt (fallback: {perr})");
+                            crate::ocr::WinRtOcrEngine.extract_text(&src, max_edge_px)
+                        }
                     }
-                    updated_ids.push(eid);
+                } else {
+                    crate::ocr::WinRtOcrEngine.extract_text(&src, max_edge_px)
+                };
+                match res {
+                    Ok(text) => {
+                        let trimmed = text.trim();
+                        let _ = vault.writer.execute(
+                            "UPDATE entries SET ocr_text = ?1 WHERE id = ?2",
+                            params![trimmed, eid],
+                        );
+                        if !trimmed.is_empty() {
+                            with_text += 1;
+                        }
+                        updated_ids.push(eid);
+                    }
+                    Err(err) => {
+                        failed += 1;
+                        last_error = Some(err.to_string());
+                    }
                 }
+            }
+            if !updated_ids.is_empty() {
+                let _ = crate::db::refresh_entries_fts_batch(&vault.writer, &updated_ids);
             }
             Ok((
                 json!({
                     "processed": processed,
                     "with_text": with_text,
-                    "engine": engine.engine_id(),
+                    "failed": failed,
+                    "last_error": last_error,
+                    "engine": used_engine,
                     "entry_ids": updated_ids
                 }),
                 StateDelta {
@@ -658,194 +764,34 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
     }
 }
 
+pub fn save_entry_palette_rows(conn: &rusqlite::Connection, entry_id: i64, palette: &[String]) {
+    if palette.is_empty() {
+        return;
+    }
+    let _ = conn.execute("DELETE FROM entry_palettes WHERE entry_id = ?1", params![entry_id]);
+    for (rank, hex) in palette.iter().enumerate() {
+        if let Ok((r, g, b, l, a, b_ok)) = crate::db::hex_to_rgb_oklab(hex) {
+            let _ = conn.execute(
+                "INSERT INTO entry_palettes (entry_id, rank, hex, r, g, b, l, a, b_ok)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![entry_id, rank as i64, hex, r, g, b, l, a, b_ok],
+            );
+        }
+    }
+}
+
 pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreError> {
     let vault = db.ok_or(CoreError::VaultNotOpen)?;
     match q {
-        EntryQuery::GetDetail { entry_id } => {
-            let row = vault
-                .reader
-                .query_row(
-                    "SELECT e.id, e.root_id, r.abs_path, e.rel_path, e.filename, e.ext, e.title, e.note,
-                            e.size_bytes, e.width, e.height, e.duration_ms, e.is_animated, e.link_status,
-                            e.created_at, e.modified_at, e.indexed_at, e.file_mtime_ms, e.deletion_date, e.deletion_policy,
-                            e.shadow_rel_path, e.shadow_mode, e.original_missing_since,
-                            e.last_known_abs_path, e.ai_description
-                     FROM entries e
-                     LEFT JOIN roots r ON r.id = e.root_id
-                     WHERE e.id = ?1",
-                    params![entry_id],
-                    |r| {
-                        Ok(json!({
-                            "id": r.get::<_, i64>(0)?,
-                            "root_id": r.get::<_, Option<i64>>(1)?,
-                            "root_abs_path": r.get::<_, Option<String>>(2)?,
-                            "rel_path": r.get::<_, Option<String>>(3)?,
-                            "filename": r.get::<_, String>(4)?,
-                            "ext": r.get::<_, String>(5)?,
-                            "title": r.get::<_, String>(6)?,
-                            "note": r.get::<_, String>(7)?,
-                            "size_bytes": r.get::<_, i64>(8)?,
-                            "width": r.get::<_, i64>(9)?,
-                            "height": r.get::<_, i64>(10)?,
-                            "duration_ms": r.get::<_, Option<i64>>(11)?,
-                            "is_animated": r.get::<_, i64>(12)? != 0,
-                            "link_status": r.get::<_, String>(13)?,
-                            "created_at": r.get::<_, String>(14)?,
-                            "modified_at": r.get::<_, String>(15)?,
-                            "indexed_at": r.get::<_, String>(16)?,
-                            "file_mtime_ms": r.get::<_, Option<i64>>(17)?,
-                            "deletion_date": r.get::<_, Option<String>>(18)?,
-                            "deletion_policy": r.get::<_, Option<String>>(19)?,
-                            "shadow_rel_path": r.get::<_, Option<String>>(20)?,
-                            "shadow_mode": r.get::<_, String>(21)?,
-                            "original_missing_since": r.get::<_, Option<String>>(22)?,
-                            "last_known_abs_path": r.get::<_, Option<String>>(23)?,
-                            "ai_description": r.get::<_, Option<String>>(24)?,
-                        }))
-                    },
-                )
-                .map_err(|_| CoreError::NotFound(format!("entry {entry_id} not found")))?;
-
-            // Direct tags
-            let mut direct_tags_stmt = vault.reader.prepare(
-                "SELECT t.id, t.name, t.color, t.group_id
-                 FROM tags t
-                 JOIN entry_tags et ON et.tag_id = t.id
-                 WHERE et.entry_id = ?1
-                 ORDER BY t.name",
-            )?;
-            let direct_tags: Vec<Value> = direct_tags_stmt
-                .query_map(params![entry_id], |r| {
-                    Ok(json!({
-                        "id": r.get::<_, i64>(0)?,
-                        "name": r.get::<_, String>(1)?,
-                        "color": r.get::<_, Option<String>>(2)?,
-                        "group_id": r.get::<_, Option<String>>(3)?,
-                    }))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            // Inherited ancestor tags
-            let mut inherited_stmt = vault.reader.prepare(
-                "WITH RECURSIVE anc(tid) AS (
-                     SELECT tp.parent_tag_id
-                     FROM tag_parents tp
-                     JOIN entry_tags et ON et.tag_id = tp.child_tag_id
-                     WHERE et.entry_id = ?1
-                     UNION
-                     SELECT tp.parent_tag_id
-                     FROM tag_parents tp
-                     JOIN anc ON tp.child_tag_id = anc.tid
-                 )
-                 SELECT DISTINCT t.id, t.name, t.color
-                 FROM tags t
-                 JOIN anc ON anc.tid = t.id
-                 WHERE t.id NOT IN (SELECT tag_id FROM entry_tags WHERE entry_id = ?1)
-                 ORDER BY t.name",
-            )?;
-            let inherited_tags: Vec<Value> = inherited_stmt
-                .query_map(params![entry_id], |r| {
-                    Ok(json!({
-                        "id": r.get::<_, i64>(0)?,
-                        "name": r.get::<_, String>(1)?,
-                        "color": r.get::<_, Option<String>>(2)?,
-                    }))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            // Folders
-            let mut folders_stmt = vault.reader.prepare(
-                "SELECT f.id, f.name, f.color
-                 FROM folders f
-                 JOIN entry_folders ef ON ef.folder_id = f.id
-                 WHERE ef.entry_id = ?1 AND f.deletion_date IS NULL
-                 ORDER BY f.name",
-            )?;
-            let folders: Vec<Value> = folders_stmt
-                .query_map(params![entry_id], |r| {
-                    Ok(json!({
-                        "id": r.get::<_, String>(0)?,
-                        "name": r.get::<_, String>(1)?,
-                        "color": r.get::<_, Option<String>>(2)?,
-                    }))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            // Links
-            let mut links_stmt = vault
-                .reader
-                .prepare("SELECT url FROM entry_links WHERE entry_id = ?1 ORDER BY id")?;
-            let links: Vec<String> = links_stmt
-                .query_map(params![entry_id], |r| r.get(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            // Palette
-            let mut pal_stmt = vault
-                .reader
-                .prepare("SELECT hex FROM entry_palettes WHERE entry_id = ?1 ORDER BY rank")?;
-            let palette: Vec<String> = pal_stmt
-                .query_map(params![entry_id], |r| r.get(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            // Custom fields
-            let mut fields_stmt = vault.reader.prepare(
-                "SELECT fd.id, fd.key, fd.label, fd.field_type, ef.value_json
-                 FROM entry_fields ef
-                 JOIN field_defs fd ON fd.id = ef.field_def_id
-                 WHERE ef.entry_id = ?1
-                 ORDER BY fd.sort_order, fd.label",
-            )?;
-            let custom_fields: Vec<Value> = fields_stmt
-                .query_map(params![entry_id], |r| {
-                    let raw: String = r.get(4)?;
-                    let val: Value = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
-                    Ok(json!({
-                        "field_id": r.get::<_, i64>(0)?,
-                        "key": r.get::<_, String>(1)?,
-                        "label": r.get::<_, String>(2)?,
-                        "field_type": r.get::<_, String>(3)?,
-                        "value": val,
-                    }))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            // Relations
-            let subject_id_str = entry_id.to_string();
-            let mut rel_stmt = vault.reader.prepare(
-                "SELECT id, subject_kind, subject_id, predicate, object_kind, object_id
-                 FROM relations
-                 WHERE (subject_kind = 'entry' AND subject_id = ?1)
-                    OR (object_kind = 'entry' AND object_id = ?1)
-                 ORDER BY id",
-            )?;
-            let relations: Vec<Value> = rel_stmt
-                .query_map(params![subject_id_str], |r| {
-                    Ok(json!({
-                        "id": r.get::<_, i64>(0)?,
-                        "subject_kind": r.get::<_, String>(1)?,
-                        "subject_id": r.get::<_, String>(2)?,
-                        "predicate": r.get::<_, String>(3)?,
-                        "object_kind": r.get::<_, String>(4)?,
-                        "object_id": r.get::<_, String>(5)?,
-                    }))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-
-            // Comments
-            let comments = fetch_comments(&vault.reader, entry_id)?;
-
-            let mut detail = row;
-            if let Some(obj) = detail.as_object_mut() {
-                obj.insert("tags".into(), Value::Array(direct_tags));
-                obj.insert("inherited_tags".into(), Value::Array(inherited_tags));
-                obj.insert("folders".into(), Value::Array(folders));
-                obj.insert("links".into(), json!(links));
-                obj.insert("palette".into(), json!(palette));
-                obj.insert("custom_fields".into(), Value::Array(custom_fields));
-                obj.insert("relations".into(), Value::Array(relations));
-                obj.insert("comments".into(), Value::Array(comments));
+        EntryQuery::GetDetail { entry_id } => fetch_single_detail(vault, entry_id),
+        EntryQuery::GetDetailsBatch { entry_ids } => {
+            let mut out = Vec::with_capacity(entry_ids.len());
+            for eid in entry_ids.into_iter().take(200) {
+                if let Ok(d) = fetch_single_detail(vault, eid) {
+                    out.push(d);
+                }
             }
-            Ok(detail)
+            Ok(Value::Array(out))
         }
         EntryQuery::GetBatchCards { entry_ids } => {
             if entry_ids.is_empty() {
@@ -895,6 +841,210 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
             Ok(Value::Array(fetch_comments(&vault.reader, entry_id)?))
         }
     }
+}
+
+fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreError> {
+    let row = vault
+        .reader
+        .query_row(
+            "SELECT e.id, e.root_id, r.abs_path, e.rel_path, e.filename, e.ext, e.title, e.note,
+                    e.size_bytes, e.width, e.height, e.duration_ms, e.is_animated, e.link_status,
+                    e.created_at, e.modified_at, e.indexed_at, e.file_mtime_ms, e.deletion_date, e.deletion_policy,
+                    e.shadow_rel_path, e.shadow_mode, e.original_missing_since,
+                    e.last_known_abs_path, e.ai_description, COALESCE(e.ocr_text, '')
+             FROM entries e
+             LEFT JOIN roots r ON r.id = e.root_id
+             WHERE e.id = ?1",
+            params![entry_id],
+            |r| {
+                Ok(json!({
+                    "id": r.get::<_, i64>(0)?,
+                    "root_id": r.get::<_, Option<i64>>(1)?,
+                    "root_abs_path": r.get::<_, Option<String>>(2)?,
+                    "rel_path": r.get::<_, Option<String>>(3)?,
+                    "filename": r.get::<_, String>(4)?,
+                    "ext": r.get::<_, String>(5)?,
+                    "title": r.get::<_, String>(6)?,
+                    "note": r.get::<_, String>(7)?,
+                    "size_bytes": r.get::<_, i64>(8)?,
+                    "width": r.get::<_, i64>(9)?,
+                    "height": r.get::<_, i64>(10)?,
+                    "duration_ms": r.get::<_, Option<i64>>(11)?,
+                    "is_animated": r.get::<_, i64>(12)? != 0,
+                    "link_status": r.get::<_, String>(13)?,
+                    "created_at": r.get::<_, String>(14)?,
+                    "modified_at": r.get::<_, String>(15)?,
+                    "indexed_at": r.get::<_, String>(16)?,
+                    "file_mtime_ms": r.get::<_, Option<i64>>(17)?,
+                    "deletion_date": r.get::<_, Option<String>>(18)?,
+                    "deletion_policy": r.get::<_, Option<String>>(19)?,
+                    "shadow_rel_path": r.get::<_, Option<String>>(20)?,
+                    "shadow_mode": r.get::<_, String>(21)?,
+                    "original_missing_since": r.get::<_, Option<String>>(22)?,
+                    "last_known_abs_path": r.get::<_, Option<String>>(23)?,
+                    "ai_description": r.get::<_, Option<String>>(24)?,
+                    "ocr_text": r.get::<_, String>(25)?,
+                }))
+            },
+        )
+        .map_err(|_| CoreError::NotFound(format!("entry {entry_id} not found")))?;
+
+    let ai_knowledge: Value = vault
+        .reader
+        .query_row(
+            "SELECT summary, keywords_json, objects_json, style_mood, source, model_id, confidence, updated_at
+             FROM entry_ai_knowledge WHERE entry_id = ?1",
+            params![entry_id],
+            |r| {
+                let kw: Vec<String> = serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default();
+                let obj: Vec<String> = serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default();
+                Ok(json!({
+                    "summary": r.get::<_, String>(0)?,
+                    "keywords": kw,
+                    "objects": obj,
+                    "style_mood": r.get::<_, String>(3)?,
+                    "source": r.get::<_, String>(4)?,
+                    "model_id": r.get::<_, String>(5)?,
+                    "confidence": r.get::<_, f64>(6)?,
+                    "updated_at": r.get::<_, String>(7)?,
+                }))
+            },
+        )
+        .unwrap_or(Value::Null);
+
+    let mut direct_tags_stmt = vault.reader.prepare_cached(
+        "SELECT t.id, t.name, t.color, t.group_id
+         FROM tags t
+         JOIN entry_tags et ON et.tag_id = t.id
+         WHERE et.entry_id = ?1
+         ORDER BY t.name",
+    )?;
+    let direct_tags: Vec<Value> = direct_tags_stmt
+        .query_map(params![entry_id], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "name": r.get::<_, String>(1)?,
+                "color": r.get::<_, Option<String>>(2)?,
+                "group_id": r.get::<_, Option<String>>(3)?,
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut inherited_stmt = vault.reader.prepare_cached(
+        "WITH RECURSIVE anc(tid) AS (
+             SELECT tp.parent_tag_id
+             FROM tag_parents tp
+             JOIN entry_tags et ON et.tag_id = tp.child_tag_id
+             WHERE et.entry_id = ?1
+             UNION
+             SELECT tp.parent_tag_id
+             FROM tag_parents tp
+             JOIN anc ON tp.child_tag_id = anc.tid
+         )
+         SELECT DISTINCT t.id, t.name, t.color
+         FROM tags t
+         JOIN anc ON anc.tid = t.id
+         WHERE t.id NOT IN (SELECT tag_id FROM entry_tags WHERE entry_id = ?1)
+         ORDER BY t.name",
+    )?;
+    let inherited_tags: Vec<Value> = inherited_stmt
+        .query_map(params![entry_id], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "name": r.get::<_, String>(1)?,
+                "color": r.get::<_, Option<String>>(2)?,
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut folders_stmt = vault.reader.prepare_cached(
+        "SELECT f.id, f.name, f.color
+         FROM folders f
+         JOIN entry_folders ef ON ef.folder_id = f.id
+         WHERE ef.entry_id = ?1 AND f.deletion_date IS NULL
+         ORDER BY f.name",
+    )?;
+    let folders: Vec<Value> = folders_stmt
+        .query_map(params![entry_id], |r| {
+            Ok(json!({
+                "id": r.get::<_, String>(0)?,
+                "name": r.get::<_, String>(1)?,
+                "color": r.get::<_, Option<String>>(2)?,
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut links_stmt = vault
+        .reader
+        .prepare_cached("SELECT url FROM entry_links WHERE entry_id = ?1 ORDER BY id")?;
+    let links: Vec<String> = links_stmt
+        .query_map(params![entry_id], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut pal_stmt = vault
+        .reader
+        .prepare_cached("SELECT hex FROM entry_palettes WHERE entry_id = ?1 ORDER BY rank")?;
+    let palette: Vec<String> = pal_stmt
+        .query_map(params![entry_id], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut fields_stmt = vault.reader.prepare_cached(
+        "SELECT fd.id, fd.key, fd.label, fd.field_type, ef.value_json
+         FROM entry_fields ef
+         JOIN field_defs fd ON fd.id = ef.field_def_id
+         WHERE ef.entry_id = ?1
+         ORDER BY fd.sort_order, fd.label",
+    )?;
+    let custom_fields: Vec<Value> = fields_stmt
+        .query_map(params![entry_id], |r| {
+            let raw: String = r.get(4)?;
+            let val: Value = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
+            Ok(json!({
+                "field_id": r.get::<_, i64>(0)?,
+                "key": r.get::<_, String>(1)?,
+                "label": r.get::<_, String>(2)?,
+                "field_type": r.get::<_, String>(3)?,
+                "value": val,
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let subject_id_str = entry_id.to_string();
+    let mut rel_stmt = vault.reader.prepare_cached(
+        "SELECT id, subject_kind, subject_id, predicate, object_kind, object_id
+         FROM relations
+         WHERE (subject_kind = 'entry' AND subject_id = ?1)
+            OR (object_kind = 'entry' AND object_id = ?1)
+         ORDER BY id",
+    )?;
+    let relations: Vec<Value> = rel_stmt
+        .query_map(params![subject_id_str], |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "subject_kind": r.get::<_, String>(1)?,
+                "subject_id": r.get::<_, String>(2)?,
+                "predicate": r.get::<_, String>(3)?,
+                "object_kind": r.get::<_, String>(4)?,
+                "object_id": r.get::<_, String>(5)?,
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let comments = fetch_comments(&vault.reader, entry_id)?;
+
+    let mut detail = row;
+    if let Some(obj) = detail.as_object_mut() {
+        obj.insert("ai_knowledge".into(), ai_knowledge);
+        obj.insert("tags".into(), Value::Array(direct_tags));
+        obj.insert("inherited_tags".into(), Value::Array(inherited_tags));
+        obj.insert("folders".into(), Value::Array(folders));
+        obj.insert("links".into(), json!(links));
+        obj.insert("palette".into(), json!(palette));
+        obj.insert("custom_fields".into(), Value::Array(custom_fields));
+        obj.insert("relations".into(), Value::Array(relations));
+        obj.insert("comments".into(), Value::Array(comments));
+    }
+    Ok(detail)
 }
 
 pub fn ensure_entry_exists(conn: &rusqlite::Connection, entry_id: i64) -> Result<(), CoreError> {

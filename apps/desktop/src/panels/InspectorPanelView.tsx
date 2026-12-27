@@ -8,8 +8,6 @@ import {
   ExternalLink,
   FileText,
   Folder,
-  FolderOpen,
-  FolderPlus,
   GitBranch,
   Info,
   Link2,
@@ -47,6 +45,8 @@ import {
   type PaletteSwatchShape,
   useAppPreferences,
 } from '../store/preferencesStore';
+import { pickExpressiveShape } from '../styles/materialExpressiveShapes';
+import { FieldsManagerModal, RatingGlyph } from '../components/FieldsManagerModal';
 import { formatBytes, formatDateShort, sharedStyles, tagBadgeColor } from '../styles/shared';
 import { THUMBNAILABLE_EXTS } from '../components/GalleryCard';
 import { PaletteEyedropperModal } from '../components/PaletteEyedropperModal';
@@ -59,9 +59,8 @@ const MULTI_DETAIL_LIMIT = 200;
 
 const TAB_DEFS: Array<{ id: InspectorTab; label: string; icon: React.ReactNode }> = [
   { id: 'details', label: 'Details', icon: <Info size={14} /> },
-  { id: 'tags', label: 'Tags', icon: <Tag size={14} /> },
-  { id: 'folders', label: 'Links & Folders', icon: <Link2 size={14} /> },
-  { id: 'ai', label: 'Assistant', icon: <Cpu size={14} /> },
+  { id: 'ai', label: 'Organization', icon: <Folder size={14} /> },
+  { id: 'folders', label: 'Notes & Links', icon: <Link2 size={14} /> },
   { id: 'fields', label: 'Relations & Fields', icon: <GitBranch size={14} /> },
   { id: 'properties', label: 'Properties', icon: <SlidersHorizontal size={14} /> },
 ];
@@ -745,8 +744,6 @@ export const InspectorPanelView: React.FC = () => {
   const openLightbox = useVaultStore((s) => s.openLightbox);
   const setManageTagsModalOpen = useVaultStore((s) => s.setManageTagsModalOpen);
   const setManageFoldersModalOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
-  const setEmmetModalOpen = useVaultStore((s) => s.setEmmetModalOpen);
-  const setActiveView = useVaultStore((s) => s.setView);
   const aiDescribeEntry = useVaultStore((s) => s.aiDescribeEntry);
   const aiSuggestTags = useVaultStore((s) => s.aiSuggestTags);
   const aiSuggestFolders = useVaultStore((s) => s.aiSuggestFolders);
@@ -754,7 +751,18 @@ export const InspectorPanelView: React.FC = () => {
 
   const activeTabs = useAppPreferences((s) => s.preferences.inspectorTabs);
   const paletteSwatchShape = useAppPreferences((s) => s.preferences.paletteSwatchShape);
+  const expressiveSelectedShapes = useAppPreferences((s) => s.preferences.expressiveSelectedShapes);
+  const expressiveRandomizeTiming = useAppPreferences((s) => s.preferences.expressiveRandomizeTiming);
+  const expressiveAnimations = useAppPreferences((s) => s.preferences.expressiveAnimations);
   const updatePreferences = useAppPreferences((s) => s.update);
+  const [fieldsManagerOpen, setFieldsManagerOpen] = useState(false);
+  const [portableCount, setPortableCount] = useState(0);
+  const [portingBusy, setPortingBusy] = useState(false);
+  const [aiContextOpen, setAiContextOpen] = useState(false);
+  const [hoverTick, setHoverTick] = useState(0);
+  const [editingLinkUrl, setEditingLinkUrl] = useState<string | null>(null);
+  const [editingLinkDraft, setEditingLinkDraft] = useState('');
+  const [textSnippet, setTextSnippet] = useState<string | null>(null);
 
   const [lastTabAnchor, setLastTabAnchor] = useState<InspectorTab>('details');
   const dragTabAnchorRef = useRef<InspectorTab | null>(null);
@@ -844,21 +852,70 @@ export const InspectorPanelView: React.FC = () => {
     }
     setMultiDetailsLoading(true);
     const ids = selectedIds.slice(0, MULTI_DETAIL_LIMIT);
-    void Promise.all(
-      ids.map((id) =>
-        vaultTransport
-          .query<EntryDetailDto>('entry.get_detail', { entry_id: id })
-          .catch(() => null),
-      ),
-    ).then((results) => {
-      if (!alive) return;
-      setMultiDetails(results.filter((detail): detail is EntryDetailDto => Boolean(detail)));
-      setMultiDetailsLoading(false);
-    });
+    void vaultTransport
+      .query<{ details?: EntryDetailDto[] }>('entry.get_details_batch', { entry_ids: ids })
+      .then((res) => {
+        if (!alive) return;
+        setMultiDetails(Array.isArray(res.details) ? res.details : []);
+        setMultiDetailsLoading(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setMultiDetails([]);
+        setMultiDetailsLoading(false);
+      });
     return () => {
       alive = false;
     };
   }, [selectedIds, multiRefreshTick]);
+
+  // Detect verifiable portable implicit relations for current single selection
+  useEffect(() => {
+    const eid = selectedIds.length === 1 ? selectedIds[0] : null;
+    if (!eid) {
+      setPortableCount(0);
+      return;
+    }
+    let alive = true;
+    void vaultTransport
+      .query<{ portable_count?: number }>('relation.detect_portable', { entry_id: eid })
+      .then((res) => {
+        if (alive) setPortableCount(res.portable_count ?? 0);
+      })
+      .catch(() => {
+        if (alive) setPortableCount(0);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedIds]);
+
+  // Load synced text/code preview snippet for non-image text entries in Inspector Details
+  const activeTextExt =
+    selectedIds.length === 1 && selectedDetail
+      ? selectedDetail.ext.toLowerCase()
+      : '';
+  useEffect(() => {
+    const isText = ['txt', 'md', 'json', 'js', 'ts', 'tsx', 'jsx', 'rs', 'py', 'css', 'html', 'toml', 'yaml', 'yml', 'xml', 'csv', 'log'].includes(
+      activeTextExt,
+    );
+    if (!isText || !selectedDetail) {
+      setTextSnippet(null);
+      return;
+    }
+    let alive = true;
+    fetch(vaultTransport.resolveAssetUrl(selectedDetail.id))
+      .then((r) => (r.ok ? r.text() : ''))
+      .then((txt) => {
+        if (alive) setTextSnippet(txt ? txt.slice(0, 480) : null);
+      })
+      .catch(() => {
+        if (alive) setTextSnippet(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedDetail?.id, activeTextExt]);
 
   const isMulti = selectedIds.length > 1;
   const d = !isMulti ? selectedDetail : null;
@@ -1092,26 +1149,82 @@ export const InspectorPanelView: React.FC = () => {
 
   const renderPaletteBar = (swatches: string[], canEdit: boolean) => {
     if (!canEdit && swatches.length === 0) return null;
+    const seedBase = `${d?.id ?? selectedIds.join('-')}:${expressiveRandomizeTiming === 'on_hover' ? hoverTick : 0}`;
     return (
-      <div {...stylex.props(styles.paletteRow)}>
+      <div
+        {...stylex.props(styles.paletteRow)}
+        onMouseEnter={() => {
+          if (paletteSwatchShape === 'expressive' && expressiveRandomizeTiming === 'on_hover') {
+            setHoverTick((t) => t + 1);
+          }
+        }}
+      >
         {swatches.length > 0 && (
-          <div {...stylex.props(styles.palettePillBar)}>
-            {swatches.map((hex, index) => (
-              <button
-                key={`${hex}-${index}`}
-                type="button"
-                title={`Copy ${hex}`}
-                style={{
-                  backgroundColor: hex,
-                  ...swatchShapeStyle(paletteSwatchShape, index),
-                }}
-                {...stylex.props(styles.swatchBtn)}
-                onClick={() => {
-                  void navigator.clipboard?.writeText(hex);
-                  addToast(`Copied ${hex}`, 'info');
-                }}
-              />
-            ))}
+          <div
+            {...stylex.props(styles.palettePillBar)}
+            style={{
+              backgroundColor: praxisVars.surfaceInset,
+              borderColor: praxisVars.borderSubtle,
+            }}
+          >
+            {swatches.map((hex, index) => {
+              if (paletteSwatchShape === 'expressive') {
+                const spec = pickExpressiveShape(
+                  seedBase,
+                  expressiveSelectedShapes,
+                  expressiveRandomizeTiming === 'per_asset' ? 0 : index,
+                );
+                return (
+                  <button
+                    key={`${hex}-${index}`}
+                    type="button"
+                    title={`Copy ${hex} (${spec.label})`}
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(hex);
+                      addToast(`Copied ${hex}`, 'info');
+                    }}
+                    style={{
+                      width: 28,
+                      height: 28,
+                      padding: 0,
+                      border: 'none',
+                      background: 'transparent',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transition: expressiveAnimations ? 'transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1.3)' : undefined,
+                    }}
+                  >
+                    <svg width="26" height="26" viewBox="0 0 100 100" aria-hidden="true">
+                      <path
+                        d={spec.path}
+                        fill={hex}
+                        stroke={praxisVars.borderStrong}
+                        strokeWidth="4"
+                      />
+                    </svg>
+                  </button>
+                );
+              }
+              return (
+                <button
+                  key={`${hex}-${index}`}
+                  type="button"
+                  title={`Copy ${hex}`}
+                  style={{
+                    backgroundColor: hex,
+                    border: `1px solid ${praxisVars.borderStrong}`,
+                    ...swatchShapeStyle(paletteSwatchShape, index),
+                  }}
+                  {...stylex.props(styles.swatchBtn)}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(hex);
+                    addToast(`Copied ${hex}`, 'info');
+                  }}
+                />
+              );
+            })}
           </div>
         )}
         {canEdit && (
@@ -1120,6 +1233,10 @@ export const InspectorPanelView: React.FC = () => {
             title="Edit palette & eyedropper"
             aria-label="Edit palette & eyedropper"
             onClick={() => setPaletteModalOpen(true)}
+            style={{
+              backgroundColor: praxisVars.surfaceInset,
+              borderColor: praxisVars.borderSubtle,
+            }}
             {...stylex.props(styles.pipetteBtn)}
           >
             <Pipette size={13} />
@@ -1168,6 +1285,16 @@ export const InspectorPanelView: React.FC = () => {
           <span>Add folder</span>
         </button>
       </div>
+
+      {/* Centered 60% subtle separator between Folders and Tags */}
+      <div
+        style={{
+          width: '60%',
+          height: 1,
+          margin: '4px auto',
+          backgroundColor: praxisVars.borderSubtle,
+        }}
+      />
 
       {/* Tags row */}
       <div {...stylex.props(styles.orgRow)}>
@@ -1472,13 +1599,54 @@ export const InspectorPanelView: React.FC = () => {
       </div>
       {links.map((url) => (
         <div key={url} {...stylex.props(styles.linkPillRow)}>
-          <a href={url} target="_blank" rel="noreferrer" {...stylex.props(styles.linkPill)}>
-            <Link2 size={12} color={praxisVars.textMuted} />
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {shortLinkLabel(url)}
-            </span>
-            <ArrowUpRight size={11} color={praxisVars.textMuted} />
-          </a>
+          {editingLinkUrl === url ? (
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', gap: 5 }}>
+              <div style={{ flex: 1 }}>
+                <PraxisTextInput
+                  value={editingLinkDraft}
+                  onChange={setEditingLinkDraft}
+                  autoFocus
+                  onEnter={() => {
+                    const nextUrl = editingLinkDraft.trim();
+                    if (nextUrl && d) {
+                      void setEntryLinks(
+                        d.id,
+                        d.links.map((item) => (item === url ? nextUrl : item)),
+                      );
+                    }
+                    setEditingLinkUrl(null);
+                  }}
+                  onBlur={() => setEditingLinkUrl(null)}
+                  ariaLabel="Edit link URL"
+                />
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              title="Click to edit · Ctrl+Click to open"
+              onClick={(e) => {
+                if (e.ctrlKey || e.metaKey) {
+                  window.open(url, '_blank', 'noreferrer');
+                } else {
+                  setEditingLinkUrl(url);
+                  setEditingLinkDraft(url);
+                }
+              }}
+              style={{
+                backgroundColor: praxisVars.surfaceInset,
+                borderColor: praxisVars.borderSubtle,
+                cursor: 'pointer',
+              }}
+              {...stylex.props(styles.linkPill)}
+            >
+              <Link2 size={12} color={praxisVars.textMuted} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {shortLinkLabel(url)}
+              </span>
+              <ArrowUpRight size={11} color={praxisVars.textMuted} />
+            </button>
+          )}
           <button
             type="button"
             aria-label="Remove link"
@@ -1558,14 +1726,29 @@ export const InspectorPanelView: React.FC = () => {
               <Plus size={11} />
               <span>Add</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('relations')}
-              {...stylex.props(styles.relBtn)}
-            >
-              <Plus size={11} />
-              <span>Connect</span>
-            </button>
+            {portableCount > 0 && (
+              <button
+                type="button"
+                disabled={portingBusy}
+                onClick={() => {
+                  setPortingBusy(true);
+                  void vaultTransport
+                    .dispatch<{ ported_count?: number }>('relation.port_implicit', {
+                      entry_id: d.id,
+                      limit: 50,
+                    })
+                    .then((out) => {
+                      addToast(`Ported ${out.payload.ported_count ?? 0} verified connection(s)`, 'success');
+                      setPortableCount(0);
+                    })
+                    .finally(() => setPortingBusy(false));
+                }}
+                {...stylex.props(styles.relBtn)}
+              >
+                <Link2 size={11} />
+                <span>{portingBusy ? 'Porting...' : `Auto (${portableCount})`}</span>
+              </button>
+            )}
           </div>
         </div>
         {showAddRelation && (
@@ -1790,6 +1973,24 @@ export const InspectorPanelView: React.FC = () => {
               onError={() => setImgErr(true)}
               {...stylex.props(styles.previewImg)}
             />
+          ) : textSnippet ? (
+            <div
+              style={{
+                width: '100%',
+                height: '100%',
+                padding: '32px 12px 12px',
+                overflow: 'hidden',
+                fontFamily: praxisVars.fontMono,
+                fontSize: 10.5,
+                lineHeight: 1.45,
+                whiteSpace: 'pre-wrap',
+                color: praxisVars.textSecondary,
+                backgroundColor: praxisVars.surfaceInset,
+                textAlign: 'left',
+              }}
+            >
+              {textSnippet}
+            </div>
           ) : FONT_EXTS.has(d.ext.toLowerCase()) ? (
             <span style={{ fontSize: 44, fontWeight: 700 }}>Aa</span>
           ) : (
@@ -1845,18 +2046,6 @@ export const InspectorPanelView: React.FC = () => {
         </div>
 
         {renderPaletteBar(d.palette, true)}
-        {renderOrganization()}
-        {renderNotes()}
-        {renderLinks(d.links)}
-        {renderRelationsSummary()}
-
-        <div {...stylex.props(styles.section)}>
-          <span {...stylex.props(styles.sectionTitle)}>Details</span>
-          <span {...stylex.props(styles.detailsInline)}>
-            Created {formatDateShort(d.created_at)} · Modified {formatDateShort(d.modified_at)}
-            {d.link_status !== 'ok' ? ` · ${d.link_status}` : ''}
-          </span>
-        </div>
       </>
     );
   };
@@ -1915,48 +2104,6 @@ export const InspectorPanelView: React.FC = () => {
     </div>
   );
 
-  const renderFoldersLinksTab = () => (
-    <>
-      <div {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHead)}>
-          <span {...stylex.props(styles.sectionTitle)}>Folders ({folderList.length})</span>
-          <div {...stylex.props(sharedStyles.rowCompact)}>
-            <button
-              type="button"
-              onClick={() => setManageFoldersModalOpen(true)}
-              {...stylex.props(styles.inlineActionLink)}
-            >
-              <FolderOpen size={12} />
-              <span>Manage</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setEmmetModalOpen(true)}
-              {...stylex.props(styles.inlineActionLink)}
-            >
-              <FolderPlus size={12} />
-              <span>New</span>
-            </button>
-          </div>
-        </div>
-        {folderList.length > 0 ? (
-          <div {...stylex.props(sharedStyles.rowWrap)}>
-            {folderList.map(({ folder, count }) => (
-              <PraxisToken
-                key={folder.id}
-                label={isMulti ? `${folder.name} (${count})` : folder.name}
-                onRemove={() => void removeFolderFromSelection(folder.id)}
-              />
-            ))}
-          </div>
-        ) : (
-          <span {...stylex.props(styles.emptyHint)}>No folders assigned.</span>
-        )}
-      </div>
-      {renderLinks(isMulti ? combinedLinks : d?.links ?? [])}
-    </>
-  );
-
   const renderRelationsAndFieldsTab = () => (
     <>
       {d && (
@@ -1984,14 +2131,24 @@ export const InspectorPanelView: React.FC = () => {
             <ListPlus size={13} color={praxisVars.textMuted} />
             Custom Fields
           </span>
-          <button
-            type="button"
-            onClick={() => setShowNewFieldForm((v) => !v)}
-            {...stylex.props(styles.inlineActionLink)}
-          >
-            <Plus size={12} />
-            <span>Define</span>
-          </button>
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            <button
+              type="button"
+              onClick={() => setFieldsManagerOpen(true)}
+              {...stylex.props(styles.inlineActionLink)}
+            >
+              <SlidersHorizontal size={12} />
+              <span>Manage</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowNewFieldForm((v) => !v)}
+              {...stylex.props(styles.inlineActionLink)}
+            >
+              <Plus size={12} />
+              <span>Define</span>
+            </button>
+          </div>
         </div>
         {showNewFieldForm && (
           <div {...stylex.props(styles.recessedInset)}>
@@ -2014,6 +2171,7 @@ export const InspectorPanelView: React.FC = () => {
               options={[
                 { value: 'text', label: 'Text' },
                 { value: 'multiline', label: 'Multiline' },
+                { value: 'rating', label: 'Rating (1-5)' },
                 { value: 'number', label: 'Number' },
                 { value: 'date', label: 'Date' },
                 { value: 'url', label: 'URL' },
@@ -2044,6 +2202,27 @@ export const InspectorPanelView: React.FC = () => {
         {fieldDefs.map((def) => {
           const info = fieldValueInfo(details, def.id);
           const mixedLabel = info.mixed ? `${def.label} · mixed` : def.label;
+          if (def.field_type === 'rating') {
+            const currentRating = info.mixed ? 0 : Number(info.value ?? 0);
+            return (
+              <div key={`${selectionKey}-${def.id}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <PraxisText size="xs" color="secondary">{mixedLabel}</PraxisText>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-label={`Set ${def.label} to ${n}`}
+                      onClick={() => void setFieldForSelection(def.id, currentRating === n ? 0 : n)}
+                      style={{ border: 'none', background: 'transparent', padding: 2, cursor: 'pointer', color: praxisVars.textMuted }}
+                    >
+                      <RatingGlyph filled={n <= currentRating} size={15} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          }
           if (def.field_type === 'boolean') {
             return (
               <PraxisSwitch
@@ -2194,8 +2373,60 @@ export const InspectorPanelView: React.FC = () => {
   const renderSingleTab = (id: InspectorTab) => {
     if (id === 'details') return renderDetailsTab();
     if (id === 'tags') return renderTagsTab();
-    if (id === 'folders') return renderFoldersLinksTab();
-    if (id === 'ai') return renderOrganization();
+    if (id === 'folders') {
+      return (
+        <>
+          {renderNotes()}
+          {renderLinks(isMulti ? combinedLinks : d?.links ?? [])}
+        </>
+      );
+    }
+    if (id === 'ai') {
+      const knowledge = d?.ai_knowledge;
+      return (
+        <>
+          {renderOrganization()}
+          {(knowledge?.summary || d?.ai_description || d?.ocr_text) && (
+            <div {...stylex.props(styles.recessedInset)}>
+              <button
+                type="button"
+                onClick={() => setAiContextOpen((v) => !v)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  width: '100%',
+                  border: 'none',
+                  background: 'transparent',
+                  padding: 0,
+                  cursor: 'pointer',
+                  color: praxisVars.textPrimary,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                }}
+              >
+                <span>AI Context &amp; OCR (Separate from Notes)</span>
+                {aiContextOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </button>
+              {aiContextOpen && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {(knowledge?.summary || d?.ai_description) && (
+                    <PraxisText size="xs" color="secondary">
+                      {knowledge?.summary || d?.ai_description}
+                    </PraxisText>
+                  )}
+                  {d?.ocr_text && (
+                    <PraxisText type="code" size="xs" color="secondary" maxLines={4}>
+                      OCR: {d.ocr_text}
+                    </PraxisText>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      );
+    }
     if (id === 'fields') return renderRelationsAndFieldsTab();
     if (id === 'properties') return renderPropertiesTab();
     return null;
@@ -2284,6 +2515,7 @@ export const InspectorPanelView: React.FC = () => {
       )}
 
       <RevealTargetsModal entryId={revealEntryId} onClose={() => setRevealEntryId(null)} />
+      <FieldsManagerModal isOpen={fieldsManagerOpen} onOpenChange={setFieldsManagerOpen} />
     </div>
   );
 };

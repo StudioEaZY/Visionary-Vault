@@ -12,7 +12,7 @@ use crate::messages::{
 };
 use crate::CoreError;
 
-const VALID_FIELD_TYPES: [&str; 7] = [
+const VALID_FIELD_TYPES: [&str; 8] = [
     "text",
     "multiline",
     "dropdown",
@@ -20,6 +20,7 @@ const VALID_FIELD_TYPES: [&str; 7] = [
     "date",
     "url",
     "boolean",
+    "rating",
 ];
 
 pub fn handle_relation_action(db: &mut Option<VaultDb>, action: RelationAction) -> HandlerResult {
@@ -83,6 +84,42 @@ pub fn handle_relation_action(db: &mut Option<VaultDb>, action: RelationAction) 
             Ok((
                 json!({ "removed_relation_id": relation_id }),
                 StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        RelationAction::PortImplicit { entry_id, limit } => {
+            let candidates = detect_portable_relations(&vault.reader, entry_id)?;
+            let max_port = limit.unwrap_or(100).clamp(1, 500) as usize;
+            let now = now_iso();
+            let tx = vault.writer.transaction()?;
+            let mut ported = 0usize;
+            let mut updated_ids: HashSet<i64> = HashSet::new();
+            for c in candidates.into_iter().take(max_port) {
+                let inserted = tx.execute(
+                    "INSERT OR IGNORE INTO relations (subject_kind, subject_id, predicate, object_kind, object_id, metadata_json, created_at)
+                     VALUES ('entry', ?1, ?2, 'entry', ?3, ?4, ?5)",
+                    params![
+                        c.from_id.to_string(),
+                        c.predicate,
+                        c.to_id.to_string(),
+                        json!({ "ported_reason": c.reason }).to_string(),
+                        now
+                    ],
+                )?;
+                if inserted > 0 {
+                    ported += 1;
+                    updated_ids.insert(c.from_id);
+                    updated_ids.insert(c.to_id);
+                }
+            }
+            tx.commit()?;
+            Ok((
+                json!({ "ported_count": ported }),
+                StateDelta {
+                    updated_entry_ids: updated_ids.into_iter().collect(),
+                    ..Default::default()
+                },
                 vec![],
                 None,
             ))
@@ -276,6 +313,25 @@ pub fn query_relation(db: Option<&VaultDb>, q: RelationQuery) -> Result<Value, C
                 .collect();
 
             Ok(json!({ "nodes": nodes, "edges": edges, "layers": active_layers.into_iter().collect::<Vec<_>>() }))
+        }
+        RelationQuery::DetectPortable { entry_id } => {
+            let candidates = detect_portable_relations(&vault.reader, entry_id)?;
+            let preview: Vec<Value> = candidates
+                .iter()
+                .take(40)
+                .map(|c| {
+                    json!({
+                        "from_id": c.from_id,
+                        "to_id": c.to_id,
+                        "predicate": c.predicate,
+                        "reason": c.reason,
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "portable_count": candidates.len(),
+                "preview": preview,
+            }))
         }
         RelationQuery::GraphOverview {
             limit,
@@ -604,6 +660,117 @@ pub fn query_relation(db: Option<&VaultDb>, q: RelationQuery) -> Result<Value, C
     }
 }
 
+struct PortableCandidate {
+    from_id: i64,
+    to_id: i64,
+    predicate: &'static str,
+    reason: String,
+}
+
+/// Detects ONLY verifiable implicit connections (shared exact URL, shared link domain,
+/// or exact Eagle-style multi-folder membership with identical stem) that are not yet
+/// stored in the `relations` table. Never invents speculative edges.
+fn detect_portable_relations(
+    conn: &rusqlite::Connection,
+    focus_entry_id: Option<i64>,
+) -> Result<Vec<PortableCandidate>, CoreError> {
+    let mut existing: HashSet<(i64, i64)> = HashSet::new();
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT subject_id, object_id FROM relations WHERE subject_kind = 'entry' AND object_kind = 'entry'",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            for (s, o) in rows.flatten() {
+                if let (Ok(a), Ok(b)) = (s.parse::<i64>(), o.parse::<i64>()) {
+                    existing.insert((a.min(b), a.max(b)));
+                }
+            }
+        }
+    }
+
+    let mut seen_pairs: HashSet<(i64, i64)> = HashSet::new();
+    let mut out: Vec<PortableCandidate> = Vec::new();
+    let mut push_pair = |a: i64, b: i64, pred: &'static str, reason: String| {
+        if a == b {
+            return;
+        }
+        if let Some(fid) = focus_entry_id {
+            if a != fid && b != fid {
+                return;
+            }
+        }
+        let key = (a.min(b), a.max(b));
+        if existing.contains(&key) || !seen_pairs.insert(key) {
+            return;
+        }
+        out.push(PortableCandidate {
+            from_id: key.0,
+            to_id: key.1,
+            predicate: pred,
+            reason,
+        });
+    };
+
+    // 1. Exact shared URL
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT el.url, el.entry_id
+         FROM entry_links el
+         JOIN entries e ON e.id = el.entry_id AND e.deletion_date IS NULL
+         WHERE LENGTH(TRIM(el.url)) > 8",
+    ) {
+        let mut by_url: HashMap<String, Vec<i64>> = HashMap::new();
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
+            for (url, eid) in rows.flatten() {
+                let norm = url.trim().trim_end_matches('/').to_ascii_lowercase();
+                let list = by_url.entry(norm).or_default();
+                if !list.contains(&eid) && list.len() < 12 {
+                    list.push(eid);
+                }
+            }
+        }
+        for (url, eids) in by_url {
+            if eids.len() < 2 {
+                continue;
+            }
+            let anchor = eids[0];
+            for &other in &eids[1..] {
+                push_pair(anchor, other, "same_source", format!("Shared source URL: {url}"));
+            }
+        }
+    }
+
+    // 2. Shared folder + exact matching base title/stem (e.g. PNG/PSD/SVG pairs or variants)
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT ef.folder_id, LOWER(TRIM(e.title)), e.id
+         FROM entry_folders ef
+         JOIN entries e ON e.id = ef.entry_id AND e.deletion_date IS NULL
+         JOIN folders f ON f.id = ef.folder_id AND f.deletion_date IS NULL
+         WHERE LENGTH(TRIM(e.title)) >= 3",
+    ) {
+        let mut by_folder_title: HashMap<(String, String), Vec<i64>> = HashMap::new();
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+        }) {
+            for (fid, title, eid) in rows.flatten() {
+                let list = by_folder_title.entry((fid, title)).or_default();
+                if !list.contains(&eid) && list.len() < 10 {
+                    list.push(eid);
+                }
+            }
+        }
+        for ((_fid, title), eids) in by_folder_title {
+            if eids.len() < 2 {
+                continue;
+            }
+            let anchor = eids[0];
+            for &other in &eids[1..] {
+                push_pair(anchor, other, "variant_of", format!("Same folder & title: {title}"));
+            }
+        }
+    }
+
+    Ok(out)
+}
+
 fn parse_graph_layers(layers: &[String]) -> HashSet<String> {
     if layers.is_empty() {
         return ["explicit", "tags", "folders", "colors", "domains"]
@@ -731,10 +898,27 @@ pub fn handle_field_action(db: &mut Option<VaultDb>, action: FieldAction) -> Han
                 "UPDATE field_defs SET label = ?1, options_json = ?2 WHERE id = ?3",
                 params![next_label.trim(), next_opts, field_id],
             )?;
+            let affected_entries: Vec<i64> = vault
+                .reader
+                .prepare("SELECT entry_id FROM entry_fields WHERE field_def_id = ?1")?
+                .query_map(params![field_id], |r| r.get(0))?
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap_or_default();
+            let followups = if affected_entries.is_empty() {
+                vec![]
+            } else {
+                vec![VaultMessage::Internal(InternalAction::RefreshFtsBatch {
+                    entry_ids: affected_entries.clone(),
+                })]
+            };
             Ok((
                 json!({ "field_id": field_id, "label": next_label.trim() }),
-                StateDelta::default(),
-                vec![],
+                StateDelta {
+                    updated_entry_ids: affected_entries,
+                    facets_dirty: true,
+                    ..Default::default()
+                },
+                followups,
                 None,
             ))
         }
@@ -753,10 +937,13 @@ pub fn handle_field_action(db: &mut Option<VaultDb>, action: FieldAction) -> Han
             if deleted == 0 {
                 return Err(CoreError::NotFound(format!("field_def {field_id} not found")));
             }
-            let followups = affected_entries
-                .iter()
-                .map(|&entry_id| VaultMessage::Internal(InternalAction::RefreshFts { entry_id }))
-                .collect();
+            let followups = if affected_entries.is_empty() {
+                vec![]
+            } else {
+                vec![VaultMessage::Internal(InternalAction::RefreshFtsBatch {
+                    entry_ids: affected_entries.clone(),
+                })]
+            };
             Ok((
                 json!({ "deleted_field_id": field_id }),
                 StateDelta {
@@ -795,6 +982,13 @@ pub fn handle_field_action(db: &mut Option<VaultDb>, action: FieldAction) -> Han
                 }
             } else if field_type == "number" && !value.is_number() {
                 return Err(CoreError::Validation("number field value must be numeric".into()));
+            } else if field_type == "rating" {
+                let n = value.as_f64().ok_or_else(|| {
+                    CoreError::Validation("rating field value must be a number between 0 and 5".into())
+                })?;
+                if !(0.0..=5.0).contains(&n) {
+                    return Err(CoreError::Validation("rating field value must be between 0 and 5".into()));
+                }
             } else if field_type == "boolean" && !value.is_boolean() {
                 return Err(CoreError::Validation("boolean field value must be boolean".into()));
             }

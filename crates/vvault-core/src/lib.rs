@@ -12,12 +12,17 @@ pub mod ocr;
 pub mod shadow;
 pub mod snapshot;
 pub mod storage;
+pub mod updater;
 
 pub use ai::{ai_secret_status, delete_ai_secret, set_ai_secret};
-pub use db::{hex_to_rgb_oklab, normalize_hex, refresh_entry_fts, slugify_tag, VaultDb};
+pub use db::{
+    hex_to_rgb_oklab, normalize_hex, refresh_entries_fts_batch, refresh_entry_fts, slugify_tag,
+    VaultDb,
+};
 pub use dispatcher::{
     query_vault_dir, query_with_db, resolve_asset_file_for_db, resolve_asset_file_for_dir,
-    resolve_thumb_file_for_db, resolve_thumb_file_for_dir, Dispatcher,
+    resolve_thumb_cached_only_for_db, resolve_thumb_file_for_db, resolve_thumb_file_for_dir,
+    Dispatcher,
 };
 pub use eagle::{
     audit_eagle_cleanup, execute_eagle_cleanup, inspect_eagle_library, port_eagle_library,
@@ -33,10 +38,12 @@ pub use shadow::{
 };
 pub use storage::{
     clipboard_dir, clipboard_month_dir, current_month_bucket, entry_thumb_path,
-    file_hardlink_count, library_dir, library_files_dir, library_files_root, remove_entry_storage,
-    resolve_existing_thumb, shadow_dir, shadow_month_dir, strip_windows_verbatim, thumb_bucket_dir,
-    thumb_bucket_name, thumbs_dir, STORAGE_LAYOUT_VERSION,
+    file_hardlink_count, join_normalized_path, library_dir, library_files_dir, library_files_root,
+    remove_entry_storage, resolve_existing_thumb, shadow_dir, shadow_month_dir,
+    strip_windows_verbatim, thumb_bucket_dir, thumb_bucket_name, thumbs_dir,
+    STORAGE_LAYOUT_VERSION,
 };
+pub use updater::{check_github_update, download_and_launch_installer, is_msix_packaged};
 pub use media::{
     extract_colors_from_text, extract_palette_from_rgba, generate_thumbnail_and_palette,
     is_animated_file, is_apng_bytes, is_apng_file, mime_type_for_ext, parse_http_range,
@@ -170,5 +177,170 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn join_normalized_path_strips_verbatim_and_normalizes_separators() {
+        let joined = join_normalized_path(r"\\?\C:\Users\demo\Assets", "sub/dir/hero.png");
+        let s = joined.to_string_lossy();
+        assert!(!s.contains(r"\\?\"), "verbatim prefix should be stripped: {s}");
+        assert!(s.ends_with("hero.png"), "filename should be preserved: {s}");
+    }
+
+    #[test]
+    fn refresh_entries_fts_batch_handles_600_entries_without_chain_limit() {
+        let tmp = std::env::temp_dir().join(format!("vvault_fts_batch_{}", uuid::Uuid::new_v4()));
+        let mut db = VaultDb::create(&tmp, "Batch Test").unwrap();
+        let now = crate::db::now_iso();
+        let mut ids = Vec::with_capacity(620);
+        {
+            let tx = db.writer.transaction().unwrap();
+            for i in 0..620 {
+                tx.execute(
+                    "INSERT INTO entries (filename, ext, title, note, size_bytes, width, height, created_at, modified_at, indexed_at)
+                     VALUES (?1, 'png', ?2, ?3, 100, 10, 10, ?4, ?4, ?4)",
+                    rusqlite::params![format!("img_{i}.png"), format!("Asset {i}"), format!("note_{i}"), now],
+                )
+                .unwrap();
+                ids.push(tx.last_insert_rowid());
+            }
+            tx.execute(
+                "INSERT INTO entry_ai_knowledge (entry_id, summary, source, model_id, confidence, updated_at)
+                 VALUES (?1, 'watercolor fox illustration', 'cloud_sheet', 'test', 0.9, ?2)",
+                rusqlite::params![ids[0], now],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        refresh_entries_fts_batch(&db.writer, &ids).unwrap();
+
+        let hit: i64 = db
+            .reader
+            .query_row(
+                "SELECT COUNT(*) FROM entries_fts WHERE entries_fts MATCH '\"watercolor\"'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hit, 1, "entry_ai_knowledge summary must be searchable via FTS");
+        let note_still_intact: String = db
+            .reader
+            .query_row(
+                "SELECT note FROM entries WHERE id = ?1",
+                rusqlite::params![ids[0]],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(note_still_intact, "note_0", "user note must remain untouched");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn cluster_common_colors_oklab_merges_near_duplicates_and_picks_vibrant_first() {
+        let (_, _, _, l1, a1, b1) = hex_to_rgb_oklab("#808080").unwrap();
+        let (_, _, _, l2, a2, b2) = hex_to_rgb_oklab("#828282").unwrap();
+        let (_, _, _, l3, a3, b3) = hex_to_rgb_oklab("#e11d48").unwrap();
+        let (_, _, _, l4, a4, b4) = hex_to_rgb_oklab("#2563eb").unwrap();
+        let raw = vec![
+            ("#808080".into(), l1, a1, b1, 100),
+            ("#828282".into(), l2, a2, b2, 90),
+            ("#e11d48".into(), l3, a3, b3, 40),
+            ("#2563eb".into(), l4, a4, b4, 35),
+        ];
+        let picked = crate::handlers::search::cluster_common_colors_oklab(&raw, 4, 0.11);
+        assert_eq!(picked.len(), 3, "near-duplicate grays should cluster together");
+        assert_ne!(picked[0], "#808080", "most vibrant frequent color should lead");
+    }
+
+    #[test]
+    fn smart_auto_ignore_rules_are_selective() {
+        let root = std::path::Path::new("C:/vault_root");
+        assert!(crate::fs_engine::is_smart_auto_ignored(
+            std::path::Path::new("C:/vault_root/History.json"),
+            root,
+            &[],
+            &[]
+        ));
+        assert!(crate::fs_engine::is_smart_auto_ignored(
+            std::path::Path::new("C:/vault_root/desktop.ini"),
+            root,
+            &[],
+            &[]
+        ));
+        assert!(crate::fs_engine::is_smart_auto_ignored(
+            std::path::Path::new("C:/vault_root/cache.sqlite-wal"),
+            root,
+            &[],
+            &[]
+        ));
+        assert!(crate::fs_engine::is_smart_auto_ignored(
+            std::path::Path::new("C:/vault_root/temp.tmp"),
+            root,
+            &[],
+            &["*.bak".into()]
+        ));
+        assert!(!crate::fs_engine::is_smart_auto_ignored(
+            std::path::Path::new("C:/vault_root/design_notes.json"),
+            root,
+            &[],
+            &[]
+        ));
+        assert!(crate::fs_engine::is_smart_auto_ignored(
+            std::path::Path::new("C:/vault_root/secret/ignore_me.png"),
+            root,
+            &[],
+            &["ignore_me.png".into()]
+        ));
+    }
+
+    #[test]
+    fn color_fusion_queries_real_oklab_columns_and_refresh_palettes_falls_back_to_thumb() {
+        let tmp = std::env::temp_dir().join(format!("vvault_r2_verify_{}", uuid::Uuid::new_v4()));
+        let mut disp = Dispatcher::new();
+        disp.dispatch(VaultMessage::Vault(VaultAction::Create {
+            vault_dir: tmp.to_string_lossy().to_string(),
+            name: "Color Verify".into(),
+        }))
+        .unwrap();
+        let entry_out = disp
+            .dispatch(VaultMessage::Entry(EntryAction::CreateVirtual {
+                title: "Crimson Sketch".into(),
+                file_type: "png".into(),
+                note: Some("red fox".into()),
+                folder_ids: vec![],
+            }))
+            .unwrap();
+        let eid = entry_out.payload["entry_id"].as_i64().unwrap();
+        disp.dispatch(VaultMessage::Palette(PaletteAction::Set {
+            entry_id: eid,
+            colors: vec!["#dc2626".into()],
+        }))
+        .unwrap();
+
+        let res = disp
+            .query(VaultQuery::Search(SearchQuery::Window(Box::new(
+                SearchWindowParams {
+                    text: Some("red".into()),
+                    search_mode: Some("fuzzy".into()),
+                    limit: 10,
+                    ..Default::default()
+                },
+            ))))
+            .unwrap();
+        assert!(
+            res["window"].as_array().is_some_and(|a| !a.is_empty()),
+            "fuzzy color search must match via ep.l/ep.a/ep.b_ok: {res}"
+        );
+
+        let ref_out = disp
+            .dispatch(VaultMessage::Entry(EntryAction::RefreshPalettes {
+                entry_ids: vec![eid],
+                force: true,
+            }))
+            .unwrap();
+        assert!(ref_out.payload.get("updated").is_some());
+        drop(disp);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

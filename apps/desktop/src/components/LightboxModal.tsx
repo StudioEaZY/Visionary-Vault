@@ -26,7 +26,7 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { useVaultStore } from '../store/vaultStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
-import { OfflineAssetViewer } from './renderers/OfflineAssetViewer';
+import { classifyViewerMode, OfflineAssetViewer } from './renderers/OfflineAssetViewer';
 import { TimelineAnnotationBar } from './TimelineAnnotationBar';
 
 const RASTER_SELECTION_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg']);
@@ -202,9 +202,11 @@ export const LightboxModal: React.FC = () => {
     width: number;
     height: number;
   } | null>(null);
-  const [showComments, setShowComments] = useState(true);
+  const [showRail, setShowRail] = useState(true);
+  const [railTab, setRailTab] = useState<'annotations' | 'inspector'>('annotations');
   const [showTimeline, setShowTimeline] = useState(false);
-  const [showInfo, setShowInfo] = useState(false);
+  const [liveMediaMs, setLiveMediaMs] = useState(0);
+  const [liveMediaDurationMs, setLiveMediaDurationMs] = useState(0);
   const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
     null,
   );
@@ -298,6 +300,21 @@ export const LightboxModal: React.FC = () => {
 
   useEffect(() => {
     if (lightboxEntryId === null) return;
+    setLiveMediaMs(0);
+    setLiveMediaDurationMs(0);
+    const timer = window.setInterval(() => {
+      const media = viewportRef.current?.querySelector('video, audio') as HTMLMediaElement | null;
+      if (!media) return;
+      if (Number.isFinite(media.duration) && media.duration > 0) {
+        setLiveMediaDurationMs(Math.round(media.duration * 1000));
+      }
+      setLiveMediaMs(Math.round(media.currentTime * 1000));
+    }, 120);
+    return () => window.clearInterval(timer);
+  }, [lightboxEntryId]);
+
+  useEffect(() => {
+    if (lightboxEntryId === null) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isInput =
@@ -313,8 +330,16 @@ export const LightboxModal: React.FC = () => {
       }
       if (isInput) return;
       if (e.code === 'Space') {
-        const tag = target?.tagName;
-        if (tag === 'VIDEO' || tag === 'AUDIO') return;
+        const media = viewportRef.current?.querySelector('video, audio') as
+          | HTMLMediaElement
+          | null;
+        if (media) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (media.paused) void media.play();
+          else media.pause();
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         closeLightbox();
@@ -378,6 +403,11 @@ export const LightboxModal: React.FC = () => {
 
   if (lightboxEntryId === null) return null;
   const detail = selectedDetail && selectedDetail.id === lightboxEntryId ? selectedDetail : null;
+  const interactionMode = detail
+    ? classifyViewerMode(detail.ext, detail.is_animated)
+    : 'spatial-raster';
+  const isDocNative = interactionMode === 'document-native';
+  const isTimelineMedia = interactionMode === 'timeline-media';
   const isRasterImage = Boolean(
     detail &&
       RASTER_SELECTION_EXTS.has(detail.ext.toLowerCase()) &&
@@ -394,6 +424,7 @@ export const LightboxModal: React.FC = () => {
   };
 
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isDocNative) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, input, textarea, video, audio')) return;
     const isMiddle = e.button === 1;
@@ -447,11 +478,18 @@ export const LightboxModal: React.FC = () => {
       const cur = toNormalizedStage(e.clientX, e.clientY);
       const sx = dragStartRef.current.normX;
       const sy = dragStartRef.current.normY;
+      let w = Math.abs(cur.x - sx);
+      let h = Math.abs(cur.y - sy);
+      if (e.shiftKey) {
+        const side = Math.max(w, h);
+        w = side;
+        h = side;
+      }
       setSelectionDraft({
-        x: Math.min(sx, cur.x),
-        y: Math.min(sy, cur.y),
-        w: Math.abs(cur.x - sx),
-        h: Math.abs(cur.y - sy),
+        x: cur.x < sx ? sx - w : sx,
+        y: cur.y < sy ? sy - h : sy,
+        w,
+        h,
       });
       return;
     }
@@ -496,7 +534,8 @@ export const LightboxModal: React.FC = () => {
     }
     if (annotateMode && !wasPanning && draftRect && draftRect.w > 0.02 && draftRect.h > 0.02) {
       setPendingCommentRect(draftRect);
-      setShowComments(true);
+      setShowRail(true);
+      setRailTab('annotations');
     }
     dragStartRef.current = null;
     setDraftRect(null);
@@ -626,43 +665,47 @@ export const LightboxModal: React.FC = () => {
           </div>
 
           <div {...stylex.props(sharedStyles.rowCompact)}>
-            <PraxisIconButton
-              size="sm"
-              icon={<ZoomOut size={14} />}
-              ariaLabel="Zoom out"
-              isDisabled={selectionMode}
-              onClick={() => applyZoomAt(zoomRef.current / 1.25)}
-            />
-            <PraxisText type="code" size="xs" tabularNums>
-              {Math.round(zoom * 100)}%
-            </PraxisText>
-            <PraxisIconButton
-              size="sm"
-              icon={<ZoomIn size={14} />}
-              ariaLabel="Zoom in"
-              isDisabled={selectionMode}
-              onClick={() => applyZoomAt(zoomRef.current * 1.25)}
-            />
-            <PraxisIconButton
-              size="sm"
-              icon={<RotateCcw size={13} />}
-              ariaLabel="Reset zoom"
-              isDisabled={selectionMode}
-              onClick={resetZoom}
-            />
-            <PraxisToggleButton
-              label="Annotate Region"
-              icon={<MessageSquarePlus size={13} />}
-              pressed={annotateMode}
-              onChange={(next) => {
-                setAnnotateMode(next);
-                if (next) {
-                  setSelectionMode(false);
-                  setSelectionRect(null);
-                  setSelectionDraft(null);
-                }
-              }}
-            />
+            {!isDocNative && (
+              <>
+                <PraxisIconButton
+                  size="sm"
+                  icon={<ZoomOut size={14} />}
+                  ariaLabel="Zoom out"
+                  isDisabled={selectionMode}
+                  onClick={() => applyZoomAt(zoomRef.current / 1.25)}
+                />
+                <PraxisText type="code" size="xs" tabularNums>
+                  {Math.round(zoom * 100)}%
+                </PraxisText>
+                <PraxisIconButton
+                  size="sm"
+                  icon={<ZoomIn size={14} />}
+                  ariaLabel="Zoom in"
+                  isDisabled={selectionMode}
+                  onClick={() => applyZoomAt(zoomRef.current * 1.25)}
+                />
+                <PraxisIconButton
+                  size="sm"
+                  icon={<RotateCcw size={13} />}
+                  ariaLabel="Reset zoom"
+                  isDisabled={selectionMode}
+                  onClick={resetZoom}
+                />
+                <PraxisToggleButton
+                  label="Annotate Region"
+                  icon={<MessageSquarePlus size={13} />}
+                  pressed={annotateMode}
+                  onChange={(next) => {
+                    setAnnotateMode(next);
+                    if (next) {
+                      setSelectionMode(false);
+                      setSelectionRect(null);
+                      setSelectionDraft(null);
+                    }
+                  }}
+                />
+              </>
+            )}
             {isRasterImage && (
               <PraxisToggleButton
                 label="Select Region"
@@ -684,22 +727,19 @@ export const LightboxModal: React.FC = () => {
               />
             )}
             <PraxisToggleButton
-              label={`Comments (${detail?.comments.length ?? 0})`}
-              pressed={showComments}
-              onChange={setShowComments}
-            />
-            <PraxisToggleButton
-              label="Timeline"
-              icon={<Clock size={13} />}
-              pressed={showTimeline}
-              onChange={setShowTimeline}
-            />
-            <PraxisToggleButton
-              label="Info"
+              label={`Panel (${detail?.comments.length ?? 0})`}
               icon={<Info size={13} />}
-              pressed={showInfo}
-              onChange={setShowInfo}
+              pressed={showRail}
+              onChange={setShowRail}
             />
+            {isTimelineMedia && (
+              <PraxisToggleButton
+                label="Timeline"
+                icon={<Clock size={13} />}
+                pressed={showTimeline}
+                onChange={setShowTimeline}
+              />
+            )}
             <PraxisIconButton
               size="sm"
               icon={<X size={15} />}
@@ -715,8 +755,11 @@ export const LightboxModal: React.FC = () => {
           ref={viewportRef}
           {...stylex.props(styles.viewport)}
           style={{
-            cursor:
-              selectionMode || annotateMode
+            userSelect: isDocNative ? 'text' : 'none',
+            overflow: isDocNative ? 'auto' : 'hidden',
+            cursor: isDocNative
+              ? 'text'
+              : selectionMode || annotateMode
                 ? 'crosshair'
                 : isPanning
                   ? 'grabbing'
@@ -777,7 +820,9 @@ export const LightboxModal: React.FC = () => {
             )}
 
             {!croppedPreview &&
-              detail?.comments.map((c, idx) => (
+              detail?.comments
+                .filter((c) => c.rect.width > 0 && c.rect.height > 0)
+                .map((c, idx) => (
                 <div
                   key={c.id}
                   {...stylex.props(styles.commentBox)}
@@ -847,6 +892,37 @@ export const LightboxModal: React.FC = () => {
                     onClick={cropSelection}
                   />
                   <PraxisButton
+                    label="Find Similar"
+                    variant="secondary"
+                    onClick={() => {
+                      const canvas = selectionToCanvas();
+                      if (!canvas) return;
+                      const dataUrl = canvas.toDataURL('image/png');
+                      void useVaultStore
+                        .getState()
+                        .runReverseImageSearch({
+                          imageBase64: dataUrl,
+                          label: detail ? `${detail.title} (region)` : 'Cropped Region',
+                          mode: 'all',
+                        })
+                        .then(() => {
+                          closeLightbox();
+                        });
+                    }}
+                  />
+                  <PraxisButton
+                    label="Annotate Region"
+                    variant="secondary"
+                    icon={<MessageSquarePlus size={12} />}
+                    onClick={() => {
+                      setPendingCommentRect(selectionRect);
+                      setSelectionRect(null);
+                      setSelectionMode(false);
+                      setShowRail(true);
+                      setRailTab('annotations');
+                    }}
+                  />
+                  <PraxisButton
                     label="Clear"
                     variant="ghost"
                     onClick={() => {
@@ -867,8 +943,12 @@ export const LightboxModal: React.FC = () => {
           )}
         </div>
 
-        {showComments && detail && (
+        {showRail && railTab === 'annotations' && detail && (
           <div {...stylex.props(styles.commentsSide)}>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <PraxisButton label={`Annotations (${detail.comments.length})`} variant="primary" onClick={() => setRailTab('annotations')} />
+              <PraxisButton label="Inspector" variant="ghost" onClick={() => setRailTab('inspector')} />
+            </div>
             <PraxisText size="sm" weight="semibold">
               Region Comments ({detail.comments.length})
             </PraxisText>
@@ -924,8 +1004,12 @@ export const LightboxModal: React.FC = () => {
             ))}
           </div>
         )}
-        {showInfo && detail && (
+        {showRail && railTab === 'inspector' && detail && (
           <div {...stylex.props(styles.commentsSide)}>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <PraxisButton label={`Annotations (${detail.comments.length})`} variant="ghost" onClick={() => setRailTab('annotations')} />
+              <PraxisButton label="Inspector" variant="primary" onClick={() => setRailTab('inspector')} />
+            </div>
             <PraxisText size="sm" weight="semibold">
               Asset Metadata
             </PraxisText>
@@ -993,19 +1077,16 @@ export const LightboxModal: React.FC = () => {
         )}
       </div>
 
-      {detail &&
-        (showTimeline ||
-          ['mp4', 'webm', 'mov', 'mkv', 'ogv', 'mp3', 'wav', 'flac', 'ogg', 'm4a', 'gif', 'apng'].includes(
-            detail.ext.toLowerCase(),
-          )) && (
+      {detail && (showTimeline || isTimelineMedia) && (
           <TimelineAnnotationBar
-            durationMs={detail.duration_ms ?? 60_000}
+            durationMs={liveMediaDurationMs || detail.duration_ms || 60_000}
+            liveCurrentMs={liveMediaMs}
             comments={detail.comments}
             onAdd={async (payload) => {
               await addComment(
                 detail.id,
                 payload.text,
-                { x: 0, y: 0, w: 1, h: 1 },
+                { x: 0, y: 0, w: 0, h: 0 },
                 {
                   time_start_ms: payload.time_start_ms,
                   time_end_ms: payload.time_end_ms ?? null,
@@ -1017,6 +1098,15 @@ export const LightboxModal: React.FC = () => {
             onDelete={async (commentId) => {
               await deleteComment(detail.id, commentId);
             }}
+            onTogglePlay={() => {
+              const media = viewportRef.current?.querySelector('video, audio') as
+                | HTMLMediaElement
+                | null;
+              if (media) {
+                if (media.paused) void media.play();
+                else media.pause();
+              }
+            }}
             onJumpToMs={(ms) => {
               const media = viewportRef.current?.querySelector('video, audio') as
                 | HTMLMediaElement
@@ -1024,6 +1114,7 @@ export const LightboxModal: React.FC = () => {
               if (media) {
                 media.currentTime = ms / 1000;
               }
+              setLiveMediaMs(ms);
             }}
           />
         )}

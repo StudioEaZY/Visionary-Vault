@@ -13,7 +13,9 @@ use vvault_core::{
     ai_secret_status, clipboard_dir, delete_ai_secret, file_hardlink_count, is_cloud_placeholder,
     library_dir, mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range,
     prepare_os_drag_preview_png, query_vault_dir, query_with_db, read_file_range,
-    resolve_asset_file_for_db, resolve_asset_file_for_dir, resolve_thumb_file_for_db,
+    resolve_asset_file_for_db, resolve_asset_file_for_dir, resolve_thumb_cached_only_for_db,
+    resolve_thumb_file_for_db,
+    check_github_update, download_and_launch_installer,
     scan_roots_with_progress, set_ai_secret, strip_windows_verbatim, Dispatcher, EntryQuery,
     FieldQuery, FolderQuery, OpSpec, ParsedOp, RootQuery, ScanProgressEvent, SearchQuery,
     SearchWindowParams, TagQuery, VaultAction, VaultDb, VaultMessage, VaultQuery, VaultQueryOp,
@@ -23,8 +25,12 @@ use vvault_core::idle_scheduler::IdleHeavyScheduler;
 
 const MAX_OPEN_RANGE_CHUNK: u64 = 2 * 1024 * 1024;
 
-static THUMB_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+static THUMB_SERVE_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+static THUMB_GEN_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+static THUMB_IN_FLIGHT: OnceLock<Mutex<std::collections::HashSet<i64>>> = OnceLock::new();
 static ASSET_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+static ROOTS_REVISION: AtomicU64 = AtomicU64::new(0);
+const MAX_BUFFERED_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 
 fn crash_logs_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
@@ -145,14 +151,28 @@ fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-fn thumb_pool() -> &'static rayon::ThreadPool {
-    THUMB_POOL.get_or_init(|| {
+fn thumb_serve_pool() -> &'static rayon::ThreadPool {
+    THUMB_SERVE_POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
-            .num_threads(4)
-            .thread_name(|i| format!("vvault-thumb-{i}"))
+            .num_threads(8)
+            .thread_name(|i| format!("vvault-thumb-srv-{i}"))
             .build()
-            .expect("thumb pool")
+            .expect("thumb serve pool")
     })
+}
+
+fn thumb_gen_pool() -> &'static rayon::ThreadPool {
+    THUMB_GEN_POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .thread_name(|i| format!("vvault-thumb-gen-{i}"))
+            .build()
+            .expect("thumb gen pool")
+    })
+}
+
+fn thumb_in_flight() -> &'static Mutex<std::collections::HashSet<i64>> {
+    THUMB_IN_FLIGHT.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
 }
 
 fn asset_pool() -> &'static rayon::ThreadPool {
@@ -195,17 +215,6 @@ impl ReadPool {
         }
     }
 
-    fn checkout(&mut self, vdir: &Path) -> Result<VaultDb, String> {
-        if self.vault_dir.as_deref() != Some(vdir) {
-            self.conns.clear();
-            self.vault_dir = Some(vdir.to_path_buf());
-        }
-        if let Some(db) = self.conns.pop() {
-            return Ok(db);
-        }
-        VaultDb::open_readonly_fast(vdir).map_err(|e| e.to_string())
-    }
-
     fn checkin(&mut self, vdir: &Path, db: VaultDb) {
         if self.vault_dir.as_deref() == Some(vdir) && self.conns.len() < 8 {
             self.conns.push(db);
@@ -236,9 +245,18 @@ fn with_pooled_reader<T, F>(
 where
     F: FnOnce(&VaultDb) -> Result<T, String>,
 {
-    let db = {
+    let maybe_db = {
         let mut g = pool.lock().map_err(|_| "read pool mutex poisoned".to_string())?;
-        g.checkout(vdir)?
+        if g.vault_dir.as_deref() != Some(vdir) {
+            g.conns.clear();
+            g.vault_dir = Some(vdir.to_path_buf());
+        }
+        g.conns.pop()
+    };
+    let db = match maybe_db {
+        Some(existing) => existing,
+        // Open new reader connections outside Mutex<ReadPool> so other reads never stall.
+        None => VaultDb::open_readonly_fast(vdir).map_err(|e| e.to_string())?,
     };
     let result = f(&db);
     if let Ok(mut g) = pool.lock() {
@@ -262,6 +280,36 @@ async fn vvault_dispatch(
 
     tauri::async_runtime::spawn_blocking(move || {
         let t0 = Instant::now();
+        // Long-running IO ops (`semantic.download_model`, `shadow.reconcile`) execute on a
+        // standalone WAL VaultDb handle so `Mutex<Dispatcher>` never blocks UI mutations.
+        let clean_op = op.strip_prefix("vvault.").unwrap_or(&op);
+        if matches!(clean_op, "semantic.download_model" | "shadow.reconcile") {
+            let vdir = active_vault_dir
+                .read()
+                .map_err(|_| "vault dir lock poisoned".to_string())?
+                .clone()
+                .ok_or_else(|| "no vault is currently open".to_string())?;
+            let parsed = parse_dot_op(&op, params.unwrap_or(Value::Null)).map_err(|e| e.to_string())?;
+            let res = match parsed {
+                ParsedOp::Message(msg) => {
+                    let mut bg_disp = Dispatcher::new();
+                    bg_disp
+                        .dispatch(VaultMessage::Vault(VaultAction::Open {
+                            vault_dir: vdir.to_string_lossy().to_string(),
+                        }))
+                        .map_err(|e| e.to_string())?;
+                    let outcome = bg_disp.dispatch(msg).map_err(|e| e.to_string())?;
+                    serde_json::to_value(outcome).map_err(|e| e.to_string())
+                }
+                ParsedOp::Query(_) => Err(format!("op '{op}' is a read query; call vvault_query")),
+            };
+            let elapsed = t0.elapsed().as_millis();
+            if elapsed > 250 {
+                log_perf_event("slow_dispatch_bg", &op, elapsed);
+            }
+            return res;
+        }
+
         let mut guard = dispatcher
             .lock()
             .map_err(|_| "dispatcher mutex poisoned".to_string())?;
@@ -283,6 +331,12 @@ async fn vvault_dispatch(
                             if matches!(op.as_str(), "vault.open" | "vault.create" | "vvault.vault.open" | "vvault.vault.create") {
                                 save_last_vault_dir(next_dir.as_deref());
                             }
+                        }
+                        if matches!(
+                            op.as_str(),
+                            "root.add" | "root.remove" | "vvault.root.add" | "vvault.root.remove"
+                        ) {
+                            ROOTS_REVISION.fetch_add(1, Ordering::Relaxed);
                         }
                         processed_messages.store(guard.processed_messages(), Ordering::Relaxed);
                         serde_json::to_value(outcome).map_err(|e| e.to_string())
@@ -410,6 +464,30 @@ async fn vvault_bootstrap(state: State<'_, AppEngineState>) -> Result<Value, Str
                 "first_window": first_window,
             }))
         })
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn vvault_check_update(include_prerelease: Option<bool>) -> Result<Value, String> {
+    let pre = include_prerelease.unwrap_or(true);
+    let ver = env!("CARGO_PKG_VERSION").to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        check_github_update(&ver, pre).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn vvault_download_install_update(
+    download_url: String,
+    expected_sha256: Option<String>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        download_and_launch_installer(&download_url, expected_sha256.as_deref())
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("task join error: {e}"))?
@@ -1376,6 +1454,7 @@ pub fn run() {
     let idle_scan = Arc::clone(&scan_status_shared);
     let idle_handle_slot: Arc<Mutex<Option<tauri::AppHandle>>> = Arc::new(Mutex::new(None));
     let idle_handle_cb = Arc::clone(&idle_handle_slot);
+    let proto_handle_slot = Arc::clone(&idle_handle_slot);
     let idle_scheduler = Arc::new(IdleHeavyScheduler::start_dynamic(
         idle_vdir,
         Arc::new(move || idle_scan.lock().map(|s| s.running).unwrap_or(false)),
@@ -1400,6 +1479,7 @@ pub fn run() {
             }
             std::thread::spawn(move || {
                 let mut watched_dir: Option<PathBuf> = None;
+                let mut watched_roots_rev: u64 = ROOTS_REVISION.load(Ordering::Relaxed);
                 let mut watcher: Option<VaultWatcher> = None;
                 let mut dirty_roots: std::collections::HashSet<i64> =
                     std::collections::HashSet::new();
@@ -1409,8 +1489,10 @@ pub fn run() {
                 loop {
                     std::thread::sleep(Duration::from_millis(350));
                     let cur_dir = watcher_vdir.read().ok().and_then(|g| g.clone());
-                    if cur_dir != watched_dir {
+                    let cur_rev = ROOTS_REVISION.load(Ordering::Relaxed);
+                    if cur_dir != watched_dir || cur_rev != watched_roots_rev {
                         watched_dir = cur_dir.clone();
+                        watched_roots_rev = cur_rev;
                         dirty_roots.clear();
                         last_event_at = None;
                         watcher = None;
@@ -1529,6 +1611,7 @@ pub fn run() {
 
             let vdir_lock = Arc::clone(&protocol_vault_dir);
             let pool_lock = Arc::clone(&protocol_read_pool);
+            let gen_handle_slot = Arc::clone(&proto_handle_slot);
             let uri = request.uri().clone();
             let range_hdr = request
                 .headers()
@@ -1548,48 +1631,79 @@ pub fn run() {
 
                 match kind {
                     "thumb" => {
-                        let thumb_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            with_pooled_reader(&pool_lock, &vdir, |db| {
-                                resolve_thumb_file_for_db(db, entry_id).map_err(|e| e.to_string())
-                            })
-                        }));
-                        let thumb_path = match thumb_res {
-                            Ok(Ok(p)) => p,
-                            Ok(Err(err)) => {
-                                log_perf_event("thumb_error", &format!("entry_id={entry_id}: {err}"), 0);
-                                None
-                            }
-                            Err(payload) => {
-                                let msg = format_panic_payload(payload.as_ref());
-                                write_crash_report(
-                                    "thumb_protocol_panic",
-                                    &format!("entry_id={entry_id}: {msg}"),
-                                    None,
-                                    std::thread::current().name(),
-                                    "",
-                                );
-                                None
-                            }
-                        };
-                        let Some(path) = thumb_path else {
-                            let resp = cors_response_builder(204)
-                                .header("Cache-Control", "no-store")
-                                .body(Vec::new())
-                                .unwrap_or_else(|_| build_empty_response(204));
+                        // Fast cache-only lookup: never block THUMB_SERVE_POOL on Shell/image decode.
+                        let cached_path = with_pooled_reader(&pool_lock, &vdir, |db| {
+                            resolve_thumb_cached_only_for_db(db, entry_id).map_err(|e| e.to_string())
+                        })
+                        .ok()
+                        .flatten();
+
+                        if let Some(path) = cached_path {
+                            let Ok(bytes) = std::fs::read(&path) else {
+                                responder.respond(build_empty_response(404));
+                                return;
+                            };
+                            let len_str = bytes.len().to_string();
+                            let resp = cors_response_builder(200)
+                                .header("Content-Type", "image/webp")
+                                .header("Content-Length", len_str)
+                                .header("Cache-Control", "public, max-age=31536000, immutable")
+                                .body(bytes)
+                                .unwrap_or_else(|_| build_empty_response(500));
                             responder.respond(resp);
                             return;
-                        };
-                        let Ok(bytes) = std::fs::read(&path) else {
-                            responder.respond(build_empty_response(404));
-                            return;
-                        };
-                        let len_str = bytes.len().to_string();
-                        let resp = cors_response_builder(200)
-                            .header("Content-Type", "image/webp")
-                            .header("Content-Length", len_str)
-                            .header("Cache-Control", "public, max-age=31536000, immutable")
-                            .body(bytes)
-                            .unwrap_or_else(|_| build_empty_response(500));
+                        }
+
+                        // Cache miss: return 204 immediately and queue deduped background generation.
+                        let should_spawn = thumb_in_flight()
+                            .lock()
+                            .map(|mut set| set.insert(entry_id))
+                            .unwrap_or(false);
+                        if should_spawn {
+                            let gen_vdir = vdir.clone();
+                            let gen_pool = Arc::clone(&pool_lock);
+                            let gen_hslot = Arc::clone(&gen_handle_slot);
+                            thumb_gen_pool().spawn(move || {
+                                let thumb_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    with_pooled_reader(&gen_pool, &gen_vdir, |db| {
+                                        resolve_thumb_file_for_db(db, entry_id).map_err(|e| e.to_string())
+                                    })
+                                }));
+                                if let Ok(mut set) = thumb_in_flight().lock() {
+                                    set.remove(&entry_id);
+                                }
+                                match thumb_res {
+                                    Ok(Ok(Some(_))) => {
+                                        if let Ok(g) = gen_hslot.lock() {
+                                            if let Some(ref handle) = *g {
+                                                let _ = handle.emit(
+                                                    "vvault://thumb-ready",
+                                                    json!({ "entry_id": entry_id }),
+                                                );
+                                            }
+                                        }
+                                    }
+                                    Ok(Err(err)) => {
+                                        log_perf_event("thumb_gen_error", &format!("entry_id={entry_id}: {err}"), 0);
+                                    }
+                                    Err(payload) => {
+                                        let msg = format_panic_payload(payload.as_ref());
+                                        write_crash_report(
+                                            "thumb_gen_panic",
+                                            &format!("entry_id={entry_id}: {msg}"),
+                                            None,
+                                            std::thread::current().name(),
+                                            "",
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            });
+                        }
+                        let resp = cors_response_builder(204)
+                            .header("Cache-Control", "no-store")
+                            .body(Vec::new())
+                            .unwrap_or_else(|_| build_empty_response(204));
                         responder.respond(resp);
                     }
                     "asset" => {
@@ -1651,6 +1765,31 @@ pub fn run() {
                             return;
                         }
 
+                        // Guard ASSET_POOL RAM for large non-ranged media requests (>8 MB).
+                        if total > MAX_BUFFERED_ASSET_BYTES
+                            && (mime.starts_with("video/") || mime.starts_with("audio/"))
+                        {
+                            let br = vvault_core::ByteRange {
+                                start: 0,
+                                end: MAX_OPEN_RANGE_CHUNK.min(total.saturating_sub(1)),
+                                total,
+                            };
+                            if let Ok(bytes) = read_file_range(&path, br) {
+                                let cr = format!("bytes {}-{}/{}", br.start, br.end, br.total);
+                                let len_str = bytes.len().to_string();
+                                let resp = cors_response_builder(206)
+                                    .header("Content-Type", mime)
+                                    .header("Accept-Ranges", "bytes")
+                                    .header("Content-Range", cr)
+                                    .header("Content-Length", len_str)
+                                    .header("Cache-Control", "private, max-age=300")
+                                    .body(bytes)
+                                    .unwrap_or_else(|_| build_empty_response(500));
+                                responder.respond(resp);
+                                return;
+                            }
+                        }
+
                         let Ok(bytes) = std::fs::read(&path) else {
                             responder.respond(build_empty_response(404));
                             return;
@@ -1670,7 +1809,7 @@ pub fn run() {
             };
 
             if kind == "thumb" {
-                thumb_pool().spawn(task);
+                thumb_serve_pool().spawn(task);
             } else {
                 asset_pool().spawn(task);
             }
@@ -1696,7 +1835,9 @@ pub fn run() {
             vvault_ai_secret_set,
             vvault_ai_secret_delete,
             vvault_ai_secret_status,
-            vvault_export_entries
+            vvault_export_entries,
+            vvault_check_update,
+            vvault_download_install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running Visionary Vault Tauri application");

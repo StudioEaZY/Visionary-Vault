@@ -17,7 +17,7 @@ impl OcrEngine for WinRtOcrEngine {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-        let clean = crate::storage::strip_windows_verbatim(path);
+        let clean = crate::storage::strip_windows_verbatim(path).replace('/', "\\");
         // Scale down only if image exceeds max_edge_px to preserve sharp text legibility.
         let ext = path
             .extension()
@@ -47,8 +47,21 @@ impl OcrEngine for WinRtOcrEngine {
                 } else {
                     img
                 };
-                if scaled.save_with_format(&temp_png, image::ImageFormat::Png).is_ok() {
-                    crate::storage::strip_windows_verbatim(&temp_png)
+                // Flatten RGBA onto opaque white so transparent screenshots OCR crisply.
+                let rgba = scaled.to_rgba8();
+                let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
+                for (x, y, px) in rgba.enumerate_pixels() {
+                    let a = px[3] as f32 / 255.0;
+                    let r = (px[0] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+                    let g = (px[1] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+                    let b = (px[2] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+                    rgb.put_pixel(x, y, image::Rgb([r, g, b]));
+                }
+                if image::DynamicImage::ImageRgb8(rgb)
+                    .save_with_format(&temp_png, image::ImageFormat::Png)
+                    .is_ok()
+                {
+                    crate::storage::strip_windows_verbatim(&temp_png).replace('/', "\\")
                 } else {
                     clean
                 }
@@ -62,6 +75,9 @@ impl OcrEngine for WinRtOcrEngine {
 Add-Type -AssemblyName System.Runtime.WindowsRuntime;
 $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime];
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime];
+$null = [Windows.Graphics.Imaging.SoftwareBitmap, Windows.Graphics.Imaging, ContentType=WindowsRuntime];
+$null = [Windows.Graphics.Imaging.BitmapPixelFormat, Windows.Graphics.Imaging, ContentType=WindowsRuntime];
+$null = [Windows.Graphics.Imaging.BitmapAlphaMode, Windows.Graphics.Imaging, ContentType=WindowsRuntime];
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime];
 function Await($op, $type) {{
   $m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {{ $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' }})[0];
@@ -72,9 +88,16 @@ function Await($op, $type) {{
 $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}')) ([Windows.Storage.StorageFile]);
 $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]);
 $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]);
-$bmp = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]);
+$rawBmp = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]);
+$bmp = [Windows.Graphics.Imaging.SoftwareBitmap]::Convert($rawBmp, [Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8, [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied);
 $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages();
-if ($null -eq $engine) {{ Write-Output ''; exit 0; }}
+if ($null -eq $engine) {{
+  $langs = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages;
+  if ($langs.Count -gt 0) {{
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($langs[0]);
+  }}
+}}
+if ($null -eq $engine) {{ Write-Error 'No Windows OCR language pack installed'; exit 2; }}
 $result = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]);
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8;
 Write-Output $result.Text;
@@ -112,6 +135,77 @@ impl PaddleOcrOnnxEngine {
     pub fn is_installed(&self) -> bool {
         self.model_dir.join("ch_PP-OCRv4_det_infer.onnx").is_file()
             && self.model_dir.join("ch_PP-OCRv4_rec_infer.onnx").is_file()
+            && self.model_dir.join("ppocr_keys_v1.txt").is_file()
+    }
+
+    pub fn try_extract_paddle(&self, path: &Path, max_edge_px: u32) -> Result<String, BrainError> {
+        if !self.is_installed() {
+            return Err(BrainError::Ocr(
+                "PaddleOCR pack incomplete (needs det, rec, and ppocr_keys_v1.txt)".into(),
+            ));
+        }
+        let cli_bin = find_vvault_cli_binary()?;
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::{Command, Stdio};
+        let mut cmd = Command::new(cli_bin);
+        cmd.args([
+            "embed-worker",
+            "--model-dir",
+            &self.model_dir.to_string_lossy(),
+            "--mode",
+            "ocr",
+            "--idle-timeout-secs",
+            "5",
+            "--threads",
+            "2",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| BrainError::Ocr(e.to_string()))?;
+
+        let mut out_err = String::from("PaddleOCR worker did not respond");
+        if let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
+            let mut reader = BufReader::new(stdout);
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            let clean = crate::storage::strip_windows_verbatim(path).replace('/', "\\");
+            let req = serde_json::json!({
+                "op": "ocr",
+                "path": clean,
+                "max_edge_px": max_edge_px
+            });
+            let _ = writeln!(stdin, "{req}");
+            let _ = stdin.flush();
+            line.clear();
+            if reader.read_line(&mut line).is_ok() {
+                if let Ok(resp) = serde_json::from_str::<serde_json::Value>(&line) {
+                    if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                        let text = resp
+                            .get("text")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+                        let _ = child.wait();
+                        return Ok(text);
+                    }
+                    if let Some(err) = resp.get("error").and_then(|v| v.as_str()) {
+                        out_err = err.to_string();
+                    }
+                }
+            }
+            let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+            let _ = child.wait();
+        }
+        Err(BrainError::Ocr(out_err))
     }
 }
 
@@ -121,64 +215,8 @@ impl OcrEngine for PaddleOcrOnnxEngine {
     }
 
     fn extract_text(&self, path: &Path, max_edge_px: u32) -> Result<String, BrainError> {
-        if self.is_installed() {
-            if let Ok(cli_bin) = find_vvault_cli_binary() {
-                use std::io::{BufRead, BufReader, Write};
-                use std::process::{Command, Stdio};
-                let mut cmd = Command::new(cli_bin);
-                cmd.args([
-                    "embed-worker",
-                    "--model-dir",
-                    &self.model_dir.to_string_lossy(),
-                    "--mode",
-                    "ocr",
-                    "--idle-timeout-secs",
-                    "5",
-                    "--threads",
-                    "2",
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null());
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    cmd.creation_flags(0x0800_0000);
-                }
-                let mut child = cmd
-                    .spawn()
-                    .map_err(|e| BrainError::Ocr(e.to_string()))?;
-
-                if let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
-                    let mut reader = BufReader::new(stdout);
-                    let mut line = String::new();
-                    let _ = reader.read_line(&mut line);
-                    let req = serde_json::json!({
-                        "op": "ocr",
-                        "path": path.to_string_lossy(),
-                        "max_edge_px": max_edge_px
-                    });
-                    let _ = writeln!(stdin, "{req}");
-                    let _ = stdin.flush();
-                    line.clear();
-                    if reader.read_line(&mut line).is_ok() {
-                        if let Ok(resp) = serde_json::from_str::<serde_json::Value>(&line) {
-                            if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                                let text = resp
-                                    .get("text")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
-                                let _ = child.wait();
-                                return Ok(text);
-                            }
-                        }
-                    }
-                    let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
-                    let _ = child.wait();
-                }
-            }
+        if let Ok(text) = self.try_extract_paddle(path, max_edge_px) {
+            return Ok(text);
         }
         // Clean fallback to zero-download built-in Windows OCR when PaddleOCR pack is not ready.
         WinRtOcrEngine.extract_text(path, max_edge_px)

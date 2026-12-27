@@ -521,6 +521,7 @@ pub fn resolve_shadow_batch(
                 TrashAction::SoftDeleteEntries {
                     entry_ids: entry_ids.to_vec(),
                     policy: pol,
+                    trash_mode: None,
                 },
             )?;
             Ok((payload, delta))

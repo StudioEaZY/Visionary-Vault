@@ -3,6 +3,7 @@ import * as stylex from '@stylexjs/stylex';
 import {
   FileType,
   Folder,
+  ListFilter,
   Maximize2,
   Palette,
   RotateCcw,
@@ -22,6 +23,7 @@ import { StudioDialog } from './StudioDialog';
 import {
   ColorFilterControl,
   ContentFilterControl,
+  CustomFieldsFilterControl,
   DimensionsFilterControl,
   FileTypeFilterControl,
   FoldersFilterControl,
@@ -38,7 +40,8 @@ type FilterTabId =
   | 'fileType'
   | 'dimensions'
   | 'size'
-  | 'content';
+  | 'content'
+  | 'fields';
 
 const TABS: ReadonlyArray<{ id: FilterTabId; label: string; icon: React.ReactNode }> = [
   { id: 'color', label: 'Color', icon: <Palette size={14} /> },
@@ -49,6 +52,7 @@ const TABS: ReadonlyArray<{ id: FilterTabId; label: string; icon: React.ReactNod
   { id: 'dimensions', label: 'Dimensions', icon: <Maximize2 size={14} /> },
   { id: 'size', label: 'File Size', icon: <Weight size={14} /> },
   { id: 'content', label: 'Content', icon: <ToggleLeft size={14} /> },
+  { id: 'fields', label: 'Fields', icon: <ListFilter size={14} /> },
 ];
 
 const styles = stylex.create({
@@ -150,6 +154,7 @@ export const FiltersModal: React.FC = () => {
   const tags = useVaultStore((s) => s.tags);
   const tagGroups = useVaultStore((s) => s.tagGroups);
   const folders = useVaultStore((s) => s.folders);
+  const fieldDefs = useVaultStore((s) => s.fieldDefs);
   const selectedFolderIds = useVaultStore((s) => s.selectedFolderIds);
   const selectFolders = useVaultStore((s) => s.selectFolders);
   const updateFilters = useVaultStore((s) => s.updateFilters);
@@ -183,6 +188,7 @@ export const FiltersModal: React.FC = () => {
       draft.maxHeight !== null,
     size: draft.minSizeBytes !== null || draft.maxSizeBytes !== null,
     content: draft.hasNote !== 'any' || draft.hasLinks !== 'any' || draft.hasComments !== 'any',
+    fields: draft.customFields.length > 0,
   };
 
   const activeTitle = TABS.find((t) => t.id === activeTab)?.label ?? 'Filters';
@@ -199,6 +205,8 @@ export const FiltersModal: React.FC = () => {
       patchDraft({ minSizeBytes: null, maxSizeBytes: null });
     } else if (activeTab === 'content') {
       patchDraft({ hasNote: 'any', hasLinks: 'any', hasComments: 'any' });
+    } else if (activeTab === 'fields') {
+      patchDraft({ customFields: [] });
     }
   };
 
@@ -295,6 +303,13 @@ export const FiltersModal: React.FC = () => {
           {activeTab === 'size' && <SizeFilterControl filters={draft} onChange={patchDraft} />}
           {activeTab === 'content' && (
             <ContentFilterControl filters={draft} onChange={patchDraft} />
+          )}
+          {activeTab === 'fields' && (
+            <CustomFieldsFilterControl
+              filters={draft}
+              fieldDefs={fieldDefs}
+              onChange={patchDraft}
+            />
           )}
         </div>
       </div>

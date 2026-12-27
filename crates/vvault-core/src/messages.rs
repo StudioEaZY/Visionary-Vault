@@ -155,6 +155,12 @@ pub enum EntryAction {
         #[serde(default)]
         limit: Option<u32>,
     },
+    RefreshPalettes {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        force: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -212,6 +218,12 @@ pub enum TagAction {
 pub enum RelationAction {
     Add { subject_kind: String, subject_id: String, predicate: String, object_kind: String, object_id: String },
     Remove { relation_id: i64 },
+    PortImplicit {
+        #[serde(default)]
+        entry_id: Option<i64>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -233,7 +245,12 @@ pub enum PaletteAction {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum TrashAction {
-    SoftDeleteEntries { entry_ids: Vec<i64>, policy: String },
+    SoftDeleteEntries {
+        entry_ids: Vec<i64>,
+        policy: String,
+        #[serde(default)]
+        trash_mode: Option<String>,
+    },
     SoftDeleteFolder { folder_id: String, policy: String },
     Restore {
         #[serde(default)]
@@ -245,6 +262,11 @@ pub enum TrashAction {
     },
     SetPolicy { #[serde(default)] entry_ids: Vec<i64>, #[serde(default)] folder_ids: Vec<String>, policy: String },
     Purge { #[serde(default)] entry_ids: Vec<i64>, #[serde(default)] folder_ids: Vec<String> },
+    RecycleNow {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+    },
+    SweepExpired,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -339,6 +361,28 @@ pub enum AiQuery {
     },
     EmmetFromPrompt {
         prompt: String,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    CloudEnrichEstimate {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        max_images: Option<u32>,
+        #[serde(default)]
+        only_sparse: Option<bool>,
+    },
+    CloudEnrichBatch {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        max_images: Option<u32>,
+        #[serde(default)]
+        max_tokens: Option<u32>,
+        #[serde(default)]
+        only_sparse: Option<bool>,
         #[serde(default)]
         provider_id: Option<String>,
         #[serde(default)]
@@ -461,6 +505,14 @@ pub enum SemanticAction {
         ram_preset: Option<String>,
     },
     IndexPause,
+    ReindexAll {
+        #[serde(default)]
+        include_visual_hashes: Option<bool>,
+    },
+    ClearIndex {
+        #[serde(default)]
+        include_visual_hashes: Option<bool>,
+    },
     StoreEmbeddings {
         model_id: String,
         items: Vec<SemanticEmbeddingItem>,
@@ -490,6 +542,7 @@ pub enum EagleAction {
 pub enum InternalAction {
     PingTelemetryRecorded { echo: Option<String> },
     RefreshFts { entry_id: i64 },
+    RefreshFtsBatch { entry_ids: Vec<i64> },
     BatchIndexed { root_id: i64, count: usize },
     ThumbReady { entry_id: i64 },
     PaletteReady { entry_id: i64 },
@@ -618,6 +671,16 @@ pub struct SearchWindowParams {
     pub search_mode: Option<String>,
     #[serde(default)]
     pub skip_semantic: Option<bool>,
+    #[serde(default)]
+    pub custom_fields: Option<Vec<CustomFieldFilter>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct CustomFieldFilter {
+    pub key: String,
+    pub value: String,
+    #[serde(default)]
+    pub op: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -643,6 +706,7 @@ pub enum SearchQuery {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum EntryQuery {
     GetDetail { entry_id: i64 },
+    GetDetailsBatch { entry_ids: Vec<i64> },
     GetBatchCards { entry_ids: Vec<i64> },
     GetComments { entry_id: i64 },
 }
@@ -682,6 +746,10 @@ pub enum RelationQuery {
         max_degree: Option<u32>,
         #[serde(default)]
         layers: Vec<String>,
+    },
+    DetectPortable {
+        #[serde(default)]
+        entry_id: Option<i64>,
     },
 }
 
@@ -971,7 +1039,17 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("semantic.remove_model", OpKind::Message, "Remove a downloaded local ONNX model pack from disk", serde_json::json!({"type":"object"})),
         spec("semantic.index_start", OpKind::Message, "Enqueue dirty entries and start local semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.index_pause", OpKind::Message, "Pause active local semantic indexing", serde_json::json!({"type":"object"})),
+        spec("semantic.reindex_all", OpKind::Message, "Clear old semantic vectors and rebuild index from scratch without touching user vault data", serde_json::json!({"type":"object"})),
+        spec("semantic.clear_index", OpKind::Message, "Delete semantic index data without touching tags, folders, notes, or files", serde_json::json!({"type":"object"})),
         spec("semantic.store_embeddings", OpKind::Message, "Encode float embeddings into RaBitQ 4-bit-plane codes + int8 vectors in SQLite", serde_json::json!({"type":"object","required":["model_id","items"]})),
+        spec("entry.get_details_batch", OpKind::Query, "Fetch detailed metadata for multiple entries in one query", serde_json::json!({"type":"object","required":["entry_ids"]})),
+        spec("entry.refresh_palettes", OpKind::Message, "Re-extract OKLab palettes from existing cached thumbnails or source images", serde_json::json!({"type":"object"})),
+        spec("relation.detect_portable", OpKind::Query, "Detect verifiable unported implicit connections for an entry or vault", serde_json::json!({"type":"object"})),
+        spec("relation.port_implicit", OpKind::Message, "Port verifiable implicit connections into explicit typed relations", serde_json::json!({"type":"object"})),
+        spec("ai.cloud_enrich_estimate", OpKind::Query, "Estimate candidate count and token cost for 4x4 contact-sheet cloud enrichment", serde_json::json!({"type":"object"})),
+        spec("ai.cloud_enrich_batch", OpKind::Query, "Run optional budgeted 4x4 contact-sheet cloud enrichment into entry_ai_knowledge", serde_json::json!({"type":"object"})),
+        spec("trash.recycle_now", OpKind::Message, "Send trashed files immediately to the OS Recycle Bin", serde_json::json!({"type":"object"})),
+        spec("trash.sweep_expired", OpKind::Message, "Send expired vault copies and scheduled recycle items to the OS Recycle Bin", serde_json::json!({"type":"object"})),
     ]
 }
 
@@ -991,14 +1069,14 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
     let query_envelope = match (domain, action) {
         ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths")
         | ("search", "window" | "facets" | "reverse_image")
-        | ("entry", "get_detail" | "get_batch_cards" | "get_comments")
+        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
         | ("tag", "list_all" | "list_groups")
-        | ("relation", "list_for_subject" | "graph_neighborhood" | "graph_overview")
+        | ("relation", "list_for_subject" | "graph_neighborhood" | "graph_overview" | "detect_portable")
         | ("field", "list_defs")
         | ("trash", "list_by_policy")
         | ("salvage", "list_window")
-        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt")
+        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt" | "cloud_enrich_estimate" | "cloud_enrich_batch")
         | ("root", "list" | "relink_queue")
         | ("snapshot", "diff")
         | ("shadow", "check_volume" | "reconcile_queue")
@@ -1046,6 +1124,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         ("history", "undo" | "redo")
             | ("shadow", "reconcile")
             | ("semantic", "index_pause")
+            | ("trash", "sweep_expired")
     ) {
         serde_json::json!({
             "domain": domain,

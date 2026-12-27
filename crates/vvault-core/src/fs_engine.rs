@@ -166,7 +166,49 @@ fn system_time_to_iso(t: std::time::SystemTime) -> String {
     chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339()
 }
 
-fn is_os_or_eagle_junk(path: &Path, root_path: &Path, eagle_libs: &[PathBuf]) -> bool {
+fn simple_glob_match(pattern: &str, text: &str) -> bool {
+    let p = pattern.trim().to_ascii_lowercase().replace('\\', "/");
+    let t = text.to_ascii_lowercase().replace('\\', "/");
+    if p.is_empty() {
+        return false;
+    }
+    if !p.contains('*') && !p.contains('?') {
+        let fname = t.rsplit('/').next().unwrap_or(&t);
+        return fname == p || t.contains(&p);
+    }
+    let pb: Vec<char> = p.chars().collect();
+    let tb: Vec<char> = t.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_idx: Option<usize> = None;
+    let mut match_idx = 0usize;
+    while ti < tb.len() {
+        if pi < pb.len() && (pb[pi] == '?' || pb[pi] == tb[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < pb.len() && pb[pi] == '*' {
+            star_idx = Some(pi);
+            match_idx = ti;
+            pi += 1;
+        } else if let Some(si) = star_idx {
+            pi = si + 1;
+            match_idx += 1;
+            ti = match_idx;
+        } else {
+            return false;
+        }
+    }
+    while pi < pb.len() && pb[pi] == '*' {
+        pi += 1;
+    }
+    pi == pb.len()
+}
+
+pub fn is_smart_auto_ignored(
+    path: &Path,
+    root_path: &Path,
+    eagle_libs: &[PathBuf],
+    extra_globs: &[String],
+) -> bool {
     let fname_lower = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -174,9 +216,55 @@ fn is_os_or_eagle_junk(path: &Path, root_path: &Path, eagle_libs: &[PathBuf]) ->
         .to_ascii_lowercase();
     if matches!(
         fname_lower.as_str(),
-        "desktop.ini" | "thumbs.db" | "ehthumbs.db" | ".ds_store" | ".localized"
+        "desktop.ini"
+            | "folder.ini"
+            | "thumbs.db"
+            | "ehthumbs.db"
+            | ".ds_store"
+            | ".localized"
+            | "history.json"
+            | "applicationconfig.json"
+            | "hotkeysconfig.json"
+            | "tasksettings.json"
+            | "uploadersconfig.json"
     ) {
         return true;
+    }
+    if fname_lower.starts_with("~$")
+        || fname_lower.ends_with(".tmp")
+        || fname_lower.ends_with(".part")
+        || fname_lower.ends_with(".crdownload")
+        || fname_lower.ends_with(".lnk")
+        || fname_lower.ends_with(".sxcu")
+        || fname_lower.ends_with(".db")
+        || fname_lower.ends_with(".sqlite")
+        || fname_lower.ends_with(".sqlite3")
+        || fname_lower.ends_with("-wal")
+        || fname_lower.ends_with("-shm")
+        || fname_lower.ends_with("-journal")
+    {
+        return true;
+    }
+    // Ignore strictly 0-byte .txt files (preserve all non-empty notes/texts)
+    if fname_lower.ends_with(".txt") {
+        if let Ok(meta) = fs::metadata(path) {
+            if meta.len() == 0 {
+                return true;
+            }
+        }
+    }
+
+    let rel_display = path
+        .strip_prefix(root_path)
+        .ok()
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    if !extra_globs.is_empty() {
+        for pat in extra_globs {
+            if simple_glob_match(pat, &fname_lower) || simple_glob_match(pat, &rel_display) {
+                return true;
+            }
+        }
     }
 
     for lib in eagle_libs {
@@ -198,15 +286,8 @@ fn is_os_or_eagle_junk(path: &Path, root_path: &Path, eagle_libs: &[PathBuf]) ->
     }
 
     // Even if user attached `<lib>/images` directly without root `metadata.json`:
-    if let Ok(rel) = path.strip_prefix(root_path) {
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        if rel_str.contains(".info/")
-            && (fname_lower == "metadata.json" || fname_lower.ends_with("_thumbnail.png"))
-        {
-            return true;
-        }
-    }
-    false
+    rel_display.contains(".info/")
+        && (fname_lower == "metadata.json" || fname_lower.ends_with("_thumbnail.png"))
 }
 
 fn detect_eagle_libraries_in_root(root_path: &Path) -> Vec<PathBuf> {
@@ -242,14 +323,14 @@ pub fn scan_roots_with_progress(
     target_root_id: Option<i64>,
     mut on_progress: Option<ScanProgressCallback<'_>>,
 ) -> Result<(Value, StateDelta), CoreError> {
-    let roots: Vec<(i64, String, String, bool, bool)> = {
+    let roots: Vec<(i64, String, String, bool, bool, String)> = {
         let mut stmt = if target_root_id.is_some() {
             vault.reader.prepare(
-                "SELECT id, label, abs_path, shadow_enabled, mirror_folders FROM roots WHERE id = ?1",
+                "SELECT id, label, abs_path, shadow_enabled, mirror_folders, COALESCE(ignore_globs, '[]') FROM roots WHERE id = ?1",
             )?
         } else {
             vault.reader.prepare(
-                "SELECT id, label, abs_path, shadow_enabled, mirror_folders FROM roots ORDER BY id",
+                "SELECT id, label, abs_path, shadow_enabled, mirror_folders, COALESCE(ignore_globs, '[]') FROM roots ORDER BY id",
             )?
         };
         let rows = if let Some(rid) = target_root_id {
@@ -260,6 +341,7 @@ pub fn scan_roots_with_progress(
                     r.get(2)?,
                     r.get::<_, i64>(3)? != 0,
                     r.get::<_, i64>(4)? != 0,
+                    r.get(5)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?
@@ -271,12 +353,24 @@ pub fn scan_roots_with_progress(
                     r.get(2)?,
                     r.get::<_, i64>(3)? != 0,
                     r.get::<_, i64>(4)? != 0,
+                    r.get(5)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?
         };
         rows
     };
+
+    let vault_ignore_globs: Vec<String> = vault
+        .reader
+        .query_row(
+            "SELECT value_json FROM settings WHERE key = 'vault_ignore_rules'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default();
 
     if let Some(rid) = target_root_id {
         if roots.is_empty() {
@@ -298,7 +392,11 @@ pub fn scan_roots_with_progress(
         .checked_sub(Duration::from_millis(200))
         .unwrap_or_else(Instant::now);
 
-    for (root_id, root_label, abs_root, shadow_enabled, mirror_folders) in roots {
+    for (root_id, root_label, abs_root, shadow_enabled, mirror_folders, root_ignore_json) in roots {
+        let mut combined_globs: Vec<String> = vault_ignore_globs.clone();
+        if let Ok(rg) = serde_json::from_str::<Vec<String>>(&root_ignore_json) {
+            combined_globs.extend(rg);
+        }
         let root_path = PathBuf::from(&abs_root);
         if !root_path.exists() || !root_path.is_dir() {
             vault.writer.execute(
@@ -330,7 +428,7 @@ pub fn scan_roots_with_progress(
         for dent in walker.flatten() {
             if dent.file_type().is_some_and(|ft| ft.is_file()) {
                 let p = dent.into_path();
-                if is_os_or_eagle_junk(&p, &root_path, &root_eagle_libs) {
+                if is_smart_auto_ignored(&p, &root_path, &root_eagle_libs, &combined_globs) {
                     total_ignored_junk += 1;
                 } else {
                     disk_paths.push(p);
@@ -626,6 +724,19 @@ pub fn scan_roots_with_progress(
                     if !sf.palette.is_empty() {
                         write_palette(&tx, *eid, &sf.palette)?;
                     }
+                    if existing_by_rel
+                        .get(&sf.rel_path)
+                        .and_then(|(_, _, _, prev_qh)| prev_qh.as_deref())
+                        != Some(sf.quick_hash.as_str())
+                    {
+                        let _ = tx.execute("DELETE FROM entry_embeddings WHERE entry_id = ?1", params![eid]);
+                        let _ = tx.execute(
+                            "INSERT INTO semantic_index_queue (entry_id, status, attempts, last_error, updated_at)
+                             VALUES (?1, 'pending', 0, NULL, ?2)
+                             ON CONFLICT(entry_id) DO UPDATE SET status = 'pending', last_error = NULL, updated_at = excluded.updated_at",
+                            params![eid, now],
+                        );
+                    }
                     refresh_entry_fts(&tx, *eid)?;
                     if can_shadow {
                         if let Ok(srel) = shadow::ensure_shadow_hardlink(
@@ -717,6 +828,12 @@ pub fn scan_roots_with_progress(
                 if !sf.palette.is_empty() {
                     write_palette(&tx, new_eid, &sf.palette)?;
                 }
+                let _ = tx.execute(
+                    "INSERT INTO semantic_index_queue (entry_id, status, attempts, last_error, updated_at)
+                     VALUES (?1, 'pending', 0, NULL, ?2)
+                     ON CONFLICT(entry_id) DO NOTHING",
+                    params![new_eid, now],
+                );
                 refresh_entry_fts(&tx, new_eid)?;
                 if can_shadow {
                     if let Ok(srel) = shadow::ensure_shadow_hardlink(

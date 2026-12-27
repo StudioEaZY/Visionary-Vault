@@ -7,6 +7,7 @@ use crate::messages::{SalvageAction, SalvageQuery, StateDelta, TrashAction, Tras
 use crate::CoreError;
 
 const VALID_POLICIES: [&str; 6] = ["today", "7d", "14d", "30d", "60d", "forever"];
+const VALID_TRASH_MODES: [&str; 3] = ["graveyard", "expire_vault_copy", "recycle_bin"];
 
 fn validate_policy(policy: &str) -> Result<String, CoreError> {
     let clean = policy.trim().to_ascii_lowercase();
@@ -16,6 +17,73 @@ fn validate_policy(policy: &str) -> Result<String, CoreError> {
         )));
     }
     Ok(clean)
+}
+
+fn is_vault_owned_path(rel_path: Option<&str>, root_abs: Option<&str>, vault_dir: &std::path::Path) -> bool {
+    if let Some(rel) = rel_path {
+        let norm = rel.replace('\\', "/").to_ascii_lowercase();
+        if norm.starts_with("library/files/") || norm.starts_with("library/clipboard/") || norm.starts_with("files/") || norm.starts_with("clipboard/") {
+            return true;
+        }
+    }
+    if let Some(ra) = root_abs {
+        let ra_norm = ra.trim_start_matches(r"\\?\").replace('\\', "/").to_ascii_lowercase();
+        let vd_norm = vault_dir
+            .to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/")
+            .to_ascii_lowercase();
+        if ra_norm.starts_with(&format!("{vd_norm}/library")) || ra_norm == format!("{vd_norm}/library") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Sends a file to the OS Recycle Bin (never permanently unlinks!).
+#[cfg(windows)]
+pub fn send_path_to_recycle_bin(path: &std::path::Path) -> Result<(), CoreError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
+        SHFILEOPSTRUCTW,
+    };
+    if !path.exists() {
+        return Ok(());
+    }
+    let mut wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .collect();
+    // SHFileOperationW requires double-null-terminated string list.
+    wide.push(0);
+    wide.push(0);
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: Default::default(),
+        wFunc: FO_DELETE,
+        pFrom: windows::core::PCWSTR(wide.as_ptr()),
+        pTo: windows::core::PCWSTR::null(),
+        fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0 | FOF_SILENT.0) as u16,
+        fAnyOperationsAborted: false.into(),
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: windows::core::PCWSTR::null(),
+    };
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc != 0 {
+        return Err(CoreError::Io(std::io::Error::other(format!(
+            "SHFileOperationW recycle bin failed (code {rc}) for {}",
+            path.display()
+        ))));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn send_path_to_recycle_bin(path: &std::path::Path) -> Result<(), CoreError> {
+    Err(CoreError::Validation(format!(
+        "Recycle Bin send not implemented on this OS for {}",
+        path.display()
+    )))
 }
 
 fn capture_salvage_if_palette(
@@ -51,16 +119,57 @@ fn capture_salvage_if_palette(
 pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> HandlerResult {
     let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
     match action {
-        TrashAction::SoftDeleteEntries { entry_ids, policy } => {
+        TrashAction::SoftDeleteEntries {
+            entry_ids,
+            policy,
+            trash_mode,
+        } => {
             let pol = validate_policy(&policy)?;
+            let requested_mode = trash_mode
+                .as_deref()
+                .map(|m| m.trim().to_ascii_lowercase())
+                .filter(|m| VALID_TRASH_MODES.contains(&m.as_str()));
             let now = now_iso();
+            let vault_dir = vault.vault_dir.clone();
             let tx = vault.writer.transaction()?;
+            let mut mode_counts = serde_json::Map::new();
             for &eid in &entry_ids {
+                let row: Option<(Option<String>, Option<String>)> = tx
+                    .query_row(
+                        "SELECT e.rel_path, r.abs_path FROM entries e LEFT JOIN roots r ON r.id = e.root_id WHERE e.id = ?1",
+                        params![eid],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .ok();
+                let owned = row
+                    .as_ref()
+                    .is_some_and(|(rel, ra)| is_vault_owned_path(rel.as_deref(), ra.as_deref(), &vault_dir));
+                let eff_mode = match requested_mode.as_deref() {
+                    Some("recycle_bin") => "recycle_bin",
+                    Some("expire_vault_copy") => "expire_vault_copy",
+                    Some("graveyard") => "graveyard",
+                    _ if owned => "expire_vault_copy",
+                    _ => "graveyard",
+                };
+                let eff_pol = if eff_mode == "graveyard" { "forever" } else { pol.as_str() };
+                // Encode 3-bucket state cleanly in deletion_policy (`graveyard` stored as `forever`,
+                // `expire_vault_copy` and `recycle_bin` stored with retention prefix if non-standard).
+                let stored_policy = match eff_mode {
+                    "recycle_bin" => format!("recycle:{eff_pol}"),
+                    "expire_vault_copy" => format!("copy:{eff_pol}"),
+                    _ => "forever".to_string(),
+                };
                 tx.execute(
                     "UPDATE entries SET deletion_date = ?1, deletion_policy = ?2 WHERE id = ?3",
-                    params![now, pol, eid],
+                    params![now, stored_policy, eid],
                 )?;
                 capture_salvage_if_palette(&tx, eid, &now)?;
+                let c = mode_counts
+                    .get(eff_mode)
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    + 1;
+                mode_counts.insert(eff_mode.to_string(), Value::from(c));
             }
             tx.commit()?;
             let undo = UndoRecord {
@@ -73,10 +182,11 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                 redo_msg: VaultMessage::Trash(TrashAction::SoftDeleteEntries {
                     entry_ids: entry_ids.clone(),
                     policy: pol.clone(),
+                    trash_mode: requested_mode,
                 }),
             };
             Ok((
-                json!({ "trashed_entries": entry_ids.len(), "policy": pol }),
+                json!({ "trashed_entries": entry_ids.len(), "policy": pol, "modes": mode_counts }),
                 StateDelta {
                     removed_entry_ids: entry_ids,
                     facets_dirty: true,
@@ -300,7 +410,8 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
 
             let tx = vault.writer.transaction()?;
             for &eid in &entry_ids {
-                tx.execute("DELETE FROM entries_fts WHERE entry_id = ?1", params![eid])?;
+                tx.execute("DELETE FROM entries_fts WHERE rowid = ?1 OR entry_id = ?1", params![eid])?;
+                let _ = tx.execute("DELETE FROM entries_trigram WHERE rowid = ?1 OR entry_id = ?1", params![eid]);
                 tx.execute(
                     "DELETE FROM entries WHERE id = ?1 AND deletion_date IS NOT NULL",
                     params![eid],
@@ -336,6 +447,125 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                 None,
             ))
         }
+        TrashAction::RecycleNow { entry_ids } => {
+            let mut recycled = Vec::new();
+            let mut failed: Vec<Value> = Vec::new();
+            let mut paths_to_recycle: Vec<(i64, std::path::PathBuf, Option<String>, String)> = Vec::new();
+            for &eid in &entry_ids {
+                if let Ok(row) = vault.reader.query_row(
+                    "SELECT r.abs_path, e.rel_path, e.shadow_rel_path, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT))
+                     FROM entries e LEFT JOIN roots r ON r.id = e.root_id
+                     WHERE e.id = ?1",
+                    params![eid],
+                    |r| {
+                        Ok((
+                            r.get::<_, Option<String>>(0)?,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                            r.get::<_, String>(3)?,
+                        ))
+                    },
+                ) {
+                    if let (Some(ra), Some(rel)) = (row.0, row.1) {
+                        let abs = crate::storage::join_normalized_path(&ra, &rel);
+                        paths_to_recycle.push((eid, abs, row.2, row.3));
+                    }
+                }
+            }
+            for (eid, abs_path, shadow_rel, tkey) in paths_to_recycle {
+                match send_path_to_recycle_bin(&abs_path) {
+                    Ok(()) => {
+                        recycled.push(eid);
+                        if let Some(srel) = shadow_rel {
+                            let sp = vault.vault_dir.join("shadow").join(srel);
+                            if sp.is_file() {
+                                let _ = std::fs::remove_file(&sp);
+                            }
+                        }
+                        crate::storage::remove_entry_storage(&vault.vault_dir, &tkey);
+                    }
+                    Err(err) => {
+                        failed.push(json!({ "entry_id": eid, "error": err.to_string() }));
+                    }
+                }
+            }
+            if !recycled.is_empty() {
+                let tx = vault.writer.transaction()?;
+                for &eid in &recycled {
+                    let _ = tx.execute("DELETE FROM entries_fts WHERE rowid = ?1 OR entry_id = ?1", params![eid]);
+                    let _ = tx.execute("DELETE FROM entries_trigram WHERE rowid = ?1 OR entry_id = ?1", params![eid]);
+                    let _ = tx.execute("DELETE FROM entries WHERE id = ?1", params![eid]);
+                }
+                tx.commit()?;
+            }
+            Ok((
+                json!({ "recycled_count": recycled.len(), "recycled_ids": recycled, "failed": failed }),
+                StateDelta {
+                    removed_entry_ids: recycled,
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        TrashAction::SweepExpired => {
+            let now_dt = chrono::Utc::now();
+            let mut expired_recycle_ids: Vec<i64> = Vec::new();
+            let mut stmt = vault.reader.prepare(
+                "SELECT id, deletion_date, COALESCE(deletion_policy, 'forever')
+                 FROM entries
+                 WHERE deletion_date IS NOT NULL",
+            )?;
+            for row in stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })? {
+                let (eid, ddate, raw_pol) = row?;
+                let (bucket, pol) = if let Some(rest) = raw_pol.strip_prefix("recycle:") {
+                    ("recycle_bin", rest)
+                } else if let Some(rest) = raw_pol.strip_prefix("copy:") {
+                    ("expire_vault_copy", rest)
+                } else {
+                    ("graveyard", raw_pol.as_str())
+                };
+                if bucket == "graveyard" || pol == "forever" {
+                    continue;
+                }
+                let days = match pol {
+                    "today" => 0i64,
+                    "7d" => 7,
+                    "14d" => 14,
+                    "30d" => 30,
+                    "60d" => 60,
+                    _ => continue,
+                };
+                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&ddate) {
+                    if now_dt.signed_duration_since(dt.with_timezone(&chrono::Utc)).num_days() >= days {
+                        expired_recycle_ids.push(eid);
+                    }
+                }
+            }
+            drop(stmt);
+            if expired_recycle_ids.is_empty() {
+                return Ok((
+                    json!({ "swept_count": 0 }),
+                    StateDelta::default(),
+                    vec![],
+                    None,
+                ));
+            }
+            handle_trash_action(
+                db,
+                TrashAction::RecycleNow {
+                    entry_ids: expired_recycle_ids,
+                },
+            )
+        }
     }
 }
 
@@ -344,26 +574,44 @@ pub fn query_trash(db: Option<&VaultDb>, q: TrashQuery) -> Result<Value, CoreErr
     match q {
         TrashQuery::ListByPolicy => {
             let mut e_stmt = vault.reader.prepare(
-                "SELECT e.id, e.title, e.ext, e.deletion_date, COALESCE(e.deletion_policy, '14d'),
+                "SELECT e.id, e.title, e.ext, e.deletion_date, COALESCE(e.deletion_policy, 'forever'),
                         COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
                         (SELECT COALESCE(json_group_array(ef.folder_id), '[]')
                          FROM entry_folders ef WHERE ef.entry_id = e.id),
                         (SELECT COALESCE(json_group_array(el.url), '[]')
-                         FROM entry_links el WHERE el.entry_id = e.id)
+                         FROM entry_links el WHERE el.entry_id = e.id),
+                        e.rel_path, r.abs_path
                  FROM entries e
+                 LEFT JOIN roots r ON r.id = e.root_id
                  WHERE e.deletion_date IS NOT NULL
                  ORDER BY e.deletion_date DESC",
             )?;
+            let vault_dir_ref = vault.vault_dir.clone();
             let entries: Vec<Value> = e_stmt
                 .query_map([], |r| {
                     let folder_ids_json = r.get::<_, String>(6)?;
                     let links_json = r.get::<_, String>(7)?;
+                    let raw_pol = r.get::<_, String>(4)?;
+                    let rel_path = r.get::<_, Option<String>>(8)?;
+                    let root_abs = r.get::<_, Option<String>>(9)?;
+                    let owned = is_vault_owned_path(rel_path.as_deref(), root_abs.as_deref(), &vault_dir_ref);
+                    let (trash_mode, display_pol) = if let Some(rest) = raw_pol.strip_prefix("recycle:") {
+                        ("recycle_bin", rest.to_string())
+                    } else if let Some(rest) = raw_pol.strip_prefix("copy:") {
+                        ("expire_vault_copy", rest.to_string())
+                    } else if owned && raw_pol != "forever" {
+                        ("expire_vault_copy", raw_pol)
+                    } else {
+                        ("graveyard", "forever".to_string())
+                    };
                     Ok(json!({
                         "id": r.get::<_, i64>(0)?,
                         "title": r.get::<_, String>(1)?,
                         "ext": r.get::<_, String>(2)?,
                         "deletion_date": r.get::<_, String>(3)?,
-                        "deletion_policy": r.get::<_, String>(4)?,
+                        "deletion_policy": display_pol,
+                        "trash_mode": trash_mode,
+                        "is_vault_owned": owned,
                         "thumb_key": r.get::<_, String>(5)?,
                         "folder_ids": serde_json::from_str::<Vec<String>>(&folder_ids_json).unwrap_or_default(),
                         "links": serde_json::from_str::<Vec<String>>(&links_json).unwrap_or_default(),

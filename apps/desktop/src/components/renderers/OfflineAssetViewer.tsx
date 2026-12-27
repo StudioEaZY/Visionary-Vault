@@ -104,6 +104,30 @@ const styles = stylex.create({
   },
 });
 
+export type ViewerInteractionMode = 'spatial-raster' | 'timeline-media' | 'document-native';
+
+export function classifyViewerMode(ext: string, isAnimated = false): ViewerInteractionMode {
+  const e = ext.trim().replace(/^\./, '').toLowerCase();
+  if (VIDEO_EXTS.has(e) || AUDIO_EXTS.has(e) || e === 'gif' || (e === 'webp' && isAnimated) || e === 'apng' || (e === 'png' && isAnimated)) {
+    return 'timeline-media';
+  }
+  if (
+    CODE_EXTS.has(e) ||
+    e === 'md' ||
+    e === 'markdown' ||
+    e === 'txt' ||
+    e === 'pdf' ||
+    e === 'rtf' ||
+    e === 'odt' ||
+    e === 'docx' ||
+    e === 'zip' ||
+    e === 'url'
+  ) {
+    return 'document-native';
+  }
+  return 'spatial-raster';
+}
+
 const RASTER_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg']);
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']);
@@ -300,6 +324,7 @@ export const OfflineAssetViewer: React.FC<{
         <img
           src={assetUrl}
           alt={detail.title}
+          crossOrigin="anonymous"
           draggable={false}
           {...stylex.props(styles.media)}
         />
@@ -321,7 +346,13 @@ export const OfflineAssetViewer: React.FC<{
   if (RASTER_EXTS.has(ext)) {
     return (
       <div {...stylex.props(styles.stage)}>
-        <img src={assetUrl} alt={detail.title} draggable={false} {...stylex.props(styles.media)} />
+        <img
+          src={assetUrl}
+          alt={detail.title}
+          crossOrigin="anonymous"
+          draggable={false}
+          {...stylex.props(styles.media)}
+        />
       </div>
     );
   }

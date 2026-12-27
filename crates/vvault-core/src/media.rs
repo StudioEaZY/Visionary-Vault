@@ -610,7 +610,7 @@ fn extract_windows_shell_thumbnail_inner(
         })
         .ok()?;
     reply_rx
-        .recv_timeout(std::time::Duration::from_secs(12))
+        .recv_timeout(std::time::Duration::from_secs(4))
         .ok()
         .flatten()
 }

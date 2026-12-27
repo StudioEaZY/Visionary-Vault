@@ -7,8 +7,8 @@ use rusqlite::{params, Connection, OpenFlags};
 use crate::CoreError;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "5";
-const USER_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: &str = "6";
+const USER_VERSION: i64 = 6;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -287,25 +287,89 @@ pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// Rebuilds the `entries_fts` row for `entry_id`, including direct tags, transitive parent tags,
-/// tag aliases, searchable custom field values, and links.
+/// Rebuilds `entries_fts` and `entries_trigram` rows for `entry_id`, including direct tags,
+/// transitive parent tags, tag aliases, searchable custom field values, links, OCR, and AI knowledge.
 pub fn refresh_entry_fts(conn: &Connection, entry_id: i64) -> Result<(), CoreError> {
-    conn.execute("DELETE FROM entries_fts WHERE entry_id = ?1", params![entry_id])?;
-    let _ = conn.execute("DELETE FROM entries_trigram WHERE entry_id = ?1", params![entry_id]);
+    refresh_entry_fts_inner(conn, entry_id)
+}
 
-    let entry_row: Option<(String, String, Option<String>, String, String)> = conn
+/// Rebuilds `entries_fts` and `entries_trigram` for many entries inside a single transaction,
+/// eliminating per-entry autocommit overhead and `ChainLimitExceeded(512)` stalls.
+pub fn refresh_entries_fts_batch(conn: &Connection, entry_ids: &[i64]) -> Result<(), CoreError> {
+    if entry_ids.is_empty() {
+        return Ok(());
+    }
+    let mut seen = std::collections::HashSet::with_capacity(entry_ids.len());
+    let unique: Vec<i64> = entry_ids.iter().copied().filter(|id| seen.insert(*id)).collect();
+    let in_tx = !conn.is_autocommit();
+    if !in_tx {
+        conn.execute_batch("BEGIN IMMEDIATE;")?;
+    }
+    let res = (|| -> Result<(), CoreError> {
+        for eid in unique {
+            refresh_entry_fts_inner(conn, eid)?;
+        }
+        Ok(())
+    })();
+    if !in_tx {
+        match res {
+            Ok(()) => conn.execute_batch("COMMIT;")?,
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                return Err(e);
+            }
+        }
+    } else {
+        res?;
+    }
+    Ok(())
+}
+
+fn refresh_entry_fts_inner(conn: &Connection, entry_id: i64) -> Result<(), CoreError> {
+    // Prefer O(log N) rowid delete; fall back to UNINDEXED entry_id only for legacy pre-v6 rows.
+    let del_fts = conn.execute("DELETE FROM entries_fts WHERE rowid = ?1", params![entry_id])?;
+    if del_fts == 0 {
+        let _ = conn.execute("DELETE FROM entries_fts WHERE entry_id = ?1", params![entry_id]);
+    }
+    let del_tri = conn
+        .execute("DELETE FROM entries_trigram WHERE rowid = ?1", params![entry_id])
+        .unwrap_or(0);
+    if del_tri == 0 {
+        let _ = conn.execute("DELETE FROM entries_trigram WHERE entry_id = ?1", params![entry_id]);
+    }
+
+    let entry_row: Option<(String, String, Option<String>, String, String, String)> = conn
         .query_row(
-            "SELECT title, filename, rel_path, note, COALESCE(ocr_text, '') FROM entries WHERE id = ?1",
+            "SELECT title, filename, rel_path, note, COALESCE(ocr_text, ''), COALESCE(ai_description, '') FROM entries WHERE id = ?1",
             params![entry_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .ok();
 
-    let Some((title, filename, rel_path, note, ocr_text)) = entry_row else {
+    let Some((title, filename, rel_path, note, ocr_text, ai_desc)) = entry_row else {
         return Ok(());
     };
 
-    let mut tags_stmt = conn.prepare(
+    let ai_row: Option<(String, String, String, String)> = conn
+        .query_row(
+            "SELECT summary, keywords_json, objects_json, style_mood FROM entry_ai_knowledge WHERE entry_id = ?1",
+            params![entry_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .ok();
+    let ai_knowledge_blob = if let Some((summary, kw_json, obj_json, style_mood)) = ai_row {
+        let kw = serde_json::from_str::<Vec<String>>(&kw_json)
+            .unwrap_or_default()
+            .join(" ");
+        let obj = serde_json::from_str::<Vec<String>>(&obj_json)
+            .unwrap_or_default()
+            .join(" ");
+        format!("{summary} {kw} {obj} {style_mood}")
+    } else {
+        ai_desc
+    };
+
+    let mut tags_stmt = conn.prepare_cached(
         "WITH RECURSIVE ancestor_tags(tid) AS (
              SELECT tag_id FROM entry_tags WHERE entry_id = ?1
              UNION
@@ -325,7 +389,7 @@ pub fn refresh_entry_fts(conn: &Connection, entry_id: i64) -> Result<(), CoreErr
         .query_map(params![entry_id], |r| r.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut fields_stmt = conn.prepare(
+    let mut fields_stmt = conn.prepare_cached(
         "SELECT fd.label, ef.value_json
          FROM entry_fields ef
          JOIN field_defs fd ON fd.id = ef.field_def_id
@@ -346,7 +410,8 @@ pub fn refresh_entry_fts(conn: &Connection, entry_id: i64) -> Result<(), CoreErr
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
-    let mut links_stmt = conn.prepare("SELECT url, label FROM entry_links WHERE entry_id = ?1")?;
+    let mut links_stmt =
+        conn.prepare_cached("SELECT url, label FROM entry_links WHERE entry_id = ?1")?;
     let link_terms: Vec<String> = links_stmt
         .query_map(params![entry_id], |r| {
             let url: String = r.get(0)?;
@@ -359,17 +424,21 @@ pub fn refresh_entry_fts(conn: &Connection, entry_id: i64) -> Result<(), CoreErr
     let tags_joined = tag_terms.join(" ");
     let fields_joined = field_terms.join(" ");
     let links_joined = link_terms.join(" ");
-    let combined_note = if ocr_text.trim().is_empty() {
-        note.clone()
-    } else if note.trim().is_empty() {
-        ocr_text.clone()
-    } else {
-        format!("{note}\n{ocr_text}")
-    };
+    let mut note_parts = Vec::with_capacity(3);
+    if !note.trim().is_empty() {
+        note_parts.push(note.as_str());
+    }
+    if !ocr_text.trim().is_empty() {
+        note_parts.push(ocr_text.as_str());
+    }
+    if !ai_knowledge_blob.trim().is_empty() {
+        note_parts.push(ai_knowledge_blob.as_str());
+    }
+    let combined_note = note_parts.join("\n");
 
     conn.execute(
-        "INSERT INTO entries_fts (entry_id, title, filename, rel_path, note, tags_text, fields_text, links_text)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO entries_fts (rowid, entry_id, title, filename, rel_path, note, tags_text, fields_text, links_text)
+         VALUES (?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             entry_id,
             title,
@@ -382,10 +451,10 @@ pub fn refresh_entry_fts(conn: &Connection, entry_id: i64) -> Result<(), CoreErr
         ],
     )?;
     let trigram_blob = format!(
-        "{title} {filename} {rel_str} {note} {ocr_text} {tags_joined} {fields_joined} {links_joined}"
+        "{title} {filename} {rel_str} {combined_note} {tags_joined} {fields_joined} {links_joined}"
     );
     let _ = conn.execute(
-        "INSERT INTO entries_trigram (entry_id, text) VALUES (?1, ?2)",
+        "INSERT INTO entries_trigram (rowid, entry_id, text) VALUES (?1, ?1, ?2)",
         params![entry_id, trigram_blob],
     );
     Ok(())

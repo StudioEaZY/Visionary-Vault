@@ -194,6 +194,8 @@ export const PaletteEyedropperModal: React.FC<PaletteEyedropperModalProps> = ({
   const [selectedIdx, setSelectedIdx] = useState<number>(initialPalette.length > 0 ? 0 : -1);
   const [hexDraft, setHexDraft] = useState(initialPalette[0] ?? '#ffffff');
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const panDragRef = useRef<{ sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
   const [sampleError, setSampleError] = useState<string | null>(null);
   const [hoverInfo, setHoverInfo] = useState<{
     x: number;
@@ -215,6 +217,7 @@ export const PaletteEyedropperModal: React.FC<PaletteEyedropperModalProps> = ({
     setSelectedIdx(idx);
     setHexDraft(idx >= 0 ? initialPalette[idx] : '#ffffff');
     setZoom(1);
+    setPan({ x: 0, y: 0 });
     setHoverInfo(null);
     setSampleError(null);
     setTab('eyedropper');
@@ -319,6 +322,34 @@ export const PaletteEyedropperModal: React.FC<PaletteEyedropperModalProps> = ({
     dctx.drawImage(src, sx, sy, sw, sh, 0, 0, dst.width, dst.height);
   }, [hoverInfo, zoom]);
 
+  // Native non-passive wheel handler so zoom anchors cleanly under the mouse cursor (1x to 12x)
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || !isOpen || tab !== 'eyedropper') return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      const cx = e.clientX - rect.left - rect.width / 2;
+      const cy = e.clientY - rect.top - rect.height / 2;
+      setZoom((prevZoom) => {
+        const factor = e.deltaY < 0 ? 1.2 : 0.84;
+        const nextZoom = Math.max(1, Math.min(12, Number((prevZoom * factor).toFixed(2))));
+        if (nextZoom === 1) {
+          setPan({ x: 0, y: 0 });
+        } else {
+          const ratio = nextZoom / prevZoom;
+          setPan((p) => ({
+            x: cx - (cx - p.x) * ratio,
+            y: cy - (cy - p.y) * ratio,
+          }));
+        }
+        return nextZoom;
+      });
+    };
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', onWheel);
+  }, [isOpen, tab]);
+
   const activeHex =
     selectedIdx >= 0 && palette[selectedIdx] ? palette[selectedIdx] : hexDraft;
 
@@ -352,9 +383,21 @@ export const PaletteEyedropperModal: React.FC<PaletteEyedropperModalProps> = ({
             ]}
           />
           {tab === 'eyedropper' && (
-            <PraxisText size="xs" color="muted">
-              Scroll to zoom ({zoom.toFixed(1)}x) · Click image to sample
-            </PraxisText>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <PraxisText size="xs" color="muted">
+                Scroll to zoom ({zoom.toFixed(1)}x) · Drag to pan · Click to sample
+              </PraxisText>
+              {(zoom > 1 || pan.x !== 0 || pan.y !== 0) && (
+                <PraxisButton
+                  label="Reset View"
+                  variant="ghost"
+                  onClick={() => {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                />
+              )}
+            </div>
           )}
         </div>
 
@@ -404,26 +447,49 @@ export const PaletteEyedropperModal: React.FC<PaletteEyedropperModalProps> = ({
         {tab === 'eyedropper' ? (
           <div
             ref={stageRef}
-            onWheel={(e) => {
-              e.preventDefault();
-              setZoom((prev) =>
-                Math.max(1, Math.min(8, Number((prev + (e.deltaY < 0 ? 0.5 : -0.5)).toFixed(1)))),
-              );
+            onMouseDown={(e) => {
+              if (e.button !== 0) return;
+              panDragRef.current = {
+                sx: e.clientX,
+                sy: e.clientY,
+                ox: pan.x,
+                oy: pan.y,
+                moved: false,
+              };
             }}
             onMouseMove={(e) => {
+              const dr = panDragRef.current;
+              if (dr) {
+                const dx = e.clientX - dr.sx;
+                const dy = e.clientY - dr.sy;
+                if (Math.abs(dx) > 4 || Math.abs(dy) > 4) dr.moved = true;
+                if (dr.moved && zoom > 1) {
+                  setPan({ x: dr.ox + dx, y: dr.oy + dy });
+                  return;
+                }
+              }
               const sample = sampleAtClientPoint(e.clientX, e.clientY);
               if (sample) setHoverInfo(sample);
             }}
-            onMouseLeave={() => setHoverInfo(null)}
-            onClick={(e) => {
+            onMouseUp={(e) => {
+              const dr = panDragRef.current;
+              panDragRef.current = null;
+              if (dr && dr.moved) return;
               const sample = sampleAtClientPoint(e.clientX, e.clientY);
               if (sample) applySampledColor(sample.hex);
+            }}
+            onMouseLeave={() => {
+              panDragRef.current = null;
+              setHoverInfo(null);
             }}
             {...stylex.props(styles.canvasStage)}
           >
             <canvas
               ref={canvasRef}
-              style={{ transform: `scale(${zoom})` }}
+              style={{
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                cursor: zoom > 1 ? 'grab' : 'crosshair',
+              }}
               {...stylex.props(styles.canvasEl)}
             />
             {sampleError && (

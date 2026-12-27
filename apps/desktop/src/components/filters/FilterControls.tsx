@@ -10,7 +10,7 @@ import {
   PraxisTextInput,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
-import type { FolderTreeNodeDto, SearchFacetsDto, TagDetailDto, TagGroupDto } from '../../transport';
+import type { CustomFieldDefDto, FolderTreeNodeDto, SearchFacetsDto, TagDetailDto, TagGroupDto } from '../../transport';
 import type { ActiveFiltersState, ShapeFilter, TriFlag } from '../../store/vaultStore';
 import { FolderGridPicker } from '../FolderGridPicker';
 
@@ -51,8 +51,6 @@ const styles = stylex.create({
     width: '22px',
     position: 'relative',
     borderRadius: '999px',
-    background:
-      'linear-gradient(to bottom, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)',
     cursor: 'ns-resize',
     borderWidth: '1px',
     borderStyle: 'solid',
@@ -228,6 +226,8 @@ export const ColorFilterControl: React.FC<{
   const [hexDraft, setHexDraft] = useState((filters.colorHex ?? '').replace('#', ''));
   const svRef = useRef<HTMLDivElement>(null);
   const hueRef = useRef<HTMLDivElement>(null);
+  const hsvRef = useRef<[number, number, number]>(initial);
+  hsvRef.current = hsv;
 
   useEffect(() => {
     if (!filters.colorHex) {
@@ -237,11 +237,14 @@ export const ColorFilterControl: React.FC<{
     const clean = filters.colorHex.replace('#', '');
     if (clean.length === 6) {
       setHexDraft(clean.toLowerCase());
-      setHsv(hexToHsv(filters.colorHex));
+      const [nh, ns, nv] = hexToHsv(filters.colorHex);
+      // Preserve current hue slider position when selecting pure grays/whites/blacks (saturation ~ 0)
+      setHsv((prev) => [ns < 2 ? prev[0] : nh, ns, nv]);
     }
   }, [filters.colorHex]);
 
   const commitHsv = (h: number, s: number, v: number) => {
+    hsvRef.current = [h, s, v];
     setHsv([h, s, v]);
     const hex = hsvToHex(h, s, v);
     setHexDraft(hex.replace('#', ''));
@@ -253,14 +256,14 @@ export const ColorFilterControl: React.FC<{
     if (!rect) return;
     const s = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
     const v = Math.max(0, Math.min(100, 100 - ((clientY - rect.top) / rect.height) * 100));
-    commitHsv(hsv[0], s, v);
+    commitHsv(hsvRef.current[0], s, v);
   };
 
   const handleHueDrag = (clientY: number) => {
     const rect = hueRef.current?.getBoundingClientRect();
     if (!rect) return;
     const h = Math.max(0, Math.min(359, ((clientY - rect.top) / rect.height) * 360));
-    commitHsv(h, hsv[1], hsv[2]);
+    commitHsv(h, hsvRef.current[1], hsvRef.current[2]);
   };
 
   const bindDrag = (fn: (cx: number, cy: number) => void) => (e: React.MouseEvent) => {
@@ -320,6 +323,10 @@ export const ColorFilterControl: React.FC<{
         <div
           ref={hueRef}
           onMouseDown={bindDrag((_, cy) => handleHueDrag(cy))}
+          style={{
+            background:
+              'linear-gradient(to bottom, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)',
+          }}
           {...stylex.props(styles.hueBar)}
         >
           <div style={{ top: `${(hsv[0] / 360) * 100}%` }} {...stylex.props(styles.hueCursor)} />
@@ -377,13 +384,13 @@ export const ColorFilterControl: React.FC<{
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <PraxisSlider
           label="Match Strictness"
-          min={5}
-          max={45}
+          min={1}
+          max={100}
           step={1}
           unit="%"
-          value={Math.max(5, Math.min(45, Math.round((0.5 - filters.colorTolerance) * 100)))}
+          value={strictnessPct}
           onChange={(pct) => {
-            onChange({ colorTolerance: Math.max(0.05, Number(((50 - pct) / 100).toFixed(2))) });
+            onChange({ colorTolerance: Math.max(0.02, Math.min(0.5, Number(((1 - pct / 100) * 0.5).toFixed(3)))) });
           }}
         />
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -777,3 +784,89 @@ export const ContentFilterControl: React.FC<{
     </div>
   </div>
 );
+
+export const CustomFieldsFilterControl: React.FC<{
+  filters: ActiveFiltersState;
+  fieldDefs: CustomFieldDefDto[];
+  onChange: (patch: Partial<ActiveFiltersState>) => void;
+}> = ({ filters, fieldDefs, onChange }) => {
+  const [selectedKey, setSelectedKey] = useState(fieldDefs[0]?.key ?? '');
+  const [op, setOp] = useState<'contains' | 'eq' | 'gte' | 'lte' | 'exists'>('contains');
+  const [val, setVal] = useState('');
+
+  useEffect(() => {
+    if (!selectedKey && fieldDefs[0]?.key) setSelectedKey(fieldDefs[0].key);
+  }, [selectedKey, fieldDefs]);
+
+  if (fieldDefs.length === 0) {
+    return (
+      <PraxisText size="xs" color="secondary">
+        No custom fields defined yet. Create fields from the Inspector Relations &amp; Fields tab.
+      </PraxisText>
+    );
+  }
+
+  return (
+    <div {...stylex.props(styles.col)}>
+      <div {...stylex.props(styles.numRow)}>
+        <PraxisSelect
+          size="sm"
+          ariaLabel="Custom field"
+          value={selectedKey}
+          onChange={setSelectedKey}
+          options={fieldDefs.map((d) => ({ value: d.key, label: `${d.label} (${d.field_type})` }))}
+        />
+        <PraxisSelect
+          size="sm"
+          ariaLabel="Match operator"
+          value={op}
+          onChange={(v) => setOp(v as typeof op)}
+          options={[
+            { value: 'contains', label: 'Contains' },
+            { value: 'eq', label: 'Equals' },
+            { value: 'gte', label: '>=' },
+            { value: 'lte', label: '<=' },
+            { value: 'exists', label: 'Has Value' },
+          ]}
+        />
+      </div>
+      {op !== 'exists' && (
+        <PraxisTextInput
+          value={val}
+          onChange={setVal}
+          placeholder="Value to match..."
+          ariaLabel="Custom field filter value"
+        />
+      )}
+      <PraxisButton
+        label="Add Field Rule"
+        variant="secondary"
+        isDisabled={!selectedKey || (op !== 'exists' && !val.trim())}
+        onClick={() => {
+          const next = [
+            ...filters.customFields.filter((f) => !(f.key === selectedKey && f.op === op)),
+            { key: selectedKey, value: op === 'exists' ? '*' : val.trim(), op },
+          ];
+          onChange({ customFields: next });
+          setVal('');
+        }}
+      />
+      {filters.customFields.length > 0 && (
+        <div {...stylex.props(styles.chipGrid)}>
+          {filters.customFields.map((cf, i) => (
+            <button
+              key={`${cf.key}-${cf.op}-${i}`}
+              type="button"
+              onClick={() =>
+                onChange({ customFields: filters.customFields.filter((_, idx) => idx !== i) })
+              }
+              {...stylex.props(styles.pillBtn, styles.pillBtnActive)}
+            >
+              {cf.key} {cf.op ?? 'contains'} {cf.value} ×
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

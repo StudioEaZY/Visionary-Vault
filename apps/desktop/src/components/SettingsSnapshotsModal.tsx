@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import {
   AnchorGrid,
+  ColorPicker,
+  Popover,
   PraxisBadge,
   PraxisButton,
   PraxisIconButton,
@@ -28,6 +30,12 @@ import {
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
+import {
+  ALL_MATERIAL_SHAPE_IDS,
+  MATERIAL_EXPRESSIVE_SHAPES,
+  pickExpressiveShape,
+  type MaterialShapeId,
+} from '../styles/materialExpressiveShapes';
 import type { DomVisualizerId } from '@awe/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import {
@@ -43,6 +51,7 @@ import {
   BUILT_IN_THEMES,
   type CustomThemeDef,
   type DensityPreference,
+  type ExpressiveRandomizeTiming,
   type HoverPreviewAnchor,
   type HoverPreviewMode,
   type PaletteSwatchShape,
@@ -51,7 +60,7 @@ import {
   useAppPreferences,
 } from '../store/preferencesStore';
 import { sharedStyles } from '../styles/shared';
-import { vaultTransport, type SnapshotDiffDto } from '../transport';
+import { vaultTransport, type SnapshotDiffDto, type UpdateCheckResultDto } from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
 import { BrainTuningLab } from './BrainTuningLab';
 import { LocalBrainPanel } from './LocalBrainPanel';
@@ -214,6 +223,10 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const [diff, setDiff] = useState<SnapshotDiffDto | null>(null);
   const [layoutName, setLayoutName] = useState('');
   const [savedLayouts, setSavedLayouts] = useState<SavedWorkspaceLayout[]>([]);
+  const [accentPickerOpen, setAccentPickerOpen] = useState(false);
+  const [includePrerelease, setIncludePrerelease] = useState(true);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResultDto | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
   const themeFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -649,8 +662,8 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   })}
                 </div>
 
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <div style={{ flex: 1 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <div style={{ flex: 1, minWidth: 200 }}>
                     <PraxisTextInput
                       value={themePrompt}
                       onChange={setThemePrompt}
@@ -665,6 +678,42 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     icon={<Palette size={13} />}
                     isDisabled={!stats?.vault_open || aiThemeBusy}
                     onClick={() => void handleGenerateTheme()}
+                  />
+                  <PraxisButton
+                    label="Save Current Visuals"
+                    variant="ghost"
+                    icon={<Save size={13} />}
+                    onClick={() => {
+                      const allThemes = [...BUILT_IN_THEMES, ...(preferences.customThemes ?? [])];
+                      const active = allThemes.find((t) => t.id === preferences.activeThemeId) ?? BUILT_IN_THEMES[0];
+                      const nextDef: CustomThemeDef = {
+                        id: `snapshot-${Date.now()}`,
+                        name: `${active.name} Snapshot`,
+                        colorMode,
+                        tokens: {
+                          ...active.tokens,
+                          ...(preferences.accentColor ? { accentPrimary: preferences.accentColor } : {}),
+                          popupAlpha: preferences.popupAlpha,
+                          popupBlur: preferences.popupBlur,
+                        },
+                        visualOptions: {
+                          colorMode,
+                          density: preferences.density,
+                          atmosphereEnabled: preferences.atmosphereEnabled,
+                          paletteSwatchShape: preferences.paletteSwatchShape,
+                          expressiveSelectedShapes: [...preferences.expressiveSelectedShapes],
+                          expressiveRandomizeTiming: preferences.expressiveRandomizeTiming,
+                          expressiveAnimations: preferences.expressiveAnimations,
+                          popupAlpha: preferences.popupAlpha,
+                          popupBlur: preferences.popupBlur,
+                        },
+                      };
+                      updatePreferences({
+                        customThemes: [...(preferences.customThemes ?? []), nextDef],
+                        activeThemeId: nextDef.id,
+                      });
+                      addToast(`Saved "${nextDef.name}" with current visual options`, 'success');
+                    }}
                   />
                 </div>
               </div>
@@ -728,18 +777,191 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     ]}
                   />
                 </div>
+                {preferences.paletteSwatchShape === 'expressive' && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                      padding: 10,
+                      borderRadius: 9,
+                      border: `1px solid ${praxisVars.borderSubtle}`,
+                      backgroundColor: praxisVars.surfacePanel,
+                    }}
+                  >
+                    <div {...stylex.props(styles.rowItem)}>
+                      <PraxisText size="xs" weight="semibold">
+                        Material 3 Expressive Shapes ({preferences.expressiveSelectedShapes.length}/35)
+                      </PraxisText>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        <PraxisButton
+                          label="All 35"
+                          variant="ghost"
+                          onClick={() =>
+                            updatePreferences({ expressiveSelectedShapes: [...ALL_MATERIAL_SHAPE_IDS] })
+                          }
+                        />
+                        {(['geometric', 'scalloped', 'organic', 'pixel'] as const).map((cat) => (
+                          <PraxisButton
+                            key={cat}
+                            label={cat[0].toUpperCase() + cat.slice(1)}
+                            variant="ghost"
+                            onClick={() =>
+                              updatePreferences({
+                                expressiveSelectedShapes: MATERIAL_EXPRESSIVE_SHAPES.filter(
+                                  (s) => s.category === cat,
+                                ).map((s) => s.id),
+                              })
+                            }
+                          />
+                        ))}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      {['#ef4444', '#f59e0b', '#22c55e', '#3b82f6', '#a855f7', '#ec4899'].map(
+                        (hex, i) => {
+                          const spec = pickExpressiveShape(
+                            'preview-studio',
+                            preferences.expressiveSelectedShapes,
+                            preferences.expressiveRandomizeTiming === 'per_asset' ? 0 : i,
+                          );
+                          return (
+                            <div
+                              key={hex}
+                              title={spec.label}
+                              style={{
+                                width: 32,
+                                height: 32,
+                                transition: preferences.expressiveAnimations
+                                  ? 'transform 220ms cubic-bezier(0.2, 0.9, 0.3, 1.3)'
+                                  : undefined,
+                              }}
+                            >
+                              <svg width="32" height="32" viewBox="0 0 100 100" aria-hidden="true">
+                                <path d={spec.path} fill={hex} stroke={praxisVars.borderStrong} strokeWidth="3" />
+                              </svg>
+                            </div>
+                          );
+                        },
+                      )}
+                    </div>
+
+                    <div {...stylex.props(styles.rowItem)}>
+                      <PraxisSegmented<ExpressiveRandomizeTiming>
+                        ariaLabel="Expressive shape randomization timing"
+                        value={preferences.expressiveRandomizeTiming}
+                        onChange={(v) => updatePreferences({ expressiveRandomizeTiming: v })}
+                        options={[
+                          { value: 'per_swatch', label: 'Per Swatch' },
+                          { value: 'per_asset', label: 'Per Asset' },
+                          { value: 'on_hover', label: 'On Hover' },
+                        ]}
+                      />
+                      <PraxisSwitch
+                        label="Animate"
+                        checked={preferences.expressiveAnimations}
+                        onChange={(v) => updatePreferences({ expressiveAnimations: v })}
+                      />
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(46px, 1fr))',
+                        gap: 5,
+                        maxHeight: 168,
+                        overflowY: 'auto',
+                      }}
+                    >
+                      {MATERIAL_EXPRESSIVE_SHAPES.map((spec) => {
+                        const checked = preferences.expressiveSelectedShapes.includes(spec.id);
+                        return (
+                          <button
+                            key={spec.id}
+                            type="button"
+                            title={spec.label}
+                            aria-pressed={checked}
+                            onClick={() => {
+                              const cur = preferences.expressiveSelectedShapes;
+                              let next: MaterialShapeId[];
+                              if (checked) {
+                                next = cur.length > 1 ? cur.filter((id) => id !== spec.id) : cur;
+                              } else {
+                                next = [...cur, spec.id];
+                              }
+                              updatePreferences({ expressiveSelectedShapes: next });
+                            }}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: 2,
+                              padding: 5,
+                              borderRadius: 7,
+                              cursor: 'pointer',
+                              border: `1px solid ${checked ? praxisVars.accentPrimary : praxisVars.borderSubtle}`,
+                              backgroundColor: checked ? praxisVars.accentSoft : praxisVars.surfaceInset,
+                              color: checked ? praxisVars.accentPrimary : praxisVars.textMuted,
+                            }}
+                          >
+                            <svg width="22" height="22" viewBox="0 0 100 100" aria-hidden="true">
+                              <path d={spec.path} fill="currentColor" />
+                            </svg>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div {...stylex.props(styles.rowItem)}>
                   <PraxisText size="xs" color="secondary">
                     Custom Accent Override
                   </PraxisText>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <input
-                      type="color"
-                      aria-label="Custom accent color"
-                      value={preferences.accentColor ?? '#479ef5'}
-                      onChange={(e) => updatePreferences({ accentColor: e.target.value })}
-                      style={{ width: 26, height: 22, padding: 0, border: 'none', background: 'none' }}
-                    />
+                    <Popover
+                      isOpen={accentPickerOpen}
+                      onOpenChange={setAccentPickerOpen}
+                      label="Pick custom accent color"
+                      placement="below"
+                      alignment="end"
+                      content={
+                        <ColorPicker
+                          value={preferences.accentColor ?? '#479ef5'}
+                          onChange={(hex) => updatePreferences({ accentColor: hex })}
+                        />
+                      }
+                    >
+                      <button
+                        type="button"
+                        aria-label="Open Praxis accent color picker"
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '4px 9px',
+                          borderRadius: 7,
+                          cursor: 'pointer',
+                          border: `1px solid ${praxisVars.borderSubtle}`,
+                          backgroundColor: praxisVars.surfaceInset,
+                          color: praxisVars.textPrimary,
+                          fontSize: 11.5,
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 14,
+                            height: 14,
+                            borderRadius: 4,
+                            backgroundColor: preferences.accentColor ?? '#479ef5',
+                            border: `1px solid ${praxisVars.borderStrong}`,
+                          }}
+                        />
+                        <span>{preferences.accentColor ?? 'Theme Default'}</span>
+                      </button>
+                    </Popover>
                     <PraxisButton
                       label="Use Theme Accent"
                       variant="ghost"
@@ -1031,31 +1253,128 @@ export const SettingsSnapshotsModal: React.FC = () => {
           )}
 
           {tab === 'about' && (
-            <div {...stylex.props(styles.card)}>
-              <div {...stylex.props(styles.rowItem)}>
-                <div {...stylex.props(sharedStyles.rowCompact)}>
-                  <FileWarning size={14} />
-                  <PraxisText size="xs" weight="semibold">
-                    Diagnostics, Crashes &amp; Performance Logs
-                  </PraxisText>
+            <>
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <div {...stylex.props(sharedStyles.rowCompact)}>
+                    <Download size={14} />
+                    <PraxisText size="xs" weight="semibold">
+                      App Updates
+                    </PraxisText>
+                    <PraxisBadge label="0.1.0-alpha" variant="neutral" />
+                  </div>
+                  <div {...stylex.props(sharedStyles.rowCompact)}>
+                    <PraxisSwitch
+                      label="Include Pre-Releases"
+                      checked={includePrerelease}
+                      onChange={setIncludePrerelease}
+                    />
+                    <PraxisButton
+                      label={updateBusy ? 'Checking...' : 'Check for Updates'}
+                      variant="primary"
+                      isDisabled={updateBusy}
+                      onClick={() => {
+                        setUpdateBusy(true);
+                        void vaultTransport
+                          .checkUpdate(includePrerelease)
+                          .then((res) => {
+                            setUpdateResult(res);
+                            if (res.update_available) {
+                              addToast(`Update ${res.latest_version} available`, 'success');
+                            } else if (res.channel === 'ms_store') {
+                              addToast('Updates managed by Microsoft Store', 'info');
+                            } else {
+                              addToast('You are on the latest available build', 'info');
+                            }
+                          })
+                          .catch((err) =>
+                            addToast(err instanceof Error ? err.message : String(err), 'error'),
+                          )
+                          .finally(() => setUpdateBusy(false));
+                      }}
+                    />
+                  </div>
                 </div>
-                <PraxisButton
-                  label="Open Logs Folder"
-                  variant="secondary"
-                  isDisabled={vaultTransport.runtimeKind !== 'tauri'}
-                  onClick={() => void vaultTransport.openCrashLog()}
-                />
+                {updateResult && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                      padding: 10,
+                      borderRadius: 8,
+                      border: `1px solid ${praxisVars.borderSubtle}`,
+                      backgroundColor: praxisVars.surfacePanel,
+                    }}
+                  >
+                    <div {...stylex.props(styles.rowItem)}>
+                      <PraxisText size="xs" weight="semibold">
+                        {updateResult.channel === 'ms_store'
+                          ? 'Microsoft Store Managed'
+                          : updateResult.update_available
+                            ? `New Build Available: ${updateResult.latest_version}`
+                            : `Up to date (${updateResult.current_version})`}
+                      </PraxisText>
+                      {updateResult.channel === 'ms_store' && updateResult.update_url && (
+                        <PraxisButton
+                          label="Open Store Updates"
+                          variant="secondary"
+                          onClick={() => window.open(updateResult.update_url, '_blank')}
+                        />
+                      )}
+                      {updateResult.update_available && updateResult.download_url && (
+                        <PraxisButton
+                          label={updateBusy ? 'Downloading...' : 'Download & Install'}
+                          variant="primary"
+                          isDisabled={updateBusy}
+                          onClick={() => {
+                            setUpdateBusy(true);
+                            void vaultTransport
+                              .downloadInstallUpdate(updateResult.download_url as string)
+                              .then(() => addToast('Launched installer update', 'success'))
+                              .catch((err) =>
+                                addToast(err instanceof Error ? err.message : String(err), 'error'),
+                              )
+                              .finally(() => setUpdateBusy(false));
+                          }}
+                        />
+                      )}
+                    </div>
+                    {updateResult.release_notes && (
+                      <PraxisText size="xs" color="secondary" maxLines={4}>
+                        {updateResult.release_notes}
+                      </PraxisText>
+                    )}
+                  </div>
+                )}
               </div>
-              <PraxisText size="xs" color="secondary">
-                Panics &amp; frontend errors log to <code>%LOCALAPPDATA%\vVault\logs\crash.log</code>.
-                Slow operations (&gt;250ms) and dispatcher stalls (&gt;5s) log to{' '}
-                <code>perf.log</code> in the same folder.
-              </PraxisText>
-              <PraxisText size="xs" color="secondary">
-                Visionary Vault {vaultTransport.runtimeKind} runtime · engine{' '}
-                {stats?.engine_version ?? '—'} · {preferences.density} density
-              </PraxisText>
-            </div>
+
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <div {...stylex.props(sharedStyles.rowCompact)}>
+                    <FileWarning size={14} />
+                    <PraxisText size="xs" weight="semibold">
+                      Diagnostics, Crashes &amp; Performance Logs
+                    </PraxisText>
+                  </div>
+                  <PraxisButton
+                    label="Open Logs Folder"
+                    variant="secondary"
+                    isDisabled={vaultTransport.runtimeKind !== 'tauri'}
+                    onClick={() => void vaultTransport.openCrashLog()}
+                  />
+                </div>
+                <PraxisText size="xs" color="secondary">
+                  Panics &amp; frontend errors log to <code>%LOCALAPPDATA%\vVault\logs\crash.log</code>.
+                  Slow operations (&gt;250ms) and dispatcher stalls (&gt;5s) log to{' '}
+                  <code>perf.log</code> in the same folder.
+                </PraxisText>
+                <PraxisText size="xs" color="secondary">
+                  Visionary Vault {vaultTransport.runtimeKind} runtime · engine{' '}
+                  {stats?.engine_version ?? '-'} · {preferences.density} density
+                </PraxisText>
+              </div>
+            </>
           )}
         </div>
       </div>

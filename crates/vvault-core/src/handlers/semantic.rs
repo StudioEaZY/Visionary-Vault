@@ -67,6 +67,11 @@ const PADDLE_OCR_FILES: &[PackFileSpec] = &[
         url: "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx",
         extract_dll_from_zip: false,
     },
+    PackFileSpec {
+        name: "ppocr_keys_v1.txt",
+        url: "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/ppocr/utils/ppocr_keys_v1.txt",
+        extract_dll_from_zip: false,
+    },
 ];
 
 use std::sync::{Mutex, OnceLock};
@@ -442,7 +447,7 @@ fn maybe_spawn_vision_indexer(
             }
             let _guard = RunningGuard;
 
-            let Ok(db) = VaultDb::open(&vault_dir) else {
+            let Ok(mut db) = VaultDb::open(&vault_dir) else {
                 return;
             };
             let mut cmd = Command::new(&cli_bin);
@@ -514,6 +519,48 @@ fn maybe_spawn_vision_indexer(
                     break;
                 }
 
+                type PendingEmbedding = (i64, usize, Vec<u8>, f64, f64, Vec<u8>, f64, String);
+                let mut batch_embeddings: Vec<PendingEmbedding> = Vec::with_capacity(16);
+                let mut batch_failed: Vec<(i64, String, String)> = Vec::new();
+
+                let flush_batch = |db: &mut VaultDb,
+                                   model_id: &str,
+                                   embs: &mut Vec<PendingEmbedding>,
+                                   fails: &mut Vec<(i64, String, String)>| {
+                    if embs.is_empty() && fails.is_empty() {
+                        return;
+                    }
+                    if let Ok(tx) = db.writer.transaction() {
+                        for (eid, dim, bits, norm, corr, vec_bytes, scale, ts) in embs.drain(..) {
+                            let _ = tx.execute(
+                                "INSERT INTO entry_embeddings (entry_id, model_id, dim, rabitq_bits, rabitq_norm, rabitq_corr, vec_int8, vec_scale, updated_at)
+                                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                                 ON CONFLICT(entry_id) DO UPDATE SET
+                                   model_id = excluded.model_id,
+                                   dim = excluded.dim,
+                                   rabitq_bits = excluded.rabitq_bits,
+                                   rabitq_norm = excluded.rabitq_norm,
+                                   rabitq_corr = excluded.rabitq_corr,
+                                   vec_int8 = excluded.vec_int8,
+                                   vec_scale = excluded.vec_scale,
+                                   updated_at = excluded.updated_at",
+                                params![eid, model_id, dim as i64, bits, norm, corr, vec_bytes, scale, ts],
+                            );
+                            let _ = tx.execute(
+                                "UPDATE semantic_index_queue SET status = 'done', model_id = ?1, last_error = NULL, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
+                                params![model_id, ts, eid],
+                            );
+                        }
+                        for (eid, err_msg, ts) in fails.drain(..) {
+                            let _ = tx.execute(
+                                "UPDATE semantic_index_queue SET status = 'failed', last_error = ?1, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
+                                params![err_msg, ts, eid],
+                            );
+                        }
+                        let _ = tx.commit();
+                    }
+                };
+
                 for (eid, stored_thumb, thumb_key) in pending_rows {
                     if INDEX_PAUSED.load(Ordering::Relaxed) {
                         break;
@@ -524,10 +571,10 @@ fn maybe_spawn_vision_indexer(
                         .or_else(|| resolve_existing_thumb(&vault_dir, &thumb_key));
                     let now = now_iso();
                     let Some(target_path) = img_path else {
-                        let _ = db.writer.execute(
-                            "UPDATE semantic_index_queue SET status = 'failed', last_error = 'missing thumbnail', attempts = attempts + 1, updated_at = ?1 WHERE entry_id = ?2",
-                            params![now, eid],
-                        );
+                        batch_failed.push((eid, "missing thumbnail".into(), now));
+                        if batch_embeddings.len() + batch_failed.len() >= 16 {
+                            flush_batch(&mut db, &model_id, &mut batch_embeddings, &mut batch_failed);
+                        }
                         continue;
                     };
 
@@ -548,10 +595,7 @@ fn maybe_spawn_vision_indexer(
                     let resp: Value = match serde_json::from_str(line.trim()) {
                         Ok(v) => v,
                         Err(e) => {
-                            let _ = db.writer.execute(
-                                "UPDATE semantic_index_queue SET status = 'failed', last_error = ?1, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
-                                params![e.to_string(), now, eid],
-                            );
+                            batch_failed.push((eid, e.to_string(), now));
                             continue;
                         }
                     };
@@ -559,11 +603,9 @@ fn maybe_spawn_vision_indexer(
                         let err_msg = resp
                             .get("error")
                             .and_then(Value::as_str)
-                            .unwrap_or("embed_image failed");
-                        let _ = db.writer.execute(
-                            "UPDATE semantic_index_queue SET status = 'failed', last_error = ?1, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
-                            params![err_msg, now, eid],
-                        );
+                            .unwrap_or("embed_image failed")
+                            .to_string();
+                        batch_failed.push((eid, err_msg, now));
                         continue;
                     }
                     let vec: Vec<f32> = resp
@@ -576,45 +618,28 @@ fn maybe_spawn_vision_indexer(
                         })
                         .unwrap_or_default();
                     if vec.is_empty() {
-                        let _ = db.writer.execute(
-                            "UPDATE semantic_index_queue SET status = 'failed', last_error = 'empty vector', attempts = attempts + 1, updated_at = ?1 WHERE entry_id = ?2",
-                            params![now, eid],
-                        );
+                        batch_failed.push((eid, "empty vector".into(), now));
                         continue;
                     }
                     let dim = vec.len();
                     let space = vvault_brain::RabitqSpace::from_model_id(dim, &model_id);
                     let enc = space.encode(&vec);
                     let vec_int8_bytes: Vec<u8> = enc.vec_int8.iter().map(|&v| v as u8).collect();
-                    let _ = db.writer.execute(
-                        "INSERT INTO entry_embeddings (entry_id, model_id, dim, rabitq_bits, rabitq_norm, rabitq_corr, vec_int8, vec_scale, updated_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                         ON CONFLICT(entry_id) DO UPDATE SET
-                           model_id = excluded.model_id,
-                           dim = excluded.dim,
-                           rabitq_bits = excluded.rabitq_bits,
-                           rabitq_norm = excluded.rabitq_norm,
-                           rabitq_corr = excluded.rabitq_corr,
-                           vec_int8 = excluded.vec_int8,
-                           vec_scale = excluded.vec_scale,
-                           updated_at = excluded.updated_at",
-                        params![
-                            eid,
-                            model_id,
-                            dim as i64,
-                            enc.bits,
-                            enc.norm as f64,
-                            enc.corr as f64,
-                            vec_int8_bytes,
-                            enc.vec_scale as f64,
-                            now
-                        ],
-                    );
-                    let _ = db.writer.execute(
-                        "UPDATE semantic_index_queue SET status = 'done', model_id = ?1, last_error = NULL, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
-                        params![model_id, now, eid],
-                    );
+                    batch_embeddings.push((
+                        eid,
+                        dim,
+                        enc.bits,
+                        enc.norm as f64,
+                        enc.corr as f64,
+                        vec_int8_bytes,
+                        enc.vec_scale as f64,
+                        now,
+                    ));
+                    if batch_embeddings.len() + batch_failed.len() >= 16 {
+                        flush_batch(&mut db, &model_id, &mut batch_embeddings, &mut batch_failed);
+                    }
                 }
+                flush_batch(&mut db, &model_id, &mut batch_embeddings, &mut batch_failed);
             }
 
             let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
@@ -982,6 +1007,16 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
             ))
         }
         SemanticAction::RemoveModel { pack_id } => {
+            INDEX_PAUSED.store(true, Ordering::Relaxed);
+            INDEX_RUNNING.store(false, Ordering::Relaxed);
+            if let Some(slot) = TEXT_WORKER.get() {
+                if let Ok(mut guard) = slot.lock() {
+                    if let Some(mut w) = guard.take() {
+                        let _ = writeln!(w.stdin, r#"{{"op":"shutdown"}}"#);
+                        let _ = w.child.wait();
+                    }
+                }
+            }
             let target_id = pack_id.as_deref().unwrap_or(DEFAULT_SIGLIP_MODEL_ID);
             let dir = pack_dir(target_id);
             if dir.exists() {
@@ -990,6 +1025,71 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
             Ok((
                 json!({
                     "removed_pack": target_id,
+                    "status": build_model_status(vault),
+                }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        SemanticAction::ClearIndex {
+            include_visual_hashes,
+        } => {
+            INDEX_PAUSED.store(true, Ordering::Relaxed);
+            INDEX_RUNNING.store(false, Ordering::Relaxed);
+            let clear_hashes = include_visual_hashes.unwrap_or(false);
+            let tx = vault.writer.transaction()?;
+            let emb_deleted = tx.execute("DELETE FROM entry_embeddings", [])?;
+            let q_deleted = tx.execute("DELETE FROM semantic_index_queue", [])?;
+            let hash_deleted = if clear_hashes {
+                tx.execute("DELETE FROM entry_visual_hashes", []).unwrap_or(0)
+            } else {
+                0
+            };
+            tx.commit()?;
+            Ok((
+                json!({
+                    "cleared": true,
+                    "embeddings_deleted": emb_deleted,
+                    "queue_deleted": q_deleted,
+                    "visual_hashes_deleted": hash_deleted,
+                    "status": build_model_status(vault),
+                }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        SemanticAction::ReindexAll {
+            include_visual_hashes,
+        } => {
+            INDEX_PAUSED.store(true, Ordering::Relaxed);
+            INDEX_RUNNING.store(false, Ordering::Relaxed);
+            let clear_hashes = include_visual_hashes.unwrap_or(false);
+            {
+                let tx = vault.writer.transaction()?;
+                tx.execute("DELETE FROM entry_embeddings", [])?;
+                tx.execute("DELETE FROM semantic_index_queue", [])?;
+                if clear_hashes {
+                    let _ = tx.execute("DELETE FROM entry_visual_hashes", []);
+                }
+                tx.commit()?;
+            }
+            let (enqueued, _) =
+                enqueue_dirty_entries(vault, vec![], true, Some(DEFAULT_SIGLIP_MODEL_ID.into()))?;
+            INDEX_PAUSED.store(false, Ordering::Relaxed);
+            let worker_spawned = maybe_spawn_vision_indexer(
+                vault.vault_dir.clone(),
+                DEFAULT_SIGLIP_MODEL_ID.into(),
+                32,
+                15,
+                2,
+            );
+            Ok((
+                json!({
+                    "reindexing": true,
+                    "enqueued_count": enqueued,
+                    "worker_spawned": worker_spawned,
                     "status": build_model_status(vault),
                 }),
                 StateDelta::default(),
