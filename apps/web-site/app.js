@@ -5,6 +5,7 @@
     params.get("reducedMotion") === "1" ||
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+  const coarsePointer = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
 
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -61,6 +62,105 @@
       tx = 0; ty = 0;
       if (!raf) raf = requestAnimationFrame(step);
     });
+  }
+
+  // Explicit mobile hero preview view switcher (mobile-native-webdev, NO gyro)
+  const heroFrameImg = document.querySelector(".hero-frame img");
+  const heroFrameSources = Array.from(document.querySelectorAll(".hero-frame source"));
+  const HERO_VIEWS = {
+    waterfall: "/assets/app/screenshot-waterfall-dark-1440.webp",
+    "river-dark": "/assets/app/screenshot-river-dark-1440.webp",
+    "river-light": "/assets/app/screenshot-river-light-1440.webp",
+  };
+  document.querySelectorAll("[data-hero-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.heroView;
+      if (heroFrameImg && HERO_VIEWS[k]) {
+        heroFrameSources.forEach((s) => s.setAttribute("srcset", HERO_VIEWS[k]));
+        heroFrameImg.src = HERO_VIEWS[k];
+      }
+      document.querySelectorAll("[data-hero-view]").forEach((b) => b.classList.toggle("is-active", b === btn));
+    });
+  });
+
+  // Mobile stepped workflow Prev / Next
+  const analogyCards = Array.from(document.querySelectorAll("[data-analogy-card]"));
+  const analogyReadout = document.getElementById("analogyReadout");
+  let stepIdx = 0;
+  const syncStep = () => {
+    analogyCards.forEach((c, i) => c.classList.toggle("is-step-active", i === stepIdx));
+    if (analogyReadout) analogyReadout.textContent = `0${stepIdx + 1} / 0${analogyCards.length}`;
+  };
+  syncStep();
+  document.getElementById("analogyPrevBtn")?.addEventListener("click", () => {
+    stepIdx = (stepIdx - 1 + analogyCards.length) % analogyCards.length;
+    syncStep();
+  });
+  document.getElementById("analogyNextBtn")?.addEventListener("click", () => {
+    stepIdx = (stepIdx + 1) % analogyCards.length;
+    syncStep();
+  });
+
+  // Native Web Share button with clipboard fallback
+  const shareBtn = document.getElementById("nativeShareBtn");
+  shareBtn?.addEventListener("click", async () => {
+    const shareData = {
+      title: "Visionary Vault by StudioEaZY",
+      text: "Fast, local-first visual asset organizer with zero sidecars.",
+      url: window.location.origin,
+    };
+    if (navigator.share) {
+      try { await navigator.share(shareData); return; } catch {}
+    }
+    if (navigator.clipboard) {
+      try { await navigator.clipboard.writeText(window.location.origin); } catch {}
+    }
+    shareBtn.textContent = "Copied Link";
+    setTimeout(() => { shareBtn.textContent = "Share Visionary Vault"; }, 1800);
+  });
+
+  // Zero-re-render pointerless gaze hover (80ms dwell filter, NO gyro)
+  if (coarsePointer && !reducedMotion) {
+    const cards = Array.from(document.querySelectorAll(".interactive-card"));
+    const dwellTimers = new WeakMap();
+    let gazeRaf = 0;
+
+    const evalGaze = () => {
+      gazeRaf = 0;
+      const vh = window.innerHeight || 1;
+      const anchor = vh * 0.42;
+      const band = vh * 0.34;
+      for (const el of cards) {
+        const r = el.getBoundingClientRect();
+        if (r.bottom < -40 || r.top > vh + 40) {
+          el.style.setProperty("--hs-strength", "0");
+          el.style.setProperty("--hs-scale", "1");
+          el.style.setProperty("--hs-translate-y", "0px");
+          el.removeAttribute("data-hs-engaged");
+          continue;
+        }
+        const s = clamp(1 - Math.abs((r.top + r.bottom) * 0.5 - anchor) / band, 0, 1);
+        el.style.setProperty("--hs-strength", s.toFixed(3));
+        el.style.setProperty("--hs-scale", (1 + s * 0.018).toFixed(4));
+        el.style.setProperty("--hs-translate-y", `${(-s * 2).toFixed(2)}px`);
+
+        if (s > 0.72) {
+          if (!dwellTimers.has(el)) {
+            dwellTimers.set(el, setTimeout(() => {
+              el.setAttribute("data-hs-engaged", "true");
+            }, 80));
+          }
+        } else {
+          const t = dwellTimers.get(el);
+          if (t) { clearTimeout(t); dwellTimers.delete(el); }
+          el.removeAttribute("data-hs-engaged");
+        }
+      }
+    };
+
+    const scheduleGaze = () => { if (!gazeRaf) gazeRaf = requestAnimationFrame(evalGaze); };
+    window.addEventListener("scroll", scheduleGaze, { passive: true });
+    scheduleGaze();
   }
 
   // Workspace view switcher & Dark/Light split scrubber

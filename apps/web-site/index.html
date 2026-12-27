@@ -80,13 +80,18 @@
         </div>
       </div>
 
-      <!-- Hero bottom actions -->
+      <!-- Hero bottom actions + mobile-native explicit view-mode cues -->
       <div class="hero-cta-row">
         <a class="btn-solid btn-lg" href="#download" id="heroPrimaryCta">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           <span id="heroCtaLabel">Download Free</span>
         </a>
         <a class="btn-outline btn-lg" href="#views">Explore Workspace</a>
+      </div>
+      <div class="mobile-hero-cues" aria-label="Quick hero preview switcher">
+        <button class="cue-pill is-active" type="button" data-hero-view="waterfall">Waterfall</button>
+        <button class="cue-pill" type="button" data-hero-view="river-dark">River Dark</button>
+        <button class="cue-pill" type="button" data-hero-view="river-light">Light Mode</button>
       </div>
     </section>
 
@@ -183,6 +188,12 @@
               <li>Switch cleanly between multiple vaults from the bottom dock dots.</li>
             </ul>
           </article>
+        </div>
+
+        <div class="analogy-stepper" aria-label="Step through file handling">
+          <button class="preset-pill" id="analogyPrevBtn" type="button">Prev</button>
+          <span class="step-readout" id="analogyReadout">01 / 02</span>
+          <button class="preset-pill" id="analogyNextBtn" type="button">Next</button>
         </div>
 
         <div class="compare-wrap">
@@ -436,6 +447,10 @@ vvault color "#D99A4E" --strictness 33</code></pre>
           </a>
         </div>
 
+        <div class="share-row">
+          <button class="btn-outline" id="nativeShareBtn" type="button">Share Visionary Vault</button>
+        </div>
+
         <p class="dl-footnote">All builds are hosted on <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/tag/v0.1.0" target="_blank" rel="noreferrer">GitHub Releases (v0.1.0)</a>. Built with love by <a href="https://studioeazy.com" target="_blank" rel="noreferrer">StudioEaZY</a> to support our independent creative studio.</p>
       </div>
     </section>
@@ -455,6 +470,17 @@ vvault color "#D99A4E" --strictness 33</code></pre>
       </div>
     </div>
   </footer>
+
+  <!-- Bottom horizontal scrollable thumb-zone rail with visible edge bleed (mobile-native-webdev, no gyro) -->
+  <nav class="thumb-rail" aria-label="Section rail">
+    <a href="#top" class="rail-item">Home</a>
+    <a href="#views" class="rail-item">Views</a>
+    <a href="#approach" class="rail-item">Approach</a>
+    <a href="#colors" class="rail-item">Colors</a>
+    <a href="#specs" class="rail-item">Specs</a>
+    <a href="#download" class="rail-item rail-primary">Download</a>
+    <a href="/privacy" class="rail-item">Privacy</a>
+  </nav>
 
   <!-- Floating StudioEaZY Support Pill -->
   <a class="eazy-pill" href="https://studioeazy.com" target="_blank" rel="noreferrer" aria-label="Built by StudioEaZY Creative Services. Visit studioeazy.com to support us.">
