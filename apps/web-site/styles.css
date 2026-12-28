@@ -588,10 +588,10 @@ button, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transpar
 @media (hover: hover) and (pointer: fine) { .footer-col a:hover { color: var(--ink); } }
 .footer-bottom { margin-top: 44px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 0.84rem; color: var(--ink-muted); }
 
-/* COMPACT CORNER BADGE (single clean logo, never full width!) */
+/* COMPACT CORNER BADGES (single clean logo/icon, never full width!) */
+.github-corner,
 .eazy-corner {
   position: fixed;
-  right: max(14px, env(safe-area-inset-right));
   bottom: max(14px, env(safe-area-inset-bottom));
   z-index: 80;
   width: fit-content;
@@ -611,17 +611,24 @@ button, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transpar
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
   transition: border-color 200ms ease, padding 220ms ease;
 }
+.github-corner { left: max(14px, env(safe-area-inset-left)); }
+.eazy-corner { right: max(14px, env(safe-area-inset-right)); }
+.github-icon { width: 15px; height: 15px; display: block; flex: 0 0 auto; color: #eef1f6; }
+.github-label { white-space: nowrap; color: #eef1f6; font-weight: 600; }
 .eazy-label { white-space: nowrap; color: #9aa4b5; }
 .eazy-wordmark { height: 15px; width: auto; object-fit: contain; display: block; flex: 0 0 auto; }
+.github-expand,
 .eazy-expand {
   max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap;
   color: var(--amber-bright);
   transition: max-width 260ms ease, opacity 200ms ease, padding 220ms ease, margin 220ms ease;
 }
 @media (hover: hover) and (pointer: fine) {
+  .github-corner:hover, .github-corner:focus-visible,
   .eazy-corner:hover, .eazy-corner:focus-visible { border-color: rgba(232, 136, 58, 0.52); padding-right: 14px; }
+  .github-corner:hover .github-expand, .github-corner:focus-visible .github-expand,
   .eazy-corner:hover .eazy-expand, .eazy-corner:focus-visible .eazy-expand {
-    max-width: 140px; opacity: 1; margin-left: 4px; padding-left: 8px; border-left: 1px solid rgba(238, 241, 246, 0.18);
+    max-width: 155px; opacity: 1; margin-left: 4px; padding-left: 8px; border-left: 1px solid rgba(238, 241, 246, 0.18);
   }
 }
 
@@ -653,6 +660,7 @@ button, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transpar
   .masonry-item { margin-bottom: 12px; }
   .folders-scrim { background: rgba(11, 13, 17, 0.84); }
   .footer-grid { grid-template-columns: 1fr; }
+  .github-corner { left: 10px; bottom: max(10px, env(safe-area-inset-bottom)); padding: 6px 10px; }
   .eazy-corner { right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); padding: 6px 10px; }
   .eazy-label { display: none; }
 }
