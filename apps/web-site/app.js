@@ -7,29 +7,30 @@
   const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-  // OS detection for hero & finale CTA labels
+  // OS detection for hero & finale CTA labels (Microsoft Store default on Windows)
   const ua = navigator.userAgent || "";
   const isWin = /Win/i.test(ua);
   const isMac = /Mac/i.test(ua);
   const isLinux = /Linux/i.test(ua) && !/Android/i.test(ua);
+  const storeUrl = "https://apps.microsoft.com/detail/9NNQD7L8316D";
   const label = isMac
     ? "Download for macOS"
     : isLinux
     ? "Download for Linux"
-    : isWin
-    ? "Download for Windows"
-    : "Download Free";
+    : "Get on Microsoft Store";
 
   const dlUrl = isMac
     ? "https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_universal.dmg"
     : isLinux
     ? "https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_amd64.AppImage"
-    : "https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_x64-setup.exe";
+    : storeUrl;
 
+  const heroBtn = document.getElementById("heroDownloadBtn");
   const heroDlLabel = document.getElementById("heroDownloadLabel");
   const finaleLabel = document.getElementById("finalePrimaryLabel");
   const finaleBtn = document.getElementById("finalePrimaryBtn");
   if (heroDlLabel) heroDlLabel.textContent = label;
+  if (heroBtn) heroBtn.href = dlUrl;
   if (finaleLabel) finaleLabel.textContent = label;
   if (finaleBtn) finaleBtn.href = dlUrl;
 
