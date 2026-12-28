@@ -1,6 +1,6 @@
 # Visionary Vault: Microsoft Store & Parallax Marketing Blueprint
 
-> Status: **5 of 6 Partner Center sections Complete** for Submission 1 (`9NNQD7L8316D`, `0.1.0-alpha`). All visual assets are Upscayl 4K PNGs under `docs/marketing/ms-store/`.
+> Status: **APPROVED & ACCEPTED** on the Microsoft Store (`9NNQD7L8316D`, `0.1.0-alpha`)! Direct URL: `https://apps.microsoft.com/detail/9NNQD7L8316D`. All visual assets are Upscayl 4K PNGs under `docs/marketing/ms-store/`.
 
 ---
 
