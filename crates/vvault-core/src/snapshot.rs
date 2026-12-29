@@ -34,7 +34,116 @@ struct SnapshotEntryData {
     links: Vec<String>,
     palette: Vec<String>,
     fields: BTreeMap<String, Value>,
+    #[serde(default)]
+    hidden_fields: Vec<String>,
     comments: Vec<SnapshotComment>,
+    #[serde(default)]
+    annotations: Vec<SnapshotAnnotation>,
+    #[serde(default)]
+    ai_knowledge: Option<SnapshotAiKnowledge>,
+    #[serde(default)]
+    external_metadata: Option<SnapshotExternalMetadata>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SnapshotAnnotation {
+    id: String,
+    kind: String,
+    text: String,
+    geometry: Value,
+    style: Value,
+    time_start_ms: Option<i64>,
+    time_end_ms: Option<i64>,
+    frame_index: Option<i64>,
+    frame_end: Option<i64>,
+    fps: Option<f64>,
+    page_index: Option<i64>,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SnapshotAiKnowledge {
+    summary: String,
+    keywords: Vec<String>,
+    objects: Vec<String>,
+    style_mood: String,
+    asset_type: String,
+    visible_text: String,
+    detail_tier: String,
+    source: String,
+    model_id: String,
+    confidence: f64,
+    source_hash: Option<String>,
+    updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SnapshotExternalMetadata {
+    exif: Value,
+    xmp: Value,
+    source_hash: Option<String>,
+    extracted_at: Option<String>,
+    error: Option<String>,
+}
+
+fn is_sensitive_setting_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    let looks_sensitive = lower.contains("secret")
+        || lower.contains("password")
+        || lower.contains("passwd")
+        || lower.contains("api_key")
+        || lower.contains("apikey")
+        || lower.contains("private_key")
+        || lower.contains("access_token")
+        || lower.contains("refresh_token")
+        || lower.ends_with("token")
+        || lower.contains("_token")
+        || lower.starts_with("token_");
+    looks_sensitive && !lower.ends_with("_ref") && !lower.ends_with("ref")
+}
+
+fn redact_snapshot_value(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| {
+                    if is_sensitive_setting_key(key) {
+                        (key.clone(), json!("[redacted]"))
+                    } else {
+                        (key.clone(), redact_snapshot_value(item))
+                    }
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(redact_snapshot_value).collect()),
+        other => other.clone(),
+    }
+}
+
+fn contains_redacted(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text == "[redacted]",
+        Value::Array(items) => items.iter().any(contains_redacted),
+        Value::Object(map) => map.values().any(contains_redacted),
+        _ => false,
+    }
+}
+
+fn snapshot_true() -> bool {
+    true
+}
+
+fn snapshot_storage_policy() -> String {
+    "reference".into()
+}
+
+fn snapshot_ok_status() -> String {
+    "ok".into()
+}
+
+fn snapshot_empty_array() -> Value {
+    json!([])
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -48,7 +157,20 @@ enum SnapshotRecord {
     Root {
         label: String,
         abs_path: String,
+        #[serde(default = "snapshot_true")]
         watch_enabled: bool,
+        #[serde(default)]
+        shadow_enabled: bool,
+        #[serde(default = "snapshot_true")]
+        mirror_folders: bool,
+        #[serde(default = "snapshot_storage_policy")]
+        storage_policy: String,
+        #[serde(default)]
+        cloud_provider: Option<String>,
+        #[serde(default = "snapshot_empty_array")]
+        ignore_globs: Value,
+        #[serde(default = "snapshot_ok_status")]
+        status: String,
     },
     Folder {
         id: String,
@@ -84,6 +206,16 @@ enum SnapshotRecord {
         options: Vec<String>,
         searchable: bool,
         sort_order: i64,
+    },
+    SmartFolder {
+        id: String,
+        name: String,
+        icon: String,
+        color: Option<String>,
+        filter: Value,
+        sort_order: i64,
+        created_at: String,
+        updated_at: String,
     },
     Entry(Box<SnapshotEntryData>),
     Relation {
@@ -131,21 +263,49 @@ fn collect_sorted_records(vault: &VaultDb) -> Result<Vec<SnapshotRecord>, CoreEr
     // 2. roots
     let mut root_id_to_label: HashMap<i64, String> = HashMap::new();
     {
-        let mut stmt = r.prepare("SELECT id, label, abs_path, watch_enabled FROM roots ORDER BY label, id")?;
+        let mut stmt = r.prepare(
+            "SELECT id, label, abs_path, watch_enabled, shadow_enabled, mirror_folders,
+                    storage_policy, cloud_provider, ignore_globs, status
+             FROM roots ORDER BY label, id",
+        )?;
         for row in stmt.query_map([], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, i64>(3)? != 0,
+                row.get::<_, i64>(4)? != 0,
+                row.get::<_, i64>(5)? != 0,
+                row.get::<_, String>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, String>(8)?,
+                row.get::<_, String>(9)?,
             ))
         })? {
-            let (id, label, abs_path, watch_enabled) = row?;
+            let (
+                id,
+                label,
+                abs_path,
+                watch_enabled,
+                shadow_enabled,
+                mirror_folders,
+                storage_policy,
+                cloud_provider,
+                ignore_globs_raw,
+                status,
+            ) = row?;
             root_id_to_label.insert(id, label.clone());
             records.push(SnapshotRecord::Root {
                 label,
                 abs_path,
                 watch_enabled,
+                shadow_enabled,
+                mirror_folders,
+                storage_policy,
+                cloud_provider,
+                ignore_globs: serde_json::from_str(&ignore_globs_raw)
+                    .unwrap_or_else(|_| json!([])),
+                status,
             });
         }
     }
@@ -254,6 +414,29 @@ fn collect_sorted_records(vault: &VaultDb) -> Result<Vec<SnapshotRecord>, CoreEr
         }
     }
 
+    // 6b. smart folders
+    {
+        let mut stmt = r.prepare(
+            "SELECT id, name, icon, color, filter_json, sort_order, created_at, updated_at
+             FROM smart_folders ORDER BY sort_order, id",
+        )?;
+        for row in stmt.query_map([], |row| {
+            let filter_raw: String = row.get(4)?;
+            Ok(SnapshotRecord::SmartFolder {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                icon: row.get(2)?,
+                color: row.get(3)?,
+                filter: serde_json::from_str(&filter_raw).unwrap_or_else(|_| json!({})),
+                sort_order: row.get(5)?,
+                created_at: row.get(6)?,
+                updated_at: row.get(7)?,
+            })
+        })? {
+            records.push(row?);
+        }
+    }
+
     // 7. entries (deterministic stable key: root_label:rel_path or virtual:title#id)
     let mut entry_id_to_key: HashMap<i64, String> = HashMap::new();
     {
@@ -293,7 +476,29 @@ fn collect_sorted_records(vault: &VaultDb) -> Result<Vec<SnapshotRecord>, CoreEr
         let mut links_q = r.prepare("SELECT url FROM entry_links WHERE entry_id = ?1 ORDER BY id")?;
         let mut pal_q = r.prepare("SELECT hex FROM entry_palettes WHERE entry_id = ?1 ORDER BY rank")?;
         let mut fields_q = r.prepare("SELECT fd.key, ef.value_json FROM entry_fields ef JOIN field_defs fd ON fd.id = ef.field_def_id WHERE ef.entry_id = ?1 ORDER BY fd.key")?;
+        let mut hidden_q = r.prepare(
+            "SELECT fd.key FROM entry_field_visibility efv
+             JOIN field_defs fd ON fd.id = efv.field_def_id
+             WHERE efv.entry_id = ?1 AND efv.is_hidden != 0
+             ORDER BY fd.key",
+        )?;
         let mut comments_q = r.prepare("SELECT id, text, rect_x, rect_y, rect_w, rect_h, created_at FROM entry_comments WHERE entry_id = ?1 ORDER BY id")?;
+        let mut annotations_q = r.prepare(
+            "SELECT id, kind, text, geometry_json, style_json, time_start_ms, time_end_ms,
+                    frame_index, frame_end, fps, page_index, created_at, updated_at
+             FROM entry_annotations
+             WHERE entry_id = ?1
+             ORDER BY COALESCE(time_start_ms, -1), created_at, id",
+        )?;
+        let mut knowledge_q = r.prepare(
+            "SELECT summary, keywords_json, objects_json, style_mood, asset_type,
+                    visible_text, detail_tier, source, model_id, confidence, source_hash, updated_at
+             FROM entry_ai_knowledge WHERE entry_id = ?1",
+        )?;
+        let mut external_q = r.prepare(
+            "SELECT exif_json, xmp_json, source_hash, extracted_at, error
+             FROM entry_external_metadata WHERE entry_id = ?1",
+        )?;
 
         for row in e_rows {
             let (eid, rid, rel_path, filename, ext, title, note, size_bytes, width, height, qh, is_anim, link_status, created_at, modified_at, del_date, del_pol) = row;
@@ -314,6 +519,9 @@ fn collect_sorted_records(vault: &VaultDb) -> Result<Vec<SnapshotRecord>, CoreEr
                 let fv: Value = serde_json::from_str(&fv_raw).unwrap_or(Value::String(fv_raw));
                 fields.insert(fk, fv);
             }
+            let hidden_fields = hidden_q
+                .query_map(params![eid], |r| r.get(0))?
+                .collect::<Result<Vec<String>, _>>()?;
             let comments = comments_q
                 .query_map(params![eid], |r| {
                     Ok(SnapshotComment {
@@ -327,6 +535,62 @@ fn collect_sorted_records(vault: &VaultDb) -> Result<Vec<SnapshotRecord>, CoreEr
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
+            let annotations = annotations_q
+                .query_map(params![eid], |r| {
+                    let geometry_raw: String = r.get(3)?;
+                    let style_raw: String = r.get(4)?;
+                    Ok(SnapshotAnnotation {
+                        id: r.get(0)?,
+                        kind: r.get(1)?,
+                        text: r.get(2)?,
+                        geometry: serde_json::from_str(&geometry_raw)
+                            .unwrap_or_else(|_| json!({})),
+                        style: serde_json::from_str(&style_raw)
+                            .unwrap_or_else(|_| json!({})),
+                        time_start_ms: r.get(5)?,
+                        time_end_ms: r.get(6)?,
+                        frame_index: r.get(7)?,
+                        frame_end: r.get(8)?,
+                        fps: r.get(9)?,
+                        page_index: r.get(10)?,
+                        created_at: r.get(11)?,
+                        updated_at: r.get(12)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let ai_knowledge = knowledge_q
+                .query_row(params![eid], |r| {
+                    let keywords_raw: String = r.get(1)?;
+                    let objects_raw: String = r.get(2)?;
+                    Ok(SnapshotAiKnowledge {
+                        summary: r.get(0)?,
+                        keywords: serde_json::from_str(&keywords_raw).unwrap_or_default(),
+                        objects: serde_json::from_str(&objects_raw).unwrap_or_default(),
+                        style_mood: r.get(3)?,
+                        asset_type: r.get(4)?,
+                        visible_text: r.get(5)?,
+                        detail_tier: r.get(6)?,
+                        source: r.get(7)?,
+                        model_id: r.get(8)?,
+                        confidence: r.get(9)?,
+                        source_hash: r.get(10)?,
+                        updated_at: r.get(11)?,
+                    })
+                })
+                .ok();
+            let external_metadata = external_q
+                .query_row(params![eid], |r| {
+                    let exif_raw: String = r.get(0)?;
+                    let xmp_raw: String = r.get(1)?;
+                    Ok(SnapshotExternalMetadata {
+                        exif: serde_json::from_str(&exif_raw).unwrap_or_else(|_| json!({})),
+                        xmp: serde_json::from_str(&xmp_raw).unwrap_or_else(|_| json!({})),
+                        source_hash: r.get(2)?,
+                        extracted_at: r.get(3)?,
+                        error: r.get(4)?,
+                    })
+                })
+                .ok();
 
             records.push(SnapshotRecord::Entry(Box::new(SnapshotEntryData {
                 key,
@@ -351,7 +615,11 @@ fn collect_sorted_records(vault: &VaultDb) -> Result<Vec<SnapshotRecord>, CoreEr
                 links,
                 palette,
                 fields,
+                hidden_fields,
                 comments,
+                annotations,
+                ai_knowledge,
+                external_metadata,
             })));
         }
     }
@@ -402,7 +670,12 @@ fn collect_sorted_records(vault: &VaultDb) -> Result<Vec<SnapshotRecord>, CoreEr
         let mut stmt = r.prepare("SELECT key, value_json FROM settings ORDER BY key")?;
         for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (key, raw) = row?;
-            let value = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
+            let parsed = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
+            let value = if is_sensitive_setting_key(&key) {
+                json!("[redacted]")
+            } else {
+                redact_snapshot_value(&parsed)
+            };
             records.push(SnapshotRecord::Setting { key, value });
         }
     }
@@ -555,7 +828,16 @@ pub fn export_snapshot(
         SnapshotFormat::Jsonl => render_jsonl(&records)?,
         SnapshotFormat::Turtle => render_turtle(&records)?,
     };
-    fs::write(&dest, content.as_bytes())?;
+    let file_name = dest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("snapshot");
+    let tmp = dest.with_file_name(format!(".{file_name}.tmp"));
+    fs::write(&tmp, content.as_bytes())?;
+    if let Err(err) = fs::rename(&tmp, &dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
 
     Ok(json!({
         "exported": true,
@@ -566,10 +848,75 @@ pub fn export_snapshot(
     }))
 }
 
+fn snapshot_change_summary(
+    vault: &VaultDb,
+    records: &[SnapshotRecord],
+) -> Result<Value, CoreError> {
+    let old_records = collect_sorted_records(vault)?;
+    let old_text = render_jsonl(&old_records)?;
+    let new_text = render_jsonl(records)?;
+    let old_lines: HashSet<&str> = old_text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let new_lines: HashSet<&str> = new_text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let added = new_lines.difference(&old_lines).count();
+    let removed = old_lines.difference(&new_lines).count();
+    let unchanged = new_lines.intersection(&old_lines).count();
+    let mut by_kind: BTreeMap<String, usize> = BTreeMap::new();
+    for record in records {
+        let value = serde_json::to_value(record)?;
+        let kind = value
+            .get("kind")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        *by_kind.entry(kind).or_default() += 1;
+    }
+    Ok(json!({
+        "added": added,
+        "removed": removed,
+        "unchanged": unchanged,
+        "records": records.len(),
+        "by_kind": by_kind,
+    }))
+}
+
+fn clear_snapshot_content(tx: &rusqlite::Transaction<'_>) -> Result<(), CoreError> {
+    tx.execute_batch(
+        "DELETE FROM deletion_review_entries;
+         DELETE FROM deletion_reviews;
+         DELETE FROM entry_embeddings;
+         DELETE FROM entry_visual_hashes;
+         DELETE FROM semantic_index_queue;
+         DELETE FROM heavy_thumb_queue;
+         DELETE FROM entry_annotations;
+         DELETE FROM entry_comments;
+         DELETE FROM entry_external_metadata;
+         DELETE FROM entry_ai_knowledge;
+         DELETE FROM entry_field_visibility;
+         DELETE FROM entry_fields;
+         DELETE FROM entry_links;
+         DELETE FROM entry_palettes;
+         DELETE FROM entry_folders;
+         DELETE FROM entry_tags;
+         DELETE FROM relations;
+         DELETE FROM entries;
+         DELETE FROM tag_parents;
+         DELETE FROM tag_aliases;
+         DELETE FROM tags;
+         DELETE FROM tag_groups;
+         DELETE FROM field_defs;
+         DELETE FROM folders;
+         DELETE FROM smart_folders;
+         DELETE FROM roots;",
+    )?;
+    Ok(())
+}
+
 pub fn import_snapshot(
     vault: &mut VaultDb,
     format: SnapshotFormat,
     in_path: &str,
+    mode: Option<&str>,
+    dry_run: bool,
 ) -> Result<(Value, StateDelta), CoreError> {
     let content = fs::read_to_string(Path::new(in_path))?;
     let records: Vec<SnapshotRecord> = match format {
@@ -581,7 +928,28 @@ pub fn import_snapshot(
         SnapshotFormat::Turtle => parse_turtle_records(&content)?,
     };
 
+    let import_mode = match mode.unwrap_or("merge").trim().to_ascii_lowercase().as_str() {
+        "merge" => "merge",
+        "replace" => "replace",
+        other => {
+            return Err(CoreError::Validation(format!(
+                "snapshot import mode must be merge or replace, got {other}"
+            )))
+        }
+    };
+    let mut summary = snapshot_change_summary(vault, &records)?;
+    if let Some(obj) = summary.as_object_mut() {
+        obj.insert("dry_run".into(), json!(dry_run));
+        obj.insert("mode".into(), json!(import_mode));
+    }
+    if dry_run {
+        return Ok((summary, StateDelta::default()));
+    }
+
     let tx = vault.writer.transaction()?;
+    if import_mode == "replace" {
+        clear_snapshot_content(&tx)?;
+    }
     let mut root_label_to_id: HashMap<String, i64> = HashMap::new();
     let mut tag_slug_to_id: HashMap<String, i64> = HashMap::new();
     let mut pending_tag_parents: Vec<(String, Vec<String>)> = Vec::new();
@@ -602,12 +970,40 @@ pub fn import_snapshot(
                 label,
                 abs_path,
                 watch_enabled,
+                shadow_enabled,
+                mirror_folders,
+                storage_policy,
+                cloud_provider,
+                ignore_globs,
+                status,
             } => {
+                let globs_json = serde_json::to_string(ignore_globs)?;
                 tx.execute(
-                    "INSERT INTO roots (label, abs_path, watch_enabled, created_at)
-                     VALUES (?1, ?2, ?3, ?4)
-                     ON CONFLICT(abs_path) DO UPDATE SET label = excluded.label, watch_enabled = excluded.watch_enabled",
-                    params![label, abs_path, i64::from(*watch_enabled), now_iso()],
+                    "INSERT INTO roots
+                        (label, abs_path, watch_enabled, shadow_enabled, mirror_folders,
+                         storage_policy, cloud_provider, ignore_globs, status, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     ON CONFLICT(abs_path) DO UPDATE SET
+                        label = excluded.label,
+                        watch_enabled = excluded.watch_enabled,
+                        shadow_enabled = excluded.shadow_enabled,
+                        mirror_folders = excluded.mirror_folders,
+                        storage_policy = excluded.storage_policy,
+                        cloud_provider = excluded.cloud_provider,
+                        ignore_globs = excluded.ignore_globs,
+                        status = excluded.status",
+                    params![
+                        label,
+                        abs_path,
+                        i64::from(*watch_enabled),
+                        i64::from(*shadow_enabled),
+                        i64::from(*mirror_folders),
+                        storage_policy,
+                        cloud_provider,
+                        globs_json,
+                        status,
+                        now_iso()
+                    ],
                 )?;
                 let rid: i64 = tx.query_row(
                     "SELECT id FROM roots WHERE abs_path = ?1",
@@ -734,6 +1130,33 @@ pub fn import_snapshot(
                 )?;
                 field_key_to_id.insert(key.clone(), fid);
             }
+            SnapshotRecord::SmartFolder {
+                id,
+                name,
+                icon,
+                color,
+                filter,
+                sort_order,
+                created_at,
+                updated_at,
+            } => {
+                let filter_json = serde_json::to_string(filter)?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO smart_folders
+                        (id, name, icon, color, filter_json, sort_order, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![
+                        id,
+                        name,
+                        icon,
+                        color,
+                        filter_json,
+                        sort_order,
+                        created_at,
+                        updated_at
+                    ],
+                )?;
+            }
             _ => {}
         }
     }
@@ -780,7 +1203,11 @@ pub fn import_snapshot(
                     links,
                     palette,
                     fields,
+                    hidden_fields,
                     comments,
+                    annotations,
+                    ai_knowledge,
+                    external_metadata,
                 } = &**e;
                 let rid = root_label
                     .as_ref()
@@ -917,12 +1344,139 @@ pub fn import_snapshot(
                     )?;
                 }
 
+                tx.execute(
+                    "DELETE FROM entry_field_visibility WHERE entry_id = ?1",
+                    params![eid],
+                )?;
+                for field_key in hidden_fields {
+                    if let Some(&fd_id) = field_key_to_id.get(field_key) {
+                        tx.execute(
+                            "INSERT OR REPLACE INTO entry_field_visibility
+                                (entry_id, field_def_id, is_hidden)
+                             VALUES (?1, ?2, 1)",
+                            params![eid, fd_id],
+                        )?;
+                    }
+                }
+
+                tx.execute(
+                    "DELETE FROM entry_annotations WHERE entry_id = ?1",
+                    params![eid],
+                )?;
+                let effective_annotations: Vec<SnapshotAnnotation> = if annotations.is_empty() {
+                    comments
+                        .iter()
+                        .map(|comment| SnapshotAnnotation {
+                            id: comment.id.clone(),
+                            kind: "region_note".into(),
+                            text: comment.text.clone(),
+                            geometry: json!({
+                                "x": comment.rect_x,
+                                "y": comment.rect_y,
+                                "w": comment.rect_w,
+                                "h": comment.rect_h,
+                            }),
+                            style: json!({}),
+                            time_start_ms: None,
+                            time_end_ms: None,
+                            frame_index: None,
+                            frame_end: None,
+                            fps: None,
+                            page_index: None,
+                            created_at: comment.created_at.clone(),
+                            updated_at: comment.created_at.clone(),
+                        })
+                        .collect()
+                } else {
+                    annotations.clone()
+                };
+                for annotation in &effective_annotations {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO entry_annotations
+                            (id, entry_id, kind, text, geometry_json, style_json, time_start_ms,
+                             time_end_ms, frame_index, frame_end, fps, page_index, created_at, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                        params![
+                            annotation.id,
+                            eid,
+                            annotation.kind,
+                            annotation.text,
+                            serde_json::to_string(&annotation.geometry)?,
+                            serde_json::to_string(&annotation.style)?,
+                            annotation.time_start_ms,
+                            annotation.time_end_ms,
+                            annotation.frame_index,
+                            annotation.frame_end,
+                            annotation.fps,
+                            annotation.page_index,
+                            annotation.created_at,
+                            annotation.updated_at
+                        ],
+                    )?;
+                }
+
+                if let Some(knowledge) = ai_knowledge {
+                    tx.execute(
+                        "INSERT INTO entry_ai_knowledge
+                            (entry_id, summary, keywords_json, objects_json, style_mood, asset_type,
+                             visible_text, detail_tier, source, model_id, confidence, source_hash, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                         ON CONFLICT(entry_id) DO UPDATE SET
+                            summary = excluded.summary,
+                            keywords_json = excluded.keywords_json,
+                            objects_json = excluded.objects_json,
+                            style_mood = excluded.style_mood,
+                            asset_type = excluded.asset_type,
+                            visible_text = excluded.visible_text,
+                            detail_tier = excluded.detail_tier,
+                            source = excluded.source,
+                            model_id = excluded.model_id,
+                            confidence = excluded.confidence,
+                            source_hash = excluded.source_hash,
+                            updated_at = excluded.updated_at",
+                        params![
+                            eid,
+                            knowledge.summary,
+                            serde_json::to_string(&knowledge.keywords)?,
+                            serde_json::to_string(&knowledge.objects)?,
+                            knowledge.style_mood,
+                            knowledge.asset_type,
+                            knowledge.visible_text,
+                            knowledge.detail_tier,
+                            knowledge.source,
+                            knowledge.model_id,
+                            knowledge.confidence,
+                            knowledge.source_hash,
+                            knowledge.updated_at
+                        ],
+                    )?;
+                }
+
+                if let Some(metadata) = external_metadata {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO entry_external_metadata
+                            (entry_id, exif_json, xmp_json, source_hash, extracted_at, error)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        params![
+                            eid,
+                            serde_json::to_string(&metadata.exif)?,
+                            serde_json::to_string(&metadata.xmp)?,
+                            metadata.source_hash,
+                            metadata.extracted_at,
+                            metadata.error
+                        ],
+                    )?;
+                }
+
                 refresh_entry_fts(&tx, eid)?;
             }
             SnapshotRecord::Relation { .. } => {
                 pending_relations.push(rec);
             }
             SnapshotRecord::Setting { key, value } => {
+                if is_sensitive_setting_key(key) || contains_redacted(value) {
+                    continue;
+                }
                 let raw = serde_json::to_string(value)?;
                 tx.execute(
                     "INSERT OR REPLACE INTO settings (key, value_json) VALUES (?1, ?2)",
@@ -979,13 +1533,15 @@ pub fn import_snapshot(
 
     tx.commit()?;
 
+    let mut payload = summary;
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("imported".into(), json!(true));
+        obj.insert("format".into(), json!(format));
+        obj.insert("record_count".into(), json!(records.len()));
+        obj.insert("entries_imported".into(), json!(imported_entry_ids.len()));
+    }
     Ok((
-        json!({
-            "imported": true,
-            "format": format,
-            "record_count": records.len(),
-            "entries_imported": imported_entry_ids.len()
-        }),
+        payload,
         StateDelta {
             updated_entry_ids: imported_entry_ids,
             facets_dirty: true,

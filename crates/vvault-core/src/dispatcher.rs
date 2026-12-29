@@ -216,8 +216,14 @@ impl Dispatcher {
                         let payload = export_snapshot(vault, format, out_path.as_deref())?;
                         Ok((payload, StateDelta::default(), vec![], None))
                     }
-                    SnapshotAction::Import { format, in_path } => {
-                        let (payload, delta) = import_snapshot(vault, format, &in_path)?;
+                    SnapshotAction::Import {
+                        format,
+                        in_path,
+                        mode,
+                        dry_run,
+                    } => {
+                        let (payload, delta) =
+                            import_snapshot(vault, format, &in_path, mode.as_deref(), dry_run)?;
                         Ok((payload, delta, vec![], None))
                     }
                 }

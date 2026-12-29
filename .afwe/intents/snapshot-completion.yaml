@@ -1,0 +1,19 @@
+id: snapshot-completion
+title: Extend snapshot coverage, atomic redacted export, and import preview/merge/replace
+statement: 'Batch 4A: complete Git-friendly snapshots with richer metadata coverage, deterministic atomic export, secret redaction, import dry-run and merge/replace modes, and round-trip tests.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/dispatcher.rs
+from_turns:
+- t0044
+history:
+- turn: t0044
+  ts: 2026-12-29T22:27:03Z
+  statement: 'Batch 4A: complete Git-friendly snapshots with richer metadata coverage, deterministic atomic export, secret redaction, import dry-run and merge/replace modes, and round-trip tests.'
+created: 2026-12-29T22:27:03Z
+updated: 2026-12-29T22:27:03Z
+task: task-t0044

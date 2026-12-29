@@ -362,7 +362,14 @@ pub enum SnapshotFormat {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum SnapshotAction {
     Export { format: SnapshotFormat, out_path: Option<String> },
-    Import { format: SnapshotFormat, in_path: String },
+    Import {
+        format: SnapshotFormat,
+        in_path: String,
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1111,7 +1118,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("salvage.delete", OpKind::Message, "Delete a Salvage Yard entry", serde_json::json!({"type":"object","required":["salvage_id"]})),
         spec("salvage.list_window", OpKind::Query, "List paginated Salvage Yard palettes", serde_json::json!({"type":"object","required":["offset","limit"]})),
         spec("snapshot.export", OpKind::Message, "Export Git-friendly JSONL or RDF Turtle (.ttl) snapshot", serde_json::json!({"type":"object","required":["format"]})),
-        spec("snapshot.import", OpKind::Message, "Import/rebuild vault metadata from JSONL or Turtle snapshot", serde_json::json!({"type":"object","required":["format","in_path"]})),
+        spec("snapshot.import", OpKind::Message, "Preview or import JSONL/Turtle snapshots with merge or replace content mode", serde_json::json!({"type":"object","properties":{"format":{"type":"string"},"in_path":{"type":"string"},"mode":{"type":"string","enum":["merge","replace"]},"dry_run":{"type":"boolean"}},"required":["format","in_path"]})),
         spec("snapshot.diff", OpKind::Query, "Compare current vault state against latest exported snapshot", serde_json::json!({"type":"object"})),
         spec("clipboard.ingest_smart", OpKind::Message, "Smart-ingest clipboard HTML/Markdown/URL/Email/Phone/Color", serde_json::json!({"type":"object"})),
         spec("ai.status", OpKind::Query, "Report configured AI providers, capabilities, and key-presence status without exposing secrets", serde_json::json!({"type":"object"})),
