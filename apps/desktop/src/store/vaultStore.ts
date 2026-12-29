@@ -772,6 +772,39 @@ export interface VaultStoreState {
     },
   ) => Promise<void>;
   deleteComment: (entryId: number, commentId: string) => Promise<void>;
+  addAnnotation: (
+    entryId: number,
+    annotation: {
+      kind: string;
+      text?: string;
+      geometry: Record<string, unknown>;
+      style?: Record<string, unknown>;
+      time_start_ms?: number | null;
+      time_end_ms?: number | null;
+      frame_index?: number | null;
+      frame_end?: number | null;
+      fps?: number | null;
+      page_index?: number | null;
+    },
+  ) => Promise<string | null>;
+  updateAnnotation: (
+    entryId: number,
+    annotationId: string,
+    patch: {
+      kind?: string;
+      text?: string;
+      geometry?: Record<string, unknown>;
+      style?: Record<string, unknown>;
+      time_start_ms?: number | null;
+      time_end_ms?: number | null;
+      clear_time_end?: boolean;
+      frame_index?: number | null;
+      frame_end?: number | null;
+      fps?: number | null;
+      page_index?: number | null;
+    },
+  ) => Promise<boolean>;
+  deleteAnnotation: (entryId: number, annotationId: string) => Promise<void>;
   createTag: (name: string, groupId?: string | null, color?: string | null) => Promise<void>;
   updateTag: (
     tagId: number,
@@ -3186,6 +3219,55 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       const outcome = await vaultTransport.dispatch('entry.delete_comment', {
         entry_id: entryId,
         comment_id: commentId,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  addAnnotation: async (entryId, annotation) => {
+    try {
+      const outcome = await vaultTransport.dispatch<{ annotation_id?: string }>(
+        'entry.add_annotation',
+        {
+          entry_id: entryId,
+          ...annotation,
+        },
+      );
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+      return typeof outcome.payload.annotation_id === 'string'
+        ? outcome.payload.annotation_id
+        : null;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  updateAnnotation: async (entryId, annotationId, patch) => {
+    try {
+      const outcome = await vaultTransport.dispatch('entry.update_annotation', {
+        entry_id: entryId,
+        annotation_id: annotationId,
+        ...patch,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+      return true;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return false;
+    }
+  },
+
+  deleteAnnotation: async (entryId, annotationId) => {
+    try {
+      const outcome = await vaultTransport.dispatch('entry.delete_annotation', {
+        entry_id: entryId,
+        annotation_id: annotationId,
       });
       await get().applyDelta(outcome.delta);
       await get().loadEntryDetail(entryId);

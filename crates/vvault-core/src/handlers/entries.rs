@@ -1,4 +1,4 @@
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -155,11 +155,30 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
             }
             let comment_id = Uuid::new_v4().to_string();
             let now = now_iso();
-            vault.writer.execute(
+            let geometry = json!({ "x": x, "y": y, "w": w, "h": h });
+            let tx = vault.writer.transaction()?;
+            tx.execute(
                 "INSERT INTO entry_comments (id, entry_id, text, rect_x, rect_y, rect_w, rect_h, time_start_ms, time_end_ms, frame_index, fps, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![comment_id, entry_id, text.trim(), x, y, w, h, time_start_ms, time_end_ms, frame_index, fps, now],
             )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO entry_annotations
+                    (id, entry_id, kind, text, geometry_json, style_json, time_start_ms, time_end_ms, frame_index, frame_end, fps, page_index, created_at, updated_at)
+                 VALUES (?1, ?2, 'region_note', ?3, ?4, '{}', ?5, ?6, ?7, NULL, ?8, NULL, ?9, ?9)",
+                params![
+                    comment_id,
+                    entry_id,
+                    text.trim(),
+                    geometry.to_string(),
+                    time_start_ms,
+                    time_end_ms,
+                    frame_index,
+                    fps,
+                    now
+                ],
+            )?;
+            tx.commit()?;
             Ok((
                 json!({
                     "comment_id": comment_id,
@@ -181,17 +200,269 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
             entry_id,
             comment_id,
         } => {
-            let deleted = vault.writer.execute(
+            let tx = vault.writer.transaction()?;
+            let deleted = tx.execute(
                 "DELETE FROM entry_comments WHERE id = ?1 AND entry_id = ?2",
                 params![comment_id, entry_id],
             )?;
-            if deleted == 0 {
+            let deleted_annotation = tx.execute(
+                "DELETE FROM entry_annotations WHERE id = ?1 AND entry_id = ?2",
+                params![comment_id, entry_id],
+            )?;
+            tx.commit()?;
+            if deleted == 0 && deleted_annotation == 0 {
                 return Err(CoreError::NotFound(format!(
                     "comment {comment_id} on entry {entry_id} not found"
                 )));
             }
             Ok((
                 json!({ "deleted_comment_id": comment_id, "entry_id": entry_id }),
+                StateDelta {
+                    updated_entry_ids: vec![entry_id],
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        EntryAction::AddAnnotation {
+            entry_id,
+            kind,
+            text,
+            geometry,
+            style,
+            time_start_ms,
+            time_end_ms,
+            frame_index,
+            frame_end,
+            fps,
+            page_index,
+        } => {
+            ensure_entry_exists(&vault.reader, entry_id)?;
+            let normalized_kind = normalize_annotation_kind(&kind).ok_or_else(|| {
+                CoreError::Validation(format!("unsupported annotation kind: {kind}"))
+            })?;
+            let clean_text = text.trim().to_string();
+            if clean_text.chars().count() > 8000 {
+                return Err(CoreError::Validation(
+                    "annotation text cannot exceed 8000 characters".into(),
+                ));
+            }
+            if matches!(normalized_kind, "pin" | "note" | "text") && clean_text.is_empty() {
+                return Err(CoreError::Validation(
+                    "pin, note, and text annotations require text".into(),
+                ));
+            }
+            validate_annotation_geometry(normalized_kind, &geometry)?;
+            validate_annotation_times(time_start_ms, time_end_ms)?;
+            let clean_style = sanitize_annotation_style(&style);
+            let annotation_id = Uuid::new_v4().to_string();
+            let now = now_iso();
+            vault.writer.execute(
+                "INSERT INTO entry_annotations
+                    (id, entry_id, kind, text, geometry_json, style_json, time_start_ms, time_end_ms, frame_index, frame_end, fps, page_index, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)",
+                params![
+                    annotation_id,
+                    entry_id,
+                    normalized_kind,
+                    clean_text,
+                    geometry.to_string(),
+                    clean_style.to_string(),
+                    time_start_ms,
+                    time_end_ms,
+                    frame_index,
+                    frame_end,
+                    fps,
+                    page_index,
+                    now
+                ],
+            )?;
+            Ok((
+                json!({
+                    "annotation_id": annotation_id,
+                    "entry_id": entry_id,
+                    "kind": normalized_kind,
+                    "time_start_ms": time_start_ms,
+                    "time_end_ms": time_end_ms,
+                    "frame_index": frame_index,
+                    "frame_end": frame_end,
+                    "fps": fps,
+                    "page_index": page_index,
+                    "created_at": now
+                }),
+                StateDelta {
+                    updated_entry_ids: vec![entry_id],
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        EntryAction::UpdateAnnotation {
+            entry_id,
+            annotation_id,
+            kind,
+            text,
+            geometry,
+            style,
+            time_start_ms,
+            time_end_ms,
+            clear_time_end,
+            frame_index,
+            frame_end,
+            fps,
+            page_index,
+        } => {
+            ensure_entry_exists(&vault.reader, entry_id)?;
+            let existing: Option<(
+                String,
+                String,
+                String,
+                String,
+                Option<i64>,
+                Option<i64>,
+                Option<i64>,
+                Option<i64>,
+                Option<f64>,
+                Option<i64>,
+            )> = vault
+                .writer
+                .query_row(
+                    "SELECT kind, text, geometry_json, style_json, time_start_ms, time_end_ms,
+                            frame_index, frame_end, fps, page_index
+                     FROM entry_annotations WHERE id = ?1 AND entry_id = ?2",
+                    params![annotation_id, entry_id],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                            row.get(6)?,
+                            row.get(7)?,
+                            row.get(8)?,
+                            row.get(9)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            let Some((
+                existing_kind,
+                existing_text,
+                existing_geometry,
+                existing_style,
+                existing_start,
+                existing_end,
+                existing_frame,
+                existing_frame_end,
+                existing_fps,
+                existing_page,
+            )) = existing
+            else {
+                return Err(CoreError::NotFound(format!(
+                    "annotation {annotation_id} on entry {entry_id} not found"
+                )));
+            };
+            let next_kind = match kind {
+                Some(value) => normalize_annotation_kind(&value).ok_or_else(|| {
+                    CoreError::Validation(format!("unsupported annotation kind: {value}"))
+                })?,
+                None => normalize_annotation_kind(&existing_kind).ok_or_else(|| {
+                    CoreError::Validation(format!(
+                        "unsupported existing annotation kind: {existing_kind}"
+                    ))
+                })?,
+            };
+            let next_text = text.unwrap_or(existing_text);
+            if next_text.chars().count() > 8000 {
+                return Err(CoreError::Validation(
+                    "annotation text cannot exceed 8000 characters".into(),
+                ));
+            }
+            if matches!(next_kind, "pin" | "note" | "text") && next_text.trim().is_empty() {
+                return Err(CoreError::Validation(
+                    "pin, note, and text annotations require text".into(),
+                ));
+            }
+            let next_geometry = geometry.unwrap_or_else(|| {
+                serde_json::from_str::<Value>(&existing_geometry).unwrap_or_else(|_| json!({}))
+            });
+            validate_annotation_geometry(next_kind, &next_geometry)?;
+            let next_style = match style {
+                Some(value) => sanitize_annotation_style(&value),
+                None => serde_json::from_str::<Value>(&existing_style)
+                    .map(|value| sanitize_annotation_style(&value))
+                    .unwrap_or_else(|_| json!({})),
+            };
+            let next_start = time_start_ms.or(existing_start);
+            let next_end = if clear_time_end {
+                None
+            } else {
+                time_end_ms.or(existing_end)
+            };
+            validate_annotation_times(next_start, next_end)?;
+            let now = now_iso();
+            vault.writer.execute(
+                "UPDATE entry_annotations SET
+                    kind = ?1, text = ?2, geometry_json = ?3, style_json = ?4,
+                    time_start_ms = ?5, time_end_ms = ?6, frame_index = ?7,
+                    frame_end = ?8, fps = ?9, page_index = ?10, updated_at = ?11
+                 WHERE id = ?12 AND entry_id = ?13",
+                params![
+                    next_kind,
+                    next_text,
+                    next_geometry.to_string(),
+                    next_style.to_string(),
+                    next_start,
+                    next_end,
+                    frame_index.or(existing_frame),
+                    frame_end.or(existing_frame_end),
+                    fps.or(existing_fps),
+                    page_index.or(existing_page),
+                    now,
+                    annotation_id,
+                    entry_id
+                ],
+            )?;
+            Ok((
+                json!({
+                    "annotation_id": annotation_id,
+                    "entry_id": entry_id,
+                    "kind": next_kind,
+                    "updated_at": now
+                }),
+                StateDelta {
+                    updated_entry_ids: vec![entry_id],
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        EntryAction::DeleteAnnotation {
+            entry_id,
+            annotation_id,
+        } => {
+            let tx = vault.writer.transaction()?;
+            let deleted = tx.execute(
+                "DELETE FROM entry_annotations WHERE id = ?1 AND entry_id = ?2",
+                params![annotation_id, entry_id],
+            )?;
+            let deleted_comment = tx.execute(
+                "DELETE FROM entry_comments WHERE id = ?1 AND entry_id = ?2",
+                params![annotation_id, entry_id],
+            )?;
+            tx.commit()?;
+            if deleted == 0 && deleted_comment == 0 {
+                return Err(CoreError::NotFound(format!(
+                    "annotation {annotation_id} on entry {entry_id} not found"
+                )));
+            }
+            Ok((
+                json!({ "deleted_annotation_id": annotation_id, "entry_id": entry_id }),
                 StateDelta {
                     updated_entry_ids: vec![entry_id],
                     ..Default::default()
@@ -871,6 +1142,10 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
             ensure_entry_exists(&vault.reader, entry_id)?;
             Ok(Value::Array(fetch_comments(&vault.reader, entry_id)?))
         }
+        EntryQuery::ListAnnotation { entry_id } => {
+            ensure_entry_exists(&vault.reader, entry_id)?;
+            Ok(Value::Array(fetch_annotations(&vault.reader, entry_id)?))
+        }
     }
 }
 
@@ -1088,6 +1363,7 @@ fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreErro
         .unwrap_or_default();
 
     let comments = fetch_comments(&vault.reader, entry_id)?;
+    let annotations = fetch_annotations(&vault.reader, entry_id)?;
 
     let mut detail = row;
     if let Some(obj) = detail.as_object_mut() {
@@ -1101,6 +1377,7 @@ fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreErro
         obj.insert("hidden_field_ids".into(), json!(hidden_field_ids));
         obj.insert("relations".into(), Value::Array(relations));
         obj.insert("comments".into(), Value::Array(comments));
+        obj.insert("annotations".into(), Value::Array(annotations));
     }
     Ok(detail)
 }
@@ -1118,33 +1395,277 @@ pub fn ensure_entry_exists(conn: &rusqlite::Connection, entry_id: i64) -> Result
     Ok(())
 }
 
-pub fn fetch_comments(conn: &rusqlite::Connection, entry_id: i64) -> Result<Vec<Value>, CoreError> {
+pub fn fetch_annotations(
+    conn: &rusqlite::Connection,
+    entry_id: i64,
+) -> Result<Vec<Value>, CoreError> {
     let mut stmt = conn.prepare(
-        "SELECT id, text, rect_x, rect_y, rect_w, rect_h, time_start_ms, time_end_ms, frame_index, fps, created_at
-         FROM entry_comments
+        "SELECT id, entry_id, kind, text, geometry_json, style_json,
+                time_start_ms, time_end_ms, frame_index, frame_end, fps,
+                page_index, created_at, updated_at
+         FROM entry_annotations
          WHERE entry_id = ?1
-         ORDER BY COALESCE(time_start_ms, -1), created_at",
+         ORDER BY COALESCE(time_start_ms, -1), created_at, id",
     )?;
     let list = stmt
         .query_map(params![entry_id], |r| {
+            let geometry_json: String = r.get(4)?;
+            let style_json: String = r.get(5)?;
             Ok(json!({
                 "id": r.get::<_, String>(0)?,
-                "text": r.get::<_, String>(1)?,
-                "rect": {
-                    "x": r.get::<_, f64>(2)?,
-                    "y": r.get::<_, f64>(3)?,
-                    "width": r.get::<_, f64>(4)?,
-                    "height": r.get::<_, f64>(5)?,
-                },
+                "entry_id": r.get::<_, i64>(1)?,
+                "kind": r.get::<_, String>(2)?,
+                "text": r.get::<_, String>(3)?,
+                "geometry": serde_json::from_str::<Value>(&geometry_json)
+                    .unwrap_or_else(|_| json!({})),
+                "style": serde_json::from_str::<Value>(&style_json)
+                    .unwrap_or_else(|_| json!({})),
                 "time_start_ms": r.get::<_, Option<i64>>(6)?,
                 "time_end_ms": r.get::<_, Option<i64>>(7)?,
                 "frame_index": r.get::<_, Option<i64>>(8)?,
-                "fps": r.get::<_, Option<f64>>(9)?,
-                "created_at": r.get::<_, String>(10)?,
+                "frame_end": r.get::<_, Option<i64>>(9)?,
+                "fps": r.get::<_, Option<f64>>(10)?,
+                "page_index": r.get::<_, Option<i64>>(11)?,
+                "created_at": r.get::<_, String>(12)?,
+                "updated_at": r.get::<_, String>(13)?,
             }))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(list)
+}
+
+pub fn fetch_comments(conn: &rusqlite::Connection, entry_id: i64) -> Result<Vec<Value>, CoreError> {
+    let list = fetch_annotations(conn, entry_id)?
+        .into_iter()
+        .filter_map(|annotation| {
+            if annotation.get("kind").and_then(Value::as_str) != Some("region_note") {
+                return None;
+            }
+            let geometry = annotation.get("geometry").cloned().unwrap_or_else(|| json!({}));
+            let number = |key: &str| geometry.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+            Some(json!({
+                "id": annotation.get("id").cloned().unwrap_or(Value::Null),
+                "text": annotation.get("text").cloned().unwrap_or(json!("")),
+                "rect": {
+                    "x": number("x"),
+                    "y": number("y"),
+                    "width": number("w"),
+                    "height": number("h"),
+                },
+                "time_start_ms": annotation.get("time_start_ms").cloned().unwrap_or(Value::Null),
+                "time_end_ms": annotation.get("time_end_ms").cloned().unwrap_or(Value::Null),
+                "frame_index": annotation.get("frame_index").cloned().unwrap_or(Value::Null),
+                "fps": annotation.get("fps").cloned().unwrap_or(Value::Null),
+                "created_at": annotation.get("created_at").cloned().unwrap_or(json!("")),
+            }))
+        })
+        .collect();
+    Ok(list)
+}
+
+fn normalize_annotation_kind(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "pin" | "pin_note" => Some("pin"),
+        "note" => Some("note"),
+        "rectangle" | "rect" => Some("rectangle"),
+        "ellipse" | "circle" => Some("ellipse"),
+        "arrow" => Some("arrow"),
+        "freehand" | "path" => Some("freehand"),
+        "text" => Some("text"),
+        "region_note" => Some("region_note"),
+        _ => None,
+    }
+}
+
+fn annotation_number(geometry: &Value, key: &str) -> Option<f64> {
+    geometry
+        .get(key)
+        .and_then(Value::as_f64)
+        .filter(|value| value.is_finite())
+}
+
+fn unit_interval(value: f64) -> bool {
+    (-0.05..=1.05).contains(&value)
+}
+
+fn validate_annotation_geometry(kind: &str, geometry: &Value) -> Result<(), CoreError> {
+    let Some(_object) = geometry.as_object() else {
+        return Err(CoreError::Validation(
+            "annotation geometry must be a JSON object".into(),
+        ));
+    };
+    let require_point = |keys: &[&str]| -> Result<(), CoreError> {
+        for key in keys {
+            let Some(value) = annotation_number(geometry, key) else {
+                return Err(CoreError::Validation(format!(
+                    "{kind} annotation requires numeric geometry.{key}"
+                )));
+            };
+            if !unit_interval(value) {
+                return Err(CoreError::Validation(format!(
+                    "annotation geometry.{key} must be normalized between 0 and 1"
+                )));
+            }
+        }
+        Ok(())
+    };
+    match kind {
+        "pin" | "note" | "text" => require_point(&["x", "y"]),
+        "rectangle" | "ellipse" => {
+            require_point(&["x", "y"])?;
+            let width = annotation_number(geometry, "w")
+                .filter(|value| *value > 0.0001 && *value <= 1.05)
+                .ok_or_else(|| {
+                    CoreError::Validation(format!(
+                        "{kind} annotation requires positive normalized geometry.w"
+                    ))
+                })?;
+            let height = annotation_number(geometry, "h")
+                .filter(|value| *value > 0.0001 && *value <= 1.05)
+                .ok_or_else(|| {
+                    CoreError::Validation(format!(
+                        "{kind} annotation requires positive normalized geometry.h"
+                    ))
+                })?;
+            let x = annotation_number(geometry, "x").unwrap_or(0.0);
+            let y = annotation_number(geometry, "y").unwrap_or(0.0);
+            if x + width > 1.05 || y + height > 1.05 {
+                return Err(CoreError::Validation(
+                    "shape annotation exceeds the normalized asset bounds".into(),
+                ));
+            }
+            Ok(())
+        }
+        "region_note" => {
+            require_point(&["x", "y"])?;
+            for key in ["w", "h"] {
+                let Some(value) = annotation_number(geometry, key) else {
+                    return Err(CoreError::Validation(format!(
+                        "region_note annotation requires numeric geometry.{key}"
+                    )));
+                };
+                if !(0.0..=1.05).contains(&value) {
+                    return Err(CoreError::Validation(format!(
+                        "annotation geometry.{key} must be normalized between 0 and 1"
+                    )));
+                }
+            }
+            Ok(())
+        }
+        "arrow" => {
+            require_point(&["x1", "y1", "x2", "y2"])?;
+            let dx = annotation_number(geometry, "x2").unwrap_or(0.0)
+                - annotation_number(geometry, "x1").unwrap_or(0.0);
+            let dy = annotation_number(geometry, "y2").unwrap_or(0.0)
+                - annotation_number(geometry, "y1").unwrap_or(0.0);
+            if dx.abs() + dy.abs() < 0.0001 {
+                return Err(CoreError::Validation(
+                    "arrow annotation needs distinct start and end points".into(),
+                ));
+            }
+            Ok(())
+        }
+        "freehand" => {
+            let points = geometry
+                .get("points")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    CoreError::Validation(
+                        "freehand annotation requires a points array".into(),
+                    )
+                })?;
+            if points.len() < 2 {
+                return Err(CoreError::Validation(
+                    "freehand annotation requires at least two points".into(),
+                ));
+            }
+            if points.len() > 4000 {
+                return Err(CoreError::Validation(
+                    "freehand annotation cannot exceed 4000 points".into(),
+                ));
+            }
+            for point in points {
+                let x = annotation_number(point, "x").ok_or_else(|| {
+                    CoreError::Validation("freehand points require numeric x".into())
+                })?;
+                let y = annotation_number(point, "y").ok_or_else(|| {
+                    CoreError::Validation("freehand points require numeric y".into())
+                })?;
+                if !unit_interval(x) || !unit_interval(y) {
+                    return Err(CoreError::Validation(
+                        "freehand points must be normalized between 0 and 1".into(),
+                    ));
+                }
+            }
+            Ok(())
+        }
+        _ => Err(CoreError::Validation(format!(
+            "unsupported annotation kind: {kind}"
+        ))),
+    }
+}
+
+fn validate_annotation_times(
+    time_start_ms: Option<i64>,
+    time_end_ms: Option<i64>,
+) -> Result<(), CoreError> {
+    if time_start_ms.is_some_and(|value| value < 0) || time_end_ms.is_some_and(|value| value < 0) {
+        return Err(CoreError::Validation(
+            "annotation time values cannot be negative".into(),
+        ));
+    }
+    if time_end_ms.is_some() && time_start_ms.is_none() {
+        return Err(CoreError::Validation(
+            "a temporal annotation range requires time_start_ms".into(),
+        ));
+    }
+    if let (Some(start), Some(end)) = (time_start_ms, time_end_ms) {
+        if end < start {
+            return Err(CoreError::Validation(
+                "annotation time range cannot end before it starts".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn valid_annotation_color(value: &str) -> bool {
+    let color = value.trim();
+    if let Some(hex) = color.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 4 | 6 | 8)
+            && hex.chars().all(|ch| ch.is_ascii_hexdigit());
+    }
+    (color.starts_with("rgb(") || color.starts_with("rgba(")) && color.ends_with(')')
+}
+
+fn sanitize_annotation_style(style: &Value) -> Value {
+    let mut clean = serde_json::Map::new();
+    if let Some(object) = style.as_object() {
+        if let Some(color) = object
+            .get("color")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| valid_annotation_color(value))
+        {
+            clean.insert("color".into(), json!(color));
+        }
+        if let Some(width) = object.get("strokeWidth").and_then(Value::as_f64) {
+            if width.is_finite() {
+                clean.insert("strokeWidth".into(), json!(width.clamp(1.0, 40.0)));
+            }
+        }
+        if let Some(opacity) = object.get("opacity").and_then(Value::as_f64) {
+            if opacity.is_finite() {
+                clean.insert("opacity".into(), json!(opacity.clamp(0.0, 1.0)));
+            }
+        }
+        if let Some(font_size) = object.get("fontSize").and_then(Value::as_f64) {
+            if font_size.is_finite() {
+                clean.insert("fontSize".into(), json!(font_size.clamp(8.0, 96.0)));
+            }
+        }
+    }
+    Value::Object(clean)
 }
 
 pub fn attach_top_colors(

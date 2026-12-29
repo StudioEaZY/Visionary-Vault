@@ -1,0 +1,17 @@
+id: annotation-dtos
+title: Expose annotation DTOs for the upcoming Lightbox Markup UI
+statement: 'Batch 3F: implement canonical annotation CRUD for pins, notes, shapes, freehand and text with temporal ranges, expose annotations on entry detail, and keep legacy comment operations compatible through dual-write aliases.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/transport/types.ts
+from_turns:
+- t0039
+history:
+- turn: t0039
+  ts: 2026-12-29T21:58:00Z
+  statement: 'Batch 3F: implement canonical annotation CRUD for pins, notes, shapes, freehand and text with temporal ranges, expose annotations on entry detail, and keep legacy comment operations compatible through dual-write aliases.'
+created: 2026-12-29T21:58:00Z
+updated: 2026-12-29T21:58:00Z
+task: task-t0039

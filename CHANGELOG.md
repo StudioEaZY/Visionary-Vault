@@ -20,6 +20,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Batch Vision Handoff tiers: `4x4 Fast`, `2x2 Detailed` default, `1x1 Deep`, upgrade-lower-tier option, non-redundant `asset_type`/`visible_text`/type/style output, and sheet-by-sheet live progress with pause/cancel, token tracking, and rolling enriched previews.
 - Batch Describe selection through exact-manifest contact sheets with cached AI knowledge reuse, fast/detailed/deep tiers, and per-item or all-note append controls.
 - Unified Organize with AI for tag and folder suggestions, with existing-first matching, stored AI context reuse, explicit New/Existing labels, per-item/suggestion/all apply, and safe nested-path creation for new folder suggestions.
+- Canonical Markup annotation storage/API for pin, note, rectangle, ellipse, arrow, freehand, and text with temporal ranges; legacy comment operations remain compatible and entry details now expose annotations.
 - Reusable action-toast host with Undo actions, persistent error toasts, hover/focus pause, and ARIA status/alert semantics; folder creation exposes the first Undo action.
 
 ### Changed

@@ -1,0 +1,19 @@
+id: annotation-backend
+title: Add canonical annotation CRUD with temporal fields and comment compatibility
+statement: 'Batch 3F: implement canonical annotation CRUD for pins, notes, shapes, freehand and text with temporal ranges, expose annotations on entry detail, and keep legacy comment operations compatible through dual-write aliases.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - apps/desktop/src/store/vaultStore.ts
+from_turns:
+- t0039
+history:
+- turn: t0039
+  ts: 2026-12-29T21:53:50Z
+  statement: 'Batch 3F: implement canonical annotation CRUD for pins, notes, shapes, freehand and text with temporal ranges, expose annotations on entry detail, and keep legacy comment operations compatible through dual-write aliases.'
+created: 2026-12-29T21:53:50Z
+updated: 2026-12-29T21:58:00Z
+task: task-t0039

@@ -212,6 +212,38 @@ export interface EntryCommentDto {
   created_at: string;
 }
 
+export interface EntryAnnotationStyleDto {
+  color?: string;
+  strokeWidth?: number;
+  opacity?: number;
+  fontSize?: number;
+}
+
+export interface EntryAnnotationDto {
+  id: string;
+  entry_id: number;
+  kind:
+    | 'pin'
+    | 'note'
+    | 'rectangle'
+    | 'ellipse'
+    | 'arrow'
+    | 'freehand'
+    | 'text'
+    | 'region_note';
+  text: string;
+  geometry: Record<string, unknown>;
+  style: EntryAnnotationStyleDto;
+  time_start_ms?: number | null;
+  time_end_ms?: number | null;
+  frame_index?: number | null;
+  frame_end?: number | null;
+  fps?: number | null;
+  page_index?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface EntryDetailDto {
   id: number;
   root_id: number | null;
@@ -258,6 +290,7 @@ export interface EntryDetailDto {
   hidden_field_ids?: number[];
   relations: RelationDto[];
   comments: EntryCommentDto[];
+  annotations: EntryAnnotationDto[];
 }
 
 export type SearchMode = 'auto' | 'hybrid' | 'exact' | 'fuzzy' | 'semantic';

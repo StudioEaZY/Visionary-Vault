@@ -140,6 +140,55 @@ pub enum EntryAction {
         fps: Option<f64>,
     },
     DeleteComment { entry_id: i64, comment_id: String },
+    AddAnnotation {
+        entry_id: i64,
+        kind: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        geometry: Value,
+        #[serde(default)]
+        style: Value,
+        #[serde(default)]
+        time_start_ms: Option<i64>,
+        #[serde(default)]
+        time_end_ms: Option<i64>,
+        #[serde(default)]
+        frame_index: Option<i64>,
+        #[serde(default)]
+        frame_end: Option<i64>,
+        #[serde(default)]
+        fps: Option<f64>,
+        #[serde(default)]
+        page_index: Option<i64>,
+    },
+    UpdateAnnotation {
+        entry_id: i64,
+        annotation_id: String,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        geometry: Option<Value>,
+        #[serde(default)]
+        style: Option<Value>,
+        #[serde(default)]
+        time_start_ms: Option<i64>,
+        #[serde(default)]
+        time_end_ms: Option<i64>,
+        #[serde(default)]
+        clear_time_end: bool,
+        #[serde(default)]
+        frame_index: Option<i64>,
+        #[serde(default)]
+        frame_end: Option<i64>,
+        #[serde(default)]
+        fps: Option<f64>,
+        #[serde(default)]
+        page_index: Option<i64>,
+    },
+    DeleteAnnotation { entry_id: i64, annotation_id: String },
     Duplicate {
         entry_ids: Vec<i64>,
         #[serde(default)]
@@ -766,6 +815,7 @@ pub enum EntryQuery {
     GetDetailsBatch { entry_ids: Vec<i64> },
     GetBatchCards { entry_ids: Vec<i64> },
     GetComments { entry_id: i64 },
+    ListAnnotation { entry_id: i64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -990,12 +1040,16 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("entry.set_links", OpKind::Message, "Set external URLs associated with an entry", serde_json::json!({"type":"object","required":["entry_id","links"]})),
         spec("entry.add_comment", OpKind::Message, "Attach a region comment inside Lightbox", serde_json::json!({"type":"object","required":["entry_id","text","x","y","w","h"]})),
         spec("entry.delete_comment", OpKind::Message, "Remove a region comment", serde_json::json!({"type":"object","required":["entry_id","comment_id"]})),
+        spec("entry.add_annotation", OpKind::Message, "Add a Lightbox markup annotation with optional temporal range", serde_json::json!({"type":"object","required":["entry_id","kind"]})),
+        spec("entry.update_annotation", OpKind::Message, "Update a Lightbox markup annotation, style, or temporal range", serde_json::json!({"type":"object","required":["entry_id","annotation_id"]})),
+        spec("entry.delete_annotation", OpKind::Message, "Delete a Lightbox markup annotation", serde_json::json!({"type":"object","required":["entry_id","annotation_id"]})),
         spec("entry.duplicate", OpKind::Message, "Duplicate entries with copied files and cloned metadata", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.regen_thumbs", OpKind::Message, "Regenerate missing or stale thumbnails (including Affinity Windows Shell previews)", serde_json::json!({"type":"object"})),
         spec("entry.run_ocr", OpKind::Message, "Extract sharp-resolution OCR text from source images into FTS5 and trigram indexes", serde_json::json!({"type":"object"})),
         spec("entry.get_detail", OpKind::Query, "Fetch full EntryDetailDto for inspector (lazy on selection)", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("entry.get_batch_cards", OpKind::Query, "Fetch compact EntryCardDto batch", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.get_comments", OpKind::Query, "Fetch region comments for an entry", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.list_annotation", OpKind::Query, "List Lightbox markup annotations for an entry in timeline order", serde_json::json!({"type":"object","required":["entry_id"]})),
         // Search
         spec("search.window", OpKind::Query, "Run hybrid FTS5 + fuzzy + semantic search returning a virtualized EntryCardDto window", serde_json::json!({"type":"object","required":["offset","limit","query_seq"]})),
         spec("search.facets", OpKind::Query, "Return available facet counts (extensions, tags, colors)", serde_json::json!({"type":"object"})),
@@ -1134,7 +1188,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
     let query_envelope = match (domain, action) {
         ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths" | "gallery_hygiene_conflicts")
         | ("search", "window" | "facets" | "reverse_image")
-        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments")
+        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments" | "list_annotation")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
         | ("tag", "list_all" | "list_groups")
         | ("relation", "list_for_subject" | "graph_neighborhood" | "graph_overview" | "detect_portable")

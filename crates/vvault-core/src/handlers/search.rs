@@ -548,8 +548,12 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             }
             if let Some(ref hc) = has_comments {
                 match hc.to_ascii_lowercase().as_str() {
-                    "yes" => wheres.push("EXISTS (SELECT 1 FROM entry_comments ec WHERE ec.entry_id = e.id)".into()),
-                    "no" => wheres.push("NOT EXISTS (SELECT 1 FROM entry_comments ec WHERE ec.entry_id = e.id)".into()),
+                    "yes" => wheres.push(
+                        "(EXISTS (SELECT 1 FROM entry_comments ec WHERE ec.entry_id = e.id) OR EXISTS (SELECT 1 FROM entry_annotations ea WHERE ea.entry_id = e.id))".into(),
+                    ),
+                    "no" => wheres.push(
+                        "(NOT EXISTS (SELECT 1 FROM entry_comments ec WHERE ec.entry_id = e.id) AND NOT EXISTS (SELECT 1 FROM entry_annotations ea WHERE ea.entry_id = e.id))".into(),
+                    ),
                     _ => {}
                 }
             }
