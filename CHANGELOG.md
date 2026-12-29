@@ -32,6 +32,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - EXIF/XMP metadata extraction: bounded parser, background jobs for new/relinked images, on-demand refresh, normalized camera/XMP fields, cloud-placeholder skip, GPS excluded, and real Properties rows with refresh.
 - Mass-deletion review tracker: configurable threshold (10/100/custom), batched pending reviews after scan/relink, a review modal with Keep & Relink Later or typed-`REMOVE` Move to Trash, and no auto-deletion.
 - Optional daily Windows Task Scheduler sweep for mass-deletion review, off by default, running only a headless scan and removed on vault delete/permanent leave.
+- NSIS uninstall hook that removes per-vault mass-deletion scheduled tasks on normal uninstall while preserving vaults, app data, snapshots, and backups.
 - Optional Git/GitHub snapshot sync: system Git/SSH credentials only, redacted vault.jsonl/vault.ttl, commit and non-force push, embedded HTTPS credential rejection, no stored PATs, Settings fields/status, and a local bare-repo roundtrip test.
 - Reusable action-toast host with Undo actions, persistent error toasts, hover/focus pause, and ARIA status/alert semantics; folder creation exposes the first Undo action.
 
