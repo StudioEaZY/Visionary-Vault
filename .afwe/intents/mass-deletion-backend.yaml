@@ -1,0 +1,24 @@
+id: mass-deletion-backend
+title: Add mass-deletion review tracking, query, dialog, and threshold settings
+statement: 'Batch 4E: add batched mass-deletion review creation with configurable threshold, pending-review query, and safe restore/remove resolution that trashes entries only with explicit confirmation.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/lib.rs
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+from_turns:
+- t0048
+history:
+- turn: t0048
+  ts: 2026-12-29T23:04:03Z
+  statement: 'Batch 4E: add batched mass-deletion review creation with configurable threshold, pending-review query, and safe restore/remove resolution that trashes entries only with explicit confirmation.'
+created: 2026-12-29T23:04:03Z
+updated: 2026-12-29T23:26:02Z
+task: task-t0048

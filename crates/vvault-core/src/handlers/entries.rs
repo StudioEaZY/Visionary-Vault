@@ -484,6 +484,19 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 None,
             ))
         }
+        EntryAction::ResolveDeletionReview {
+            review_id,
+            resolution,
+            confirm,
+        } => {
+            let (payload, delta) = crate::mass_deletion::resolve_review(
+                vault,
+                review_id,
+                &resolution,
+                confirm.as_deref(),
+            )?;
+            Ok((payload, delta, vec![], None))
+        }
         EntryAction::Duplicate {
             entry_ids,
             folder_override,
@@ -1158,6 +1171,9 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
         EntryQuery::ListAnnotation { entry_id } => {
             ensure_entry_exists(&vault.reader, entry_id)?;
             Ok(Value::Array(fetch_annotations(&vault.reader, entry_id)?))
+        }
+        EntryQuery::PendingDeletionReviews => {
+            Ok(Value::Array(crate::mass_deletion::list_pending_reviews(vault)?))
         }
     }
 }

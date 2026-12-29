@@ -25,6 +25,7 @@
 - Snapshot import preview and merge/replace controls in Settings.
 - Verified Permanent Leave bundle under `Desktop\vvault_goodbye\` before vault/app-data/credential removal.
 - EXIF/XMP metadata extraction and Properties refresh.
+- Batched missing-file review with configurable threshold and confirmed move-to-Trash.
 - Reusable action toasts with Undo support and hover/focus pause.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,

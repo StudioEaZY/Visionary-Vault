@@ -627,6 +627,26 @@ export interface VaultLeaveResult {
   purge_errors: string[];
 }
 
+export interface DeletionReviewEntryDto {
+  entry_id: number;
+  title: string;
+  filename: string;
+  rel_path: string;
+  original_path?: string | null;
+  size_bytes: number;
+  link_status: string;
+  ext: string;
+}
+
+export interface DeletionReviewDto {
+  id: number;
+  root_id: number | null;
+  reason: string;
+  status: string;
+  created_at: string;
+  entries: DeletionReviewEntryDto[];
+}
+
 export interface ScanJobStatusDto {
   running: boolean;
   phase: string;

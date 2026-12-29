@@ -9,6 +9,7 @@ pub mod external_metadata;
 pub mod fs_engine;
 pub mod handlers;
 pub mod idle_scheduler;
+pub mod mass_deletion;
 pub mod media;
 pub mod messages;
 pub mod ocr;

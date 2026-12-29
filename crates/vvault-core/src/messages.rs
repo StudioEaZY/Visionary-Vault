@@ -197,6 +197,12 @@ pub enum EntryAction {
     },
     DeleteAnnotation { entry_id: i64, annotation_id: String },
     ExtractExternalMetadata { entry_id: i64 },
+    ResolveDeletionReview {
+        review_id: i64,
+        resolution: String,
+        #[serde(default)]
+        confirm: Option<String>,
+    },
     Duplicate {
         entry_ids: Vec<i64>,
         #[serde(default)]
@@ -831,6 +837,7 @@ pub enum EntryQuery {
     GetBatchCards { entry_ids: Vec<i64> },
     GetComments { entry_id: i64 },
     ListAnnotation { entry_id: i64 },
+    PendingDeletionReviews,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1060,6 +1067,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("entry.update_annotation", OpKind::Message, "Update a Lightbox markup annotation, style, or temporal range", serde_json::json!({"type":"object","required":["entry_id","annotation_id"]})),
         spec("entry.delete_annotation", OpKind::Message, "Delete a Lightbox markup annotation", serde_json::json!({"type":"object","required":["entry_id","annotation_id"]})),
         spec("entry.extract_external_metadata", OpKind::Message, "Extract bounded EXIF/XMP metadata for one available entry", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.resolve_deletion_review", OpKind::Message, "Restore or move a mass-deletion review batch to Trash; removal requires confirm REMOVE", serde_json::json!({"type":"object","required":["review_id","resolution"]})),
         spec("entry.duplicate", OpKind::Message, "Duplicate entries with copied files and cloned metadata", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.regen_thumbs", OpKind::Message, "Regenerate missing or stale thumbnails (including Affinity Windows Shell previews)", serde_json::json!({"type":"object"})),
         spec("entry.run_ocr", OpKind::Message, "Extract sharp-resolution OCR text from source images into FTS5 and trigram indexes", serde_json::json!({"type":"object"})),
@@ -1067,6 +1075,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("entry.get_batch_cards", OpKind::Query, "Fetch compact EntryCardDto batch", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.get_comments", OpKind::Query, "Fetch region comments for an entry", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("entry.list_annotation", OpKind::Query, "List Lightbox markup annotations for an entry in timeline order", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.pending_deletion_reviews", OpKind::Query, "List pending mass-deletion review batches and their entries", serde_json::json!({"type":"object"})),
         // Search
         spec("search.window", OpKind::Query, "Run hybrid FTS5 + fuzzy + semantic search returning a virtualized EntryCardDto window", serde_json::json!({"type":"object","required":["offset","limit","query_seq"]})),
         spec("search.facets", OpKind::Query, "Return available facet counts (extensions, tags, colors)", serde_json::json!({"type":"object"})),
@@ -1205,7 +1214,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
     let query_envelope = match (domain, action) {
         ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths" | "gallery_hygiene_conflicts")
         | ("search", "window" | "facets" | "reverse_image")
-        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments" | "list_annotation")
+        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments" | "list_annotation" | "pending_deletion_reviews")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
         | ("tag", "list_all" | "list_groups")
         | ("relation", "list_for_subject" | "graph_neighborhood" | "graph_overview" | "detect_portable")
@@ -1234,6 +1243,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
             | ("semantic", "queue_status" | "model_status" | "download_progress")
             | ("tag", "list_all" | "list_groups")
             | ("field", "list_defs")
+            | ("entry", "pending_deletion_reviews")
             | ("trash", "list_by_policy")
             | ("ai", "status")
             | ("root", "list" | "relink_queue")

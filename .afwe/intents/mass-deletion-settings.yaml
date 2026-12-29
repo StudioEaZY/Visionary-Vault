@@ -1,0 +1,17 @@
+id: mass-deletion-settings
+title: Expose review enablement and threshold helpers used inside the tracker
+statement: 'Batch 4E: add batched mass-deletion review creation with configurable threshold, pending-review query, and safe restore/remove resolution that trashes entries only with explicit confirmation.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/mass_deletion.rs
+from_turns:
+- t0048
+history:
+- turn: t0048
+  ts: 2026-12-29T23:26:02Z
+  statement: 'Batch 4E: add batched mass-deletion review creation with configurable threshold, pending-review query, and safe restore/remove resolution that trashes entries only with explicit confirmation.'
+created: 2026-12-29T23:26:02Z
+updated: 2026-12-29T23:26:02Z
+task: task-t0048

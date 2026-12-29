@@ -21,6 +21,7 @@ import { registerVaultCommands } from './commands/registerCommands';
 import { DragOverlay } from './components/DragOverlay';
 import { GalleryHoverPreviewHost } from './components/GalleryHoverPreview';
 import { WorkspaceConfirmDialogs } from './components/WorkspaceConfirmDialogs';
+import { MassDeletionReviewModal } from './components/MassDeletionReviewModal';
 import { useConfirmStore } from './store/confirmStore';
 import { applyDrop } from './dnd/dropActions';
 import {
@@ -948,6 +949,7 @@ export default function App() {
         <DragOverlay />
         <GalleryHoverPreviewHost />
         <WorkspaceConfirmDialogs />
+        <MassDeletionReviewModal />
         <AwePanelContextMenu target={aweCtxTarget} onClose={() => setAweCtxTarget(null)} />
         {lastCrash && (
           <div {...stylex.props(styles.crashBar)}>

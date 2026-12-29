@@ -244,6 +244,11 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const [includePrerelease, setIncludePrerelease] = useState(__VVAULT_NIGHTLY__);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResultDto | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [massDeleteReviewEnabled, setMassDeleteReviewEnabled] = useState(true);
+  const [massDeleteThresholdMode, setMassDeleteThresholdMode] = useState<'10' | '100' | 'custom'>(
+    '10',
+  );
+  const [massDeleteCustomThreshold, setMassDeleteCustomThreshold] = useState('10');
   const themeFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -251,6 +256,31 @@ export const SettingsSnapshotsModal: React.FC = () => {
     setSavedLayouts(listSavedLayouts());
     setResetConfirmOpen(false);
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !stats?.vault_open) return;
+    let alive = true;
+    void vaultTransport
+      .query<Record<string, unknown>>('vault.settings')
+      .then((settings) => {
+        if (!alive) return;
+        const rawThreshold = Number(settings.mass_deletion_threshold ?? 10);
+        const threshold =
+          Number.isFinite(rawThreshold) && rawThreshold >= 1 ? Math.round(rawThreshold) : 10;
+        const rawEnabled = settings.mass_deletion_review_enabled;
+        setMassDeleteReviewEnabled(
+          rawEnabled === undefined ? true : rawEnabled === true || rawEnabled === 'true',
+        );
+        setMassDeleteThresholdMode(
+          threshold === 10 ? '10' : threshold === 100 ? '100' : 'custom',
+        );
+        setMassDeleteCustomThreshold(String(threshold));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [open, stats?.vault_open]);
 
   const allThemes = [...BUILT_IN_THEMES, ...(preferences.customThemes ?? [])];
 
@@ -404,6 +434,14 @@ export const SettingsSnapshotsModal: React.FC = () => {
     }
   };
 
+  const saveMassDeletionSetting = async (key: string, value: unknown) => {
+    try {
+      await vaultTransport.dispatch('settings.set', { key, value });
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
   const handleSaveLayout = () => {
     const entry = saveCurrentLayout(layoutName, colorMode);
     if (!entry) {
@@ -496,6 +534,81 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     />
                   </div>
                 </div>
+              </div>
+
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <div>
+                    <PraxisText size="xs" weight="semibold">
+                      Mass-Deletion Review
+                    </PraxisText>
+                    <PraxisText size="xs" color="secondary">
+                      Detect a batch of files missing from monitored folders and ask before changing
+                      library records. Nothing is auto-deleted.
+                    </PraxisText>
+                  </div>
+                  <PraxisSwitch
+                    label="Detect missing batches"
+                    checked={massDeleteReviewEnabled}
+                    onChange={(value) => {
+                      setMassDeleteReviewEnabled(value);
+                      void saveMassDeletionSetting('mass_deletion_review_enabled', value);
+                    }}
+                  />
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Review when newly missing files reach
+                  </PraxisText>
+                  <PraxisSegmented<'10' | '100' | 'custom'>
+                    ariaLabel="Mass-deletion review threshold"
+                    value={massDeleteThresholdMode}
+                    onChange={(value) => {
+                      setMassDeleteThresholdMode(value);
+                      if (value === 'custom') return;
+                      const threshold = value === '100' ? 100 : 10;
+                      setMassDeleteCustomThreshold(String(threshold));
+                      void saveMassDeletionSetting('mass_deletion_threshold', threshold);
+                    }}
+                    options={[
+                      { value: '10', label: '10' },
+                      { value: '100', label: '100' },
+                      { value: 'custom', label: 'Custom' },
+                    ]}
+                  />
+                </div>
+                {massDeleteThresholdMode === 'custom' && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div style={{ width: 110 }}>
+                      <PraxisTextInput
+                        value={massDeleteCustomThreshold}
+                        onChange={setMassDeleteCustomThreshold}
+                        placeholder="Threshold"
+                        ariaLabel="Custom mass-deletion review threshold"
+                      />
+                    </div>
+                    <PraxisButton
+                      label="Save threshold"
+                      variant="secondary"
+                      onClick={() => {
+                        const parsed = Number(massDeleteCustomThreshold);
+                        if (!Number.isFinite(parsed) || parsed < 1) {
+                          addToast('Threshold must be a positive number', 'error');
+                          return;
+                        }
+                        const threshold = Math.min(10_000, Math.round(parsed));
+                        setMassDeleteCustomThreshold(String(threshold));
+                        void saveMassDeletionSetting('mass_deletion_threshold', threshold);
+                        addToast(`Mass-deletion threshold set to ${threshold}`, 'success');
+                      }}
+                    />
+                  </div>
+                )}
+                <PraxisText size="xs" color="secondary">
+                  Review happens after a scan and after safe relinking attempts. Keeping a batch
+                  leaves records available for relinking; moving it to Trash requires typing REMOVE
+                  and remains recoverable from Trash. Originals are never deleted.
+                </PraxisText>
               </div>
 
               <div {...stylex.props(styles.card)}>

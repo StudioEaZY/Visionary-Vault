@@ -384,6 +384,7 @@ pub fn scan_roots_with_progress(
     let mut total_relinked = 0usize;
     let mut total_missing = 0usize;
     let mut total_ignored_junk = 0usize;
+    let mut deletion_reviews_created = 0usize;
     let mut folders_dirty = false;
     let mut eagle_libs_found: Vec<String> = Vec::new();
     let mut updated_ids = Vec::new();
@@ -606,19 +607,24 @@ pub fn scan_roots_with_progress(
             scanned_files.iter().map(|s| s.rel_path.clone()).collect();
         let now = now_iso();
 
+        let mut newly_missing_ids: Vec<(i64, String)> = Vec::new();
+
         // Mark vanished entries + load missing pool for 1:1 BLAKE3 relink
         let mut missing_by_hash_size: HashMap<(String, i64), Vec<i64>> = HashMap::new();
         {
             let tx = vault.writer.transaction()?;
             for (rel, (eid, _, _, _)) in &existing_by_rel {
                 if !seen_rels.contains(rel) {
-                    tx.execute(
+                    let changed = tx.execute(
                         "UPDATE entries
                          SET link_status = 'missing',
                              original_missing_since = COALESCE(original_missing_since, ?1)
-                         WHERE id = ?2",
+                         WHERE id = ?2 AND link_status != 'missing'",
                         params![now, eid],
                     )?;
+                    if changed > 0 {
+                        newly_missing_ids.push((*eid, rel.clone()));
+                    }
                     total_missing += 1;
                 } else {
                     tx.execute(
@@ -918,6 +924,17 @@ pub fn scan_roots_with_progress(
                 }
             }
         }
+
+        if !newly_missing_ids.is_empty()
+            && crate::mass_deletion::maybe_create_review(
+                vault,
+                root_id,
+                &root_path,
+                &newly_missing_ids,
+            )?
+        {
+            deletion_reviews_created += 1;
+        }
     }
 
     if !metadata_jobs.is_empty() {
@@ -948,6 +965,7 @@ pub fn scan_roots_with_progress(
             "relinked": total_relinked,
             "missing": total_missing,
             "ignored_junk": total_ignored_junk,
+            "deletion_reviews_created": deletion_reviews_created,
             "eagle_libraries_detected": eagle_libs_found,
         }),
         StateDelta {

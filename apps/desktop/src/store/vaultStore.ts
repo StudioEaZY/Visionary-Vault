@@ -7,6 +7,7 @@ import {
   vaultTransport,
   type CustomFieldDefDto,
   type CustomFieldType,
+  type DeletionReviewDto,
   type EagleCleanupAuditDto,
   type EagleInspectionReportDto,
   type EaglePortResultDto,
@@ -513,6 +514,7 @@ export interface VaultStoreState {
   roots: RootDto[];
   smartFolders: SmartFolderDto[];
   relinkQueue: RelinkItemDto[];
+  deletionReviews: DeletionReviewDto[];
   folders: FolderTreeNodeDto[];
   tags: TagDetailDto[];
   tagGroups: TagGroupDto[];
@@ -652,6 +654,12 @@ export interface VaultStoreState {
   setShadowGuardOpen: (open: boolean) => void;
   setEagleModalOpen: (open: boolean, presetPath?: string) => void;
   reconcileShadows: (autoOpenModal?: boolean) => Promise<void>;
+  refreshDeletionReviews: () => Promise<void>;
+  resolveDeletionReview: (
+    reviewId: number,
+    resolution: 'restore' | 'remove',
+    confirm?: string,
+  ) => Promise<boolean>;
   resolveShadowBatch: (
     entryIds: number[],
     resolution: 'restore' | 'keep_managed' | 'trash',
@@ -1001,6 +1009,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   roots: [],
   smartFolders: [],
   relinkQueue: [],
+  deletionReviews: [],
   folders: [],
   tags: [],
   tagGroups: [],
@@ -1529,6 +1538,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         }));
         if (curStats?.vault_open) {
           void get().reconcileShadows(true);
+          void get().refreshDeletionReviews();
         }
 
         const activeGallery = backgroundDiscover?.gallery_vault;
@@ -2367,6 +2377,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       });
       await get().refreshSidebarData();
       await get().fetchWindow(0, true);
+      await get().refreshDeletionReviews();
       set({ scanProgress: { ...finalStatus, running: false } });
 
       const added = (finalStatus.inserted ?? 0) + (finalStatus.updated ?? 0);
@@ -2399,6 +2410,50 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       }
     } catch {
       // ignore if unsupported or vault closed
+    }
+  },
+
+  refreshDeletionReviews: async () => {
+    if (!get().stats?.vault_open) {
+      if (get().deletionReviews.length > 0) set({ deletionReviews: [] });
+      return;
+    }
+    try {
+      const reviews = await vaultTransport.query<DeletionReviewDto[]>(
+        'entry.pending_deletion_reviews',
+      );
+      set({ deletionReviews: reviews ?? [] });
+    } catch {
+      // Review queries should never block normal browsing.
+    }
+  },
+
+  resolveDeletionReview: async (reviewId, resolution, confirm) => {
+    try {
+      const outcome = await vaultTransport.dispatch<{
+        resolution: string;
+        entries_kept?: number;
+        moved_to_trash?: number;
+      }>('entry.resolve_deletion_review', {
+        review_id: reviewId,
+        resolution,
+        ...(confirm ? { confirm } : {}),
+      });
+      await get().applyDelta(outcome.delta);
+      await get().refreshDeletionReviews();
+      await get().fetchWindow(0, true);
+      await get().refreshSidebarData(true);
+      const payload = outcome.payload;
+      get().addToast(
+        resolution === 'restore'
+          ? `Kept ${payload.entries_kept ?? 0} missing record(s) for relinking`
+          : `Moved ${payload.moved_to_trash ?? 0} missing record(s) to Trash`,
+        'success',
+      );
+      return true;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return false;
     }
   },
 
