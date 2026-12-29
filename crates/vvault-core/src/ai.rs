@@ -6,14 +6,13 @@ use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::app_paths;
 use crate::db::VaultDb;
 use crate::handlers::clipboard_ai::handle_ai_action;
 use crate::media::mime_type_for_ext;
 use crate::messages::{AiAction, AiQuery};
 use crate::CoreError;
 
-const AI_CONFIG_KEY: &str = "ai.config";
-const KEYRING_SERVICE: &str = "vvault.ai";
 const DEFAULT_CHAT_PATH: &str = "chat/completions";
 const DEFAULT_MODELS_PATH: &str = "models";
 
@@ -151,20 +150,9 @@ struct EntryContext {
 }
 
 fn load_config(vault: &VaultDb) -> Result<AiConfig, CoreError> {
-    let raw: Option<String> = vault
-        .reader
-        .query_row(
-            "SELECT value_json FROM settings WHERE key = ?1",
-            rusqlite::params![AI_CONFIG_KEY],
-            |r| r.get(0),
-        )
-        .ok();
-    match raw {
-        Some(raw) if !raw.trim().is_empty() => {
-            serde_json::from_str(&raw).map_err(|err| CoreError::Validation(format!("invalid ai.config: {err}")))
-        }
-        _ => Ok(AiConfig::default()),
-    }
+    let value = crate::app_config::load_or_migrate_ai_config(vault)?;
+    serde_json::from_value(value)
+        .map_err(|err| CoreError::Validation(format!("invalid AI configuration: {err}")))
 }
 
 fn secret_ref_label(api_key_ref: Option<&str>) -> Option<String> {
@@ -193,12 +181,28 @@ fn resolve_api_key(provider: &AiProviderConfig) -> Result<Option<String>, CoreEr
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         {
             let account = key_ref.strip_prefix("keyring:").unwrap_or(&provider.id);
-            let entry = keyring::Entry::new(KEYRING_SERVICE, account)
-                .map_err(|err| CoreError::Validation(format!("OS keychain unavailable: {err}")))?;
-            return entry
-                .get_password()
-                .map(Some)
-                .map_err(|_| CoreError::Validation("API key is not present in the OS keychain".into()));
+            if let Ok(entry) = keyring::Entry::new(app_paths::keyring_service(), account) {
+                if let Ok(secret) = entry.get_password() {
+                    return Ok(Some(secret));
+                }
+            }
+            if app_paths::keyring_service() != app_paths::legacy_keyring_service() {
+                if let Ok(legacy) =
+                    keyring::Entry::new(app_paths::legacy_keyring_service(), account)
+                {
+                    if let Ok(secret) = legacy.get_password() {
+                        if let Ok(current) =
+                            keyring::Entry::new(app_paths::keyring_service(), account)
+                        {
+                            let _ = current.set_password(&secret);
+                        }
+                        return Ok(Some(secret));
+                    }
+                }
+            }
+            return Err(CoreError::Validation(
+                "API key is not present in the OS keychain".into(),
+            ));
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
         {
@@ -219,7 +223,7 @@ pub fn set_ai_secret(provider_id: &str, secret: &str) -> Result<(), CoreError> {
     }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, provider_id)
+        let entry = keyring::Entry::new(app_paths::keyring_service(), provider_id)
             .map_err(|err| CoreError::Validation(format!("OS keychain unavailable: {err}")))?;
         entry
             .set_password(secret)
@@ -238,11 +242,14 @@ pub fn set_ai_secret(provider_id: &str, secret: &str) -> Result<(), CoreError> {
 pub fn delete_ai_secret(provider_id: &str) -> Result<(), CoreError> {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, provider_id)
+        let entry = keyring::Entry::new(app_paths::keyring_service(), provider_id)
             .map_err(|err| CoreError::Validation(format!("OS keychain unavailable: {err}")))?;
-        entry
-            .delete_credential()
-            .map_err(|err| CoreError::Validation(format!("could not delete API key: {err}")))?;
+        entry.delete_credential().map_err(|err| {
+            CoreError::Validation(format!("could not delete API key: {err}"))
+        })?;
+        if let Ok(legacy) = keyring::Entry::new(app_paths::legacy_keyring_service(), provider_id) {
+            let _ = legacy.delete_credential();
+        }
         Ok(())
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
@@ -257,10 +264,15 @@ pub fn delete_ai_secret(provider_id: &str) -> Result<(), CoreError> {
 pub fn ai_secret_status(provider_id: &str) -> bool {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        keyring::Entry::new(KEYRING_SERVICE, provider_id)
+        let current_present = keyring::Entry::new(app_paths::keyring_service(), provider_id)
             .ok()
             .and_then(|entry| entry.get_password().ok())
-            .is_some()
+            .is_some();
+        current_present
+            || keyring::Entry::new(app_paths::legacy_keyring_service(), provider_id)
+                .ok()
+                .and_then(|entry| entry.get_password().ok())
+                .is_some()
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {

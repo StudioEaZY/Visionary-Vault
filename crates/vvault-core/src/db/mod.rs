@@ -7,8 +7,8 @@ use rusqlite::{params, Connection, OpenFlags};
 use crate::CoreError;
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "7";
-const USER_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: &str = "8";
+const USER_VERSION: i64 = 8;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -282,6 +282,32 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
     if !table_has_column(conn, "entry_ai_knowledge", "source_hash")? {
         conn.execute_batch("ALTER TABLE entry_ai_knowledge ADD COLUMN source_hash TEXT;")?;
     }
+    if !table_has_column(conn, "roots", "storage_policy")? {
+        conn.execute_batch(
+            "ALTER TABLE roots ADD COLUMN storage_policy TEXT NOT NULL DEFAULT 'reference';",
+        )?;
+        conn.execute_batch(
+            "UPDATE roots SET storage_policy = 'shadow_guard' WHERE shadow_enabled = 1;",
+        )?;
+    }
+    if !table_has_column(conn, "roots", "cloud_provider")? {
+        conn.execute_batch("ALTER TABLE roots ADD COLUMN cloud_provider TEXT;")?;
+    }
+    if !table_has_column(conn, "entry_ai_knowledge", "asset_type")? {
+        conn.execute_batch(
+            "ALTER TABLE entry_ai_knowledge ADD COLUMN asset_type TEXT NOT NULL DEFAULT '';",
+        )?;
+    }
+    if !table_has_column(conn, "entry_ai_knowledge", "visible_text")? {
+        conn.execute_batch(
+            "ALTER TABLE entry_ai_knowledge ADD COLUMN visible_text TEXT NOT NULL DEFAULT '';",
+        )?;
+    }
+    if !table_has_column(conn, "entry_ai_knowledge", "detail_tier")? {
+        conn.execute_batch(
+            "ALTER TABLE entry_ai_knowledge ADD COLUMN detail_tier TEXT NOT NULL DEFAULT 'fast_4x4';",
+        )?;
+    }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS entry_field_visibility (
             entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
@@ -291,7 +317,63 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
          );
          CREATE INDEX IF NOT EXISTS idx_entries_source_external_id ON entries(source_external_id);
          CREATE INDEX IF NOT EXISTS idx_entries_shadow_missing ON entries(link_status, shadow_rel_path);
-         CREATE INDEX IF NOT EXISTS idx_entries_dup_hash ON entries(quick_hash_blake3, size_bytes);",
+         CREATE INDEX IF NOT EXISTS idx_entries_dup_hash ON entries(quick_hash_blake3, size_bytes);
+         CREATE TABLE IF NOT EXISTS entry_annotations (
+            id TEXT PRIMARY KEY,
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL DEFAULT 'region_note',
+            text TEXT NOT NULL DEFAULT '',
+            geometry_json TEXT NOT NULL DEFAULT '{}',
+            style_json TEXT NOT NULL DEFAULT '{}',
+            time_start_ms INTEGER,
+            time_end_ms INTEGER,
+            frame_index INTEGER,
+            frame_end INTEGER,
+            fps REAL,
+            page_index INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_entry_annotations_entry ON entry_annotations(entry_id);
+         CREATE TABLE IF NOT EXISTS entry_external_metadata (
+            entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+            exif_json TEXT NOT NULL DEFAULT '{}',
+            xmp_json TEXT NOT NULL DEFAULT '{}',
+            source_hash TEXT,
+            extracted_at TEXT,
+            error TEXT
+         );
+         CREATE TABLE IF NOT EXISTS shadow_conflicts (
+            entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+            reason TEXT NOT NULL,
+            details_json TEXT NOT NULL DEFAULT '{}',
+            detected_at TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS deletion_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            root_id INTEGER REFERENCES roots(id) ON DELETE SET NULL,
+            reason TEXT NOT NULL DEFAULT 'external_mass_delete',
+            status TEXT NOT NULL DEFAULT 'pending',
+            resolution TEXT,
+            created_at TEXT NOT NULL,
+            resolved_at TEXT
+         );
+         CREATE TABLE IF NOT EXISTS deletion_review_entries (
+            review_id INTEGER NOT NULL REFERENCES deletion_reviews(id) ON DELETE CASCADE,
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            original_path TEXT,
+            PRIMARY KEY (review_id, entry_id)
+         );",
+    )?;
+    conn.execute_batch(
+        "INSERT OR IGNORE INTO entry_annotations (
+            id, entry_id, kind, text, geometry_json, style_json,
+            time_start_ms, time_end_ms, frame_index, fps, created_at, updated_at
+         )
+         SELECT id, entry_id, 'region_note', text,
+                json_object('x', rect_x, 'y', rect_y, 'w', rect_w, 'h', rect_h),
+                '{}', time_start_ms, time_end_ms, frame_index, fps, created_at, created_at
+         FROM entry_comments;",
     )?;
     Ok(())
 }
@@ -363,21 +445,23 @@ fn refresh_entry_fts_inner(conn: &Connection, entry_id: i64) -> Result<(), CoreE
         return Ok(());
     };
 
-    let ai_row: Option<(String, String, String, String)> = conn
+    let ai_row: Option<(String, String, String, String, String, String)> = conn
         .query_row(
-            "SELECT summary, keywords_json, objects_json, style_mood FROM entry_ai_knowledge WHERE entry_id = ?1",
+            "SELECT summary, keywords_json, objects_json, style_mood,
+                    COALESCE(asset_type, ''), COALESCE(visible_text, '')
+             FROM entry_ai_knowledge WHERE entry_id = ?1",
             params![entry_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .ok();
-    let ai_knowledge_blob = if let Some((summary, kw_json, obj_json, style_mood)) = ai_row {
+    let ai_knowledge_blob = if let Some((summary, kw_json, obj_json, style_mood, asset_type, visible_text)) = ai_row {
         let kw = serde_json::from_str::<Vec<String>>(&kw_json)
             .unwrap_or_default()
             .join(" ");
         let obj = serde_json::from_str::<Vec<String>>(&obj_json)
             .unwrap_or_default()
             .join(" ");
-        format!("{summary} {kw} {obj} {style_mood}")
+        format!("{asset_type} {visible_text} {summary} {kw} {obj} {style_mood}")
     } else {
         ai_desc
     };

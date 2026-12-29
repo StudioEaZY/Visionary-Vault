@@ -869,6 +869,8 @@ pub fn query_vault(
                 let parsed = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
                 map.insert(k, parsed);
             }
+            let ai_config = crate::app_config::load_or_migrate_ai_config(vault)?;
+            map.insert(crate::app_config::AI_CONFIG_KEY.to_string(), ai_config);
             Ok(Value::Object(map))
         }
         VaultQueryOp::Themes => {
@@ -1013,10 +1015,6 @@ fn discover_vaults_and_presets() -> Value {
     let appdata = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));
-    let local_appdata = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".vvault"));
-
     let presets = vec![
         json!({
             "id": "documents",
@@ -1038,7 +1036,7 @@ fn discover_vaults_and_presets() -> Value {
         }),
     ];
 
-    let ghost_vault_dir = local_appdata.join("vVault").join("ghost_eagle_preview");
+    let ghost_vault_dir = crate::app_paths::ghost_vault_dir();
     let ghost_canon =
         fs::canonicalize(&ghost_vault_dir).unwrap_or_else(|_| ghost_vault_dir.clone());
 

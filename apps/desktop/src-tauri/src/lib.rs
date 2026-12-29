@@ -33,23 +33,7 @@ static ROOTS_REVISION: AtomicU64 = AtomicU64::new(0);
 const MAX_BUFFERED_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 
 fn crash_logs_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("USERPROFILE")
-                .or_else(|| std::env::var_os("HOME"))
-                .map(|h| PathBuf::from(h).join(".vvault"))
-        })
-        .unwrap_or_else(|| PathBuf::from("."));
-    if base
-        .file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|n| n == ".vvault")
-    {
-        base.join("logs")
-    } else {
-        base.join("vVault").join("logs")
-    }
+    vvault_core::app_paths::logs_dir()
 }
 
 fn write_crash_report(
@@ -1487,6 +1471,7 @@ fn build_empty_response(status: u16) -> Response<Vec<u8>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    vvault_core::app_paths::ensure_app_data_ready();
     // Clean up stale temporary Eagle ghost previews (>1h old) and leftover OCR temp PNGs.
     std::thread::spawn(|| {
         if let Some(app_root) = app_state_file().parent() {

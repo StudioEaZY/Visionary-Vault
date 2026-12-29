@@ -1,4 +1,6 @@
 mod ai;
+pub mod app_config;
+pub mod app_paths;
 pub mod db;
 pub mod dispatcher;
 pub mod eagle;

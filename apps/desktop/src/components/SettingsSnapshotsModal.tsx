@@ -1378,7 +1378,8 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   />
                 </div>
                 <PraxisText size="xs" color="secondary">
-                  Panics &amp; frontend errors log to <code>%LOCALAPPDATA%\vVault\logs\crash.log</code>.
+                  Panics &amp; frontend errors log to the channel-scoped
+                  <code>StudioEaZY.VisionaryVault\&lt;channel&gt;\logs\crash.log</code>.
                   Slow operations (&gt;250ms) and dispatcher stalls (&gt;5s) log to{' '}
                   <code>perf.log</code> in the same folder.
                 </PraxisText>

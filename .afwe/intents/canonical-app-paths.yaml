@@ -1,0 +1,19 @@
+id: canonical-app-paths
+title: Add canonical channel-aware AppData paths and legacy data migration
+statement: Create app_paths/app_config modules and route logs, models, ghost cache, and AI config through StudioEaZY.VisionaryVault channel folders with legacy migration.
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/handlers/semantic.rs
+  - apps/desktop/src-tauri/src/lib.rs
+from_turns:
+- t0028
+history:
+- turn: t0028
+  ts: 2026-12-29T17:34:31Z
+  statement: Create app_paths/app_config modules and route logs, models, ghost cache, and AI config through StudioEaZY.VisionaryVault channel folders with legacy migration.
+created: 2026-12-29T17:34:31Z
+updated: 2026-12-29T17:34:31Z
+task: task-t0028

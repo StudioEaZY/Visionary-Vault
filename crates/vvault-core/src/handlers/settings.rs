@@ -98,6 +98,15 @@ pub fn handle_settings_action(db: &mut Option<VaultDb>, action: SettingsAction) 
                 return Err(CoreError::Validation("setting key cannot be empty".into()));
             }
             let clean_key = key.trim();
+            if clean_key == crate::app_config::AI_CONFIG_KEY {
+                crate::app_config::save_ai_config_value(&value)?;
+                return Ok((
+                    json!({ "key": clean_key, "value": value, "scope": "user" }),
+                    StateDelta::default(),
+                    vec![],
+                    None,
+                ));
+            }
             if clean_key.starts_with("brain_tuning") && !cfg!(feature = "nightly") {
                 return Err(CoreError::Validation(
                     "search tuning is only available in Visionary Vault Dev nightly builds".into(),

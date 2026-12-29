@@ -23,7 +23,7 @@ if (isTauriRuntime()) {
   );
 }
 
-// Global frontend crash hooks -> persisted to %LOCALAPPDATA%\vVault\logs\crash.log
+// Global frontend crash hooks -> persisted to StudioEaZY.VisionaryVault/<channel>/logs.
 if (typeof window !== 'undefined') {
   window.addEventListener('error', (ev) => {
     const msg = ev.message || 'Uncaught window error';

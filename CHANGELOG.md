@@ -9,6 +9,9 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 
 - Canonical categorized backlog in [`docs/BACKLOG.md`](docs/BACKLOG.md).
 - Nightly release-note draft in [`docs/releases/nightly-0.5.0-dev.md`](docs/releases/nightly-0.5.0-dev.md).
+- User-scoped AI provider configuration under `StudioEaZY.VisionaryVault/<channel>/config/ai.json`, with one-time migration from legacy per-vault config and channel-scoped OS keyring entries.
+- Channel-scoped AppData folders for logs, local models, and the Eagle ghost cache; legacy `%LOCALAPPDATA%\vVault` models/logs migrate once and empty legacy folders are removed.
+- Vault schema v8 foundations: root storage policy/cloud hints, Markup annotations, external metadata, Shadow Guard conflicts, mass-deletion reviews, and AI knowledge `asset_type`/`visible_text`/`detail_tier` (the last two are also indexed in FTS5).
 
 ### Changed
 
@@ -22,6 +25,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 ### Fixed
 
 - AI update checking no longer offers nightly prereleases to normal builds.
+- AI providers no longer appear unconfigured just because the user switches vaults; provider settings are no longer stored inside an individual vault.
 - Documentation no longer reports implemented semantic search or the theme editor as missing.
 
 ## [0.1.0-alpha] - 2026-12-01

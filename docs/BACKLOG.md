@@ -18,7 +18,7 @@
 
 | ID | Priority | Status | Item | Acceptance |
 |---|---|---|---|---|
-| B1 | P0 | Open | **AI providers randomly appear unconfigured.** Provider config is currently stored per-vault. | Move provider/routing config to user-level storage; migrate all vault copies and legacy Gemini keys; namespace keyring entries by channel/provider; switching three vaults never drops a key. |
+| B1 | P0 | Done | **AI providers randomly appear unconfigured.** Provider config is currently stored per-vault. | Moved provider/routing config to `StudioEaZY.VisionaryVault/<channel>/config/ai.json`; legacy vault values migrate on first read; OS keyring entries are channel-scoped with legacy fallback; switching vaults keeps the same global configuration. |
 | B2 | P0 | Open | **Shadow Guard deactivation leaves vault shadows behind.** | Deactivation removes redundant vault links but preserves conflicts and recoverable missing-original shadows; conflicts stay visible for explicit resolution; reactivation restores missing links. Idempotent, tested. |
 | B3 | P0 | Open | **Timeline media keeps playing after leaving Inspector/Lightbox.** | Single media coordinator owns playback; unmount/context changes stop audio/video and dispose decoders. Auto-PiP only for Lightbox or Inspector-owner videos on backgrounding, with foreground restore and manual override. |
 | B4 | P1 | Open | **OKLab palettes are missing after attaching a folder to a new vault.** Palette generation is skipped when a thumbnail already exists. | Palette/hash jobs backfill independently of thumbnails, update facets immediately, and have pre-existing-thumbnail plus fresh-root tests. |
@@ -32,7 +32,7 @@
 |---|---|---|---|---|
 | R1 | P1 | Open | **Inspector multi-select repeats content and has no clear hierarchy.** | One ordered render: Details (`N items selected`), Organization, Notes (empty when differing with `Shared note applied to all N items`), Links, Fields & Relations, Move N items to Trash, then real Properties. No duplicate Organization/Notes/Links or fake Properties. |
 | R2 | P1 | Open | **AI Studio is awkward in multi-select and tag/folder suggestions are inconsistent.** | One **Organize with AI** flow favors existing tags/folders, returns existing/new consistently, works for selections, uses notes/thumbnails to save tokens, and **Describe** works for N items through manifest-validated contact sheets. |
-| R3 | P1 | Open | **Batch Vision Handoff needs high-signal tiers and live progress.** | `4x4 Fast`, `2x2 Detailed` default, `1x1 Deep`; upgrade-lower-tier option; richer non-redundant output; exact-N partial sheets; live progress/token/ETA, rolling preview, pause/cancel, per-sheet recovery. Detailed spec below. |
+| R3 | P1 | In progress | **Batch Vision Handoff needs high-signal tiers and live progress.** | Schema v8 now carries `asset_type`, `visible_text`, and `detail_tier`, and FTS indexes type/visible text. Tier prompt/pipeline and live progress UI remain. |
 | R4 | P1 | Open | **Lightbox light/custom themes are unreadable and background bleed is excessive.** | Semantic Lightbox matte/chrome/overlay/annotation tokens used everywhere; opaque media matte isolates media; AI themes and editor include valid high-contrast tokens; light/dark/custom previews pass checks. |
 | R5 | P1 | Open | **Lightbox annotation is limited to region comments.** | Full Markup tools (pin, rectangle, ellipse, arrow, freehand, text), styling, editing, and video timeline ranges with draggable in/out ranges; old comments migrate. |
 | R6 | P1 | Open | **Context menus duplicate actions and mix everyday with maintenance actions.** | Four quick-action tiles at top are not repeated below; only Trash and Send to Recycle Bin remain distinct alternatives. Ordered everyday/context/maintenance groups with separators and unique-ID tests. |
@@ -99,6 +99,7 @@ pipeline for bulk enrichment and Inspector selection descriptions:
 - Real AI provider integration and personalization toggle.
 - Context-menu search, gallery background menu, app-logo settings menu.
 - Earlier parity workstreams recorded in [PARITY_OVERHAUL.md](PARITY_OVERHAUL.md).
+- AppData/logs/models/ghost cache are now channel-scoped under `StudioEaZY.VisionaryVault`; legacy folders migrate once without touching vault directories.
 
 ## Implementation batches
 

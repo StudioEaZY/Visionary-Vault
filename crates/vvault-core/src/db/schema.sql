@@ -1,4 +1,4 @@
--- Visionary Vault SQLite WAL + FTS5 Schema (v1)
+-- Visionary Vault SQLite WAL + FTS5 Schema (v8)
 -- Zero-sidecar, multi-root, Discussion #1022 compliant relational schema.
 
 CREATE TABLE IF NOT EXISTS vault_meta (
@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS roots (
     watch_enabled INTEGER NOT NULL DEFAULT 1,
     shadow_enabled INTEGER NOT NULL DEFAULT 0,
     mirror_folders INTEGER NOT NULL DEFAULT 1,
+    storage_policy TEXT NOT NULL DEFAULT 'reference',
+    cloud_provider TEXT,
     ignore_globs TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'ok',
     created_at TEXT NOT NULL
@@ -210,6 +212,58 @@ CREATE TABLE IF NOT EXISTS entry_comments (
 
 CREATE INDEX IF NOT EXISTS idx_entry_comments_entry ON entry_comments(entry_id);
 
+CREATE TABLE IF NOT EXISTS entry_annotations (
+    id TEXT PRIMARY KEY,
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'region_note',
+    text TEXT NOT NULL DEFAULT '',
+    geometry_json TEXT NOT NULL DEFAULT '{}',
+    style_json TEXT NOT NULL DEFAULT '{}',
+    time_start_ms INTEGER,
+    time_end_ms INTEGER,
+    frame_index INTEGER,
+    frame_end INTEGER,
+    fps REAL,
+    page_index INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_entry_annotations_entry ON entry_annotations(entry_id);
+
+CREATE TABLE IF NOT EXISTS entry_external_metadata (
+    entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    exif_json TEXT NOT NULL DEFAULT '{}',
+    xmp_json TEXT NOT NULL DEFAULT '{}',
+    source_hash TEXT,
+    extracted_at TEXT,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS shadow_conflicts (
+    entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    reason TEXT NOT NULL,
+    details_json TEXT NOT NULL DEFAULT '{}',
+    detected_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS deletion_reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    root_id INTEGER REFERENCES roots(id) ON DELETE SET NULL,
+    reason TEXT NOT NULL DEFAULT 'external_mass_delete',
+    status TEXT NOT NULL DEFAULT 'pending',
+    resolution TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS deletion_review_entries (
+    review_id INTEGER NOT NULL REFERENCES deletion_reviews(id) ON DELETE CASCADE,
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    original_path TEXT,
+    PRIMARY KEY (review_id, entry_id)
+);
+
 CREATE TABLE IF NOT EXISTS salvage_palettes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
@@ -296,6 +350,9 @@ CREATE TABLE IF NOT EXISTS entry_ai_knowledge (
     keywords_json TEXT NOT NULL DEFAULT '[]',
     objects_json TEXT NOT NULL DEFAULT '[]',
     style_mood TEXT NOT NULL DEFAULT '',
+    asset_type TEXT NOT NULL DEFAULT '',
+    visible_text TEXT NOT NULL DEFAULT '',
+    detail_tier TEXT NOT NULL DEFAULT 'fast_4x4',
     source TEXT NOT NULL DEFAULT 'local',
     model_id TEXT NOT NULL DEFAULT '',
     confidence REAL NOT NULL DEFAULT 0.0,

@@ -117,18 +117,9 @@ const MODEL_PACKS: &[ModelPackSpec] = &[
     },
 ];
 
-/// Returns `%LOCALAPPDATA%\vVault\models` on Windows (or XDG/HOME fallback).
+/// Returns the canonical channel-scoped AppData models directory.
 pub fn default_models_dir() -> PathBuf {
-    if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(local_app_data).join("vVault").join("models");
-    }
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-        return PathBuf::from(xdg).join("vvault").join("models");
-    }
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        return PathBuf::from(home).join(".vvault").join("models");
-    }
-    std::env::temp_dir().join("vvault-models")
+    crate::app_paths::models_dir()
 }
 
 pub fn pack_dir(pack_id: &str) -> PathBuf {
