@@ -1,0 +1,18 @@
+id: lightbox-markup-ui
+title: Build full Lightbox Markup tools, editing, undo/redo, and temporal range handles
+statement: 'Batch 3G: build the Lightbox Markup experience on canonical annotations with pin/note/rectangle/ellipse/arrow/freehand/text tools, styling, selection/edit/delete, undo/redo, and timeline range visibility with draggable start/end handles.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/TimelineAnnotationBar.tsx
+from_turns:
+- t0040
+history:
+- turn: t0040
+  ts: 2026-12-29T22:00:36Z
+  statement: 'Batch 3G: build the Lightbox Markup experience on canonical annotations with pin/note/rectangle/ellipse/arrow/freehand/text tools, styling, selection/edit/delete, undo/redo, and timeline range visibility with draggable start/end handles.'
+created: 2026-12-29T22:00:36Z
+updated: 2026-12-29T22:00:36Z
+task: task-t0040

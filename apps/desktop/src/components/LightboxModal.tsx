@@ -1,15 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
+  Circle,
   Clock,
   Copy,
   Crop,
   Info,
-  MessageSquarePlus,
+  MapPin,
+  MousePointer2,
+  Pencil,
+  Redo2,
   RotateCcw,
+  Square,
+  StickyNote,
   Trash2,
+  Type,
+  Undo2,
   X,
   ZoomIn,
   ZoomOut,
@@ -24,12 +33,89 @@ import {
   PraxisToggleButton,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
+import type { EntryAnnotationDto, EntryAnnotationStyleDto } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
 import { classifyViewerMode, OfflineAssetViewer } from './renderers/OfflineAssetViewer';
 import { TimelineAnnotationBar } from './TimelineAnnotationBar';
 
 const RASTER_SELECTION_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg']);
+
+type MarkupTool =
+  | 'select'
+  | 'pin'
+  | 'note'
+  | 'rectangle'
+  | 'ellipse'
+  | 'arrow'
+  | 'freehand'
+  | 'text';
+
+type AnnotationKind = EntryAnnotationDto['kind'];
+
+interface MarkupHistoryEntry {
+  undo: () => Promise<boolean>;
+  redo: () => Promise<boolean>;
+}
+
+interface MarkupAnnotationInput {
+  kind: AnnotationKind;
+  text?: string;
+  geometry: Record<string, unknown>;
+  style?: EntryAnnotationStyleDto;
+  time_start_ms?: number | null;
+  time_end_ms?: number | null;
+  frame_index?: number | null;
+  frame_end?: number | null;
+  fps?: number | null;
+  page_index?: number | null;
+}
+
+interface MarkupUpdatePatch {
+  kind?: AnnotationKind;
+  text?: string;
+  geometry?: Record<string, unknown>;
+  style?: EntryAnnotationStyleDto;
+  time_start_ms?: number | null;
+  time_end_ms?: number | null;
+  clear_time_end?: boolean;
+}
+
+function annotationNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function annotationStyle(annotation: EntryAnnotationDto): Required<EntryAnnotationStyleDto> {
+  return {
+    color: annotation.style?.color ?? 'var(--vvault-lightbox-annotation, #ffb347)',
+    strokeWidth: annotation.style?.strokeWidth ?? 3,
+    opacity: annotation.style?.opacity ?? 1,
+    fontSize: annotation.style?.fontSize ?? 18,
+  };
+}
+
+function annotationStyleRecord(
+  style?: EntryAnnotationStyleDto,
+): Record<string, unknown> | undefined {
+  return style as unknown as Record<string, unknown> | undefined;
+}
+
+function annotationVisibleAt(annotation: EntryAnnotationDto, liveMs: number): boolean {
+  if (annotation.time_start_ms == null) return true;
+  const start = annotation.time_start_ms;
+  const end = annotation.time_end_ms;
+  if (end == null) return liveMs >= start - 150 && liveMs <= start + 600;
+  return liveMs >= start && liveMs <= end;
+}
+
+function formatAnnotationMs(ms: number): string {
+  const safe = Math.max(0, Math.round(ms));
+  const totalSec = Math.floor(safe / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  const tenths = Math.floor((safe % 1000) / 100);
+  return `${mins}:${String(secs).padStart(2, '0')}.${tenths}`;
+}
 
 const styles = stylex.create({
   backdrop: {
@@ -147,6 +233,62 @@ const styles = stylex.create({
     flexDirection: 'column',
     gap: '10px',
   },
+  markupPalette: {
+    position: 'absolute',
+    top: '12px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    zIndex: 40,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+    padding: '8px 10px',
+    borderRadius: '12px',
+    backgroundColor: 'var(--vvault-lightbox-panel, #1d212a)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'var(--vvault-lightbox-border, #343a47)',
+    boxShadow: '0 8px 30px rgba(0,0,0,0.35)',
+  },
+  markupRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    flexWrap: 'wrap',
+  },
+  annotationNote: {
+    position: 'absolute',
+    zIndex: 8,
+    maxWidth: '230px',
+    padding: '4px 7px',
+    borderRadius: '6px',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'color-mix(in srgb, var(--vvault-lightbox-annotation, #ffb347) 60%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--vvault-lightbox-matte, #0c0e13) 78%, transparent)',
+    color: 'var(--vvault-lightbox-overlay-text, #f5f7fb)',
+    fontSize: '12px',
+    lineHeight: 1.35,
+    whiteSpace: 'pre-wrap',
+    overflowWrap: 'anywhere',
+    cursor: 'pointer',
+    userSelect: 'none',
+  },
+  annotationPinDot: {
+    position: 'absolute',
+    zIndex: 9,
+    width: '14px',
+    height: '14px',
+    marginLeft: '-7px',
+    marginTop: '-7px',
+    borderRadius: '999px',
+    borderWidth: '2px',
+    borderStyle: 'solid',
+    borderColor: 'var(--vvault-lightbox-matte, #0c0e13)',
+    backgroundColor: 'var(--vvault-lightbox-annotation, #ffb347)',
+    boxShadow: '0 0 0 1px color-mix(in srgb, var(--vvault-lightbox-annotation, #ffb347) 70%, transparent)',
+    cursor: 'pointer',
+  },
   navBtnLeft: {
     position: 'absolute',
     left: '14px',
@@ -171,8 +313,9 @@ export const LightboxModal: React.FC = () => {
   const closeLightbox = useVaultStore((s) => s.closeLightbox);
   const selectEntry = useVaultStore((s) => s.selectEntry);
   const openLightbox = useVaultStore((s) => s.openLightbox);
-  const addComment = useVaultStore((s) => s.addComment);
-  const deleteComment = useVaultStore((s) => s.deleteComment);
+  const addAnnotation = useVaultStore((s) => s.addAnnotation);
+  const updateAnnotation = useVaultStore((s) => s.updateAnnotation);
+  const deleteAnnotation = useVaultStore((s) => s.deleteAnnotation);
   const addToast = useVaultStore((s) => s.addToast);
 
   const [zoom, setZoom] = useState(1);
@@ -184,7 +327,18 @@ export const LightboxModal: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement>(null);
   zoomRef.current = zoom;
   panRef.current = pan;
-  const [annotateMode, setAnnotateMode] = useState(false);
+  const [markupOpen, setMarkupOpen] = useState(false);
+  const [markupTool, setMarkupTool] = useState<MarkupTool>('select');
+  const [markupColor, setMarkupColor] = useState('#ffb347');
+  const [markupOpacity, setMarkupOpacity] = useState(1);
+  const [markupStrokeWidth, setMarkupStrokeWidth] = useState(3);
+  const [markupFontSize, setMarkupFontSize] = useState(18);
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
+  const [annotationEditText, setAnnotationEditText] = useState('');
+  const [annotationStartDraft, setAnnotationStartDraft] = useState('');
+  const [annotationEndDraft, setAnnotationEndDraft] = useState('');
+  const [markupUndoStack, setMarkupUndoStack] = useState<MarkupHistoryEntry[]>([]);
+  const [markupRedoStack, setMarkupRedoStack] = useState<MarkupHistoryEntry[]>([]);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectionDraft, setSelectionDraft] = useState<{
     x: number;
@@ -211,13 +365,19 @@ export const LightboxModal: React.FC = () => {
   const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
     null,
   );
-  const [pendingCommentRect, setPendingCommentRect] = useState<{
-    x: number;
-    y: number;
-    w: number;
-    h: number;
+  const [draftArrow, setDraftArrow] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
   } | null>(null);
-  const [commentText, setCommentText] = useState('');
+  const [draftFreehand, setDraftFreehand] = useState<Array<{ x: number; y: number }>>([]);
+  const [pendingMarkup, setPendingMarkup] = useState<{
+    kind: 'pin' | 'note' | 'text' | 'region_note';
+    geometry: { x: number; y: number; w?: number; h?: number };
+  } | null>(null);
+  const [pendingMarkupText, setPendingMarkupText] = useState('');
+  const annotateMode = markupTool !== 'select';
 
   const stageRef = useRef<HTMLDivElement>(null);
   const dragStartRef = useRef<{
@@ -255,9 +415,19 @@ export const LightboxModal: React.FC = () => {
     if (lightboxEntryId === null) return;
     setZoom(1);
     setPan({ x: 0, y: 0 });
-    setPendingCommentRect(null);
+    setPendingMarkup(null);
+    setPendingMarkupText('');
     setDraftRect(null);
-    setAnnotateMode(false);
+    setDraftArrow(null);
+    setDraftFreehand([]);
+    setMarkupTool('select');
+    setMarkupOpen(false);
+    setSelectedAnnotationId(null);
+    setAnnotationEditText('');
+    setAnnotationStartDraft('');
+    setAnnotationEndDraft('');
+    setMarkupUndoStack([]);
+    setMarkupRedoStack([]);
     setSelectionMode(false);
     setSelectionRect(null);
     setSelectionDraft(null);
@@ -379,10 +549,34 @@ export const LightboxModal: React.FC = () => {
           resetZoom();
         }
       }
+      if (markupOpen) {
+        const toolKeys: Record<string, MarkupTool> = {
+          v: 'select',
+          p: 'pin',
+          n: 'note',
+          r: 'rectangle',
+          e: 'ellipse',
+          a: 'arrow',
+          f: 'freehand',
+          t: 'text',
+        };
+        const tool = toolKeys[e.key.toLowerCase()];
+        if (tool) {
+          e.preventDefault();
+          e.stopPropagation();
+          setMarkupTool(tool);
+          setPendingMarkup(null);
+          if (tool !== 'select') {
+            setSelectionMode(false);
+            setSelectionRect(null);
+            setSelectionDraft(null);
+          }
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [lightboxEntryId, closeLightbox, stepAdjacent, applyZoomAt, resetZoom]);
+  }, [lightboxEntryId, closeLightbox, stepAdjacent, applyZoomAt, resetZoom, markupOpen]);
 
   useEffect(() => {
     if (lightboxEntryId === null) return;
@@ -424,6 +618,207 @@ export const LightboxModal: React.FC = () => {
       x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
       y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
     };
+  };
+
+  const annotations = detail?.annotations ?? [];
+  const visibleAnnotations = annotations.filter(
+    (annotation) => !isTimelineMedia || annotationVisibleAt(annotation, liveMediaMs),
+  );
+  const selectedAnnotation =
+    annotations.find((annotation) => annotation.id === selectedAnnotationId) ?? null;
+
+  const styleDefaults = (): EntryAnnotationStyleDto => ({
+    color: markupColor,
+    opacity: markupOpacity,
+    strokeWidth: markupStrokeWidth,
+    fontSize: markupFontSize,
+  });
+
+  const pushMarkupHistory = (entry: MarkupHistoryEntry) => {
+    setMarkupUndoStack((previous) => [...previous.slice(-79), entry]);
+    setMarkupRedoStack([]);
+  };
+
+  const createMarkupAnnotation = async (input: MarkupAnnotationInput) => {
+    if (!detail) return null;
+    const start =
+      input.time_start_ms !== undefined
+        ? input.time_start_ms
+        : isTimelineMedia
+          ? liveMediaMs
+          : null;
+    const duration = liveMediaDurationMs || detail.duration_ms || 0;
+    const end =
+      input.time_end_ms !== undefined
+        ? input.time_end_ms
+        : start !== null
+          ? Math.min(duration > 0 ? duration : start + 3000, start + 3000)
+          : null;
+    const style = { ...styleDefaults(), ...(input.style ?? {}) };
+    const snapshot: MarkupAnnotationInput = {
+      ...input,
+      text: input.text ?? '',
+      style,
+      time_start_ms: start,
+      time_end_ms: end,
+    };
+    const id = await addAnnotation(detail.id, {
+      ...snapshot,
+      style: annotationStyleRecord(snapshot.style),
+    });
+    if (!id) return null;
+    let currentId = id;
+    pushMarkupHistory({
+      undo: async () => {
+        await deleteAnnotation(detail.id, currentId);
+        return true;
+      },
+      redo: async () => {
+        const nextId = await addAnnotation(detail.id, {
+          ...snapshot,
+          style: annotationStyleRecord(snapshot.style),
+        });
+        if (!nextId) return false;
+        currentId = nextId;
+        setSelectedAnnotationId(nextId);
+        return true;
+      },
+    });
+    setSelectedAnnotationId(id);
+    setAnnotationEditText(snapshot.text ?? '');
+    setAnnotationStartDraft(start != null ? String(start) : '');
+    setAnnotationEndDraft(end != null ? String(end) : '');
+    return id;
+  };
+
+  const selectMarkupAnnotation = (annotation: EntryAnnotationDto | null) => {
+    setSelectedAnnotationId(annotation?.id ?? null);
+    setAnnotationEditText(annotation?.text ?? '');
+    setAnnotationStartDraft(
+      annotation?.time_start_ms != null
+        ? String(annotation.time_start_ms)
+        : isTimelineMedia
+          ? String(liveMediaMs)
+          : '',
+    );
+    setAnnotationEndDraft(
+      annotation?.time_end_ms != null ? String(annotation.time_end_ms) : '',
+    );
+    if (!annotation) return;
+    const style = annotationStyle(annotation);
+    setMarkupColor(style.color.startsWith('#') ? style.color : '#ffb347');
+    setMarkupOpacity(style.opacity);
+    setMarkupStrokeWidth(style.strokeWidth);
+    setMarkupFontSize(style.fontSize);
+  };
+
+  const updateMarkupAnnotation = async (
+    annotation: EntryAnnotationDto,
+    patch: MarkupUpdatePatch,
+  ) => {
+    if (!detail) return false;
+    const before: MarkupUpdatePatch = {};
+    if (Object.prototype.hasOwnProperty.call(patch, 'kind')) before.kind = annotation.kind;
+    if (Object.prototype.hasOwnProperty.call(patch, 'text')) before.text = annotation.text;
+    if (Object.prototype.hasOwnProperty.call(patch, 'geometry')) {
+      before.geometry = annotation.geometry;
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'style')) before.style = annotation.style;
+    if (Object.prototype.hasOwnProperty.call(patch, 'time_start_ms')) {
+      before.time_start_ms = annotation.time_start_ms ?? null;
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(patch, 'time_end_ms') ||
+      Object.prototype.hasOwnProperty.call(patch, 'clear_time_end')
+    ) {
+      if (annotation.time_end_ms == null) before.clear_time_end = true;
+      else before.time_end_ms = annotation.time_end_ms;
+    }
+    const normalizePatch = (value: MarkupUpdatePatch) => {
+      const { style, ...rest } = value;
+      return {
+        ...rest,
+        ...(style ? { style: annotationStyleRecord(style) } : {}),
+      };
+    };
+    const ok = await updateAnnotation(detail.id, annotation.id, normalizePatch(patch));
+    if (!ok) return false;
+    pushMarkupHistory({
+      undo: async () => updateAnnotation(detail.id, annotation.id, normalizePatch(before)),
+      redo: async () => updateAnnotation(detail.id, annotation.id, normalizePatch(patch)),
+    });
+    return true;
+  };
+
+  const deleteMarkupAnnotation = async (annotation: EntryAnnotationDto) => {
+    if (!detail) return;
+    const snapshot: MarkupAnnotationInput = {
+      kind: annotation.kind,
+      text: annotation.text,
+      geometry: annotation.geometry,
+      style: annotation.style,
+      time_start_ms: annotation.time_start_ms ?? null,
+      time_end_ms: annotation.time_end_ms ?? null,
+      frame_index: annotation.frame_index ?? null,
+      frame_end: annotation.frame_end ?? null,
+      fps: annotation.fps ?? null,
+      page_index: annotation.page_index ?? null,
+    };
+    let currentId = annotation.id;
+    await deleteAnnotation(detail.id, annotation.id);
+    pushMarkupHistory({
+      undo: async () => {
+        const nextId = await addAnnotation(detail.id, {
+          ...snapshot,
+          style: annotationStyleRecord(snapshot.style),
+        });
+        if (!nextId) return false;
+        currentId = nextId;
+        setSelectedAnnotationId(nextId);
+        return true;
+      },
+      redo: async () => {
+        await deleteAnnotation(detail.id, currentId);
+        return true;
+      },
+    });
+    if (selectedAnnotationId === annotation.id) {
+      setSelectedAnnotationId(null);
+      setAnnotationEditText('');
+      setAnnotationStartDraft('');
+      setAnnotationEndDraft('');
+    }
+  };
+
+  const undoMarkup = async () => {
+    const entry = markupUndoStack[markupUndoStack.length - 1];
+    if (!entry) return;
+    const ok = await entry.undo();
+    if (!ok) return;
+    setMarkupUndoStack((previous) => previous.slice(0, -1));
+    setMarkupRedoStack((previous) => [...previous, entry]);
+  };
+
+  const redoMarkup = async () => {
+    const entry = markupRedoStack[markupRedoStack.length - 1];
+    if (!entry) return;
+    const ok = await entry.redo();
+    if (!ok) return;
+    setMarkupRedoStack((previous) => previous.slice(0, -1));
+    setMarkupUndoStack((previous) => [...previous, entry]);
+  };
+
+  const submitPendingMarkup = async () => {
+    if (!pendingMarkup || !pendingMarkupText.trim()) return;
+    const id = await createMarkupAnnotation({
+      kind: pendingMarkup.kind,
+      text: pendingMarkupText.trim(),
+      geometry: pendingMarkup.geometry,
+    });
+    if (!id) return;
+    setPendingMarkupText('');
+    setPendingMarkup(null);
+    setMarkupTool('select');
   };
 
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -470,8 +865,12 @@ export const LightboxModal: React.FC = () => {
       setSelectionDraft({ x: norm.x, y: norm.y, w: 0, h: 0 });
       return;
     }
-    if (annotateMode) {
+    if (markupTool === 'rectangle' || markupTool === 'ellipse') {
       setDraftRect({ x: norm.x, y: norm.y, w: 0, h: 0 });
+    } else if (markupTool === 'arrow') {
+      setDraftArrow({ x1: norm.x, y1: norm.y, x2: norm.x, y2: norm.y });
+    } else if (markupTool === 'freehand') {
+      setDraftFreehand([{ x: norm.x, y: norm.y }]);
     }
   };
 
@@ -500,12 +899,29 @@ export const LightboxModal: React.FC = () => {
       const cur = toNormalizedStage(e.clientX, e.clientY);
       const sx = dragStartRef.current.normX;
       const sy = dragStartRef.current.normY;
-      setDraftRect({
-        x: Math.min(sx, cur.x),
-        y: Math.min(sy, cur.y),
-        w: Math.abs(cur.x - sx),
-        h: Math.abs(cur.y - sy),
-      });
+      if (markupTool === 'rectangle' || markupTool === 'ellipse') {
+        let w = Math.abs(cur.x - sx);
+        let h = Math.abs(cur.y - sy);
+        if (e.shiftKey) {
+          const side = Math.max(w, h);
+          w = side;
+          h = side;
+        }
+        setDraftRect({
+          x: cur.x < sx ? sx - w : sx,
+          y: cur.y < sy ? sy - h : sy,
+          w,
+          h,
+        });
+      } else if (markupTool === 'arrow') {
+        setDraftArrow({ x1: sx, y1: sy, x2: cur.x, y2: cur.y });
+      } else if (markupTool === 'freehand') {
+        setDraftFreehand((previous) => {
+          const last = previous[previous.length - 1];
+          if (last && Math.hypot(cur.x - last.x, cur.y - last.y) < 0.006) return previous;
+          return [...previous.slice(-3999), cur];
+        });
+      }
       return;
     }
     const nextPan = {
@@ -535,21 +951,40 @@ export const LightboxModal: React.FC = () => {
       setSelectionDraft(null);
       return;
     }
-    if (annotateMode && !wasPanning && draftRect && draftRect.w > 0.02 && draftRect.h > 0.02) {
-      setPendingCommentRect(draftRect);
-      setShowRail(true);
-      setRailTab('annotations');
+    if (annotateMode && !wasPanning) {
+      if (
+        (markupTool === 'rectangle' || markupTool === 'ellipse') &&
+        draftRect &&
+        draftRect.w > 0.01 &&
+        draftRect.h > 0.01
+      ) {
+        void createMarkupAnnotation({ kind: markupTool, geometry: draftRect });
+        setMarkupTool('select');
+      } else if (
+        markupTool === 'arrow' &&
+        draftArrow &&
+        Math.abs(draftArrow.x2 - draftArrow.x1) + Math.abs(draftArrow.y2 - draftArrow.y1) > 0.01
+      ) {
+        void createMarkupAnnotation({ kind: 'arrow', geometry: draftArrow });
+        setMarkupTool('select');
+      } else if (markupTool === 'freehand' && draftFreehand.length >= 2) {
+        void createMarkupAnnotation({ kind: 'freehand', geometry: { points: draftFreehand } });
+        setMarkupTool('select');
+      } else if (markupTool === 'pin' || markupTool === 'note' || markupTool === 'text') {
+        const start = dragStartRef.current;
+        if (!start || Math.hypot(e.clientX - start.x, e.clientY - start.y) < 6) {
+          const norm = toNormalizedStage(e.clientX, e.clientY);
+          setPendingMarkup({ kind: markupTool, geometry: norm });
+          setPendingMarkupText('');
+          setShowRail(true);
+          setRailTab('annotations');
+        }
+      }
     }
     dragStartRef.current = null;
     setDraftRect(null);
-  };
-
-  const submitPendingComment = async () => {
-    if (!detail || !pendingCommentRect || !commentText.trim()) return;
-    await addComment(detail.id, commentText.trim(), pendingCommentRect);
-    setCommentText('');
-    setPendingCommentRect(null);
-    setAnnotateMode(false);
+    setDraftArrow(null);
+    setDraftFreehand([]);
   };
 
   const selectionToCanvas = (): HTMLCanvasElement | null => {
@@ -637,6 +1072,53 @@ export const LightboxModal: React.FC = () => {
     }, 'image/png');
   };
 
+  const shapeAnnotations = visibleAnnotations.filter((annotation) =>
+    ['rectangle', 'ellipse', 'arrow', 'freehand', 'region_note'].includes(annotation.kind),
+  );
+  const labelAnnotations = visibleAnnotations.filter((annotation) =>
+    ['pin', 'note', 'text', 'region_note'].includes(annotation.kind),
+  );
+
+  const chooseMarkupTool = (tool: MarkupTool) => {
+    setMarkupOpen(true);
+    setMarkupTool(tool);
+    setPendingMarkup(null);
+    if (tool !== 'select') {
+      setSelectionMode(false);
+      setSelectionRect(null);
+      setSelectionDraft(null);
+    }
+  };
+
+  const applyCurrentStyleToSelected = async () => {
+    if (!selectedAnnotation) return;
+    const ok = await updateMarkupAnnotation(selectedAnnotation, {
+      style: styleDefaults(),
+    });
+    if (ok) addToast('Applied Markup style', 'success');
+  };
+
+  const saveSelectedAnnotationText = async () => {
+    if (!selectedAnnotation) return;
+    const ok = await updateMarkupAnnotation(selectedAnnotation, {
+      text: annotationEditText,
+    });
+    if (ok) addToast('Saved annotation text', 'success');
+  };
+
+  const saveSelectedAnnotationRange = async (start: number, end: number | null) => {
+    if (!selectedAnnotation) return;
+    const safeStart = Math.max(0, Math.round(start));
+    const safeEnd = end === null ? null : Math.max(safeStart, Math.round(end));
+    const ok = await updateMarkupAnnotation(selectedAnnotation, {
+      time_start_ms: safeStart,
+      ...(safeEnd === null
+        ? { clear_time_end: true }
+        : { time_end_ms: safeEnd, clear_time_end: false }),
+    });
+    if (ok) addToast('Updated annotation range', 'success');
+  };
+
   return (
     <div
       {...stylex.props(styles.backdrop)}
@@ -695,15 +1177,21 @@ export const LightboxModal: React.FC = () => {
                   onClick={resetZoom}
                 />
                 <PraxisToggleButton
-                  label="Annotate Region"
-                  icon={<MessageSquarePlus size={13} />}
-                  pressed={annotateMode}
+                  label="Markup"
+                  icon={<Pencil size={13} />}
+                  pressed={markupOpen}
                   onChange={(next) => {
-                    setAnnotateMode(next);
+                    setMarkupOpen(next);
+                    setMarkupTool('select');
                     if (next) {
                       setSelectionMode(false);
                       setSelectionRect(null);
                       setSelectionDraft(null);
+                    } else {
+                      setPendingMarkup(null);
+                      setDraftRect(null);
+                      setDraftArrow(null);
+                      setDraftFreehand([]);
                     }
                   }}
                 />
@@ -717,9 +1205,9 @@ export const LightboxModal: React.FC = () => {
                 onChange={(next) => {
                   setSelectionMode(next);
                   if (next) {
-                    setAnnotateMode(false);
+                    setMarkupTool('select');
                     setDraftRect(null);
-                    setPendingCommentRect(null);
+                    setPendingMarkup(null);
                     setZoom(1);
                     setPan({ x: 0, y: 0 });
                     setCroppedPreview(null);
@@ -730,7 +1218,7 @@ export const LightboxModal: React.FC = () => {
               />
             )}
             <PraxisToggleButton
-              label={`Panel (${detail?.comments.length ?? 0})`}
+              label={`Panel (${detail?.annotations.length ?? 0})`}
               icon={<Info size={13} />}
               pressed={showRail}
               onChange={setShowRail}
@@ -784,6 +1272,145 @@ export const LightboxModal: React.FC = () => {
             }
           }}
         >
+          {markupOpen && (
+            <div
+              {...stylex.props(styles.markupPalette)}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <div {...stylex.props(styles.markupRow)}>
+                <PraxisText size="xs" weight="semibold">
+                  Markup
+                </PraxisText>
+                <PraxisButton
+                  label="Select"
+                  variant={markupTool === 'select' ? 'primary' : 'ghost'}
+                  icon={<MousePointer2 size={12} />}
+                  onClick={() => chooseMarkupTool('select')}
+                />
+                <PraxisButton
+                  label="Pin"
+                  variant={markupTool === 'pin' ? 'primary' : 'ghost'}
+                  icon={<MapPin size={12} />}
+                  onClick={() => chooseMarkupTool('pin')}
+                />
+                <PraxisButton
+                  label="Note"
+                  variant={markupTool === 'note' ? 'primary' : 'ghost'}
+                  icon={<StickyNote size={12} />}
+                  onClick={() => chooseMarkupTool('note')}
+                />
+                <PraxisButton
+                  label="Rectangle"
+                  variant={markupTool === 'rectangle' ? 'primary' : 'ghost'}
+                  icon={<Square size={12} />}
+                  onClick={() => chooseMarkupTool('rectangle')}
+                />
+                <PraxisButton
+                  label="Ellipse"
+                  variant={markupTool === 'ellipse' ? 'primary' : 'ghost'}
+                  icon={<Circle size={12} />}
+                  onClick={() => chooseMarkupTool('ellipse')}
+                />
+                <PraxisButton
+                  label="Arrow"
+                  variant={markupTool === 'arrow' ? 'primary' : 'ghost'}
+                  icon={<ArrowUpRight size={12} />}
+                  onClick={() => chooseMarkupTool('arrow')}
+                />
+                <PraxisButton
+                  label="Freehand"
+                  variant={markupTool === 'freehand' ? 'primary' : 'ghost'}
+                  icon={<Pencil size={12} />}
+                  onClick={() => chooseMarkupTool('freehand')}
+                />
+                <PraxisButton
+                  label="Text"
+                  variant={markupTool === 'text' ? 'primary' : 'ghost'}
+                  icon={<Type size={12} />}
+                  onClick={() => chooseMarkupTool('text')}
+                />
+              </div>
+              <div {...stylex.props(styles.markupRow)}>
+                <PraxisText size="xs" color="secondary">
+                  Color
+                </PraxisText>
+                <input
+                  type="color"
+                  value={markupColor}
+                  aria-label="Markup color"
+                  onChange={(event) => setMarkupColor(event.target.value)}
+                  style={{ width: 32, height: 24, borderRadius: 4, padding: 0, border: 0 }}
+                />
+                <PraxisText size="xs" color="secondary">
+                  Opacity
+                </PraxisText>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={markupOpacity}
+                  aria-label="Markup opacity"
+                  onChange={(event) => setMarkupOpacity(Number(event.target.value))}
+                  style={{ width: 76 }}
+                />
+                <PraxisText size="xs" color="secondary">
+                  Stroke
+                </PraxisText>
+                <input
+                  type="number"
+                  min={1}
+                  max={40}
+                  value={markupStrokeWidth}
+                  aria-label="Markup stroke width"
+                  onChange={(event) =>
+                    setMarkupStrokeWidth(
+                      Math.max(1, Math.min(40, Number(event.target.value) || 1)),
+                    )
+                  }
+                  style={{ width: 46 }}
+                />
+                <PraxisText size="xs" color="secondary">
+                  Font
+                </PraxisText>
+                <input
+                  type="number"
+                  min={8}
+                  max={96}
+                  value={markupFontSize}
+                  aria-label="Markup font size"
+                  onChange={(event) =>
+                    setMarkupFontSize(
+                      Math.max(8, Math.min(96, Number(event.target.value) || 18)),
+                    )
+                  }
+                  style={{ width: 46 }}
+                />
+                {selectedAnnotation && (
+                  <PraxisButton
+                    label="Apply style"
+                    variant="secondary"
+                    onClick={() => void applyCurrentStyleToSelected()}
+                  />
+                )}
+                <PraxisIconButton
+                  size="sm"
+                  icon={<Undo2 size={13} />}
+                  ariaLabel="Undo markup change"
+                  isDisabled={markupUndoStack.length === 0}
+                  onClick={() => void undoMarkup()}
+                />
+                <PraxisIconButton
+                  size="sm"
+                  icon={<Redo2 size={13} />}
+                  ariaLabel="Redo markup change"
+                  isDisabled={markupRedoStack.length === 0}
+                  onClick={() => void redoMarkup()}
+                />
+              </div>
+            </div>
+          )}
+
           <div {...stylex.props(styles.navBtnLeft)}>
             <PraxisIconButton
               icon={<ChevronLeft size={16} />}
@@ -822,23 +1449,233 @@ export const LightboxModal: React.FC = () => {
               </PraxisText>
             )}
 
+            {!croppedPreview && shapeAnnotations.length > 0 && (
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  width: '100%',
+                  height: '100%',
+                  zIndex: 7,
+                  pointerEvents: 'none',
+                  overflow: 'visible',
+                }}
+              >
+                <defs>
+                  {shapeAnnotations
+                    .filter((annotation) => annotation.kind === 'arrow')
+                    .map((annotation) => (
+                      <marker
+                        key={annotation.id}
+                        id={`markup-arrow-${annotation.id}`}
+                        markerWidth="4"
+                        markerHeight="4"
+                        refX="3.5"
+                        refY="2"
+                        orient="auto"
+                        markerUnits="userSpaceOnUse"
+                      >
+                        <path
+                          d="M0,0 L4,2 L0,4 z"
+                          fill={annotationStyle(annotation).color}
+                        />
+                      </marker>
+                    ))}
+                </defs>
+                {shapeAnnotations.map((annotation) => {
+                  const style = annotationStyle(annotation);
+                  const selected = annotation.id === selectedAnnotationId;
+                  const interactive = markupTool === 'select';
+                  const geometry = annotation.geometry;
+                  const x = annotationNumber(geometry.x) * 100;
+                  const y = annotationNumber(geometry.y) * 100;
+                  const w = annotationNumber(geometry.w) * 100;
+                  const h = annotationNumber(geometry.h) * 100;
+                  const shared = {
+                    stroke: style.color,
+                    strokeWidth: style.strokeWidth,
+                    vectorEffect: 'non-scaling-stroke' as const,
+                    style: {
+                      pointerEvents: interactive ? ('auto' as const) : ('none' as const),
+                      cursor: interactive ? 'pointer' : undefined,
+                      filter: selected ? 'drop-shadow(0 0 2px #fff)' : undefined,
+                    },
+                    onPointerDown: interactive
+                      ? (event: React.PointerEvent<SVGElement>) => {
+                          event.stopPropagation();
+                          selectMarkupAnnotation(annotation);
+                        }
+                      : undefined,
+                  };
+                  if (annotation.kind === 'rectangle' || annotation.kind === 'region_note') {
+                    return (
+                      <rect
+                        key={annotation.id}
+                        x={x}
+                        y={y}
+                        width={Math.max(0, w)}
+                        height={Math.max(0, h)}
+                        fill={style.color}
+                        fillOpacity={annotation.kind === 'region_note' ? 0.16 : 0.08}
+                        opacity={style.opacity}
+                        {...shared}
+                      />
+                    );
+                  }
+                  if (annotation.kind === 'ellipse') {
+                    return (
+                      <ellipse
+                        key={annotation.id}
+                        cx={x + Math.max(0, w) / 2}
+                        cy={y + Math.max(0, h) / 2}
+                        rx={Math.max(0, w) / 2}
+                        ry={Math.max(0, h) / 2}
+                        fill={style.color}
+                        fillOpacity={0.08}
+                        opacity={style.opacity}
+                        {...shared}
+                      />
+                    );
+                  }
+                  if (annotation.kind === 'arrow') {
+                    return (
+                      <line
+                        key={annotation.id}
+                        x1={annotationNumber(geometry.x1) * 100}
+                        y1={annotationNumber(geometry.y1) * 100}
+                        x2={annotationNumber(geometry.x2) * 100}
+                        y2={annotationNumber(geometry.y2) * 100}
+                        markerEnd={`url(#markup-arrow-${annotation.id})`}
+                        strokeLinecap="round"
+                        opacity={style.opacity}
+                        {...shared}
+                      />
+                    );
+                  }
+                  const points = Array.isArray(geometry.points)
+                    ? (geometry.points as Array<Record<string, unknown>>)
+                    : [];
+                  return (
+                    <polyline
+                      key={annotation.id}
+                      points={points
+                        .map(
+                          (point) =>
+                            `${annotationNumber(point.x) * 100},${annotationNumber(point.y) * 100}`,
+                        )
+                        .join(' ')}
+                      fill="none"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity={style.opacity}
+                      {...shared}
+                    />
+                  );
+                })}
+              </svg>
+            )}
+
             {!croppedPreview &&
-              detail?.comments
-                .filter((c) => c.rect.width > 0 && c.rect.height > 0)
-                .map((c, idx) => (
-                <div
-                  key={c.id}
-                  {...stylex.props(styles.commentBox)}
-                  style={{
-                    left: `${c.rect.x * 100}%`,
-                    top: `${c.rect.y * 100}%`,
-                    width: `${c.rect.width * 100}%`,
-                    height: `${c.rect.height * 100}%`,
-                  }}
-                >
-                  <span {...stylex.props(styles.commentPin)}>#{idx + 1}</span>
-                </div>
-              ))}
+              labelAnnotations.map((annotation) => {
+                const style = annotationStyle(annotation);
+                const selected = annotation.id === selectedAnnotationId;
+                const interactive = markupTool === 'select';
+                const geometry = annotation.geometry;
+                const x = annotationNumber(geometry.x, 0.5) * 100;
+                const y = annotationNumber(geometry.y, 0.5) * 100;
+                const select = interactive
+                  ? (event: React.PointerEvent<HTMLDivElement>) => {
+                      event.stopPropagation();
+                      selectMarkupAnnotation(annotation);
+                    }
+                  : undefined;
+                if (annotation.kind === 'pin') {
+                  return (
+                    <React.Fragment key={annotation.id}>
+                      <div
+                        {...stylex.props(styles.annotationPinDot)}
+                        style={{
+                          left: `${x}%`,
+                          top: `${y}%`,
+                          backgroundColor: style.color,
+                          pointerEvents: interactive ? 'auto' : 'none',
+                          outline: selected ? '2px solid #fff' : undefined,
+                        }}
+                        onPointerDown={select}
+                      />
+                      {annotation.text && (
+                        <div
+                          {...stylex.props(styles.annotationNote)}
+                          style={{
+                            left: `${x}%`,
+                            top: `${y}%`,
+                            transform: 'translate(10px, 8px)',
+                            borderColor: style.color,
+                            opacity: style.opacity,
+                            pointerEvents: interactive ? 'auto' : 'none',
+                            outline: selected ? '1px solid #fff' : undefined,
+                          }}
+                          onPointerDown={select}
+                        >
+                          {annotation.text}
+                        </div>
+                      )}
+                    </React.Fragment>
+                  );
+                }
+                if (annotation.kind === 'note' || annotation.kind === 'region_note') {
+                  return (
+                    <div
+                      key={annotation.id}
+                      {...stylex.props(styles.annotationNote)}
+                      style={{
+                        left: `${x}%`,
+                        top: `${y}%`,
+                        transform:
+                          annotation.kind === 'region_note'
+                            ? 'translate(4px, 4px)'
+                            : 'translate(8px, 8px)',
+                        borderColor: style.color,
+                        opacity: style.opacity,
+                        pointerEvents: interactive ? 'auto' : 'none',
+                        outline: selected ? '1px solid #fff' : undefined,
+                      }}
+                      onPointerDown={select}
+                    >
+                      {annotation.text}
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={annotation.id}
+                    style={{
+                      position: 'absolute',
+                      left: `${x}%`,
+                      top: `${y}%`,
+                      zIndex: 8,
+                      maxWidth: '260px',
+                      color: style.color,
+                      opacity: style.opacity,
+                      fontSize: `${style.fontSize}px`,
+                      fontWeight: 600,
+                      lineHeight: 1.25,
+                      textShadow: '0 1px 3px rgba(0,0,0,0.65)',
+                      whiteSpace: 'pre-wrap',
+                      overflowWrap: 'anywhere',
+                      pointerEvents: interactive ? 'auto' : 'none',
+                      cursor: interactive ? 'pointer' : undefined,
+                      outline: selected ? '1px solid #fff' : undefined,
+                      outlineOffset: 2,
+                    }}
+                    onPointerDown={select}
+                  >
+                    {annotation.text || 'Text'}
+                  </div>
+                );
+              })}
 
             {!croppedPreview && (selectionDraft || selectionRect) && (
               <div
@@ -852,14 +1689,75 @@ export const LightboxModal: React.FC = () => {
               />
             )}
 
-            {(draftRect || pendingCommentRect) && (
+            {!croppedPreview && draftRect && (
               <div
                 {...stylex.props(styles.draftBox)}
                 style={{
-                  left: `${((draftRect ?? pendingCommentRect)!.x) * 100}%`,
-                  top: `${((draftRect ?? pendingCommentRect)!.y) * 100}%`,
-                  width: `${((draftRect ?? pendingCommentRect)!.w) * 100}%`,
-                  height: `${((draftRect ?? pendingCommentRect)!.h) * 100}%`,
+                  left: `${draftRect.x * 100}%`,
+                  top: `${draftRect.y * 100}%`,
+                  width: `${draftRect.w * 100}%`,
+                  height: `${draftRect.h * 100}%`,
+                }}
+              />
+            )}
+
+            {!croppedPreview && (draftArrow || draftFreehand.length > 0) && (
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  width: '100%',
+                  height: '100%',
+                  zIndex: 10,
+                  pointerEvents: 'none',
+                  overflow: 'visible',
+                }}
+              >
+                {draftArrow && (
+                  <line
+                    x1={draftArrow.x1 * 100}
+                    y1={draftArrow.y1 * 100}
+                    x2={draftArrow.x2 * 100}
+                    y2={draftArrow.y2 * 100}
+                    stroke={markupColor}
+                    strokeWidth={markupStrokeWidth}
+                    strokeDasharray="4 3"
+                    vectorEffect="non-scaling-stroke"
+                    strokeLinecap="round"
+                  />
+                )}
+                {draftFreehand.length > 0 && (
+                  <polyline
+                    points={draftFreehand
+                      .map((point) => `${point.x * 100},${point.y * 100}`)
+                      .join(' ')}
+                    fill="none"
+                    stroke={markupColor}
+                    strokeWidth={markupStrokeWidth}
+                    vectorEffect="non-scaling-stroke"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                )}
+              </svg>
+            )}
+
+            {!croppedPreview && pendingMarkup && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${pendingMarkup.geometry.x * 100}%`,
+                  top: `${pendingMarkup.geometry.y * 100}%`,
+                  width: 12,
+                  height: 12,
+                  borderRadius: '999px',
+                  backgroundColor: markupColor,
+                  transform: 'translate(-50%, -50%)',
+                  zIndex: 12,
+                  pointerEvents: 'none',
+                  boxShadow: '0 0 0 2px rgba(0,0,0,0.55)',
                 }}
               />
             )}
@@ -914,11 +1812,20 @@ export const LightboxModal: React.FC = () => {
                     }}
                   />
                   <PraxisButton
-                    label="Annotate Region"
+                    label="Region Note"
                     variant="secondary"
-                    icon={<MessageSquarePlus size={12} />}
+                    icon={<Pencil size={12} />}
                     onClick={() => {
-                      setPendingCommentRect(selectionRect);
+                      setPendingMarkup({
+                        kind: 'region_note',
+                        geometry: {
+                          x: selectionRect.x,
+                          y: selectionRect.y,
+                          w: selectionRect.w,
+                          h: selectionRect.h,
+                        },
+                      });
+                      setPendingMarkupText('');
                       setSelectionRect(null);
                       setSelectionMode(false);
                       setShowRail(true);
@@ -949,68 +1856,240 @@ export const LightboxModal: React.FC = () => {
         {showRail && railTab === 'annotations' && detail && (
           <div {...stylex.props(styles.commentsSide)}>
             <div style={{ display: 'flex', gap: 6 }}>
-              <PraxisButton label={`Annotations (${detail.comments.length})`} variant="primary" onClick={() => setRailTab('annotations')} />
+              <PraxisButton label={`Annotations (${detail.annotations.length})`} variant="primary" onClick={() => setRailTab('annotations')} />
               <PraxisButton label="Inspector" variant="ghost" onClick={() => setRailTab('inspector')} />
             </div>
             <PraxisText size="sm" weight="semibold">
-              Region Comments ({detail.comments.length})
+              Markup Annotations ({annotations.length})
             </PraxisText>
             <PraxisText type="supporting" size="xs">
-              Toggle &quot;Annotate Region&quot; and drag over any region on the asset canvas to pin spatial feedback.
+              Open Markup, choose a tool, then click or drag on the asset. Select an overlay or
+              list item to edit it.
             </PraxisText>
 
-            {pendingCommentRect && (
+            {pendingMarkup && (
               <PraxisSurface variant="elevated" padding="sm">
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <PraxisText size="xs" weight="semibold">
-                    New Region Pin
+                    New {pendingMarkup.kind.replace('_', ' ')} annotation
                   </PraxisText>
                   <PraxisTextInput
-                    value={commentText}
-                    onChange={setCommentText}
-                    onEnter={() => void submitPendingComment()}
-                    placeholder="Comment on this region..."
-                    ariaLabel="Region comment text"
+                    value={pendingMarkupText}
+                    onChange={setPendingMarkupText}
+                    onEnter={() => void submitPendingMarkup()}
+                    placeholder="Type annotation text..."
+                    ariaLabel="New annotation text"
                   />
                   <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
                     <PraxisButton
                       label="Cancel"
                       variant="ghost"
-                      onClick={() => setPendingCommentRect(null)}
+                      onClick={() => {
+                        setPendingMarkup(null);
+                        setPendingMarkupText('');
+                      }}
                     />
                     <PraxisButton
-                      label="Pin"
+                      label="Add"
                       variant="primary"
-                      onClick={() => void submitPendingComment()}
+                      onClick={() => void submitPendingMarkup()}
                     />
                   </div>
                 </div>
               </PraxisSurface>
             )}
 
-            {detail.comments.map((c, idx) => (
-              <PraxisSurface key={c.id} variant="panel" padding="sm">
-                <div {...stylex.props(sharedStyles.rowBetween)}>
-                  <PraxisBadge label={`#${idx + 1}`} variant="warning" />
-                  <PraxisIconButton
-                    size="sm"
-                    variant="ghost"
-                    icon={<Trash2 size={12} />}
-                    ariaLabel="Delete region comment"
-                    onClick={() => void deleteComment(detail.id, c.id)}
-                  />
-                </div>
-                <div style={{ marginTop: 6 }}>
-                  <PraxisText size="sm">{c.text}</PraxisText>
-                </div>
-              </PraxisSurface>
-            ))}
+            {annotations.length === 0 && (
+              <PraxisText size="xs" color="secondary">
+                No annotations yet.
+              </PraxisText>
+            )}
+
+            {annotations.map((annotation, idx) => {
+              const selected = annotation.id === selectedAnnotationId;
+              const temporal =
+                annotation.time_start_ms != null || annotation.time_end_ms != null;
+              return (
+                <PraxisSurface
+                  key={annotation.id}
+                  variant={selected ? 'elevated' : 'panel'}
+                  padding="sm"
+                >
+                  <div {...stylex.props(sharedStyles.rowBetween)}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <PraxisBadge
+                        label={`${idx + 1} · ${annotation.kind.replace('_', ' ')}`}
+                        variant={selected ? 'info' : 'warning'}
+                      />
+                      {temporal && (
+                        <PraxisBadge
+                          label={`${formatAnnotationMs(annotation.time_start_ms ?? 0)} → ${
+                            annotation.time_end_ms != null
+                              ? formatAnnotationMs(annotation.time_end_ms)
+                              : 'point'
+                          }`}
+                          variant="neutral"
+                        />
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <PraxisButton
+                        label={selected ? 'Selected' : 'Edit'}
+                        variant="ghost"
+                        onClick={() => selectMarkupAnnotation(annotation)}
+                      />
+                      <PraxisIconButton
+                        size="sm"
+                        variant="ghost"
+                        icon={<Trash2 size={12} />}
+                        ariaLabel={`Delete ${annotation.kind} annotation`}
+                        onClick={() => void deleteMarkupAnnotation(annotation)}
+                      />
+                    </div>
+                  </div>
+                  {selected ? (
+                    <>
+                      <div
+                        style={{
+                          marginTop: 6,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <PraxisTextInput
+                          value={annotationEditText}
+                          onChange={setAnnotationEditText}
+                          onEnter={() => void saveSelectedAnnotationText()}
+                          placeholder="Annotation text..."
+                          ariaLabel="Edit annotation text"
+                        />
+                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                          <PraxisButton
+                            label="Save text"
+                            variant="secondary"
+                            onClick={() => void saveSelectedAnnotationText()}
+                          />
+                        </div>
+                      </div>
+                      {(isTimelineMedia || temporal) && (
+                        <div
+                          style={{
+                            marginTop: 6,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                          }}
+                        >
+                          <PraxisText size="xs" weight="semibold">
+                            Temporal range
+                          </PraxisText>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                          >
+                            <input
+                              type="number"
+                              min={0}
+                              value={annotationStartDraft}
+                              onChange={(event) => setAnnotationStartDraft(event.target.value)}
+                              aria-label="Annotation start milliseconds"
+                              placeholder="start ms"
+                              style={{ width: 84 }}
+                            />
+                            <PraxisText size="xs" color="secondary">
+                              →
+                            </PraxisText>
+                            <input
+                              type="number"
+                              min={0}
+                              value={annotationEndDraft}
+                              onChange={(event) => setAnnotationEndDraft(event.target.value)}
+                              aria-label="Annotation end milliseconds"
+                              placeholder="end ms"
+                              style={{ width: 84 }}
+                            />
+                          </div>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {isTimelineMedia && (
+                              <PraxisButton
+                                label="Start at playhead"
+                                variant="ghost"
+                                onClick={() => setAnnotationStartDraft(String(liveMediaMs))}
+                              />
+                            )}
+                            {isTimelineMedia && (
+                              <PraxisButton
+                                label="End at playhead"
+                                variant="ghost"
+                                onClick={() => setAnnotationEndDraft(String(liveMediaMs))}
+                              />
+                            )}
+                            <PraxisButton
+                              label="Save range"
+                              variant="secondary"
+                              onClick={() => {
+                                const start = Number(annotationStartDraft);
+                                if (annotationStartDraft.trim() === '' || !Number.isFinite(start)) {
+                                  addToast('Enter a start time before saving the range', 'error');
+                                  return;
+                                }
+                                const end =
+                                  annotationEndDraft.trim() === ''
+                                    ? null
+                                    : Number(annotationEndDraft);
+                                if (end !== null && !Number.isFinite(end)) {
+                                  addToast('Enter a valid end time or leave it empty', 'error');
+                                  return;
+                                }
+                                void saveSelectedAnnotationRange(start, end);
+                              }}
+                            />
+                            <PraxisButton
+                              label="Clear end"
+                              variant="ghost"
+                              onClick={() => {
+                                setAnnotationEndDraft('');
+                                const start = Number(annotationStartDraft);
+                                if (Number.isFinite(start)) {
+                                  void saveSelectedAnnotationRange(start, null);
+                                }
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div style={{ marginTop: 6 }}>
+                      {annotation.text ? (
+                        <PraxisText size="sm">{annotation.text}</PraxisText>
+                      ) : (
+                        <PraxisText size="xs" color="secondary">
+                          No label
+                        </PraxisText>
+                      )}
+                    </div>
+                  )}
+                </PraxisSurface>
+              );
+            })}
           </div>
         )}
         {showRail && railTab === 'inspector' && detail && (
           <div {...stylex.props(styles.commentsSide)}>
             <div style={{ display: 'flex', gap: 6 }}>
-              <PraxisButton label={`Annotations (${detail.comments.length})`} variant="ghost" onClick={() => setRailTab('annotations')} />
+              <PraxisButton label={`Annotations (${detail.annotations.length})`} variant="ghost" onClick={() => setRailTab('annotations')} />
               <PraxisButton label="Inspector" variant="primary" onClick={() => setRailTab('inspector')} />
             </div>
             <PraxisText size="sm" weight="semibold">
@@ -1084,22 +2163,31 @@ export const LightboxModal: React.FC = () => {
           <TimelineAnnotationBar
             durationMs={liveMediaDurationMs || detail.duration_ms || 60_000}
             liveCurrentMs={liveMediaMs}
-            comments={detail.comments}
+            annotations={annotations}
             onAdd={async (payload) => {
-              await addComment(
-                detail.id,
-                payload.text,
-                { x: 0, y: 0, w: 0, h: 0 },
-                {
-                  time_start_ms: payload.time_start_ms,
-                  time_end_ms: payload.time_end_ms ?? null,
-                  frame_index: payload.frame_index ?? null,
-                  fps: payload.fps ?? null,
-                },
-              );
+              await createMarkupAnnotation({
+                kind: 'note',
+                text: payload.text,
+                geometry: { x: 0.5, y: 0.5 },
+                time_start_ms: payload.time_start_ms,
+                time_end_ms: payload.time_end_ms ?? null,
+                frame_index: payload.frame_index ?? null,
+                fps: payload.fps ?? null,
+              });
             }}
-            onDelete={async (commentId) => {
-              await deleteComment(detail.id, commentId);
+            onUpdateRange={async (annotationId, startMs, endMs) => {
+              const annotation = annotations.find((item) => item.id === annotationId);
+              if (!annotation) return;
+              await updateMarkupAnnotation(annotation, {
+                time_start_ms: startMs,
+                ...(endMs === null
+                  ? { clear_time_end: true }
+                  : { time_end_ms: endMs, clear_time_end: false }),
+              });
+            }}
+            onDelete={async (annotationId) => {
+              const annotation = annotations.find((item) => item.id === annotationId);
+              if (annotation) await deleteMarkupAnnotation(annotation);
             }}
             onTogglePlay={() => {
               const media = viewportRef.current?.querySelector('video, audio') as

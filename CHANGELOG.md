@@ -21,6 +21,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Batch Describe selection through exact-manifest contact sheets with cached AI knowledge reuse, fast/detailed/deep tiers, and per-item or all-note append controls.
 - Unified Organize with AI for tag and folder suggestions, with existing-first matching, stored AI context reuse, explicit New/Existing labels, per-item/suggestion/all apply, and safe nested-path creation for new folder suggestions.
 - Canonical Markup annotation storage/API for pin, note, rectangle, ellipse, arrow, freehand, and text with temporal ranges; legacy comment operations remain compatible and entry details now expose annotations.
+- Lightbox Markup workspace with full drawing-tool palette, shape overlays, inline labels, style controls, text/range editing, delete, undo/redo, and timeline ranges with draggable start/end handles and playhead-based visibility.
 - Reusable action-toast host with Undo actions, persistent error toasts, hover/focus pause, and ARIA status/alert semantics; folder creation exposes the first Undo action.
 
 ### Changed
