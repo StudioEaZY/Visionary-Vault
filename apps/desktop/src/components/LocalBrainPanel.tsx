@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   Cpu,
@@ -23,6 +23,26 @@ import { useVaultStore } from '../store/vaultStore';
 
 type RamPreset = 'ultra_light_4gb' | 'balanced_8gb';
 type OcrEngineId = 'winrt' | 'paddleocr-onnx';
+type VisionTier = 'fast_4x4' | 'detailed_2x2' | 'deep_1x1';
+
+interface CloudEnrichPreview {
+  entry_id: number;
+  title: string;
+  asset_type: string;
+  summary: string;
+  visible_text: string;
+}
+
+interface CloudEnrichProgress {
+  total: number;
+  totalSheets: number;
+  enriched: number;
+  sheetsSent: number;
+  tokens: number;
+  elapsedMs: number;
+  feed: CloudEnrichPreview[];
+  lastError: string | null;
+}
 
 interface ModelPackStatus {
   id: string;
@@ -116,6 +136,10 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
   const [autoIndex, setAutoIndex] = useState(true);
   const [cloudMaxImages, setCloudMaxImages] = useState(1000);
   const [cloudMaxTokens, setCloudMaxTokens] = useState(5000000);
+  const [cloudTier, setCloudTier] = useState<VisionTier>('detailed_2x2');
+  const [cloudUpgradeLower, setCloudUpgradeLower] = useState(false);
+  const [cloudProgress, setCloudProgress] = useState<CloudEnrichProgress | null>(null);
+  const cloudCancelRef = useRef(false);
   const [cloudEstimate, setCloudEstimate] = useState<{
     candidate_count: number;
     sheet_count: number;
@@ -374,6 +398,8 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
       }>('ai.cloud_enrich_estimate', {
         max_images: Math.max(1, Math.min(50000, cloudMaxImages)),
         only_sparse: false,
+        detail_tier: cloudTier,
+        upgrade_lower_tier: cloudUpgradeLower,
       });
       setCloudEstimate(res);
     } catch (err) {
@@ -385,21 +411,82 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
 
   const handleCloudEnrich = async () => {
     setCloudBusy(true);
+    setCloudProgress(null);
+    cloudCancelRef.current = false;
     try {
-      const res = await vaultTransport.query<{
-        enriched_count?: number;
-        sheets_sent?: number;
-        estimated_tokens_used?: number;
-      }>('ai.cloud_enrich_batch', {
+      const estimate = await vaultTransport.query<{
+        candidate_count: number;
+        sheet_count: number;
+        grid: string;
+        estimated_tokens: number;
+        tokens_per_image_est: number;
+      }>('ai.cloud_enrich_estimate', {
         max_images: Math.max(1, Math.min(50000, cloudMaxImages)),
-        max_tokens: Math.max(500, Math.min(50000000, cloudMaxTokens)),
         only_sparse: false,
+        detail_tier: cloudTier,
+        upgrade_lower_tier: cloudUpgradeLower,
       });
+      setCloudEstimate({
+        ...estimate,
+      });
+      const total = estimate.candidate_count;
+      const started = Date.now();
+      let enriched = 0;
+      let sheetsSent = 0;
+      let tokens = 0;
+      let failures = 0;
+      let feed: CloudEnrichPreview[] = [];
+      const publish = (lastError: string | null = null) => {
+        setCloudProgress({
+          total,
+          totalSheets: estimate.sheet_count,
+          enriched,
+          sheetsSent,
+          tokens,
+          elapsedMs: Date.now() - started,
+          feed: [...feed].slice(0, 4),
+          lastError,
+        });
+      };
+      publish();
+      while (!cloudCancelRef.current && enriched < total) {
+        try {
+          const remainingBudget = Math.max(500, cloudMaxTokens - tokens);
+          const res = await vaultTransport.query<{
+            enriched_count?: number;
+            sheets_sent?: number;
+            estimated_tokens_used?: number;
+            enriched_items?: CloudEnrichPreview[];
+          }>('ai.cloud_enrich_batch', {
+            max_images: Math.max(1, Math.min(50000, cloudMaxImages)),
+            max_tokens: Math.min(50000000, remainingBudget),
+            only_sparse: false,
+            detail_tier: cloudTier,
+            upgrade_lower_tier: cloudUpgradeLower,
+            max_sheets: 1,
+          });
+          const got = res.enriched_count ?? 0;
+          const sent = res.sheets_sent ?? 0;
+          tokens += res.estimated_tokens_used ?? 0;
+          enriched += got;
+          sheetsSent += sent;
+          failures = 0;
+          if (res.enriched_items?.length) {
+            feed = [...res.enriched_items, ...feed].slice(0, 4);
+          }
+          publish();
+          if (sent === 0 || got === 0) break;
+        } catch (err) {
+          failures += 1;
+          publish(err instanceof Error ? err.message : String(err));
+          if (failures >= 3) break;
+        }
+      }
+      const paused = cloudCancelRef.current;
       addToast(
-        `Enriched ${res.enriched_count ?? 0} asset(s) across ${res.sheets_sent ?? 0} sheet(s) (~${res.estimated_tokens_used ?? 0} tokens)`,
-        'success',
+        `${paused ? 'Paused' : 'Finished'} after enriching ${enriched} asset(s) across ${sheetsSent} sheet(s) (~${tokens} tokens)`,
+        paused ? 'info' : 'success',
       );
-      setCloudEstimate(null);
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -622,7 +709,7 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
       >
         <div {...stylex.props(styles.rowBetween)}>
           <PraxisText size="xs" weight="semibold">
-            Batch Vision Handoff (4x4 Contact Sheets)
+            Batch Vision Handoff (High-Signal Tiers)
           </PraxisText>
           <div {...stylex.props(styles.rowCompact)}>
             {cloudEstimate?.route && (
@@ -635,14 +722,50 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
                 variant={cloudEstimate.route.local ? 'success' : 'info'}
               />
             )}
-            <PraxisBadge label="~70 tok / image" variant="neutral" />
+            <PraxisBadge
+              label={
+                cloudTier === 'deep_1x1'
+                  ? '~700 tok / image'
+                  : cloudTier === 'detailed_2x2'
+                    ? '~260 tok / image'
+                    : '~70 tok / image'
+              }
+              variant="neutral"
+            />
           </div>
         </div>
         <PraxisText size="xs" color="secondary">
-          Packs up to 16 cached thumbnails per 1024x1024 contact sheet using your configured Vision
-          route (cloud API or local Ollama/LM Studio). Already-enriched files are skipped until
-          modified or cleared.
+          Packs cached thumbnails into 1024x1024 contact sheets using your configured Vision route.
+          Detailed 2x2 is the default for sharper text/UI reading; Fast 4x4 and Deep 1x1 are
+          available. Already-enriched files are skipped until modified, cleared, or explicitly
+          upgraded from a lower tier.
         </PraxisText>
+        <PraxisSegmented<VisionTier>
+          ariaLabel="Vision enrichment detail tier"
+          value={cloudTier}
+          onChange={(value) => {
+            setCloudTier(value);
+            setCloudEstimate(null);
+          }}
+          options={[
+            { value: 'fast_4x4', label: '4x4 Fast' },
+            { value: 'detailed_2x2', label: '2x2 Detailed' },
+            { value: 'deep_1x1', label: '1x1 Deep' },
+          ]}
+        />
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={cloudUpgradeLower}
+            onChange={(e) => {
+              setCloudUpgradeLower(e.target.checked);
+              setCloudEstimate(null);
+            }}
+          />
+          <PraxisText size="xs" color="secondary">
+            Upgrade lower-tier rows
+          </PraxisText>
+        </label>
         <div {...stylex.props(styles.rowCompact)}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5 }}>
             <span style={{ color: praxisVars.textSecondary }}>Max Images</span>
@@ -701,6 +824,16 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
             isDisabled={!vaultOpen || cloudBusy || (cloudEstimate !== null && cloudEstimate.candidate_count === 0)}
             onClick={() => void handleCloudEnrich()}
           />
+          {cloudBusy && cloudProgress && (
+            <PraxisButton
+              label="Pause / Cancel"
+              variant="secondary"
+              icon={<Pause size={12} />}
+              onClick={() => {
+                cloudCancelRef.current = true;
+              }}
+            />
+          )}
         </div>
         {cloudEstimate && (
           <PraxisText size="xs" color="secondary">
@@ -708,6 +841,75 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
             {cloudEstimate.sheet_count} sheet(s) ({cloudEstimate.grid}), estimated ~
             {cloudEstimate.estimated_tokens.toLocaleString()} tokens.
           </PraxisText>
+        )}
+        {cloudProgress && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              padding: 8,
+              borderRadius: 7,
+              border: `1px solid ${praxisVars.borderSubtle}`,
+              backgroundColor: praxisVars.surfaceInset,
+            }}
+          >
+            <div
+              style={{
+                height: 6,
+                borderRadius: 999,
+                backgroundColor: praxisVars.surfaceElevated,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  height: '100%',
+                  width: `${cloudProgress.total > 0 ? Math.min(100, (cloudProgress.enriched / cloudProgress.total) * 100) : 0}%`,
+                  backgroundColor: praxisVars.accentPrimary,
+                  transition: 'width 200ms ease',
+                }}
+              />
+            </div>
+            <PraxisText size="xs" color="secondary">
+              {cloudProgress.enriched} / {cloudProgress.total} enriched · Sheet{' '}
+              {Math.min(cloudProgress.totalSheets, cloudProgress.sheetsSent)} of{' '}
+              {cloudProgress.totalSheets} · {(cloudProgress.elapsedMs / 1000).toFixed(1)}s · ~
+              {cloudProgress.tokens.toLocaleString()} tokens
+            </PraxisText>
+            {cloudProgress.lastError && (
+              <PraxisText size="xs" color="secondary">
+                Sheet error: {cloudProgress.lastError}
+              </PraxisText>
+            )}
+            {cloudProgress.feed.map((item, index) => (
+              <div
+                key={`${item.entry_id}-${index}`}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 2,
+                  paddingTop: 4,
+                  borderTop: index > 0 ? `1px solid ${praxisVars.borderSubtle}` : undefined,
+                }}
+              >
+                <div {...stylex.props(styles.rowCompact)}>
+                  <PraxisText size="xs" weight="semibold">
+                    {item.title || `Entry #${item.entry_id}`}
+                  </PraxisText>
+                  {item.asset_type && <PraxisBadge label={item.asset_type} variant="info" />}
+                </div>
+                {item.visible_text && (
+                  <PraxisText size="xs" color="secondary" maxLines={1}>
+                    Text: {item.visible_text}
+                  </PraxisText>
+                )}
+                <PraxisText size="xs" color="secondary" maxLines={2}>
+                  {item.summary}
+                </PraxisText>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 

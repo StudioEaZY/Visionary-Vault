@@ -394,6 +394,10 @@ pub enum AiQuery {
         max_images: Option<u32>,
         #[serde(default)]
         only_sparse: Option<bool>,
+        #[serde(default)]
+        detail_tier: Option<String>,
+        #[serde(default)]
+        upgrade_lower_tier: Option<bool>,
     },
     CloudEnrichBatch {
         #[serde(default)]
@@ -408,6 +412,12 @@ pub enum AiQuery {
         provider_id: Option<String>,
         #[serde(default)]
         model: Option<String>,
+        #[serde(default)]
+        detail_tier: Option<String>,
+        #[serde(default)]
+        upgrade_lower_tier: Option<bool>,
+        #[serde(default)]
+        max_sheets: Option<u32>,
     },
 }
 

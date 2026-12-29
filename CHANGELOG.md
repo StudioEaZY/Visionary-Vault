@@ -17,6 +17,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Shared media playback coordinator for gallery hover, Inspector, and Lightbox; competing audio/video pauses and active Lightbox/Inspector videos can auto-enter Picture-in-Picture when VVault backgrounds, restoring on focus unless manually dismissed.
 - Inline vault-tree folder creation: new folders start as `NewFolder` in edit mode and commit with Enter/blur or cancel with Escape; the old New Folder dialog is removed.
 - Rebuilt multi-select Inspector into one non-duplicated sequence: Details, Organization, Notes, Links, Custom Fields/Relations, Move to Trash, then real aggregate Properties.
+- Batch Vision Handoff tiers: `4x4 Fast`, `2x2 Detailed` default, `1x1 Deep`, upgrade-lower-tier option, non-redundant `asset_type`/`visible_text`/type/style output, and sheet-by-sheet live progress with pause/cancel, token tracking, and rolling enriched previews.
 
 ### Changed
 

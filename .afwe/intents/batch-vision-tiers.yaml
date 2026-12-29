@@ -1,0 +1,19 @@
+id: batch-vision-tiers
+title: Add tiered contact sheets, high-signal AI knowledge, and chunked live progress UI
+statement: 'Batch 3B: upgrade Batch Vision Handoff with selectable tiers, high-signal schema/prompt, upgrade-lower-tier, and live chunked progress UI.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/messages.rs
+  - apps/desktop/src/components/LocalBrainPanel.tsx
+from_turns:
+- t0035
+history:
+- turn: t0035
+  ts: 2026-12-29T21:26:31Z
+  statement: 'Batch 3B: upgrade Batch Vision Handoff with selectable tiers, high-signal schema/prompt, upgrade-lower-tier, and live chunked progress UI.'
+created: 2026-12-29T21:26:31Z
+updated: 2026-12-29T21:26:31Z
+task: task-t0035

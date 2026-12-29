@@ -100,6 +100,42 @@ impl Default for AiConfig {
     }
 }
 
+#[cfg(test)]
+mod vision_tier_tests {
+    use super::*;
+
+    #[test]
+    fn vision_tiers_produce_1024_square_sheets_and_default_to_detailed_2x2() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vvault_vision_tier_{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut items = Vec::new();
+        for idx in 0..3 {
+            let path = dir.join(format!("tile-{idx}.png"));
+            image::RgbImage::from_pixel(32, 32, image::Rgb([40 + idx as u8 * 30, 90, 160]))
+                .save(&path)
+                .unwrap();
+            items.push((idx as i64, format!("Tile {idx}"), path));
+        }
+        assert_eq!(parse_vision_tier(None).key, "detailed_2x2");
+        assert_eq!(parse_vision_tier(Some("fast_4x4")).grid, 4);
+        assert_eq!(parse_vision_tier(Some("deep_1x1")).cell, 1024);
+        assert!(vision_tier_rank("deep_1x1") > vision_tier_rank("detailed_2x2"));
+        assert!(vision_tier_rank("detailed_2x2") > vision_tier_rank("fast_4x4"));
+        for tier in [FAST_4X4, DETAILED_2X2, DEEP_1X1] {
+            let jpeg = build_contact_sheet_jpeg(&items, tier).unwrap();
+            let decoded = image::load_from_memory(&jpeg).unwrap();
+            assert_eq!(decoded.width(), 1024, "tier {}", tier.key);
+            assert_eq!(decoded.height(), 1024, "tier {}", tier.key);
+            assert_eq!(tier.grid * tier.cell, 1024, "tier {}", tier.key);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 fn default_protocol() -> String {
     "openai_compatible".to_string()
 }
@@ -1190,17 +1226,76 @@ fn draw_cell_badge(canvas: &mut image::RgbImage, ox: u32, oy: u32, num: usize) {
     }
 }
 
-fn build_contact_sheet_jpeg(items: &[(i64, String, std::path::PathBuf)]) -> Result<Vec<u8>, CoreError> {
+#[derive(Clone, Copy)]
+struct VisionTier {
+    key: &'static str,
+    grid: u32,
+    cell: u32,
+    tokens_per_image: usize,
+    overhead: usize,
+    rank: u8,
+}
+
+const FAST_4X4: VisionTier = VisionTier {
+    key: "fast_4x4",
+    grid: 4,
+    cell: 256,
+    tokens_per_image: 70,
+    overhead: 180,
+    rank: 1,
+};
+const DETAILED_2X2: VisionTier = VisionTier {
+    key: "detailed_2x2",
+    grid: 2,
+    cell: 512,
+    tokens_per_image: 260,
+    overhead: 240,
+    rank: 2,
+};
+const DEEP_1X1: VisionTier = VisionTier {
+    key: "deep_1x1",
+    grid: 1,
+    cell: 1024,
+    tokens_per_image: 700,
+    overhead: 220,
+    rank: 3,
+};
+
+fn parse_vision_tier(raw: Option<&str>) -> VisionTier {
+    match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "fast_4x4" | "4x4" | "fast" => FAST_4X4,
+        "deep_1x1" | "1x1" | "deep" => DEEP_1X1,
+        _ => DETAILED_2X2,
+    }
+}
+
+fn vision_tier_rank(raw: &str) -> u8 {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "fast_4x4" | "4x4" | "fast" => 1,
+        "detailed_2x2" | "2x2" | "detailed" => 2,
+        "deep_1x1" | "1x1" | "deep" => 3,
+        _ => 0,
+    }
+}
+
+fn build_contact_sheet_jpeg(
+    items: &[(i64, String, std::path::PathBuf)],
+    tier: VisionTier,
+) -> Result<Vec<u8>, CoreError> {
     use image::imageops::FilterType;
-    let cell = 256u32;
-    let mut sheet = image::RgbImage::from_pixel(cell * 4, cell * 4, image::Rgb([20, 22, 28]));
-    for (idx, (_eid, _title, path)) in items.iter().take(16).enumerate() {
-        let col = (idx % 4) as u32;
-        let row = (idx / 4) as u32;
+    let cell = tier.cell;
+    let grid = tier.grid;
+    let mut sheet =
+        image::RgbImage::from_pixel(cell * grid, cell * grid, image::Rgb([20, 22, 28]));
+    let filter = if grid == 4 { FilterType::Triangle } else { FilterType::Lanczos3 };
+    for (idx, (_eid, _title, path)) in items.iter().take((grid * grid) as usize).enumerate() {
+        let col = (idx as u32) % grid;
+        let row = (idx as u32) / grid;
         let ox = col * cell;
         let oy = row * cell;
         if let Ok(img) = image::open(path) {
-            let resized = img.resize(cell - 8, cell - 8, FilterType::Triangle).to_rgb8();
+            let inset = if grid == 1 { 0 } else { 8 };
+            let resized = img.resize(cell - inset, cell - inset, filter).to_rgb8();
             let dx = ox + (cell - resized.width()) / 2;
             let dy = oy + (cell - resized.height()) / 2;
             for y in 0..resized.height() {
@@ -1209,7 +1304,9 @@ fn build_contact_sheet_jpeg(items: &[(i64, String, std::path::PathBuf)]) -> Resu
                 }
             }
         }
-        draw_cell_badge(&mut sheet, ox, oy, idx + 1);
+        if grid > 1 {
+            draw_cell_badge(&mut sheet, ox, oy, idx + 1);
+        }
     }
     let mut out = Vec::new();
     let mut cursor = std::io::Cursor::new(&mut out);
@@ -1224,12 +1321,15 @@ fn select_cloud_enrich_candidates(
     entry_ids: &[i64],
     only_sparse: bool,
     max_images: usize,
+    tier: VisionTier,
+    upgrade_lower_tier: bool,
 ) -> Result<Vec<(i64, String, String, std::path::PathBuf)>, CoreError> {
     let filter_set: HashSet<i64> = entry_ids.iter().copied().collect();
     let mut stmt = vault.reader.prepare(
         "SELECT e.id, e.title, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
                 COALESCE(ak.summary, ''), COALESCE(ak.source_hash, ''), COALESCE(e.note, ''),
-                (SELECT COUNT(*) FROM entry_tags et WHERE et.entry_id = e.id)
+                (SELECT COUNT(*) FROM entry_tags et WHERE et.entry_id = e.id),
+                COALESCE(NULLIF(ak.detail_tier, ''), 'fast_4x4')
          FROM entries e
          LEFT JOIN entry_ai_knowledge ak ON ak.entry_id = e.id
          WHERE e.deletion_date IS NULL
@@ -1245,17 +1345,24 @@ fn select_cloud_enrich_candidates(
             r.get::<_, String>(4)?,
             r.get::<_, String>(5)?,
             r.get::<_, i64>(6)?,
+            r.get::<_, String>(7)?,
         ))
     })? {
-        let (eid, title, thumb_key, ai_summary, source_hash, note, tag_count) = row?;
+        let (eid, title, thumb_key, ai_summary, source_hash, note, tag_count, existing_tier) = row?;
         if !filter_set.is_empty() && !filter_set.contains(&eid) {
             continue;
         }
-        // Strict idempotency: skip assets already enriched for this exact content hash.
-        if !ai_summary.trim().is_empty() && !source_hash.is_empty() && source_hash == thumb_key {
+        let same_content =
+            !ai_summary.trim().is_empty() && !source_hash.is_empty() && source_hash == thumb_key;
+        let lower_tier_upgrade = upgrade_lower_tier && vision_tier_rank(&existing_tier) < tier.rank;
+        // Strict idempotency unless the caller explicitly upgrades rows from a lower tier.
+        if same_content && !lower_tier_upgrade {
             continue;
         }
-        if only_sparse && (!ai_summary.trim().is_empty() || (note.trim().len() >= 40 && tag_count >= 2)) {
+        if only_sparse
+            && !lower_tier_upgrade
+            && (!ai_summary.trim().is_empty() || (note.trim().len() >= 40 && tag_count >= 2))
+        {
             continue;
         }
         if let Some(p) = crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key) {
@@ -1672,14 +1779,20 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             entry_ids,
             max_images,
             only_sparse,
+            detail_tier,
+            upgrade_lower_tier,
         } => {
             let cap = max_images.unwrap_or(10_000).clamp(1, 50_000) as usize;
             let sparse = only_sparse.unwrap_or(false);
-            let candidates = select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap)?;
+            let tier = parse_vision_tier(detail_tier.as_deref());
+            let upgrade = upgrade_lower_tier.unwrap_or(false);
+            let candidates =
+                select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap, tier, upgrade)?;
             let image_count = candidates.len();
-            let sheet_count = image_count.div_ceil(16);
-            // ~70 tokens per thumbnail tile inside a 1024x1024 4x4 contact sheet + prompt overhead
-            let estimated_tokens = image_count * 70 + sheet_count * 180;
+            let per_sheet = (tier.grid * tier.grid) as usize;
+            let sheet_count = image_count.div_ceil(per_sheet);
+            let estimated_tokens =
+                image_count * tier.tokens_per_image + sheet_count * tier.overhead;
             let route_info = resolve_target(&config, true, None, None).ok().map(|t| {
                 json!({
                     "local": t.local,
@@ -1691,9 +1804,11 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             Ok(json!({
                 "candidate_count": image_count,
                 "sheet_count": sheet_count,
-                "grid": "4x4 (1024x1024 JPEG)",
+                "grid": format!("{0}x{0} (1024x1024 JPEG)", tier.grid),
                 "estimated_tokens": estimated_tokens,
-                "tokens_per_image_est": 70,
+                "tokens_per_image_est": tier.tokens_per_image,
+                "detail_tier": tier.key,
+                "upgrade_lower_tier": upgrade,
                 "only_sparse": sparse,
                 "max_images": cap,
                 "route": route_info,
@@ -1706,10 +1821,17 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             only_sparse,
             provider_id,
             model,
+            detail_tier,
+            upgrade_lower_tier,
+            max_sheets,
         } => {
             let cap = max_images.unwrap_or(10_000).clamp(1, 50_000) as usize;
             let token_budget = max_tokens.unwrap_or(50_000_000).clamp(500, 50_000_000) as usize;
             let sparse = only_sparse.unwrap_or(false);
+            let tier = parse_vision_tier(detail_tier.as_deref());
+            let upgrade = upgrade_lower_tier.unwrap_or(false);
+            let per_sheet = (tier.grid * tier.grid) as usize;
+            let max_sheets = max_sheets.map(|n| n.max(1) as usize);
             let target = resolve_target(&config, true, provider_id.as_deref(), model.as_deref())?;
             let provider = target
                 .provider
@@ -1719,21 +1841,30 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                         "Batch Vision Handoff requires a configured cloud or local OpenAI-compatible vision provider in Settings -> AI Providers".into(),
                     )
                 })?;
-            let candidates = select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap)?;
+            let candidates =
+                select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap, tier, upgrade)?;
             if candidates.is_empty() {
                 return Ok(json!({
                     "enriched_count": 0,
+                    "enriched_entry_ids": [],
+                    "enriched_items": [],
                     "sheets_sent": 0,
                     "estimated_tokens_used": 0,
+                    "remaining_candidates": 0,
+                    "detail_tier": tier.key,
                     "message": "All eligible assets with cached thumbnails are already enriched for their current content hash."
                 }));
             }
 
             let mut enriched_ids: Vec<i64> = Vec::new();
+            let mut enriched_items: Vec<Value> = Vec::new();
             let mut sheets_sent = 0usize;
             let mut est_tokens_used = 0usize;
-            for chunk in candidates.chunks(16) {
-                let sheet_cost = chunk.len() * 70 + 180;
+            for chunk in candidates.chunks(per_sheet) {
+                if max_sheets.is_some_and(|limit| sheets_sent >= limit) {
+                    break;
+                }
+                let sheet_cost = chunk.len() * tier.tokens_per_image + tier.overhead;
                 if est_tokens_used + sheet_cost > token_budget && sheets_sent > 0 {
                     break;
                 }
@@ -1741,7 +1872,7 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                     .iter()
                     .map(|(eid, title, _, p)| (*eid, title.clone(), p.clone()))
                     .collect();
-                let jpeg_bytes = build_contact_sheet_jpeg(&sheet_inputs)?;
+                let jpeg_bytes = build_contact_sheet_jpeg(&sheet_inputs, tier)?;
                 let data_uri = format!("data:image/jpeg;base64,{}", base64_encode(&jpeg_bytes));
                 let legend = chunk
                     .iter()
@@ -1749,16 +1880,27 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                     .map(|(i, (_eid, title, _, _))| format!("#{}: {}", i + 1, trim_for_prompt(title, 48)))
                     .collect::<Vec<_>>()
                     .join("; ");
+                let summary_guidance = if tier.rank >= 2 {
+                    "2-3 crisp sentences for detailed/deep tiers covering subject, action, composition, dominant palette, and visual hierarchy"
+                } else {
+                    "1 concise sentence covering subject and key visual content"
+                };
                 let user_prompt = format!(
-                    "Analyze each numbered tile (#1 to #{}) in this 4x4 contact sheet. Legend: {legend}.\n\
-                     Return ONLY valid JSON: {{\"items\":[{{\"index\":1,\"summary\":\"concise visual description\",\"keywords\":[\"word\"],\"objects\":[\"obj\"],\"style_mood\":\"mood\"}}]}}.\n\
-                     Do not invent unreadable details.",
-                    chunk.len()
+                    "Analyze exactly {} numbered tile(s) (#1 to #{}) in this {}x{} contact sheet. Only these {} tiles exist; never describe blank or nonexistent tiles. Legend: {}.\n\
+                     Return ONLY valid JSON: {{\"items\":[{{\"index\":1,\"asset_type\":\"normalized 1-3 word medium/format\",\"summary\":\"rich visual description\",\"visible_text\":\"exact readable words, titles, brands, and multilingual text verbatim, or empty string\",\"style_mood\":\"concrete technique, lighting, era, emotional tone\",\"keywords\":[\"extra searchable concepts not already in summary/asset_type/visible_text\"],\"objects\":[\"distinct secondary props not already in summary\"]}}]}}.\n\
+                     asset_type must be normalized (for example youtube_thumbnail, book_cover, product_photo, illustration, logo, ui_mockup, poster). summary must be {}. visible_text must be empty when no readable text exists. Forbid filler nouns such as text, dark background, image, graphic, promo. Do not repeat the same nouns across summary, keywords, and objects. Do not invent unreadable details.",
+                    chunk.len(),
+                    chunk.len(),
+                    tier.grid,
+                    tier.grid,
+                    chunk.len(),
+                    legend,
+                    summary_guidance
                 );
                 let messages = vec![
                     json!({
                         "role": "system",
-                        "content": "You enrich visual library assets with concise, searchable structured metadata. Return strictly valid JSON."
+                        "content": "You enrich visual library assets with non-redundant, high-signal searchable metadata. Follow the requested JSON schema exactly and never describe nonexistent tiles."
                     }),
                     json!({
                         "role": "user",
@@ -1774,7 +1916,7 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                     .get("items")
                     .and_then(Value::as_array)
                     .cloned()
-                    .unwrap_or_default();
+                    .ok_or_else(|| CoreError::Validation("vision response did not contain an items array".into()))?;
                 sheets_sent += 1;
                 est_tokens_used += sheet_cost;
 
@@ -1810,26 +1952,56 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                                 .and_then(Value::as_str)
                                 .unwrap_or("")
                                 .trim();
+                            let asset_type = item
+                                .get("asset_type")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .chars()
+                                .take(80)
+                                .collect::<String>();
+                            let visible_text = item
+                                .get("visible_text")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .chars()
+                                .take(4000)
+                                .collect::<String>();
                             let _ = tx.execute(
-                                "INSERT INTO entry_ai_knowledge (entry_id, summary, keywords_json, objects_json, style_mood, source, model_id, confidence, source_hash, updated_at)
-                                 VALUES (?1, ?2, ?3, ?4, ?5, 'cloud_sheet', ?6, 0.9, ?7, ?8)
+                                "INSERT INTO entry_ai_knowledge (entry_id, summary, keywords_json, objects_json, style_mood, asset_type, visible_text, detail_tier, source, model_id, confidence, source_hash, updated_at)
+                                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'cloud_sheet', ?9, 0.9, ?10, ?11)
                                  ON CONFLICT(entry_id) DO UPDATE SET
                                    summary = excluded.summary,
                                    keywords_json = excluded.keywords_json,
                                    objects_json = excluded.objects_json,
                                    style_mood = excluded.style_mood,
+                                   asset_type = excluded.asset_type,
+                                   visible_text = excluded.visible_text,
+                                   detail_tier = excluded.detail_tier,
                                    source = excluded.source,
                                    model_id = excluded.model_id,
                                    confidence = excluded.confidence,
                                    source_hash = excluded.source_hash,
                                    updated_at = excluded.updated_at",
-                                rusqlite::params![eid, summary, keywords_json, objects_json, style_mood, target.model, src_hash, now],
+                                rusqlite::params![eid, summary, keywords_json, objects_json, style_mood, asset_type, visible_text, tier.key, target.model, src_hash, now],
                             );
                             let _ = tx.execute(
                                 "UPDATE entries SET ai_description = ?1 WHERE id = ?2",
                                 rusqlite::params![summary, eid],
                             );
                             enriched_ids.push(*eid);
+                            let title = chunk
+                                .get(idx_1.saturating_sub(1) as usize)
+                                .map(|(_, title, _, _)| title.clone())
+                                .unwrap_or_default();
+                            enriched_items.push(json!({
+                                "entry_id": eid,
+                                "title": title,
+                                "asset_type": asset_type,
+                                "summary": summary,
+                                "visible_text": visible_text,
+                            }));
                         }
                         let _ = tx.commit();
                     }
@@ -1842,9 +2014,12 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 json!({
                     "enriched_count": enriched_ids.len(),
                     "enriched_entry_ids": enriched_ids,
+                    "enriched_items": enriched_items,
                     "sheets_sent": sheets_sent,
                     "estimated_tokens_used": est_tokens_used,
                     "token_budget": token_budget,
+                    "remaining_candidates": candidates.len().saturating_sub(sheets_sent * per_sheet),
+                    "detail_tier": tier.key,
                 }),
                 &target,
             ))
