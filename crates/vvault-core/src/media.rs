@@ -895,11 +895,15 @@ pub fn generate_entry_thumbnail_and_palette(
 ) -> Result<MediaThumbResult, CoreError> {
     let target = crate::storage::entry_thumb_path(vault_dir, thumb_key);
     if target.is_file() {
+        // A cached thumbnail is still a valid image source for palette backfill.
+        let palette = image::open(&target)
+            .map(|img| extract_palette_from_rgba(img.to_rgba8().as_raw(), 7))
+            .unwrap_or_default();
         return Ok(MediaThumbResult {
             width: 0,
             height: 0,
             thumb_written: true,
-            palette: vec![],
+            palette,
         });
     }
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

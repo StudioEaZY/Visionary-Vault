@@ -752,7 +752,20 @@ pub fn scan_roots_with_progress(
                             );
                         }
                     }
-                    if needs_thumb_queue(&sf.ext, &vault.vault_dir, &sf.quick_hash) {
+                    let has_palette = tx
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM entry_palettes WHERE entry_id = ?1)",
+                            params![*eid],
+                            |r| r.get::<_, i64>(0),
+                        )
+                        .unwrap_or(0)
+                        != 0;
+                    if needs_media_warmup_queue(
+                        &sf.ext,
+                        &vault.vault_dir,
+                        &sf.quick_hash,
+                        has_palette,
+                    ) {
                         thumb_jobs.push((*eid, abs_file, sf.ext.clone(), sf.quick_hash.clone()));
                     }
                     updated_ids.push(*eid);
@@ -849,7 +862,12 @@ pub fn scan_roots_with_progress(
                         );
                     }
                 }
-                if needs_thumb_queue(&sf.ext, &vault.vault_dir, &sf.quick_hash) {
+                if needs_media_warmup_queue(
+                    &sf.ext,
+                    &vault.vault_dir,
+                    &sf.quick_hash,
+                    !sf.palette.is_empty(),
+                ) {
                     thumb_jobs.push((new_eid, abs_file, sf.ext.clone(), sf.quick_hash.clone()));
                 }
                 if mirror_folders
@@ -999,7 +1017,12 @@ pub fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
     }
 }
 
-fn needs_thumb_queue(ext: &str, vault_dir: &Path, quick_hash: &str) -> bool {
+fn needs_media_warmup_queue(
+    ext: &str,
+    vault_dir: &Path,
+    quick_hash: &str,
+    has_palette: bool,
+) -> bool {
     if quick_hash.is_empty() || quick_hash.starts_with("cloud_") {
         return false;
     }
@@ -1008,7 +1031,7 @@ fn needs_thumb_queue(ext: &str, vault_dir: &Path, quick_hash: &str) -> bool {
         "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif"
             | "psd" | "psb" | "af" | "afphoto" | "afdesign" | "afpub" | "ai" | "fig" | "pdf"
     );
-    supported && resolve_existing_thumb(vault_dir, quick_hash).is_none()
+    supported && (resolve_existing_thumb(vault_dir, quick_hash).is_none() || !has_palette)
 }
 
 static BG_THUMB_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();

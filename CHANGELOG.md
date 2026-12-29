@@ -26,6 +26,8 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 
 - AI update checking no longer offers nightly prereleases to normal builds.
 - AI providers no longer appear unconfigured just because the user switches vaults; provider settings are no longer stored inside an individual vault.
+- Shadow Guard deactivation now removes redundant vault hardlinks while preserving missing-original and content-diverged conflicts for explicit resolution; reactivation restores missing links.
+- Attaching folders now backfills OKLab palettes even when thumbnails already exist.
 - Documentation no longer reports implemented semantic search or the theme editor as missing.
 
 ## [0.1.0-alpha] - 2026-12-01

@@ -1,0 +1,17 @@
+id: shadow-safe-disable
+title: Make Shadow Guard deactivation remove only redundant links and preserve conflicts
+statement: 'Batch 2A: fix Shadow Guard deactivation conflict preservation and OKLab palette backfill on attached roots.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/shadow.rs
+from_turns:
+- t0029
+history:
+- turn: t0029
+  ts: 2026-12-29T17:54:26Z
+  statement: 'Batch 2A: fix Shadow Guard deactivation conflict preservation and OKLab palette backfill on attached roots.'
+created: 2026-12-29T17:54:26Z
+updated: 2026-12-29T17:54:26Z
+task: task-t0029

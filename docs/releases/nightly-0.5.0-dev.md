@@ -20,6 +20,8 @@
 
 ## Fixed
 
+- Shadow Guard deactivation no longer leaves avoidable shadow links behind; recoverable or diverged conflicts remain protected for explicit resolution.
+- OKLab palette extraction now backfills from cached thumbnails when a thumbnail already exists.
 - Stale documentation status for completed semantic search and theme editing.
 
 ## Deferred / Known Limits
