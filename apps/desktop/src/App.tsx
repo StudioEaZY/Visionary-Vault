@@ -8,7 +8,6 @@ import {
   PraxisBadge,
   PraxisButton,
   PraxisProvider,
-  PraxisSurface,
   PraxisText,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
@@ -43,6 +42,7 @@ import { useVaultStore } from './store/vaultStore';
 import { BUILT_IN_THEMES, useAppPreferences } from './store/preferencesStore';
 import { resolveShortcut, type ShortcutCommandId } from './keyboard/shortcuts';
 import { AtmosphereCanvas } from './components/AtmosphereCanvas';
+import { ToastHost } from './components/ToastHost';
 import { installPlaybackCoordinator } from './media/playbackCoordinator';
 import { copySelection, duplicateSelection, pasteClipboard } from './clipboard/clipboardActions';
 import { useClipboardStore, type FocusZone } from './clipboard/clipboardStore';
@@ -265,8 +265,6 @@ function contrastTextForHex(hex: string): string {
 export default function App() {
   const bootstrap = useVaultStore((s) => s.bootstrap);
   const preferences = useAppPreferences((s) => s.preferences);
-  const toasts = useVaultStore((s) => s.toasts);
-  const dismissToast = useVaultStore((s) => s.dismissToast);
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
   const colorMode = useVaultStore((s) => s.colorMode);
   const aweVisualizer = useVaultStore((s) => s.aweVisualizer);
@@ -985,33 +983,7 @@ export default function App() {
             />
           </div>
         )}
-        {toasts.length > 0 && (
-          <div {...stylex.props(styles.toastStack)}>
-            {toasts.map((t) => (
-              <div
-                key={t.id}
-                onClick={() => dismissToast(t.id)}
-                {...stylex.props(styles.toastHit)}
-              >
-                <PraxisSurface variant="elevated" padding="sm">
-                  <div {...stylex.props(styles.toastRow)}>
-                    <PraxisBadge
-                      label={t.variant.toUpperCase()}
-                      variant={
-                        t.variant === 'error'
-                          ? 'error'
-                          : t.variant === 'success'
-                            ? 'success'
-                            : 'info'
-                      }
-                    />
-                    <PraxisText size="sm">{t.message}</PraxisText>
-                  </div>
-                </PraxisSurface>
-              </div>
-            ))}
-          </div>
-        )}
+        <ToastHost />
       </div>
     </PraxisProvider>
   );

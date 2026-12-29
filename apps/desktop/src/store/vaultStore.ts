@@ -391,10 +391,24 @@ export interface ActiveFiltersState {
   customFields: Array<{ key: string; value: string; op?: 'contains' | 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'exists' }>;
 }
 
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+interface ToastOptions {
+  actions?: ToastAction[];
+  durationMs?: number;
+  persistent?: boolean;
+}
+
 export interface ToastItem {
   id: string;
   message: string;
   variant: 'info' | 'success' | 'error';
+  actions?: ToastAction[];
+  durationMs?: number;
+  persistent?: boolean;
 }
 
 export const DEFAULT_FILTERS: ActiveFiltersState = {
@@ -507,7 +521,11 @@ export interface VaultStoreState {
   createFolderModal: { open: boolean; parentId: string | null };
   toasts: ToastItem[];
 
-  addToast: (message: string, variant?: ToastItem['variant']) => void;
+  addToast: (
+    message: string,
+    variant?: ToastItem['variant'],
+    options?: ToastOptions,
+  ) => void;
   dismissToast: (id: string) => void;
   setVaultModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -982,12 +1000,11 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   createFolderModal: { open: false, parentId: null },
   toasts: [],
 
-  addToast: (message, variant = 'info') => {
+  addToast: (message, variant = 'info', options = {}) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, message, variant }] }));
-    setTimeout(() => {
-      get().dismissToast(id);
-    }, 3600);
+    set((s) => ({
+      toasts: [...s.toasts.slice(-4), { id, message, variant, ...options }],
+    }));
   },
 
   dismissToast: (id) => {
@@ -2369,7 +2386,9 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         parent_id: parentId,
       });
       await get().applyDelta(outcome.delta);
-      get().addToast(`Created folder "${name}"`, 'success');
+      get().addToast(`Created folder "${name}"`, 'success', {
+        actions: [{ label: 'Undo', onClick: () => void get().undo() }],
+      });
       return typeof outcome.payload.folder_id === 'string' ? outcome.payload.folder_id : null;
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');

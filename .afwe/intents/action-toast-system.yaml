@@ -1,0 +1,18 @@
+id: action-toast-system
+title: Create reusable toast host and add Undo action to folder creation
+statement: 'Batch 3C: extract a reusable action-toast host with Undo support, hover/focus pause, and accessible persistent errors.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/store/vaultStore.ts
+from_turns:
+- t0036
+history:
+- turn: t0036
+  ts: 2026-12-29T21:30:24Z
+  statement: 'Batch 3C: extract a reusable action-toast host with Undo support, hover/focus pause, and accessible persistent errors.'
+created: 2026-12-29T21:30:24Z
+updated: 2026-12-29T21:30:24Z
+task: task-t0036
