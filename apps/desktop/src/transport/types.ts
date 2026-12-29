@@ -588,6 +588,20 @@ export interface SnapshotDiffDto {
   unchanged: number;
 }
 
+export interface SnapshotImportResult {
+  dry_run: boolean;
+  imported?: boolean;
+  mode: 'merge' | 'replace' | string;
+  format?: 'jsonl' | 'turtle' | string;
+  added: number;
+  removed: number;
+  unchanged: number;
+  records: number;
+  record_count?: number;
+  entries_imported?: number;
+  by_kind?: Record<string, number>;
+}
+
 export interface ScanJobStatusDto {
   running: boolean;
   phase: string;

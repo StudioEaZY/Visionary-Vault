@@ -60,7 +60,12 @@ import {
   useAppPreferences,
 } from '../store/preferencesStore';
 import { sharedStyles } from '../styles/shared';
-import { vaultTransport, type SnapshotDiffDto, type UpdateCheckResultDto } from '../transport';
+import {
+  vaultTransport,
+  type SnapshotDiffDto,
+  type SnapshotImportResult,
+  type UpdateCheckResultDto,
+} from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
 import { LocalBrainPanel } from './LocalBrainPanel';
 import { ShortcutSettings } from './ShortcutSettings';
@@ -225,6 +230,9 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const [aiThemeBusy, setAiThemeBusy] = useState(false);
   const [importPath, setImportPath] = useState('');
   const [importFormat, setImportFormat] = useState<'jsonl' | 'turtle'>('jsonl');
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [importPreview, setImportPreview] = useState<SnapshotImportResult | null>(null);
+  const [replaceAcknowledged, setReplaceAcknowledged] = useState(false);
   const [diff, setDiff] = useState<SnapshotDiffDto | null>(null);
   const [layoutName, setLayoutName] = useState('');
   const [savedLayouts, setSavedLayouts] = useState<SavedWorkspaceLayout[]>([]);
@@ -355,6 +363,27 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const handleCheckDiff = async () => {
     const res = await checkSnapshotDiff();
     if (res) setDiff(res);
+  };
+
+  const handleSnapshotPreview = async () => {
+    const path = importPath.trim();
+    if (!path) return;
+    const res = await importSnapshot(importFormat, path, {
+      mode: importMode,
+      dryRun: true,
+    });
+    if (res) setImportPreview(res);
+  };
+
+  const handleSnapshotImport = async () => {
+    const path = importPath.trim();
+    if (!path) return;
+    if (importMode === 'replace' && !replaceAcknowledged) return;
+    const res = await importSnapshot(importFormat, path, { mode: importMode });
+    if (res) {
+      setImportPreview(null);
+      setReplaceAcknowledged(false);
+    }
   };
 
   const handleSaveLayout = () => {
@@ -1230,31 +1259,122 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     )}
                   </div>
                 )}
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <PraxisSegmented<'jsonl' | 'turtle'>
-                    ariaLabel="Snapshot import format"
-                    value={importFormat}
-                    onChange={setImportFormat}
-                    options={[
-                      { value: 'jsonl', label: 'JSONL' },
-                      { value: 'turtle', label: 'TTL' },
-                    ]}
-                  />
-                  <div style={{ flex: 1 }}>
-                    <PraxisTextInput
-                      value={importPath}
-                      onChange={setImportPath}
-                      placeholder="Path to vault.jsonl or vault.ttl..."
-                      ariaLabel="Snapshot file path"
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 6,
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <PraxisSegmented<'jsonl' | 'turtle'>
+                      ariaLabel="Snapshot import format"
+                      value={importFormat}
+                      onChange={(value) => {
+                        setImportFormat(value);
+                        setImportPreview(null);
+                        setReplaceAcknowledged(false);
+                      }}
+                      options={[
+                        { value: 'jsonl', label: 'JSONL' },
+                        { value: 'turtle', label: 'TTL' },
+                      ]}
+                    />
+                    <div style={{ flex: 1, minWidth: 190 }}>
+                      <PraxisTextInput
+                        value={importPath}
+                        onChange={(value) => {
+                          setImportPath(value);
+                          setImportPreview(null);
+                          setReplaceAcknowledged(false);
+                        }}
+                        placeholder="Path to vault.jsonl or vault.ttl..."
+                        ariaLabel="Snapshot file path"
+                      />
+                    </div>
+                    <PraxisSegmented<'merge' | 'replace'>
+                      ariaLabel="Snapshot import mode"
+                      value={importMode}
+                      onChange={(value) => {
+                        setImportMode(value);
+                        setImportPreview(null);
+                        setReplaceAcknowledged(false);
+                      }}
+                      options={[
+                        { value: 'merge', label: 'Merge' },
+                        { value: 'replace', label: 'Replace content' },
+                      ]}
+                    />
+                    <PraxisButton
+                      label="Preview"
+                      variant="ghost"
+                      icon={<GitCompare size={13} />}
+                      isDisabled={!stats?.vault_open || !importPath.trim()}
+                      onClick={() => void handleSnapshotPreview()}
+                    />
+                    <PraxisButton
+                      label="Import"
+                      variant="secondary"
+                      icon={<Upload size={13} />}
+                      isDisabled={
+                        !stats?.vault_open ||
+                        !importPath.trim() ||
+                        (importMode === 'replace' && !replaceAcknowledged)
+                      }
+                      onClick={() => void handleSnapshotImport()}
                     />
                   </div>
-                  <PraxisButton
-                    label="Import"
-                    variant="secondary"
-                    icon={<Upload size={13} />}
-                    isDisabled={!stats?.vault_open || !importPath.trim()}
-                    onClick={() => void importSnapshot(importFormat, importPath.trim())}
-                  />
+                  {importMode === 'replace' && (
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={replaceAcknowledged}
+                        onChange={(event) => setReplaceAcknowledged(event.target.checked)}
+                      />
+                      <PraxisText size="xs" color="secondary">
+                        Replace removes vault content not present in this snapshot. Redacted
+                        secrets stay local.
+                      </PraxisText>
+                    </label>
+                  )}
+                  {importPreview && (
+                    <div {...stylex.props(sharedStyles.rowWrap)}>
+                      <PraxisBadge
+                        label={`Preview · ${importPreview.mode}`}
+                        variant="info"
+                      />
+                      <PraxisBadge
+                        label={`+${importPreview.added} added`}
+                        variant="success"
+                      />
+                      <PraxisBadge
+                        label={`-${importPreview.removed} removed`}
+                        variant="warning"
+                      />
+                      <PraxisBadge
+                        label={`${importPreview.unchanged} unchanged`}
+                        variant="neutral"
+                      />
+                      <PraxisBadge
+                        label={`${importPreview.records} records`}
+                        variant="neutral"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             </>

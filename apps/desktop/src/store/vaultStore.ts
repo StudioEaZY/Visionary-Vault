@@ -30,6 +30,7 @@ import {
   type ShadowReconcileItemDto,
   type SmartFolderDto,
   type SnapshotDiffDto,
+  type SnapshotImportResult,
   type StateDelta,
   type TagDetailDto,
   type TagGroupDto,
@@ -867,7 +868,11 @@ export interface VaultStoreState {
   ) => Promise<void>;
   reorderFolders: (parentId: string | null, orderedIds: string[]) => Promise<void>;
   exportSnapshot: (format: 'jsonl' | 'turtle') => Promise<string | null>;
-  importSnapshot: (format: 'jsonl' | 'turtle', inPath: string) => Promise<void>;
+  importSnapshot: (
+    format: 'jsonl' | 'turtle',
+    inPath: string,
+    options?: { mode?: 'merge' | 'replace'; dryRun?: boolean },
+  ) => Promise<SnapshotImportResult | null>;
   checkSnapshotDiff: () => Promise<SnapshotDiffDto | null>;
   runDotOp: (op: string, params?: Record<string, unknown>) => Promise<unknown>;
   undo: () => Promise<void>;
@@ -3688,14 +3693,27 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  importSnapshot: async (format, inPath) => {
+  importSnapshot: async (format, inPath, options = {}) => {
     try {
-      const outcome = await vaultTransport.dispatch('snapshot.import', { format, in_path: inPath });
-      await get().applyDelta(outcome.delta);
-      await get().fetchWindow(0, true);
-      get().addToast(`Imported ${format.toUpperCase()} snapshot`, 'success');
+      const dryRun = Boolean(options.dryRun);
+      const outcome = await vaultTransport.dispatch<SnapshotImportResult>('snapshot.import', {
+        format,
+        in_path: inPath,
+        mode: options.mode ?? 'merge',
+        ...(dryRun ? { dry_run: true } : {}),
+      });
+      if (!dryRun) {
+        await get().applyDelta(outcome.delta);
+        await Promise.all([get().fetchWindow(0, true), get().refreshSidebarData(true)]);
+        get().addToast(
+          `Imported ${format.toUpperCase()} snapshot (${options.mode ?? 'merge'})`,
+          'success',
+        );
+      }
+      return outcome.payload ?? null;
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
     }
   },
 
