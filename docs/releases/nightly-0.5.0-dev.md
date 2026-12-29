@@ -15,6 +15,7 @@
 - Deduplicated multi-select Inspector with real aggregate Properties and the destructive action placed before Properties.
 - High-signal Batch Vision Handoff tiers with live progress, token/ETA tracking, pause/cancel, error recovery, and enriched-item previews.
 - Multi-select Batch Describe with exact tile manifests, cached knowledge reuse, tier choice, skipped-item reporting, and per-item/all note append.
+- Unified Organize with AI replacing separate tag/folder suggestion actions, including existing-first matches and per-item/all apply.
 - Reusable action toasts with Undo support and hover/focus pause.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,

@@ -1062,6 +1062,78 @@ fn suggest_folders_from_ai(
     out
 }
 
+fn normalize_tag_suggestions(
+    data: &Value,
+    catalog: &[String],
+    current_tags: &[String],
+) -> Vec<Value> {
+    let existing: HashMap<String, String> = catalog
+        .iter()
+        .map(|name| (name.to_lowercase(), name.clone()))
+        .collect();
+    let assigned: HashSet<String> = current_tags
+        .iter()
+        .map(|name| name.to_lowercase())
+        .collect();
+    let items = data
+        .get("tags")
+        .or_else(|| data.get("suggested_tags"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        let raw = item
+            .as_str()
+            .map(ToString::to_string)
+            .or_else(|| item.get("name").and_then(Value::as_str).map(ToString::to_string));
+        let Some(raw) = raw else {
+            continue;
+        };
+        let clean = raw.trim().trim_start_matches('#').trim().to_lowercase();
+        if clean.is_empty()
+            || clean.chars().count() > 40
+            || assigned.contains(&clean)
+            || !seen.insert(clean.clone())
+        {
+            continue;
+        }
+        let matched = existing.get(&clean).cloned();
+        out.push(json!({
+            "name": matched.clone().unwrap_or(clean),
+            "is_new": matched.is_none()
+        }));
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out
+}
+
+fn organize_task_prompt(
+    context: &EntryContext,
+    knowledge: &str,
+    config: &AiConfig,
+    folders: &[FolderInfo],
+    vault: &VaultDb,
+) -> Result<String, CoreError> {
+    let base = entry_context_prompt(context, config.personalization);
+    let mut prompt = format!(
+        "{base}\n\nOrganize this asset by suggesting reusable tags and matching folders together. Return JSON: {{\"tags\":[\"tag\"],\"folders\":[{{\"path\":\"Parent/Child\",\"reason\":\"why\"}}]}}.\n\
+         Prefer exact existing vault tag names and exact existing folder paths. Only propose a new tag or folder when nothing existing fits. Normalize new tags to lowercase, skip tags and folders already assigned, avoid duplicates, and return at most 8 tags and 4 folders."
+    );
+    if !knowledge.trim().is_empty() {
+        prompt.push_str(&format!(
+            "\nStored AI knowledge for this asset (reuse it; do not restate blindly): {}",
+            trim_for_prompt(knowledge.trim(), 1400)
+        ));
+    }
+    prompt.push_str(&tag_task_prompt(config, vault)?);
+    prompt.push_str(&folder_task_prompt(config, folders));
+    Ok(prompt)
+}
+
 fn normalize_theme_tokens(data: &Value) -> Result<Value, CoreError> {
     let tokens = data
         .get("tokens")
@@ -1376,6 +1448,14 @@ fn select_cloud_enrich_candidates(
 }
 
 fn entry_ai_knowledge_prompt(vault: &VaultDb, entry_id: i64) -> String {
+    let description: String = vault
+        .reader
+        .query_row(
+            "SELECT COALESCE(ai_description, '') FROM entries WHERE id = ?1",
+            rusqlite::params![entry_id],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
     let row: Option<(String, String, String, String, String, String)> = vault
         .reader
         .query_row(
@@ -1397,9 +1477,16 @@ fn entry_ai_knowledge_prompt(vault: &VaultDb, entry_id: i64) -> String {
         )
         .ok();
     let Some((summary, keywords, objects, style, asset_type, visible_text)) = row else {
-        return String::new();
+        return if description.trim().is_empty() {
+            String::new()
+        } else {
+            format!("description: {}", trim_for_prompt(description.trim(), 900))
+        };
     };
     let mut parts = Vec::new();
+    if !description.trim().is_empty() {
+        parts.push(format!("description: {}", trim_for_prompt(description.trim(), 900)));
+    }
     if !summary.trim().is_empty() {
         parts.push(format!("summary: {}", trim_for_prompt(summary.trim(), 900)));
     }
@@ -1952,6 +2039,132 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 "model": ""
             });
             match result_target {
+                Some(target) => Ok(with_engine(payload, &target)),
+                None => Ok(payload),
+            }
+        }
+        AiQuery::OrganizeBatch {
+            entry_ids,
+            provider_id,
+            model,
+        } => {
+            let mut seen_ids = HashSet::new();
+            let mut ordered_ids = Vec::new();
+            for id in entry_ids {
+                if seen_ids.insert(id) {
+                    ordered_ids.push(id);
+                }
+            }
+            if ordered_ids.is_empty() {
+                return Err(CoreError::Validation(
+                    "select at least one entry to organize".into(),
+                ));
+            }
+            let folders = folder_catalog(vault)?;
+            let tag_catalog: Vec<String> = {
+                let mut stmt = vault
+                    .reader
+                    .prepare("SELECT name FROM tags WHERE name IS NOT NULL ORDER BY name")?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows
+            };
+            let mut items = Vec::new();
+            let mut skipped_items = Vec::new();
+            let mut last_target: Option<ResolvedTarget> = None;
+            for entry_id in &ordered_ids {
+                let Ok(mut context) = load_entry_context(vault, *entry_id) else {
+                    skipped_items.push(json!({
+                        "entry_id": entry_id,
+                        "title": "",
+                        "reason": "entry not found or deleted"
+                    }));
+                    continue;
+                };
+                let knowledge = entry_ai_knowledge_prompt(vault, *entry_id);
+                let needs_visual = knowledge.trim().is_empty()
+                    && context.note.trim().is_empty()
+                    && context.thumbnail.is_some();
+                if !needs_visual {
+                    context.thumbnail = None;
+                }
+                let target = resolve_target(
+                    &config,
+                    needs_visual,
+                    provider_id.as_deref(),
+                    model.as_deref(),
+                )?;
+                let payload = if target.local {
+                    let tags_payload =
+                        run_local_fallback(vault, AiAction::SuggestTags { entry_id: *entry_id })?;
+                    let folders_payload =
+                        run_local_fallback(vault, AiAction::SuggestFolders { entry_id: *entry_id })?;
+                    json!({
+                        "tags": tags_payload.get("suggested_tags").cloned().unwrap_or_else(|| json!([])),
+                        "suggested_folders": folders_payload.get("suggested_folders").cloned().unwrap_or_else(|| json!([]))
+                    })
+                } else {
+                    let provider = target.provider.clone().ok_or_else(|| {
+                        CoreError::Validation("resolved AI provider is missing".into())
+                    })?;
+                    let prompt =
+                        organize_task_prompt(&context, &knowledge, &config, &folders, vault)?;
+                    let system = "You organize a local digital asset library. Return only valid JSON matching the requested schema. Prefer existing vault tags and folder paths and never invent unrelated facts.";
+                    let user = user_message_with_image(prompt, &context, &target);
+                    let messages = vec![
+                        json!({ "role": "system", "content": system }),
+                        user,
+                    ];
+                    let text = complete_text(&provider, &target.model, &messages)?;
+                    extract_json(&text)?
+                };
+                let suggested_tags =
+                    normalize_tag_suggestions(&payload, &tag_catalog, &context.tags);
+                let assigned_folders: HashSet<String> = context
+                    .folders
+                    .iter()
+                    .map(|path| normalize_folder_key(path))
+                    .collect();
+                let mut suggested_folders = suggest_folders_from_ai(&payload, &folders);
+                suggested_folders.retain(|folder| {
+                    folder
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .map(|path| !assigned_folders.contains(&normalize_folder_key(path)))
+                        .unwrap_or(true)
+                });
+                suggested_folders.truncate(4);
+                let target_label = if target.local {
+                    "local-heuristics".to_string()
+                } else {
+                    "openai-compatible".to_string()
+                };
+                items.push(json!({
+                    "entry_id": entry_id,
+                    "title": context.title,
+                    "suggested_tags": suggested_tags,
+                    "suggested_folders": suggested_folders,
+                    "used_text_context": !needs_visual,
+                    "engine": target_label,
+                    "provider_id": if target.local {
+                        "local".to_string()
+                    } else {
+                        target.provider.as_ref().map(|p| p.id.clone()).unwrap_or_default()
+                    },
+                    "model": target.model.clone()
+                }));
+                last_target = Some(target);
+            }
+            let payload = json!({
+                "items": items,
+                "skipped_items": skipped_items,
+                "requested_count": ordered_ids.len(),
+                "engine": if last_target.is_some() { "openai-compatible" } else { "none" },
+                "provider_id": "",
+                "model": ""
+            });
+            match last_target {
                 Some(target) => Ok(with_engine(payload, &target)),
                 None => Ok(payload),
             }

@@ -171,6 +171,11 @@ pub enum EntryAction {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum FolderAction {
     Create { name: String, parent_id: Option<String> },
+    EnsurePath {
+        path: String,
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+    },
     EmmetApply { expr: String, parent_id: Option<String>, #[serde(default)] assign_entry_ids: Vec<i64> },
     Rename { folder_id: String, name: String },
     Move { folder_id: String, new_parent_id: Option<String> },
@@ -357,6 +362,14 @@ pub enum AiQuery {
         detail_tier: Option<String>,
         #[serde(default)]
         force: bool,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    OrganizeBatch {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
         #[serde(default)]
         provider_id: Option<String>,
         #[serde(default)]
@@ -989,6 +1002,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("search.reverse_image", OpKind::Query, "Find exact/rotated duplicates (PDQ), heavy crops (5-tile dHash), and similar style assets", serde_json::json!({"type":"object"})),
         // Folders
         spec("folder.create", OpKind::Message, "Create a virtual folder", serde_json::json!({"type":"object","required":["name"]})),
+        spec("folder.ensure_path", OpKind::Message, "Create or reuse a nested folder path and optionally assign selected entries", serde_json::json!({"type":"object","required":["path"]})),
         spec("folder.emmet_apply", OpKind::Message, "Batch-create nested folders using Emmet syntax", serde_json::json!({"type":"object","required":["expr"]})),
         spec("folder.rename", OpKind::Message, "Rename a virtual folder", serde_json::json!({"type":"object","required":["folder_id","name"]})),
         spec("folder.move", OpKind::Message, "Reparent a virtual folder", serde_json::json!({"type":"object","required":["folder_id"]})),
@@ -1051,6 +1065,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("ai.list_models", OpKind::Query, "List models exposed by a configured OpenAI-compatible provider", serde_json::json!({"type":"object","required":["provider_id"]})),
         spec("ai.describe_entry", OpKind::Query, "Generate an entry description with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("ai.describe_batch", OpKind::Query, "Describe selected entries through exact-manifest contact sheets, reusing cached knowledge", serde_json::json!({"type":"object","properties":{"entry_ids":{"type":"array","items":{"type":"integer"}},"detail_tier":{"type":"string"},"force":{"type":"boolean"}},"required":["entry_ids"]})),
+        spec("ai.organize_batch", OpKind::Query, "Suggest existing-first tags and folders for selected entries with stored AI context reuse", serde_json::json!({"type":"object","properties":{"entry_ids":{"type":"array","items":{"type":"integer"}}},"required":["entry_ids"]})),
         spec("ai.suggest_tags", OpKind::Query, "Suggest tags with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("ai.suggest_folders", OpKind::Query, "Suggest folders with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("ai.salvage_lore", OpKind::Query, "Generate Salvage Yard lore with the routed AI provider", serde_json::json!({"type":"object","required":["salvage_id"]})),
@@ -1126,7 +1141,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("field", "list_defs")
         | ("trash", "list_by_policy")
         | ("salvage", "list_window")
-        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "describe_batch" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt" | "cloud_enrich_estimate" | "cloud_enrich_batch")
+        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "describe_batch" | "organize_batch" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt" | "cloud_enrich_estimate" | "cloud_enrich_batch")
         | ("root", "list" | "relink_queue")
         | ("snapshot", "diff")
         | ("shadow", "check_volume" | "reconcile_queue")

@@ -438,6 +438,40 @@ export interface AiBatchDescriptionOutcome {
   detail_tier: string;
 }
 
+export interface AiOrganizeTagSuggestion {
+  name: string;
+  is_new: boolean;
+}
+
+export interface AiOrganizeFolderSuggestion {
+  folder_id: string | null;
+  name: string;
+  path?: string;
+  score?: number;
+  is_new?: boolean;
+  reason?: string | null;
+}
+
+export interface AiOrganizeItem {
+  entry_id: number;
+  title: string;
+  suggested_tags: AiOrganizeTagSuggestion[];
+  suggested_folders: AiOrganizeFolderSuggestion[];
+  used_text_context?: boolean;
+  engine?: string;
+  provider_id?: string;
+  model?: string;
+}
+
+export interface AiOrganizeOutcome {
+  items: AiOrganizeItem[];
+  skipped_items: Array<{ entry_id: number; title: string; reason: string }>;
+  requested_count: number;
+  engine?: string;
+  provider_id?: string;
+  model?: string;
+}
+
 export const DEFAULT_FILTERS: ActiveFiltersState = {
   tags: [],
   fileTypes: [],
@@ -673,6 +707,7 @@ export interface VaultStoreState {
   createFolder: (name: string, parentId?: string | null) => Promise<string | null>;
   renameFolder: (folderId: string, name: string) => Promise<void>;
   assignEntriesToFolder: (folderId: string, entryIds: number[]) => Promise<void>;
+  ensureFolderPathAndAssign: (entryIds: number[], path: string) => Promise<string | null>;
   unassignEntriesFromFolder: (folderId: string, entryIds: number[]) => Promise<void>;
   updateEntryMeta: (entryId: number, title?: string, note?: string) => Promise<void>;
   appendNoteTexts: (updates: Array<{ entry_id: number; text: string }>) => Promise<void>;
@@ -766,6 +801,7 @@ export interface VaultStoreState {
       force?: boolean;
     },
   ) => Promise<AiBatchDescriptionOutcome>;
+  aiOrganizeEntries: (entryIds: number[]) => Promise<AiOrganizeOutcome>;
   aiSuggestTags: (entryId: number) => Promise<string[]>;
   aiSuggestFolders: (entryId: number) => Promise<Array<{
     folder_id: string | null;
@@ -2485,6 +2521,31 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
+  ensureFolderPathAndAssign: async (entryIds, path) => {
+    const clean = path.trim();
+    if (!clean) return null;
+    try {
+      const outcome = await vaultTransport.dispatch<{ folder_id?: string }>(
+        'folder.ensure_path',
+        {
+          path: clean,
+          entry_ids: entryIds,
+        },
+      );
+      get().notifyDocumentEdit();
+      await get().applyDelta(outcome.delta);
+      if (get().activeView === 'folder') await get().fetchWindow(0, true);
+      get().addToast(
+        `Assigned ${entryIds.length} item(s) to ${clean}`,
+        'success',
+      );
+      return typeof outcome.payload.folder_id === 'string' ? outcome.payload.folder_id : null;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
   unassignEntriesFromFolder: async (folderId, entryIds) => {
     try {
       const outcome = await vaultTransport.dispatch('folder.unassign_entries', {
@@ -3429,6 +3490,29 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         ...empty,
         ...res,
         items,
+        skipped_items: res.skipped_items ?? [],
+      };
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return empty;
+    }
+  },
+
+  aiOrganizeEntries: async (entryIds) => {
+    const empty: AiOrganizeOutcome = {
+      items: [],
+      skipped_items: [],
+      requested_count: entryIds.length,
+    };
+    if (entryIds.length === 0) return empty;
+    try {
+      const res = await vaultTransport.query<AiOrganizeOutcome>('ai.organize_batch', {
+        entry_ids: entryIds,
+      });
+      return {
+        ...empty,
+        ...res,
+        items: res.items ?? [],
         skipped_items: res.skipped_items ?? [],
       };
     } catch (err) {

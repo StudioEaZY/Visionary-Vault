@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -35,6 +35,111 @@ pub fn handle_folder_action(db: &mut Option<VaultDb>, action: FolderAction) -> H
                 },
                 vec![],
                 None,
+            ))
+        }
+        FolderAction::EnsurePath { path, entry_ids } => {
+            let segments: Vec<String> = path
+                .split('/')
+                .map(str::trim)
+                .filter(|segment| !segment.is_empty())
+                .map(ToString::to_string)
+                .collect();
+            if segments.is_empty() {
+                return Err(CoreError::Validation(
+                    "folder path cannot be empty".into(),
+                ));
+            }
+            if segments.len() > 16 {
+                return Err(CoreError::Validation(
+                    "folder path cannot be deeper than 16 levels".into(),
+                ));
+            }
+            if segments.iter().any(|segment| segment.chars().count() > 120) {
+                return Err(CoreError::Validation(
+                    "folder path segments cannot exceed 120 characters".into(),
+                ));
+            }
+            let tx = vault.writer.transaction()?;
+            let mut parent_id: Option<String> = None;
+            let mut leaf_id: Option<String> = None;
+            let mut created = 0usize;
+            for segment in &segments {
+                let existing: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM folders
+                         WHERE deletion_date IS NULL
+                           AND ((?1 IS NULL AND parent_id IS NULL) OR parent_id = ?1)
+                           AND LOWER(TRIM(name)) = LOWER(?2)
+                         ORDER BY sort_order, name
+                         LIMIT 1",
+                        params![parent_id, segment],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let folder_id = if let Some(existing) = existing {
+                    existing
+                } else {
+                    let new_id = Uuid::new_v4().to_string();
+                    tx.execute(
+                        "INSERT INTO folders (id, name, parent_id) VALUES (?1, ?2, ?3)",
+                        params![new_id, segment, parent_id],
+                    )?;
+                    created += 1;
+                    new_id
+                };
+                parent_id = Some(folder_id.clone());
+                leaf_id = Some(folder_id);
+            }
+            let folder_id = leaf_id.ok_or_else(|| {
+                CoreError::Validation("folder path did not resolve to a folder".into())
+            })?;
+            for entry_id in &entry_ids {
+                let exists: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM entries WHERE id = ?1 AND deletion_date IS NULL)",
+                    params![entry_id],
+                    |row| row.get(0),
+                )?;
+                if !exists {
+                    return Err(CoreError::NotFound(format!(
+                        "active entry {entry_id} not found"
+                    )));
+                }
+                tx.execute(
+                    "INSERT OR IGNORE INTO entry_folders (entry_id, folder_id) VALUES (?1, ?2)",
+                    params![entry_id, folder_id],
+                )?;
+            }
+            tx.commit()?;
+            let undo = if entry_ids.is_empty() {
+                None
+            } else {
+                Some(UndoRecord {
+                    label: "Create folder path and assign entries".into(),
+                    undo_msg: VaultMessage::Folder(FolderAction::UnassignEntries {
+                        folder_id: folder_id.clone(),
+                        entry_ids: entry_ids.clone(),
+                    }),
+                    redo_msg: VaultMessage::Folder(FolderAction::AssignEntries {
+                        folder_id: folder_id.clone(),
+                        entry_ids: entry_ids.clone(),
+                    }),
+                })
+            };
+            Ok((
+                json!({
+                    "folder_id": folder_id,
+                    "path": segments.join("/"),
+                    "created_folders": created,
+                    "assigned": entry_ids.len()
+                }),
+                StateDelta {
+                    updated_entry_ids: entry_ids,
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                undo,
             ))
         }
         FolderAction::Rename { folder_id, name } => {

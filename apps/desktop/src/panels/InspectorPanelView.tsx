@@ -43,6 +43,9 @@ import {
 import {
   useVaultStore,
   type AiBatchDescriptionOutcome,
+  type AiOrganizeFolderSuggestion,
+  type AiOrganizeItem,
+  type AiOrganizeOutcome,
 } from '../store/vaultStore';
 import {
   type InspectorTab,
@@ -79,6 +82,24 @@ function stripExtension(title: string, ext: string): string {
     return title.slice(0, -suffix.length);
   }
   return title;
+}
+
+function aiTagSuggestionKey(entryId: number, name: string): string {
+  return `tag:${entryId}:${name.trim().toLowerCase()}`;
+}
+
+function normalizeAiFolderPath(path: string): string {
+  return path.trim().toLowerCase().replace(/\s+/g, '');
+}
+
+function aiFolderSuggestionKey(
+  entryId: number,
+  folder: Pick<AiOrganizeFolderSuggestion, 'folder_id' | 'name' | 'path'>,
+): string {
+  const folderKey = folder.folder_id
+    ? `id:${folder.folder_id}`
+    : `path:${normalizeAiFolderPath(folder.path ?? folder.name)}`;
+  return `folder:${entryId}:${folderKey}`;
 }
 
 function swatchShapeStyle(shape: PaletteSwatchShape, index: number): React.CSSProperties {
@@ -762,6 +783,7 @@ export const InspectorPanelView: React.FC = () => {
   const createAndAssignTag = useVaultStore((s) => s.createAndAssignTag);
   const unassignTags = useVaultStore((s) => s.unassignTags);
   const assignEntriesToFolder = useVaultStore((s) => s.assignEntriesToFolder);
+  const ensureFolderPathAndAssign = useVaultStore((s) => s.ensureFolderPathAndAssign);
   const unassignEntriesFromFolder = useVaultStore((s) => s.unassignEntriesFromFolder);
   const defineField = useVaultStore((s) => s.defineField);
   const setFieldValue = useVaultStore((s) => s.setFieldValue);
@@ -772,9 +794,8 @@ export const InspectorPanelView: React.FC = () => {
   const setManageTagsModalOpen = useVaultStore((s) => s.setManageTagsModalOpen);
   const setManageFoldersModalOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
   const aiBatchDescribe = useVaultStore((s) => s.aiBatchDescribe);
+  const aiOrganizeEntries = useVaultStore((s) => s.aiOrganizeEntries);
   const appendNoteTexts = useVaultStore((s) => s.appendNoteTexts);
-  const aiSuggestTags = useVaultStore((s) => s.aiSuggestTags);
-  const aiSuggestFolders = useVaultStore((s) => s.aiSuggestFolders);
   const addToast = useVaultStore((s) => s.addToast);
 
   const activeTabs = useAppPreferences((s) => s.preferences.inspectorTabs);
@@ -824,17 +845,8 @@ export const InspectorPanelView: React.FC = () => {
   const [aiRefreshExisting, setAiRefreshExisting] = useState(false);
   const [aiDescriptionResult, setAiDescriptionResult] =
     useState<AiBatchDescriptionOutcome | null>(null);
-  const [aiResult, setAiResult] = useState<{
-    description?: string;
-    tags?: string[];
-    folders?: Array<{
-      folder_id: string | null;
-      name: string;
-      score: number;
-      path?: string;
-      is_new?: boolean;
-    }>;
-  } | null>(null);
+  const [aiOrganizeResult, setAiOrganizeResult] = useState<AiOrganizeOutcome | null>(null);
+  const [aiAppliedOrganize, setAiAppliedOrganize] = useState<Set<string>>(new Set());
   const [multiDetails, setMultiDetails] = useState<EntryDetailDto[]>([]);
   const [multiDetailsLoading, setMultiDetailsLoading] = useState(false);
   const [multiRefreshTick, setMultiRefreshTick] = useState(0);
@@ -856,8 +868,9 @@ export const InspectorPanelView: React.FC = () => {
     setShowAddTag(false);
     setShowAddLink(false);
     setShowAddRelation(false);
-    setAiResult(null);
     setAiDescriptionResult(null);
+    setAiOrganizeResult(null);
+    setAiAppliedOrganize(new Set());
     setImgErr(false);
     setBatchNoteDraft('');
     setShowNewFieldForm(false);
@@ -1285,6 +1298,107 @@ export const InspectorPanelView: React.FC = () => {
     );
   };
 
+  const markAiOrganizeApplied = (keys: string[]) => {
+    if (keys.length === 0) return;
+    setAiAppliedOrganize((previous) => {
+      const next = new Set(previous);
+      for (const key of keys) next.add(key);
+      return next;
+    });
+  };
+
+  const applyAiFolderSuggestion = async (
+    entryId: number,
+    folder: AiOrganizeFolderSuggestion,
+  ) => {
+    if (folder.folder_id) {
+      await assignEntriesToFolder(folder.folder_id, [entryId]);
+    } else {
+      const path = (folder.path ?? folder.name).trim();
+      if (!path) return;
+      const folderId = await ensureFolderPathAndAssign([entryId], path);
+      if (!folderId) return;
+    }
+    markAiOrganizeApplied([aiFolderSuggestionKey(entryId, folder)]);
+  };
+
+  const applyAiItemSuggestions = async (item: AiOrganizeItem) => {
+    if (aiBusy) return;
+    setAiBusy(true);
+    try {
+      for (const tag of item.suggested_tags) {
+        const key = aiTagSuggestionKey(item.entry_id, tag.name);
+        if (aiAppliedOrganize.has(key)) continue;
+        await createAndAssignTag([item.entry_id], tag.name);
+        markAiOrganizeApplied([key]);
+      }
+      for (const folder of item.suggested_folders) {
+        if (aiAppliedOrganize.has(aiFolderSuggestionKey(item.entry_id, folder))) continue;
+        if (folder.folder_id) {
+          await assignEntriesToFolder(folder.folder_id, [item.entry_id]);
+        } else {
+          const path = (folder.path ?? folder.name).trim();
+          if (!path) continue;
+          const folderId = await ensureFolderPathAndAssign([item.entry_id], path);
+          if (!folderId) continue;
+        }
+        markAiOrganizeApplied([aiFolderSuggestionKey(item.entry_id, folder)]);
+      }
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const applyAllAiSuggestions = async () => {
+    if (!aiOrganizeResult || aiBusy) return;
+    setAiBusy(true);
+    try {
+      const tagGroups = new Map<string, { name: string; ids: number[] }>();
+      const folderGroups = new Map<
+        string,
+        { folder: AiOrganizeFolderSuggestion; ids: number[] }
+      >();
+      const keys: string[] = [];
+      for (const item of aiOrganizeResult.items) {
+        for (const tag of item.suggested_tags) {
+          const key = aiTagSuggestionKey(item.entry_id, tag.name);
+          if (aiAppliedOrganize.has(key)) continue;
+          keys.push(key);
+          const groupKey = tag.name.trim().toLowerCase();
+          const group = tagGroups.get(groupKey) ?? { name: tag.name, ids: [] };
+          if (!group.ids.includes(item.entry_id)) group.ids.push(item.entry_id);
+          tagGroups.set(groupKey, group);
+        }
+        for (const folder of item.suggested_folders) {
+          const key = aiFolderSuggestionKey(item.entry_id, folder);
+          if (aiAppliedOrganize.has(key)) continue;
+          keys.push(key);
+          const groupKey = folder.folder_id
+            ? `id:${folder.folder_id}`
+            : `path:${normalizeAiFolderPath(folder.path ?? folder.name)}`;
+          const group = folderGroups.get(groupKey) ?? { folder, ids: [] };
+          if (!group.ids.includes(item.entry_id)) group.ids.push(item.entry_id);
+          folderGroups.set(groupKey, group);
+        }
+      }
+      for (const group of tagGroups.values()) {
+        await createAndAssignTag(group.ids, group.name);
+      }
+      for (const group of folderGroups.values()) {
+        if (group.folder.folder_id) {
+          await assignEntriesToFolder(group.folder.folder_id, group.ids);
+        } else {
+          const path = (group.folder.path ?? group.folder.name).trim();
+          if (!path) continue;
+          await ensureFolderPathAndAssign(group.ids, path);
+        }
+      }
+      markAiOrganizeApplied(keys);
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const renderOrganization = () => (
     <div {...stylex.props(styles.section)}>
       <div {...stylex.props(styles.sectionHead)}>
@@ -1478,33 +1592,33 @@ export const InspectorPanelView: React.FC = () => {
         </button>
         <button
           type="button"
-          disabled={aiBusy || !d}
+          disabled={aiBusy || selectedIds.length === 0}
           onClick={() => {
-            if (!d) return;
+            if (selectedIds.length === 0) return;
             setAiBusy(true);
-            void aiSuggestTags(d.id)
-              .then((suggestedTags) => setAiResult((prev) => ({ ...prev, tags: suggestedTags })))
-              .finally(() => setAiBusy(false));
-          }}
-          {...stylex.props(styles.aiActionBtn)}
-        >
-          <Tag size={12} />
-          <span>Suggest tags</span>
-        </button>
-        <button
-          type="button"
-          disabled={aiBusy || !d}
-          onClick={() => {
-            if (!d) return;
-            setAiBusy(true);
-            void aiSuggestFolders(d.id)
-              .then((folders) => setAiResult((prev) => ({ ...prev, folders })))
+            void aiOrganizeEntries(selectedIds)
+              .then((outcome) => {
+                setAiOrganizeResult(outcome);
+                setAiAppliedOrganize(new Set());
+                if (outcome.items.length > 0) {
+                  const skipped =
+                    outcome.skipped_items.length > 0
+                      ? ` · ${outcome.skipped_items.length} skipped`
+                      : '';
+                  addToast(
+                    `Organized ${outcome.items.length} item(s) with tag and folder suggestions${skipped}`,
+                    outcome.skipped_items.length > 0 ? 'info' : 'success',
+                  );
+                } else if (outcome.skipped_items.length > 0) {
+                  addToast(`No organization suggestions: ${outcome.skipped_items[0].reason}`, 'info');
+                }
+              })
               .finally(() => setAiBusy(false));
           }}
           {...stylex.props(styles.aiActionBtn)}
         >
           <Folder size={12} />
-          <span>Suggest folders</span>
+          <span>{isMulti ? 'Organize selection with AI' : 'Organize with AI'}</span>
         </button>
       </div>
 
@@ -1624,32 +1738,191 @@ export const InspectorPanelView: React.FC = () => {
             )}
           </div>
         )}
-      {aiResult?.tags && aiResult.tags.length > 0 && d && (
-        <div {...stylex.props(sharedStyles.rowWrap)}>
-          {aiResult.tags.map((tag) => (
-            <PraxisButton
-              key={tag}
-              label={`+ #${tag}`}
-              variant="ghost"
-              onClick={() => void createAndAssignTag([d.id], tag)}
-            />
-          ))}
-        </div>
-      )}
-      {aiResult?.folders && aiResult.folders.length > 0 && d && (
-        <div {...stylex.props(sharedStyles.rowWrap)}>
-          {aiResult.folders.map((folder) =>
-            folder.folder_id ? (
-              <PraxisButton
-                key={folder.folder_id}
-                label={`+ ${folder.path ?? folder.name}`}
-                variant="ghost"
-                onClick={() => void assignEntriesToFolder(folder.folder_id as string, [d.id])}
-              />
-            ) : null,
-          )}
-        </div>
-      )}
+      {aiOrganizeResult &&
+        (aiOrganizeResult.items.length > 0 ||
+          aiOrganizeResult.skipped_items.length > 0) && (
+          <div
+            {...stylex.props(styles.recessedInset)}
+            style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <PraxisText size="xs" weight="semibold">
+                Organize suggestions · {aiOrganizeResult.items.length} item(s)
+              </PraxisText>
+              {aiOrganizeResult.items.length > 0 && (
+                <PraxisButton
+                  label={aiBusy ? 'Applying...' : 'Apply all suggestions'}
+                  variant="ghost"
+                  isDisabled={aiBusy}
+                  onClick={() => void applyAllAiSuggestions()}
+                />
+              )}
+            </div>
+            {aiOrganizeResult.items.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {aiOrganizeResult.items.map((item) => {
+                  const hasRemaining =
+                    item.suggested_tags.some(
+                      (tag) =>
+                        !aiAppliedOrganize.has(aiTagSuggestionKey(item.entry_id, tag.name)),
+                    ) ||
+                    item.suggested_folders.some(
+                      (folder) =>
+                        !aiAppliedOrganize.has(aiFolderSuggestionKey(item.entry_id, folder)),
+                    );
+                  return (
+                    <div
+                      key={item.entry_id}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        paddingTop: 6,
+                        borderTop: `1px solid ${praxisVars.borderSubtle}`,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 6,
+                        }}
+                      >
+                        <span
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            color: praxisVars.textPrimary,
+                            fontSize: 12,
+                            fontWeight: 600,
+                          }}
+                          title={item.title}
+                        >
+                          {item.title}
+                        </span>
+                        {item.used_text_context && (
+                          <PraxisBadge label="Stored context reused" variant="neutral" />
+                        )}
+                        <PraxisButton
+                          label="Apply item"
+                          variant="ghost"
+                          isDisabled={aiBusy || !hasRemaining}
+                          onClick={() => void applyAiItemSuggestions(item)}
+                        />
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: 6,
+                        }}
+                      >
+                        <PraxisText size="xs" color="secondary">
+                          Tags
+                        </PraxisText>
+                        {item.suggested_tags.length === 0 ? (
+                          <PraxisText size="xs" color="secondary">
+                            No tag suggestions
+                          </PraxisText>
+                        ) : (
+                          item.suggested_tags.map((tag) => {
+                            const key = aiTagSuggestionKey(item.entry_id, tag.name);
+                            const applied = aiAppliedOrganize.has(key);
+                            return (
+                              <PraxisButton
+                                key={`${item.entry_id}-${tag.name}`}
+                                label={`${tag.is_new ? 'New' : 'Existing'} tag · #${tag.name}${
+                                  applied ? ' · applied' : ''
+                                }`}
+                                variant="ghost"
+                                isDisabled={aiBusy || applied}
+                                onClick={() => {
+                                  void (async () => {
+                                    await createAndAssignTag([item.entry_id], tag.name);
+                                    markAiOrganizeApplied([key]);
+                                  })();
+                                }}
+                              />
+                            );
+                          })
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: 6,
+                        }}
+                      >
+                        <PraxisText size="xs" color="secondary">
+                          Folders
+                        </PraxisText>
+                        {item.suggested_folders.length === 0 ? (
+                          <PraxisText size="xs" color="secondary">
+                            No folder suggestions
+                          </PraxisText>
+                        ) : (
+                          item.suggested_folders.map((folder) => {
+                            const key = aiFolderSuggestionKey(item.entry_id, folder);
+                            const applied = aiAppliedOrganize.has(key);
+                            return (
+                              <PraxisButton
+                                key={`${item.entry_id}-${
+                                  folder.folder_id ?? folder.path ?? folder.name
+                                }`}
+                                label={`${folder.is_new ? 'New' : 'Existing'} folder · ${
+                                  folder.path ?? folder.name
+                                }${applied ? ' · applied' : ''}`}
+                                variant="ghost"
+                                isDisabled={aiBusy || applied}
+                                onClick={() =>
+                                  void applyAiFolderSuggestion(item.entry_id, folder)
+                                }
+                              />
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {aiOrganizeResult.skipped_items.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                {aiOrganizeResult.skipped_items.slice(0, 4).map((item) => (
+                  <PraxisText
+                    key={item.entry_id}
+                    size="xs"
+                    color="secondary"
+                    maxLines={2}
+                  >
+                    Skipped {item.title || `#${item.entry_id}`}: {item.reason}
+                  </PraxisText>
+                ))}
+                {aiOrganizeResult.skipped_items.length > 4 && (
+                  <PraxisText size="xs" color="secondary">
+                    +{aiOrganizeResult.skipped_items.length - 4} more skipped
+                  </PraxisText>
+                )}
+              </div>
+            )}
+          </div>
+        )}
     </div>
   );
 
