@@ -1,0 +1,28 @@
+# Visionary Vault Dev 0.5.0-dev — Development Draft
+
+> **Status:** In development — this draft is updated as implementation batches land.
+> The installer is not ready until the final verification batch completes.
+
+## Added
+
+- Canonical categorized backlog and release documentation.
+- Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
+  snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,
+  multi-language support, and privacy/data-sharing controls.
+
+## Changed
+
+- Nightly identity is **Visionary Vault Dev 0.5.0-dev**.
+- Search tuning remains available to nightly users but is compiled out of normal builds.
+- Update channel selection is now stable-only for normal builds.
+
+## Fixed
+
+- Stale documentation status for completed semantic search and theme editing.
+
+## Deferred / Known Limits
+
+- Cross-platform release testing and non-Windows semantic runtime fixes remain scheduled
+  for the following cross-platform build.
+- Automatic 3D companion texture discovery remains deferred.
+- The separate relationship-UX branch is research-only until its design is approved.

@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "Pure Rust headless engine for Visionary Vault (nested enum message-passing + central sequential dispatcher)"
 
+[features]
+default = []
+nightly = []
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true

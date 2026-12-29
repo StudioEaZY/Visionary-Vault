@@ -1,6 +1,6 @@
 # Visionary Vault: Microsoft Store & Parallax Marketing Blueprint
 
-> Status: **APPROVED & ACCEPTED** on the Microsoft Store (`9NNQD7L8316D`, `0.1.0-alpha`)! Direct URL: `https://apps.microsoft.com/detail/9NNQD7L8316D`. All visual assets are Upscayl 4K PNGs under `docs/marketing/ms-store/`.
+> Status: **LIVE & ACCEPTED** on the Microsoft Store (`9NNQD7L8316D`, `0.1.0-alpha`). Direct URL: `https://apps.microsoft.com/detail/9NNQD7L8316D`. The `0.5.0` Beta Store update is still in development. All visual assets are Upscayl 4K PNGs under `docs/marketing/ms-store/`.
 
 ---
 
@@ -21,14 +21,15 @@
 | **Store listings** | `Complete` | `English (United States)` copy, 7 SEO keywords (`vVault`, etc.), all 5 4K assets |
 | **Submission options** | `Complete` | `runFullTrust` restricted capability justification saved |
 | **Properties** | `Complete` | Category `Photo + video`, Website `https://vvault.studioeazy.com`, Privacy Policy `https://vvault.studioeazy.com/privacy/`, Support `vvault@studioeazy.com` |
-| **Age ratings** | `Not started` | Requires completing the IARC age ratings questionnaire manually |
+| **Age ratings** | `Complete` | Store listing accepted and live |
 
-### Remaining Items Before Clicking **Submit for certification**
-1. **Age ratings (IARC):** Complete the short IARC questionnaire in Partner Center.
-2. **Click Submit for certification:** Microsoft signs `VisionaryVault_0.1.0.0_x64.msix` for free during review.
+### Initial Submission
+The original `0.1.0.0` IARC questionnaire and certification submission were completed before
+the Store listing went live. The checklist is kept here for historical context only.
 
-### Next Priority Roadmap Item (Documented Only)
-- **Translations / i18n:** Add multi-language UI strings and localized Microsoft Store listings (`Store listings -> Add/remove languages`) as a high-priority follow-up once the initial English (`en-us`) Store submission clears certification.
+### 0.5.0 Beta Follow-Ups
+- Multi-language UI and localized Store listings are tracked as **F7** in [`../BACKLOG.md`](../BACKLOG.md).
+- Submit the 0.5.0 Beta Store package only after the nightly verification/release batch is complete.
 
 ---
 

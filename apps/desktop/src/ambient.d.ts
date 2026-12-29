@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 
+declare const __VVAULT_NIGHTLY__: boolean;
+
 declare module 'prismjs/components/*';
 
 declare module 'opentype.js' {

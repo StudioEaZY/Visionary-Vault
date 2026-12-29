@@ -1,0 +1,111 @@
+# Visionary Vault Backlog
+
+> **Canonical work tracker — reconciled 2026-12-29**
+>
+> Target: **0.5.0 Beta** on the normal build and **0.5.0-dev** on Visionary Vault Dev nightly.
+> Status is maintained here only. `FEATURE_TRACKER.md` records delivered history; roadmap
+> documents are deep specifications and must link back to an item below instead of carrying a
+> second checklist.
+
+## How to read this
+
+- **Priority:** P0 = release/data-safety gate; P1 = required for the 0.5.0 nightly update;
+  P2 = useful follow-up; P3 = low-priority/deferred.
+- **Status:** Open, In progress, Done, Deferred, or Separate branch.
+- Each completed item gets its changelog and nightly release-note entry before release.
+
+## Bugs
+
+| ID | Priority | Status | Item | Acceptance |
+|---|---|---|---|---|
+| B1 | P0 | Open | **AI providers randomly appear unconfigured.** Provider config is currently stored per-vault. | Move provider/routing config to user-level storage; migrate all vault copies and legacy Gemini keys; namespace keyring entries by channel/provider; switching three vaults never drops a key. |
+| B2 | P0 | Open | **Shadow Guard deactivation leaves vault shadows behind.** | Deactivation removes redundant vault links but preserves conflicts and recoverable missing-original shadows; conflicts stay visible for explicit resolution; reactivation restores missing links. Idempotent, tested. |
+| B3 | P0 | Open | **Timeline media keeps playing after leaving Inspector/Lightbox.** | Single media coordinator owns playback; unmount/context changes stop audio/video and dispose decoders. Auto-PiP only for Lightbox or Inspector-owner videos on backgrounding, with foreground restore and manual override. |
+| B4 | P1 | Open | **OKLab palettes are missing after attaching a folder to a new vault.** Palette generation is skipped when a thumbnail already exists. | Palette/hash jobs backfill independently of thumbnails, update facets immediately, and have pre-existing-thumbnail plus fresh-root tests. |
+| B5 | P1 | Open | **Vault-tree Emmet button is unreliable; normal folder creation uses an unnecessary modal.** | Emmet opens Manage Folders on the Emmet tab with the right parent. Normal create inserts an inline `NewFolder` edit row and commits/cancels without a dialog. |
+| B6 | P1 | Open | **AWE stacked panels look poor.** | VVault wrapper/bridge fixes for title bars, stacking, seams, resize, collapse/popout, clipping, and light/dark states. External AWE repo requires permission. |
+| B7 | P1 | Open | **Cloud-only files appear broken.** | Explicit provider hydration replaces the 204 placeholder response; progress/retry/offline cache and no whole-library hydration during scan. |
+
+## Refinements
+
+| ID | Priority | Status | Item | Acceptance |
+|---|---|---|---|---|
+| R1 | P1 | Open | **Inspector multi-select repeats content and has no clear hierarchy.** | One ordered render: Details (`N items selected`), Organization, Notes (empty when differing with `Shared note applied to all N items`), Links, Fields & Relations, Move N items to Trash, then real Properties. No duplicate Organization/Notes/Links or fake Properties. |
+| R2 | P1 | Open | **AI Studio is awkward in multi-select and tag/folder suggestions are inconsistent.** | One **Organize with AI** flow favors existing tags/folders, returns existing/new consistently, works for selections, uses notes/thumbnails to save tokens, and **Describe** works for N items through manifest-validated contact sheets. |
+| R3 | P1 | Open | **Batch Vision Handoff needs high-signal tiers and live progress.** | `4x4 Fast`, `2x2 Detailed` default, `1x1 Deep`; upgrade-lower-tier option; richer non-redundant output; exact-N partial sheets; live progress/token/ETA, rolling preview, pause/cancel, per-sheet recovery. Detailed spec below. |
+| R4 | P1 | Open | **Lightbox light/custom themes are unreadable and background bleed is excessive.** | Semantic Lightbox matte/chrome/overlay/annotation tokens used everywhere; opaque media matte isolates media; AI themes and editor include valid high-contrast tokens; light/dark/custom previews pass checks. |
+| R5 | P1 | Open | **Lightbox annotation is limited to region comments.** | Full Markup tools (pin, rectangle, ellipse, arrow, freehand, text), styling, editing, and video timeline ranges with draggable in/out ranges; old comments migrate. |
+| R6 | P1 | Open | **Context menus duplicate actions and mix everyday with maintenance actions.** | Four quick-action tiles at top are not repeated below; only Trash and Send to Recycle Bin remain distinct alternatives. Ordered everyday/context/maintenance groups with separators and unique-ID tests. |
+| R7 | P1 | Open | **Toasts are not reusable and cannot Undo.** | Shared toast system with actions, Undo, persistent errors, hover/focus pause, dedupe/cap, ARIA; bulk/destructive workflows migrated. |
+| R8 | P1 | Open | **Manage Folders counts and Vault & Monitored Folders wording/layout are confusing.** | Child-folder/Assets count toggle with child default; redesigned Vault & Monitored Folders with clearer policy names/defaults and backups under Maintenance. |
+| R9 | P1 | Open | **Trash motion, OGV, 3D parity, and multi-root tuning need cleanup.** | Port vVaultNew trash shaders/particles 1:1; lazy offline OGV fallback; viewer parity without automatic textures; modest 10-root performance pass. |
+| R10 | P2 | Open | **Selection can disappear behind filters.** | Contextual nearest-visible recovery only when a filter/search hides active selection; no surprise auto-select after explicit clear. |
+
+### Batch Vision Handoff detail (R3)
+
+The existing Settings → Local Brain → Batch Vision Handoff flow becomes one shared vision
+pipeline for bulk enrichment and Inspector selection descriptions:
+
+- Tiers: `fast_4x4` (16/1024² sheet, 256² tiles, ~70 tok/image), **`detailed_2x2` default**
+  (4/1024², 512² tiles, ~260 tok/image), `deep_1x1` (1/≤1024², 1024² tile, ~700 tok/image).
+- Add backward-compatible request options: `detail_tier`, `upgrade_lower_tier` (default off),
+  and `max_sheets` (UI sends `1` per call for incremental commits/cancel).
+- Add `entry_ai_knowledge.asset_type`, `visible_text`, and `detail_tier`, migrate existing rows
+  as `fast_4x4`, and include asset type + visible text in FTS5.
+- Prompts request normalized type, exact multilingual visible text, richer 2–3 sentence
+  detail-tier summaries, concrete style/mood, and only extra keywords/objects not repeated in
+  the summary. Partial sheets use the exact item manifest; nonexistent tiles are never
+  described or accepted.
+- Candidates respect source hash + tier ordering. Results include lightweight `enriched_items`.
+- LocalBrainPanel shows reactive estimates, tier chips, upgrade checkbox, progress (`enriched/total`,
+  `Sheet X/Y`), elapsed/ETA/tokens, rolling last-four preview, and clean Pause/Cancel between
+  committed sheets. Transient sheet errors continue until three consecutive failures.
+
+## New Features
+
+| ID | Priority | Status | Item | Acceptance |
+|---|---|---|---|---|
+| F1 | P1 | Open | **First-run vault, Gallery, indexing, and vision-enrichment onboarding.** | Separate vault and Gallery onboarding; three vault input paths with persisted drop policy; 8-second default-yes model download/index countdown; Google AI Studio key walkthrough; persistent incremental index queue with OCR fallback. |
+| F2 | P1 | Open | **EXIF/XMP inspector.** | Bounded background extraction, normalized metadata, local-only GPS handling, real Properties display/refresh, skipped for cloud placeholders. |
+| F3 | P1 | Open | **Git-Friendly Snapshots + private Git/GitHub sync.** | Complete deterministic JSONL and semantically equivalent Turtle covering all recoverable metadata; secret redaction; atomic export; dry-run/diff/merge/replace import; optional thin private-repo GitHub sync using system Git credentials. Snapshots are the GitHub support feature. |
+| F4 | P1 | Open | **First-class cloud-synced folders.** | Detect OneDrive/Dropbox/Google Drive/iCloud/Box/generic folders; provider-aware hydration; offline cache; snapshot bundle backup/sync in cloud folder with explicit restore and honest transfer status. |
+| F5 | P0 | Open | **Mass-deletion review + optional Windows scheduler.** | Batched missing-file tracker with configurable threshold (default 10; 10/100/custom); review dialog with restore/remove; explicit destructive confirm; scheduled sweep off by default and removed on uninstall. |
+| F6 | P0 | Open | **Reliable uninstall and two-tier offboarding.** | Normal uninstall keeps all data; permanent leave exports/verifies `Desktop\vvault_goodbye\...` JSON/manifest/backups before removing app data and credentials; MSIX uses Settings flow. |
+| F7 | P1 | Open | **Multi-language UI.** | Typed i18n, persisted locale, all UI/onboarding/toasts/errors localized or fallback English; opt-in AI locale generation with validation/overrides/import-export. |
+| F8 | P1 | Open | **Privacy, analytics, and data-sharing settings.** | Off default; Manual/Automatic/Remind modes; exact payload preview; category toggles; local queue; automatic collector only when release-configured; no personal or content data. |
+
+## Separate Branch
+
+- **S1 Relationship UX rethink** — dedicated `feat/relations-rethink` branch. Research the
+  mental model, vocabulary, inverse labels, visual target picker, drag/context/quick-relate
+  flows, bulk actions, undo, and edge management. Deliver design + prototype before production
+  implementation; do not mix into 0.5.0 unless separately approved.
+
+## Deferred / Later
+
+- Cross-platform release work and non-Windows ONNX Runtime/Recycle Bin/OCR fixes.
+- Automatic 3D companion texture/material/MTL discovery (viewer parity only in 0.5.0).
+- Affinity `.afphoto`/`.afdesign`/`.afpub` pure-Rust decoders.
+- Infinite Canvas mode.
+- Browser extension.
+- Vault/folder locking and passkeys.
+- Hundreds-of-roots optimization (10s of roots is the practical target).
+
+## Closed / Verified
+
+- Real-vault semantic recall and Pre-RC1 tuning sign-off (tuning UI is nightly-only).
+- Full custom theme editor and theme import/export.
+- Shadow Guard grouped-batch triage; only the scheduling/default-policy remainder is F5.
+- Real AI provider integration and personalization toggle.
+- Context-menu search, gallery background menu, app-logo settings menu.
+- Earlier parity workstreams recorded in [PARITY_OVERHAUL.md](PARITY_OVERHAUL.md).
+
+## Implementation batches
+
+0. Branch safety, docs/backlog, version bump, channel gating.
+1. User config/AppData/AI migration, schema v8, snapshot foundations.
+2. Shadow Guard, OKLab, media/PiP, folder actions, Lightbox tokens, AWE wrapper.
+3. Inspector IA, AI Studio, Batch Vision tiers/progress, Markup, context menus, toasts, selection.
+4. Snapshots/Git sync, cloud, onboarding/indexing, EXIF/XMP, mass deletion, offboarding.
+5. i18n, analytics, trash/OGV/3D/perf, remaining polish.
+6. Full verification, nightly install, release notes.

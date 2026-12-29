@@ -1,6 +1,8 @@
 # Roadmap: Mass Deletion Scheduler & Graceful Uninstall Export
 
-> Status: Documented only (not implemented yet).
+> **Status: Planned for 0.5.0 nightlies (F5/F6 in [`../BACKLOG.md`](../BACKLOG.md)).**
+> The requirements below remain the design baseline; settings, review dialog, two-tier
+> offboarding, and the optional default-off Windows scheduler are in scope.
 
 ## 1. Mass Deletion Scheduler
 When a user deletes a batch of indexed files outside Visionary Vault (for example, clearing a folder in File Explorer):

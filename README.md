@@ -8,7 +8,7 @@
 
 [![Website](https://img.shields.io/badge/Website-vvault.studioeazy.com-e8883a.svg)](https://vvault.studioeazy.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Status: Alpha](https://img.shields.io/badge/Status-Alpha%200.1.0-orange.svg)](FEATURE_TRACKER.md)
+[![Status: Beta](https://img.shields.io/badge/Status-Beta%200.5.0-blue.svg)](FEATURE_TRACKER.md)
 [![GitHub Releases](https://img.shields.io/badge/Downloads-Win%20%7C%20ARM64%20%7C%20macOS%20%7C%20Linux%20%7C%20Web-24C8DB.svg)](https://github.com/StudioEaZY/Visionary-Vault/releases)
 [![Microsoft Store](https://img.shields.io/badge/Microsoft%20Store-Available-0078D4.svg)](https://apps.microsoft.com/detail/9NNQD7L8316D)
 
@@ -80,13 +80,8 @@ Most asset managers force an uncomfortable choice: copy every file into a propri
 
 ## On the Roadmap
 
-What we are building next, shipped as each piece earns its place (no arbitrary deadlines):
-
-- **Infinite Reference Canvas:** Your files already exist in your vault, so why open a separate app to arrange a moodboard? Pin existing references onto a freeform, always-on-top canvas with zero duplicate copies. See [docs/roadmap/infinite-canvas-mode.md](docs/roadmap/infinite-canvas-mode.md).
-- **Browser Extension:** Save full-resolution images, color palettes, and visual bookmarks from anywhere online in one click.
-- **Vault & Folder Locking:** Password protection with planned passkey support for sensitive client work.
-- **More Creative Disciplines:** Deeper tailored tools for 3D artists, DJs and audio producers, and UI/UX teams, plus native pure-Rust Affinity decoders ([docs/roadmap/future-photocraft-decoders.md](docs/roadmap/future-photocraft-decoders.md)).
-- **Translations / i18n:** Multi-language UI and localized Store listings.
+The active prioritized list lives in one place: [`docs/BACKLOG.md`](docs/BACKLOG.md).
+It contains the categorized 0.5.0 Beta/nightly work and deferred post-Beta items.
 
 ---
 
@@ -130,8 +125,10 @@ Targeting **under 20 MB** in everyday use. These measurements were taken on the 
 | [`crates/vvault-cli`](crates/vvault-cli) | Headless CLI, HTTP media/API server (`vvault serve`), and stdio MCP server (`vvault mcp`) |
 | [`apps/desktop`](apps/desktop) | Tauri v2 desktop shell + React/TypeScript UI |
 | [`apps/web-site`](apps/web-site) | Marketing website & privacy policy (`vvault.studioeazy.com`, Cloudflare Pages) |
-| [`FEATURE_TRACKER.md`](FEATURE_TRACKER.md) | Alpha status, implemented features, and roadmap |
-| [`docs/roadmap`](docs/roadmap) | Post-alpha roadmap (Affinity decoders, Infinite Canvas Mode) |
+| [`FEATURE_TRACKER.md`](FEATURE_TRACKER.md) | Implemented feature history |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Canonical Bugs / Refinements / New Features / Deferred backlog |
+| [`docs/releases`](docs/releases) | Nightly and release notes |
+| [`docs/roadmap`](docs/roadmap) | Deep specifications linked from the canonical backlog |
 | [`docs/dogfooding`](docs/dogfooding) | Engineering logs for AWE, Praxis, and AFWE |
 | [`docs/UBIQUITOUS_LANGUAGE.md`](docs/UBIQUITOUS_LANGUAGE.md) | Domain terminology and architectural contracts |
 
@@ -154,6 +151,9 @@ pnpm --dir apps/desktop tauri dev
 
 # Build Windows NSIS & MSI installers
 pnpm --dir apps/desktop tauri build --config src-tauri/tauri.msix.conf.json --bundles msi,nsis
+
+# Build the side-by-side Visionary Vault Dev nightly
+pnpm --dir apps/desktop build:nightly
 ```
 
 </details>

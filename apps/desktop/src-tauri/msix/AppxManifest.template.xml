@@ -4,11 +4,11 @@
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap rescap">
-  <!-- Replace placeholders during CI MSIX packaging. Keep version at 0.1.x until semantic search reaches Beta. -->
+  <!-- Replace placeholders during CI MSIX packaging. -->
   <Identity
     Name="StudioEaZY.VisionaryVault"
     Publisher="CN=2F2D5E60-CB87-4C52-8FF6-18644E38D8F7"
-    Version="0.1.0.0"
+    Version="0.5.0.0"
     ProcessorArchitecture="{{ARCH}}" />
 
   <Properties>

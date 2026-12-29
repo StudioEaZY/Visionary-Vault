@@ -577,7 +577,8 @@ async fn vvault_bootstrap(state: State<'_, AppEngineState>) -> Result<Value, Str
 
 #[tauri::command]
 async fn vvault_check_update(include_prerelease: Option<bool>) -> Result<Value, String> {
-    let pre = include_prerelease.unwrap_or(true);
+    // Normal builds always track stable releases; only Visionary Vault Dev may opt into prereleases.
+    let pre = cfg!(feature = "nightly") && include_prerelease.unwrap_or(true);
     let ver = env!("CARGO_PKG_VERSION").to_string();
     tauri::async_runtime::spawn_blocking(move || {
         check_github_update(&ver, pre).map_err(|e| e.to_string())

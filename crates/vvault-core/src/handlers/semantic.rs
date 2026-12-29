@@ -1128,17 +1128,28 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
                     .and_then(|s| serde_json::from_str::<String>(&s).ok())
                     .unwrap_or_else(|| "balanced_8gb".into())
             });
-            let tuning = vault
-                .reader
-                .query_row(
-                    "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
-                    [],
-                    |r| r.get::<_, String>(0),
-                )
-                .ok()
-                .and_then(|raw| serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok())
-                .map(|c| c.sanitized())
-                .unwrap_or_default();
+            let tuning = {
+                #[cfg(feature = "nightly")]
+                {
+                    vault
+                        .reader
+                        .query_row(
+                            "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
+                            [],
+                            |r| r.get::<_, String>(0),
+                        )
+                        .ok()
+                        .and_then(|raw| {
+                            serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok()
+                        })
+                        .map(|c| c.sanitized())
+                        .unwrap_or_default()
+                }
+                #[cfg(not(feature = "nightly"))]
+                {
+                    vvault_brain::BrainTuningConfig::default()
+                }
+            };
             let eff_batch = batch_size
                 .unwrap_or(if eff_preset == "ultra_light_4gb" { 16 } else { 32 })
                 .clamp(1, 128) as usize;

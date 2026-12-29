@@ -1,0 +1,490 @@
+id: t0026
+turn_hash: turn-5991ce6f1172
+alias: t0026
+epoch_id: epoch-5aabd6
+token_hash: 213cf3bde849027bc1eddff82a59ff6a16555927c0bc79a2cb67e82d26683653
+claims:
+- path: FEATURE_TRACKER.md
+  base_blob: 9fecb1d865cfc62666b8912124aee7195dcb86fa
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:54Z
+- path: README.md
+  base_blob: 510e0924d637f378596aaacdf85719c16e4aa469
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:55Z
+- path: docs/BACKLOG.md
+  claimed_at: 2026-12-29T17:17:55Z
+- path: CHANGELOG.md
+  claimed_at: 2026-12-29T17:17:55Z
+- path: Cargo.toml
+  base_blob: 2c70be6c05871346e915e176c32de8838a2d9356
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:55Z
+- path: package.json
+  base_blob: a73171086df9a2e80aee9fa246bc4ac44bd1e633
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:55Z
+- path: apps/desktop/package.json
+  base_blob: d4f3eddc107937e07792a7f1abcafd35c3158306
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:55Z
+- path: apps/desktop/src-tauri/Cargo.toml
+  base_blob: 3edb256ec3d83be06011a7a7bb8124f76d10584b
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:56Z
+- path: apps/desktop/src-tauri/tauri.conf.json
+  base_blob: 046af4a7aa37d49d2ab7b8fb6fa96b6338da139f
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:56Z
+- path: apps/desktop/src-tauri/tauri.dev.conf.json
+  base_blob: 850c4bc085cdde2d729e2ae08bf0527a6af92fcf
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:56Z
+- path: apps/desktop/src-tauri/tauri.msix.conf.json
+  base_blob: 48074c2e59e9a501f307ee9edba3af6b827b2f24
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:56Z
+- path: apps/desktop/src-tauri/msix/AppxManifest.template.xml
+  base_blob: d5ebccee5a51a76e7cf746dff3ac8bf4edf9be15
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:56Z
+- path: apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  base_blob: dddc3d4d61ca598b22e40670dda81a3d75ca7405
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:17:56Z
+- path: docs/releases
+  claimed_at: 2026-12-29T17:18:53Z
+- path: CONTRIBUTING.md
+  base_blob: 7b0ccedc11601df05ecf761e87526350d0150172
+  claimed_at: 2026-12-29T17:18:53Z
+- path: docs/PARITY_OVERHAUL.md
+  base_blob: 58cb34bf77cc76eb36dd7d7e2a8c09aa1c0e513b
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:18:53Z
+- path: docs/marketing/MS_STORE_AND_PARALLAX_SITE.md
+  base_blob: 15eedaf6691f44ad1e2d93704f014aba21763982
+  claimed_at: 2026-12-29T17:18:53Z
+- path: docs/roadmap
+  base_blob: 12f248f407c9f5dfd60bde35ab88173335ffe8fe
+  claimed_at: 2026-12-29T17:18:53Z
+- path: apps/desktop/vite.config.ts
+  base_blob: 1d6a15d34651de601f2860fb1db2dc581d78d3a6
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:18:54Z
+- path: apps/desktop/src/ambient.d.ts
+  base_blob: 9a8de6050f7ed433c1cea06d6489afb4f6fe3d92
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:18:54Z
+- path: apps/desktop/src-tauri/src/lib.rs
+  base_blob: 354a0b12be3fe75917a5bf17976ed02044e8ce5f
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:18:54Z
+- path: crates/vvault-core/Cargo.toml
+  base_blob: 6104787d241b5936971957ceb4da8fede951e4ac
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:18:54Z
+- path: crates/vvault-core/src/handlers/settings.rs
+  base_blob: 6f2c0dab3ac7782d841df00111c2433276374dea
+  node: visionary-vault
+  claimed_at: 2026-12-29T17:18:54Z
+base_head: d6e128f3bf3941a3980c184c1bf2097053c9d560
+last_activity: 2026-12-29T17:29:06Z
+ts: 2026-12-29T17:17:54Z
+origin: human
+prompt: 'Implement Batch 0 of the approved Visionary Vault 0.5.0 Beta + Dev Nightly plan: reconcile backlog/docs, bump versions to 0.5.0/0.5.0-dev, and wire channel-aware nightly staging.'
+prompt_hash: 111c53fae051bda5
+task: task-t0026
+targets:
+- FEATURE_TRACKER.md
+- README.md
+- CONTRIBUTING.md
+- docs/BACKLOG.md
+- CHANGELOG.md
+- docs/releases
+- Cargo.toml
+- package.json
+- apps/desktop/package.json
+- apps/desktop/src-tauri/Cargo.toml
+- apps/desktop/src-tauri/tauri.conf.json
+- apps/desktop/src-tauri/tauri.dev.conf.json
+- apps/desktop/src-tauri/tauri.msix.conf.json
+- apps/desktop/src-tauri/msix/AppxManifest.template.xml
+- apps/desktop/src/components/SettingsSnapshotsModal.tsx
+- docs/roadmap
+- docs/marketing/MS_STORE_AND_PARALLAX_SITE.md
+- .github/workflows
+scope:
+  nodes:
+  - visionary-vault
+  files:
+  - FEATURE_TRACKER.md
+  - README.md
+  - CONTRIBUTING.md
+  - Cargo.toml
+  - package.json
+  - apps/desktop/package.json
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src-tauri/tauri.msix.conf.json
+  - apps/desktop/src-tauri/msix/AppxManifest.template.xml
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - docs/marketing/MS_STORE_AND_PARALLAX_SITE.md
+intents:
+- id: batch0-backlog-docs
+  action: create
+  targets:
+  - README.md
+  - FEATURE_TRACKER.md
+  title: Create canonical categorized backlog and release-note scaffolding
+  statement: Add docs/BACKLOG.md, CHANGELOG.md, and docs/releases scaffolding; categorize all open work and record delivered items.
+- id: batch0-doc-reconcile
+  action: update
+  targets:
+  - FEATURE_TRACKER.md
+  - README.md
+  title: Reconcile stale roadmap, Store, parity, README, and tracker status
+- id: batch0-version-bump
+  action: update
+  targets:
+  - Cargo.toml
+  - package.json
+  - apps/desktop/package.json
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  title: Bump Beta to 0.5.0 and nightly to 0.5.0-dev across manifests and UI
+- id: batch0-channel-gating
+  action: update
+  targets:
+  - apps/desktop/vite.config.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - crates/vvault-core/src/handlers/settings.rs
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/Cargo.toml
+  - crates/vvault-core/Cargo.toml
+  title: Gate Dev tuning and GitHub update prereleases to the nightly channel
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/batch0-backlog-docs.yaml
+  - .afwe/intents/batch0-channel-gating.yaml
+  - .afwe/intents/batch0-doc-reconcile.yaml
+  - .afwe/intents/batch0-version-bump.yaml
+  - .gitattributes
+  - .github/workflows/release-matrix.yml
+  - .gitignore
+  - CHANGELOG.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - README.md
+  - apps/desktop/package.json
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/msix/AppxManifest.template.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src-tauri/tauri.msix.conf.json
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/vite.config.ts
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/semantic.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - docs/BACKLOG.md
+  - docs/PARITY_OVERHAUL.md
+  - docs/marketing/MS_STORE_AND_PARALLAX_SITE.md
+  - docs/releases/nightly-0.5.0-dev.md
+  - docs/roadmap/better-3d-support.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - docs/roadmap/infinite-canvas-mode.md
+  - docs/roadmap/mass-deletion-and-uninstall-export.md
+  - docs/roadmap/semantic-search-small-brain.md
+  - package.json
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src-tauri/src/lib.rs::vvault_check_update
+  - apps/desktop/src/ambient.d.ts::__VVAULT_NIGHTLY__
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx::BrainTuningLab
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx::SettingsSnapshotsModal
+  - apps/desktop/src/transport/index.ts::HttpVaultTransport
+  - apps/desktop/src/transport/index.ts::HttpVaultTransport.checkUpdate
+  - apps/desktop/src/transport/index.ts::TauriTransport
+  - apps/desktop/src/transport/index.ts::TauriTransport.checkUpdate
+  - crates/vvault-core/src/handlers/entries.rs::handle_entry_action
+  - crates/vvault-core/src/handlers/search.rs::load_brain_tuning
+  - crates/vvault-core/src/handlers/semantic.rs::handle_semantic_action
+  - crates/vvault-core/src/handlers/settings.rs::handle_settings_action
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .github/workflows/release-matrix.yml
+  - .gitignore
+  - AGENTS.md
+  - CHANGELOG.md
+  - CONTRIBUTING.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/msix/AppxManifest.template.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src-tauri/tauri.msix.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/ai/providerPresets.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AtmosphereCanvas.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/BrainTuningLab.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/ContextualConsentModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FieldsManagerModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/FolderGridPicker.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/LocalBrainPanel.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/PaletteEyedropperModal.tsx
+  - apps/desktop/src/components/RevealTargetsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/ShortcutSettings.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/ThemeEditorPanel.tsx
+  - apps/desktop/src/components/TimelineAnnotationBar.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/WorkspaceConfirmDialogs.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/GroupedVirtualLayout.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - apps/desktop/src/components/trash/SoulReleaseEffect.tsx
+  - apps/desktop/src/components/trash/TrashOverlay.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/hooks/usePaletteSwatchMenu.tsx
+  - apps/desktop/src/keyboard/shortcuts.ts
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/confirmStore.ts
+  - apps/desktop/src/store/hoverPreviewStore.ts
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/materialExpressiveShapes.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/RelinkWorkbenchView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - apps/web-site/_headers
+  - apps/web-site/_redirects
+  - apps/web-site/app.js
+  - apps/web-site/index.html
+  - apps/web-site/privacy/index.html
+  - apps/web-site/scripts/generate-nano-assets.ps1
+  - apps/web-site/styles.css
+  - apps/web-site/terms/index.html
+  - apps/web-site/wrangler.toml
+  - crates/vvault-brain/Cargo.toml
+  - crates/vvault-brain/src/fuzzy.rs
+  - crates/vvault-brain/src/lib.rs
+  - crates/vvault-brain/src/rabitq.rs
+  - crates/vvault-brain/src/rrf.rs
+  - crates/vvault-brain/src/tuning.rs
+  - crates/vvault-brain/src/visual_hash.rs
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/embed_worker.rs
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/semantic.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/idle_scheduler.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/ocr.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/src/storage.rs
+  - crates/vvault-core/src/updater.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - docs/BACKLOG.md
+  - docs/PARITY_OVERHAUL.md
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/marketing/MS_STORE_AND_PARALLAX_SITE.md
+  - docs/releases/nightly-0.5.0-dev.md
+  - docs/roadmap/better-3d-support.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - docs/roadmap/infinite-canvas-mode.md
+  - docs/roadmap/mass-deletion-and-uninstall-export.md
+  - docs/roadmap/semantic-search-small-brain.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: 'Batch 0: reconcile backlog docs, bump to 0.5.0 Beta/Dev nightly, and gate tuning/update channels'
+committed_at: 2026-12-29T17:29:17Z
+turn_token: afwe_tok_0d3380bcd8ad1ee54444e5489c9efbc6
+post_hashes:
+  .afwe/intents/batch0-backlog-docs.yaml: df4cc0f25d373479
+  .afwe/intents/batch0-channel-gating.yaml: 3a70310aa0edc90a
+  .afwe/intents/batch0-doc-reconcile.yaml: cf160b2461b97819
+  .afwe/intents/batch0-version-bump.yaml: 175c45608ad1ed86
+  .gitattributes: 21316a75c1ce7711
+  .github/workflows/release-matrix.yml: 666159bea2e105f8
+  .gitignore: d46da7e80eaae6b5
+  CHANGELOG.md: 82e498603fe0f2d3
+  Cargo.toml: 5baa63d2e5b2d68f
+  FEATURE_TRACKER.md: 01ddfc94638f0238
+  README.md: 861f2c8bfbcac5ba
+  apps/desktop/package.json: 9d192a55a6332b60
+  apps/desktop/src-tauri/Cargo.toml: a5a76a38b22d6798
+  apps/desktop/src-tauri/msix/AppxManifest.template.xml: 9dff9ebf1bc008ac
+  apps/desktop/src-tauri/src/lib.rs: 0acdb1bae604f4d8
+  apps/desktop/src-tauri/tauri.conf.json: 37573440b67605ce
+  apps/desktop/src-tauri/tauri.dev.conf.json: fc9deaae895ec0ab
+  apps/desktop/src-tauri/tauri.msix.conf.json: 99096967d849d7b0
+  apps/desktop/src/ambient.d.ts: d160ff04c67d2d27
+  apps/desktop/src/components/SettingsSnapshotsModal.tsx: adcba20d77b0ae6a
+  apps/desktop/src/transport/index.ts: 6834ec1856878997
+  apps/desktop/vite.config.ts: c28bbd8514cc3f1e
+  crates/vvault-core/Cargo.toml: 63de37d123285a5f
+  crates/vvault-core/src/handlers/entries.rs: ab1b05eb8479469d
+  crates/vvault-core/src/handlers/search.rs: e5194b03744700bd
+  crates/vvault-core/src/handlers/semantic.rs: b36d8df8d6e25ce9
+  crates/vvault-core/src/handlers/settings.rs: ee3050e23ba54563
+  docs/BACKLOG.md: cfae1a2837b4a949
+  docs/PARITY_OVERHAUL.md: db09a981da8c68d5
+  docs/marketing/MS_STORE_AND_PARALLAX_SITE.md: 62e9dc71409a3ef8
+  docs/releases/nightly-0.5.0-dev.md: 8d741747b6d4fa26
+  docs/roadmap/better-3d-support.md: 2236094c750c697d
+  docs/roadmap/future-photocraft-decoders.md: 362f6db3574ba57c
+  docs/roadmap/infinite-canvas-mode.md: 7463e882c87b8a19
+  docs/roadmap/mass-deletion-and-uninstall-export.md: 79b0a0b47cb45ad1
+  docs/roadmap/semantic-search-small-brain.md: 5924ac1f30512c3a
+  package.json: 56c7e66351672d89
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

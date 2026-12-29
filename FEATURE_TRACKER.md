@@ -1,8 +1,8 @@
-# Visionary Vault: Alpha Feature & Success Tracker
+# Visionary Vault: Feature & Success Tracker
 
-> **Status: Alpha (`0.1.0-alpha`)**: The Tauri v2 + Rust rewrite is under active development. Core workflows, recovery tools, smart organization, theme editing, and timeline annotations are implemented and tested. Version stays at `0.1.x` until local CPU semantic search (8 GB to 16 GB RAM budget) is verified.
+> **Status: `0.5.0` Beta in development (`0.5.0-dev` nightly)**: The v2 + Rust implementation includes core workflows, recovery tools, smart organization, theme editing, timeline annotations, and signed-off local semantic search. The canonical prioritized work list is now [`docs/BACKLOG.md`](docs/BACKLOG.md).
 
-This tracker documents what is **implemented today** in the Rust/Tauri engine and what remains **next on the roadmap**.
+This document records what is **implemented today**. It is no longer a roadmap or task checklist.
 
 ---
 
@@ -56,14 +56,13 @@ This tracker documents what is **implemented today** in the Rust/Tauri engine an
 
 ---
 
-## What's Next (Roadmap to Beta)
+## Delivered Since Alpha
 
-- [x] **One Small Brain (Phase A + Phase B)**: Standalone MIT `vvault-brain` crate, Affinity STA shell fix, virtualized Group By, fuzzy + PDQ/dHash reverse search, sharp-res OCR, ephemeral SigLIP 2 INT8 worker (`ort` `load-dynamic`), PaddleOCR ONNX adapter, SHA-256 model downloader, live RaBitQ + graph-boosted hybrid search, `LocalBrainPanel.tsx`, and Pre-RC1 `BrainTuningLab.tsx`.
-- [x] **Milestones A-E Polish & Inspector Overhaul**: Fixed `RelationsGraphView` crash + multi-select, `BrainTuningLab`/`LocalBrainPanel` settings contract + live `~405 MB` download progress & failed-items log, SigLIP 2 exact 768-d pooling, persistent 30s `CREATE_NO_WINDOW` text worker, length-scaled fuzzy + soundex + synonyms + hex/color-name search + progressive two-phase UI, flat-tile visual hash rejection, Color Filter tolerance & `PraxisSlider`, transparency-aware distinct-hue OKLab palette, aspect-ratio-preserving Group By, single-active media guard + native GIF/WebP in Lightbox + lazy text/SVG/URL cards, Eagle/internal folder ignores, unified Praxis theme engine + `paletteSwatchShape`, dynamic 6-policy Trash + multi-folder deletion confirmation modal, mockup-matched `InspectorPanelView` (zero banned icons) + 2-tab `PaletteEyedropperModal`, Relink per-vault ignore patterns, local-first `ContextualConsentModal`, and `[profile.nightly]` fast build profile.
-- [x] **Refinements R1-R6, Appearance Overhaul & In-App Updater**: Schema v6 (`entry_ai_knowledge` separated from personal Notes), batched O(log N) `refresh_entries_fts_batch`, split `THUMB_SERVE_POOL`/`THUMB_GEN_POOL`, non-blocking `semantic.download_model`/`shadow.reconcile`, fixed `ep.l/a/b_ok` color fusion + cached `FuzzyVocab` + active filter intersection + BM25 + 32% drop-off + OKLab-clustered `common_colors`, 4x4 Cloud Handoff contact sheets (`ai.cloud_enrich_{estimate,batch}`), selective smart auto-ignores + `vault_ignore_rules`, `semantic.{reindex_all,clear_index}`, full PP-OCRv4 `det`+`rec` + WinRT RGBA fix, 60 FPS Canvas 2D `RelationsGraphView` with chronological pop-in & verifiable `Auto (N)` porting, unified Emmet+NL `ManageFoldersModal`, prominent `+ New Tag` quick-create, 35 offline Material 3 Expressive SVG shapes + studio + Praxis `ColorPicker` accent override + 1-click Save Current Visuals, 5-tab light-mode-safe `InspectorPanelView` with `FieldsManagerModal` (1-5 Rating scoped SVG glyph), fixed Color Filter black hue bar + 33% default strictness + Custom Fields filter tab, cursor-anchored `PaletteEyedropperModal` (`1x-12x` + pan), 3-bucket Trash (`Graveyard` | `Expiring Vault Copies` | `Scheduled Recycle Bin`) with Win32 `SHFileOperationW` Recycle Bin (`Shift+Delete`), `Refresh OKLab Palette` & `Ignore File / Pattern...` context menus, unified Lightbox Studio (`document-native`/`timeline-media`/`spatial-raster`, `crossOrigin="anonymous"`, live media timeline sync & shortcuts, Find Similar region crop, single right rail), and GitHub/MSIX `updater.rs` inside Settings -> About & Logs.
-- [ ] **Real-Vault Semantic Recall & Tuning Sign-off**: Download the SigLIP 2 INT8 pack on a real 10k+ vault, finalize Pre-RC1 tuning defaults, and remove/collapse the dev-only tuning lab before bumping to Beta. See [semantic-search-small-brain.md](docs/roadmap/semantic-search-small-brain.md).
-- [ ] **Scale Multi-Root Tracking to Hundreds of Folders**: Validate watcher and UI ergonomics at 100+ attached roots per vault.
-- [ ] **Better 3D Support**: Automatically detect and link companion textures, materials, and `.mtl` folders. See [better-3d-support.md](docs/roadmap/better-3d-support.md).
-- [ ] **Pure-Rust Creative Format Decoders**: Read-only decoders for `.afphoto`, `.afdesign`, `.afpub` adapted from [`storytold/photocraft`](https://github.com/storytold/photocraft). See [future-photocraft-decoders.md](docs/roadmap/future-photocraft-decoders.md).
-- [ ] **Cross-Platform Release Execution**: Run macOS universal and Linux AppImage/deb CI builds after Beta readiness (configs already prepared in `.github/workflows/release-matrix.yml`).
-- [ ] **Infinite Canvas Mode**: PureRef-style infinite canvas with feedback tool and left sidebar plus `Always on top, Always on Top OF X`. See [infinite-canvas-mode.md](docs/roadmap/infinite-canvas-mode.md).
+- **One Small Brain (Phase A + Phase B)**: standalone `vvault-brain`, Affinity shell fix, virtualized Group By, fuzzy + PDQ/dHash reverse search, sharp-res OCR, SigLIP 2 INT8 worker, PaddleOCR adapter, model downloader, live RaBitQ hybrid search, `LocalBrainPanel`, and nightly-only tuning.
+- **Milestones A-E Polish & Inspector Overhaul**: relationship graph, search/palette/media fixes, unified theme engine, dynamic Trash policies, Inspector redesign, relink ignore rules, contextual consent, and the nightly fast-build profile.
+- **Refinements R1-R6, Appearance Overhaul & In-App Updater**: schema v6→v7 foundations, batched FTS refresh, OCR and palette improvements, Emmet/Manage Folders, Material shapes, Lightbox studio, MSIX/GitHub updater, and the real-vault semantic sign-off.
+- **Custom Theme Editor, Theme Import/Export, AI Personalization, Context-Menu Search, Gallery Background Menu, App-Logo Settings Menu**.
+
+## Active Work
+
+The single prioritized backlog, including Bugs, Refinements, New Features, Deferred items, and the separate relationship-UX branch, is [`docs/BACKLOG.md`](docs/BACKLOG.md). Do not add checklists here.

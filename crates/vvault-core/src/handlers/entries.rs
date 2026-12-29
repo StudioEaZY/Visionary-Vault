@@ -628,17 +628,28 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
             use vvault_brain::OcrEngine;
             let max_items = limit.unwrap_or(24).clamp(1, 200) as usize;
             let id_filter: std::collections::HashSet<i64> = entry_ids.into_iter().collect();
-            let max_edge_px: u32 = vault
-                .reader
-                .query_row(
-                    "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
-                    [],
-                    |r| r.get::<_, String>(0),
-                )
-                .ok()
-                .and_then(|raw| serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok())
-                .map(|c| c.sanitized().ocr_max_edge_px)
-                .unwrap_or(1800);
+            let max_edge_px: u32 = {
+                #[cfg(feature = "nightly")]
+                {
+                    vault
+                        .reader
+                        .query_row(
+                            "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
+                            [],
+                            |r| r.get::<_, String>(0),
+                        )
+                        .ok()
+                        .and_then(|raw| {
+                            serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok()
+                        })
+                        .map(|c| c.sanitized().ocr_max_edge_px)
+                        .unwrap_or(1800)
+                }
+                #[cfg(not(feature = "nightly"))]
+                {
+                    1800
+                }
+            };
 
             let targets: Vec<(i64, String, String)> = {
                 let mut stmt = vault.reader.prepare(
@@ -672,6 +683,11 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 .ok()
                 .and_then(|raw| serde_json::from_str::<String>(&raw).ok())
                 .or_else(|| {
+                    #[cfg(not(feature = "nightly"))]
+                    {
+                        return None;
+                    }
+                    #[cfg(feature = "nightly")]
                     vault
                         .reader
                         .query_row(

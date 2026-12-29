@@ -62,11 +62,16 @@ import {
 import { sharedStyles } from '../styles/shared';
 import { vaultTransport, type SnapshotDiffDto, type UpdateCheckResultDto } from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
-import { BrainTuningLab } from './BrainTuningLab';
 import { LocalBrainPanel } from './LocalBrainPanel';
 import { ShortcutSettings } from './ShortcutSettings';
 import { StudioDialog } from './StudioDialog';
 import { ThemeEditorPanel } from './ThemeEditorPanel';
+
+const BrainTuningLab = __VVAULT_NIGHTLY__
+  ? React.lazy(() =>
+      import('./BrainTuningLab').then((module) => ({ default: module.BrainTuningLab })),
+    )
+  : null;
 
 type PraxisPlatform = 'desktop' | 'web' | 'mobile';
 type ColorMode = 'dark' | 'light';
@@ -224,7 +229,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const [layoutName, setLayoutName] = useState('');
   const [savedLayouts, setSavedLayouts] = useState<SavedWorkspaceLayout[]>([]);
   const [accentPickerOpen, setAccentPickerOpen] = useState(false);
-  const [includePrerelease, setIncludePrerelease] = useState(true);
+  const [includePrerelease, setIncludePrerelease] = useState(__VVAULT_NIGHTLY__);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResultDto | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const themeFileInputRef = useRef<HTMLInputElement>(null);
@@ -1086,8 +1091,11 @@ export const SettingsSnapshotsModal: React.FC = () => {
               <PraxisSurface variant="inset" padding="sm" noise={false}>
                 <AiSettingsPanel active={open} />
               </PraxisSurface>
-              {/* [PRE-RC1 DEV TUNING LAB - REMOVE/COLLAPSE BEFORE RC1] */}
-              <BrainTuningLab active={open} />
+              {__VVAULT_NIGHTLY__ && BrainTuningLab && (
+                <React.Suspense fallback={null}>
+                  <BrainTuningLab active={open} />
+                </React.Suspense>
+              )}
             </>
           )}
 
@@ -1261,14 +1269,19 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     <PraxisText size="xs" weight="semibold">
                       App Updates
                     </PraxisText>
-                    <PraxisBadge label="0.1.0-alpha" variant="neutral" />
+                    <PraxisBadge
+                      label={__VVAULT_NIGHTLY__ ? '0.5.0-dev' : '0.5.0-beta'}
+                      variant="neutral"
+                    />
                   </div>
                   <div {...stylex.props(sharedStyles.rowCompact)}>
-                    <PraxisSwitch
-                      label="Include Pre-Releases"
-                      checked={includePrerelease}
-                      onChange={setIncludePrerelease}
-                    />
+                    {__VVAULT_NIGHTLY__ && (
+                      <PraxisSwitch
+                        label="Include Pre-Releases"
+                        checked={includePrerelease}
+                        onChange={setIncludePrerelease}
+                      />
+                    )}
                     <PraxisButton
                       label={updateBusy ? 'Checking...' : 'Check for Updates'}
                       variant="primary"

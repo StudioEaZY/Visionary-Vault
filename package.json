@@ -1,7 +1,7 @@
 {
   "name": "visionary-vault-monorepo",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.5.0",
   "license": "MIT",
   "scripts": {
     "dev": "pnpm --dir apps/desktop dev",
@@ -9,6 +9,7 @@
     "typecheck": "pnpm --dir apps/desktop typecheck",
     "tauri:dev": "pnpm --dir apps/desktop tauri dev",
     "tauri:build": "pnpm --dir apps/desktop tauri build",
+    "build:nightly": "pnpm --dir apps/desktop build:nightly",
     "test:rust": "cargo test --workspace",
     "clippy": "cargo clippy --workspace --all-targets -- -D warnings"
   }

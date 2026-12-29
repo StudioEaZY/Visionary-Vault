@@ -112,11 +112,10 @@ Additional verification collected during this pass:
 
 ## Known follow-ups
 
-- Full custom theme token editor beyond accent, color mode, density, and AI-generated
-  accent application.
-- Dedicated Trash black-hole/event-horizon shader icon and soul-release particle
-  variants beyond the shared WebGL atmosphere layer.
-- External texture recovery for FBX/OBJ assets that reference textures outside the vault
-  virtual file set; embedded textures and geometry load normally.
-- Codec support for OGV remains dependent on the WebView's bundled codec set.
-- Optional EXIF/XMP metadata inspector and further cross-platform packaging work.
+Delivered after this document: the full custom token theme editor with JSON import/export,
+AI Studio personalization, context-menu search, gallery background menu, app-logo settings
+access, and Shadow Guard grouped-batch triage.
+
+Remaining work is tracked by ID in [`BACKLOG.md`](BACKLOG.md): R9 (Trash visual parity,
+OGV fallback, 3D viewer parity), F2 (EXIF/XMP inspector), and deferred cross-platform
+release execution. Automatic companion texture discovery remains deferred.

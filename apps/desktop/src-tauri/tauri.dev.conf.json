@@ -1,8 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Visionary Vault Dev",
-  "version": "0.1.0-dev",
+  "version": "0.5.0-dev",
   "identifier": "com.studioeazy.vvault.dev",
+  "build": {
+    "beforeBuildCommand": "pnpm build:nightly-web"
+  },
   "app": {
     "windows": [
       {

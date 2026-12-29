@@ -1354,15 +1354,24 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
 }
 
 fn load_brain_tuning(conn: &rusqlite::Connection) -> vvault_brain::BrainTuningConfig {
-    conn.query_row(
-        "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
-        [],
-        |r| r.get::<_, String>(0),
-    )
-    .ok()
-    .and_then(|raw| serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok())
-    .map(vvault_brain::BrainTuningConfig::sanitized)
-    .unwrap_or_default()
+    #[cfg(feature = "nightly")]
+    {
+        return conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|raw| serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok())
+            .map(vvault_brain::BrainTuningConfig::sanitized)
+            .unwrap_or_default();
+    }
+    #[cfg(not(feature = "nightly"))]
+    {
+        let _ = conn;
+        vvault_brain::BrainTuningConfig::default()
+    }
 }
 
 struct CachedFuzzyVocab {

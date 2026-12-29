@@ -116,7 +116,7 @@ class TauriTransport implements VaultTransport {
     return invoke<string>('vvault_open_crash_log');
   }
 
-  checkUpdate(includePrerelease = true): Promise<import('./types').UpdateCheckResultDto> {
+  checkUpdate(includePrerelease = __VVAULT_NIGHTLY__): Promise<import('./types').UpdateCheckResultDto> {
     return invoke<import('./types').UpdateCheckResultDto>('vvault_check_update', {
       includePrerelease,
     });
@@ -385,8 +385,8 @@ class HttpVaultTransport implements VaultTransport {
       channel: 'github',
       is_msix: false,
       update_available: false,
-      current_version: '0.1.0',
-      latest_version: '0.1.0',
+      current_version: '0.5.0',
+      latest_version: '0.5.0',
       release_notes: 'Update checks run in Desktop mode.',
       html_url: 'https://github.com/StudioEaZY/Visionary-Vault/releases',
     };
