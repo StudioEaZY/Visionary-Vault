@@ -1,0 +1,20 @@
+id: batch-ai-describe
+title: Add manifest-validated contact-sheet batch descriptions and Inspector apply controls
+statement: 'Batch 3D: add manifest-validated contact-sheet batch descriptions for arbitrary selections with cached AI knowledge reuse, and replace the single-only Inspector Describe path with per-item and all-note apply controls.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/messages.rs
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+from_turns:
+- t0037
+history:
+- turn: t0037
+  ts: 2026-12-29T21:34:30Z
+  statement: 'Batch 3D: add manifest-validated contact-sheet batch descriptions for arbitrary selections with cached AI knowledge reuse, and replace the single-only Inspector Describe path with per-item and all-note apply controls.'
+created: 2026-12-29T21:34:30Z
+updated: 2026-12-29T21:34:30Z
+task: task-t0037

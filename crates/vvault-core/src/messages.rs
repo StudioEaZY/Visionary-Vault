@@ -350,6 +350,18 @@ pub enum AiQuery {
         #[serde(default)]
         force: bool,
     },
+    DescribeBatch {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        detail_tier: Option<String>,
+        #[serde(default)]
+        force: bool,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
     SuggestTags {
         entry_id: i64,
         #[serde(default)]
@@ -1038,6 +1050,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("ai.test_provider", OpKind::Query, "Test an OpenAI-compatible provider and return latency/models", serde_json::json!({"type":"object","properties":{"provider_id":{"type":"string"},"base_url":{"type":"string"},"api_key_ref":{"type":"string"},"models_path":{"type":"string"}},"required":["provider_id"]})),
         spec("ai.list_models", OpKind::Query, "List models exposed by a configured OpenAI-compatible provider", serde_json::json!({"type":"object","required":["provider_id"]})),
         spec("ai.describe_entry", OpKind::Query, "Generate an entry description with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("ai.describe_batch", OpKind::Query, "Describe selected entries through exact-manifest contact sheets, reusing cached knowledge", serde_json::json!({"type":"object","properties":{"entry_ids":{"type":"array","items":{"type":"integer"}},"detail_tier":{"type":"string"},"force":{"type":"boolean"}},"required":["entry_ids"]})),
         spec("ai.suggest_tags", OpKind::Query, "Suggest tags with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("ai.suggest_folders", OpKind::Query, "Suggest folders with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("ai.salvage_lore", OpKind::Query, "Generate Salvage Yard lore with the routed AI provider", serde_json::json!({"type":"object","required":["salvage_id"]})),
@@ -1113,7 +1126,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("field", "list_defs")
         | ("trash", "list_by_policy")
         | ("salvage", "list_window")
-        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt" | "cloud_enrich_estimate" | "cloud_enrich_batch")
+        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "describe_batch" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt" | "cloud_enrich_estimate" | "cloud_enrich_batch")
         | ("root", "list" | "relink_queue")
         | ("snapshot", "diff")
         | ("shadow", "check_volume" | "reconcile_queue")

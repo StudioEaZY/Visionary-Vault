@@ -1375,6 +1375,82 @@ fn select_cloud_enrich_candidates(
     Ok(out)
 }
 
+fn entry_ai_knowledge_prompt(vault: &VaultDb, entry_id: i64) -> String {
+    let row: Option<(String, String, String, String, String, String)> = vault
+        .reader
+        .query_row(
+            "SELECT COALESCE(summary, ''), COALESCE(keywords_json, '[]'),
+                    COALESCE(objects_json, '[]'), COALESCE(style_mood, ''),
+                    COALESCE(asset_type, ''), COALESCE(visible_text, '')
+             FROM entry_ai_knowledge WHERE entry_id = ?1",
+            rusqlite::params![entry_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .ok();
+    let Some((summary, keywords, objects, style, asset_type, visible_text)) = row else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if !summary.trim().is_empty() {
+        parts.push(format!("summary: {}", trim_for_prompt(summary.trim(), 900)));
+    }
+    if !asset_type.trim().is_empty() {
+        parts.push(format!("asset_type: {}", trim_for_prompt(asset_type.trim(), 80)));
+    }
+    if !visible_text.trim().is_empty() {
+        parts.push(format!(
+            "visible_text: {}",
+            trim_for_prompt(visible_text.trim(), 500)
+        ));
+    }
+    if !style.trim().is_empty() {
+        parts.push(format!("style_mood: {}", trim_for_prompt(style.trim(), 240)));
+    }
+    for (label, raw) in [("keywords", keywords), ("objects", objects)] {
+        let cleaned = raw.trim();
+        if !cleaned.is_empty() && cleaned != "[]" {
+            parts.push(format!("{label}: {}", trim_for_prompt(cleaned, 320)));
+        }
+    }
+    parts.join("; ")
+}
+
+fn resolve_entry_vision_path(
+    vault: &VaultDb,
+    thumb_key: &str,
+    ext: &str,
+    rel_path: Option<&str>,
+    root_abs: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    if let Some(path) = crate::storage::resolve_existing_thumb(&vault.vault_dir, thumb_key) {
+        if image::image_dimensions(&path).is_ok() {
+            return Some(path);
+        }
+    }
+    let lower_ext = ext.to_ascii_lowercase();
+    if !matches!(
+        lower_ext.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif"
+    ) {
+        return None;
+    }
+    let abs_path = root_abs.and_then(|root| rel_path.map(|rel| std::path::Path::new(root).join(rel)))?;
+    let meta = fs::metadata(&abs_path).ok()?;
+    if meta.len() > 6 * 1024 * 1024 || image::image_dimensions(&abs_path).is_err() {
+        return None;
+    }
+    Some(abs_path)
+}
+
 fn persist_salvage_lore(vault_dir: &std::path::Path, salvage_id: i64, lore: &str) {
     if let Ok(conn) = rusqlite::Connection::open(vault_dir.join("vault.sqlite")) {
         let _ = conn.busy_timeout(Duration::from_secs(3));
@@ -1528,6 +1604,357 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 }),
                 &target,
             ))
+        }
+        AiQuery::DescribeBatch {
+            entry_ids,
+            detail_tier,
+            force,
+            provider_id,
+            model,
+        } => {
+            let tier = parse_vision_tier(detail_tier.as_deref());
+            let per_sheet = (tier.grid * tier.grid) as usize;
+            let mut seen_ids = HashSet::new();
+            let mut ordered_ids = Vec::new();
+            for id in entry_ids {
+                if seen_ids.insert(id) {
+                    ordered_ids.push(id);
+                }
+            }
+            if ordered_ids.is_empty() {
+                return Err(CoreError::Validation(
+                    "select at least one entry to describe".into(),
+                ));
+            }
+
+            struct PendingDescription {
+                entry_id: i64,
+                title: String,
+                ext: String,
+                note: String,
+                knowledge: String,
+                path: std::path::PathBuf,
+            }
+
+            let mut pending: Vec<PendingDescription> = Vec::new();
+            let mut by_id: HashMap<i64, Value> = HashMap::new();
+            let mut skipped_items: Vec<Value> = Vec::new();
+            let mut accounted: HashSet<i64> = HashSet::new();
+            let mut cached_count = 0usize;
+            let mut described_count = 0usize;
+            let mut sheets_sent = 0usize;
+            let mut estimated_tokens_used = 0usize;
+
+            for entry_id in &ordered_ids {
+                let row: Option<(
+                    String,
+                    String,
+                    String,
+                    String,
+                    String,
+                    String,
+                    Option<String>,
+                    Option<String>,
+                )> = vault
+                    .reader
+                    .query_row(
+                        "SELECT e.title, e.ext, COALESCE(e.note, ''),
+                                COALESCE(e.ai_description, ''), COALESCE(ak.summary, ''),
+                                COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
+                                e.rel_path, r.abs_path
+                         FROM entries e
+                         LEFT JOIN entry_ai_knowledge ak ON ak.entry_id = e.id
+                         LEFT JOIN roots r ON r.id = e.root_id
+                         WHERE e.id = ?1 AND e.deletion_date IS NULL",
+                        rusqlite::params![entry_id],
+                        |r| {
+                            Ok((
+                                r.get(0)?,
+                                r.get(1)?,
+                                r.get(2)?,
+                                r.get(3)?,
+                                r.get(4)?,
+                                r.get(5)?,
+                                r.get(6)?,
+                                r.get(7)?,
+                            ))
+                        },
+                    )
+                    .ok();
+                let Some((title, ext, note, ai_description, ai_summary, thumb_key, rel_path, root_abs)) =
+                    row
+                else {
+                    accounted.insert(*entry_id);
+                    skipped_items.push(json!({
+                        "entry_id": entry_id,
+                        "title": "",
+                        "reason": "entry not found or deleted"
+                    }));
+                    continue;
+                };
+                if !force && (!ai_description.trim().is_empty() || !ai_summary.trim().is_empty()) {
+                    let (description, cache_source) = if !ai_description.trim().is_empty() {
+                        (ai_description, "description")
+                    } else {
+                        (ai_summary, "knowledge")
+                    };
+                    by_id.insert(
+                        *entry_id,
+                        json!({
+                            "entry_id": entry_id,
+                            "title": title,
+                            "description": description,
+                            "cached": true,
+                            "cache_source": cache_source
+                        }),
+                    );
+                    accounted.insert(*entry_id);
+                    cached_count += 1;
+                    continue;
+                }
+                let Some(path) = resolve_entry_vision_path(
+                    vault,
+                    &thumb_key,
+                    &ext,
+                    rel_path.as_deref(),
+                    root_abs.as_deref(),
+                ) else {
+                    accounted.insert(*entry_id);
+                    skipped_items.push(json!({
+                        "entry_id": entry_id,
+                        "title": title,
+                        "reason": "no readable cached thumbnail or source image"
+                    }));
+                    continue;
+                };
+                let knowledge = entry_ai_knowledge_prompt(vault, *entry_id);
+                pending.push(PendingDescription {
+                    entry_id: *entry_id,
+                    title,
+                    ext,
+                    note,
+                    knowledge,
+                    path,
+                });
+                accounted.insert(*entry_id);
+            }
+
+            let mut result_target: Option<ResolvedTarget> = None;
+            if !pending.is_empty() {
+                let target = resolve_target(&config, true, provider_id.as_deref(), model.as_deref())?;
+                if target.local {
+                    for item in &pending {
+                        let payload = run_local_fallback(
+                            vault,
+                            AiAction::DescribeEntry {
+                                entry_id: item.entry_id,
+                            },
+                        )?;
+                        let mut description = payload
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        if description.is_empty() {
+                            skipped_items.push(json!({
+                                "entry_id": item.entry_id,
+                                "title": item.title,
+                                "reason": "local heuristics returned no description"
+                            }));
+                            continue;
+                        }
+                        if description.chars().count() > 5000 {
+                            description = description.chars().take(5000).collect();
+                        }
+                        persist_ai_description(
+                            &vault.vault_dir,
+                            item.entry_id,
+                            &description,
+                            "local",
+                            &target.model,
+                        );
+                        by_id.insert(
+                            item.entry_id,
+                            json!({
+                                "entry_id": item.entry_id,
+                                "title": item.title,
+                                "description": description,
+                                "cached": false,
+                                "sheet": null,
+                                "tile": null
+                            }),
+                        );
+                        described_count += 1;
+                    }
+                } else {
+                    let provider = target
+                        .provider
+                        .clone()
+                        .ok_or_else(|| CoreError::Validation("resolved AI provider is missing".into()))?;
+                    for (sheet_index, chunk) in pending.chunks(per_sheet).enumerate() {
+                        let sheet_inputs: Vec<(i64, String, std::path::PathBuf)> = chunk
+                            .iter()
+                            .map(|item| {
+                                (item.entry_id, item.title.clone(), item.path.clone())
+                            })
+                            .collect();
+                        let jpeg_bytes = build_contact_sheet_jpeg(&sheet_inputs, tier)?;
+                        let data_uri =
+                            format!("data:image/jpeg;base64,{}", base64_encode(&jpeg_bytes));
+                        let manifest = chunk
+                            .iter()
+                            .enumerate()
+                            .map(|(index, item)| {
+                                let mut line = format!(
+                                    "#{}: {} (.{})",
+                                    index + 1,
+                                    trim_for_prompt(&item.title, 56),
+                                    item.ext
+                                );
+                                if !item.note.trim().is_empty() {
+                                    line.push_str(&format!(
+                                        " | note: {}",
+                                        trim_for_prompt(item.note.trim(), 160)
+                                    ));
+                                }
+                                if !item.knowledge.trim().is_empty() {
+                                    line.push_str(&format!(
+                                        " | knowledge: {}",
+                                        trim_for_prompt(item.knowledge.trim(), 240)
+                                    ));
+                                }
+                                line
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let user_prompt = format!(
+                            "Analyze exactly {} numbered tile(s) (#1 to #{}) in this {}x{} contact sheet. Only these {} tiles exist; never describe blank or nonexistent tiles.\n\
+                             Manifest (exact tile order):\n{}\n\
+                             Return ONLY valid JSON: {{\"items\":[{{\"index\":1,\"description\":\"concise markdown note for a searchable creative library\"}}]}}.\n\
+                             Describe only what is visible. Use the supplied notes/knowledge as supporting context to avoid repetition, not as a substitute for the image. Do not invent unreadable details. Use 1-3 focused sentences per tile.",
+                            chunk.len(),
+                            chunk.len(),
+                            tier.grid,
+                            tier.grid,
+                            chunk.len(),
+                            manifest
+                        );
+                        let messages = vec![
+                            json!({
+                                "role": "system",
+                                "content": "You describe visual library assets in concise, searchable markdown. Follow the exact tile manifest and never describe nonexistent tiles."
+                            }),
+                            json!({
+                                "role": "user",
+                                "content": [
+                                    { "type": "text", "text": user_prompt },
+                                    { "type": "image_url", "image_url": { "url": data_uri } }
+                                ]
+                            }),
+                        ];
+                        let text = complete_text(&provider, &target.model, &messages)?;
+                        let parsed = extract_json(&text)?;
+                        let items = parsed
+                            .get("items")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .ok_or_else(|| {
+                                CoreError::Validation(
+                                    "vision response did not contain an items array".into(),
+                                )
+                            })?;
+                        sheets_sent += 1;
+                        estimated_tokens_used +=
+                            chunk.len() * tier.tokens_per_image + tier.overhead;
+                        let mut seen_tiles = HashSet::new();
+                        for item in items {
+                            let Some(tile_number) =
+                                item.get("index").and_then(Value::as_u64)
+                            else {
+                                continue;
+                            };
+                            let Some(tile_index) = tile_number.checked_sub(1) else {
+                                continue;
+                            };
+                            let Some(tile) = chunk.get(tile_index as usize) else {
+                                continue;
+                            };
+                            if !seen_tiles.insert(tile_index) {
+                                continue;
+                            }
+                            let mut description = item
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            if description.is_empty() {
+                                continue;
+                            }
+                            if description.chars().count() > 5000 {
+                                description = description.chars().take(5000).collect();
+                            }
+                            persist_ai_description(
+                                &vault.vault_dir,
+                                tile.entry_id,
+                                &description,
+                                "cloud",
+                                &target.model,
+                            );
+                            by_id.insert(
+                                tile.entry_id,
+                                json!({
+                                    "entry_id": tile.entry_id,
+                                    "title": tile.title,
+                                    "description": description,
+                                    "cached": false,
+                                    "sheet": sheet_index + 1,
+                                    "tile": tile_index + 1
+                                }),
+                            );
+                            described_count += 1;
+                        }
+                    }
+                }
+                result_target = Some(target);
+            }
+
+            let items: Vec<Value> = ordered_ids
+                .iter()
+                .filter_map(|entry_id| by_id.get(entry_id).cloned())
+                .collect();
+            let skipped_ids: HashSet<i64> = skipped_items
+                .iter()
+                .filter_map(|item| item.get("entry_id").and_then(Value::as_i64))
+                .collect();
+            for entry_id in &ordered_ids {
+                if by_id.contains_key(entry_id) || skipped_ids.contains(entry_id) {
+                    continue;
+                }
+                skipped_items.push(json!({
+                    "entry_id": entry_id,
+                    "title": "",
+                    "reason": "provider did not return a description for this manifest tile"
+                }));
+            }
+            let payload = json!({
+                "items": items,
+                "requested_count": ordered_ids.len(),
+                "described_count": described_count,
+                "cached_count": cached_count,
+                "skipped_items": skipped_items,
+                "sheets_sent": sheets_sent,
+                "estimated_tokens_used": estimated_tokens_used,
+                "detail_tier": tier.key,
+                "engine": if result_target.is_some() { "openai-compatible" } else { "cached" },
+                "provider_id": "",
+                "model": ""
+            });
+            match result_target {
+                Some(target) => Ok(with_engine(payload, &target)),
+                None => Ok(payload),
+            }
         }
         AiQuery::SuggestTags {
             entry_id,

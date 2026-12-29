@@ -40,7 +40,10 @@ import {
   type CustomFieldType,
   type EntryDetailDto,
 } from '../transport';
-import { useVaultStore } from '../store/vaultStore';
+import {
+  useVaultStore,
+  type AiBatchDescriptionOutcome,
+} from '../store/vaultStore';
 import {
   type InspectorTab,
   type PaletteSwatchShape,
@@ -768,7 +771,8 @@ export const InspectorPanelView: React.FC = () => {
   const openLightbox = useVaultStore((s) => s.openLightbox);
   const setManageTagsModalOpen = useVaultStore((s) => s.setManageTagsModalOpen);
   const setManageFoldersModalOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
-  const aiDescribeEntry = useVaultStore((s) => s.aiDescribeEntry);
+  const aiBatchDescribe = useVaultStore((s) => s.aiBatchDescribe);
+  const appendNoteTexts = useVaultStore((s) => s.appendNoteTexts);
   const aiSuggestTags = useVaultStore((s) => s.aiSuggestTags);
   const aiSuggestFolders = useVaultStore((s) => s.aiSuggestFolders);
   const addToast = useVaultStore((s) => s.addToast);
@@ -814,6 +818,12 @@ export const InspectorPanelView: React.FC = () => {
   const [relObjId, setRelObjId] = useState('');
   const [imgErr, setImgErr] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiTier, setAiTier] = useState<'fast_4x4' | 'detailed_2x2' | 'deep_1x1'>(
+    'detailed_2x2',
+  );
+  const [aiRefreshExisting, setAiRefreshExisting] = useState(false);
+  const [aiDescriptionResult, setAiDescriptionResult] =
+    useState<AiBatchDescriptionOutcome | null>(null);
   const [aiResult, setAiResult] = useState<{
     description?: string;
     tags?: string[];
@@ -847,6 +857,7 @@ export const InspectorPanelView: React.FC = () => {
     setShowAddLink(false);
     setShowAddRelation(false);
     setAiResult(null);
+    setAiDescriptionResult(null);
     setImgErr(false);
     setBatchNoteDraft('');
     setShowNewFieldForm(false);
@@ -1385,20 +1396,78 @@ export const InspectorPanelView: React.FC = () => {
         </div>
       )}
 
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexWrap: 'wrap',
+          gap: 8,
+        }}
+      >
+        <PraxisText size="xs" color="secondary">
+          Describe detail
+        </PraxisText>
+        <div style={{ width: 164 }}>
+          <PraxisSelect<'fast_4x4' | 'detailed_2x2' | 'deep_1x1'>
+            size="sm"
+            ariaLabel="Describe vision detail tier"
+            value={aiTier}
+            onChange={setAiTier}
+            options={[
+              { value: 'fast_4x4', label: 'Fast 4x4' },
+              { value: 'detailed_2x2', label: 'Detailed 2x2' },
+              { value: 'deep_1x1', label: 'Deep 1x1' },
+            ]}
+            fullWidth
+          />
+        </div>
+        <label
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            cursor: 'pointer',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={aiRefreshExisting}
+            onChange={(event) => setAiRefreshExisting(event.target.checked)}
+          />
+          <PraxisText size="xs" color="secondary">
+            Refresh existing
+          </PraxisText>
+        </label>
+      </div>
+
       {/* Centered floating AI action buttons (zero banned icons) */}
       <div {...stylex.props(styles.aiActionRow)}>
         <button
           type="button"
-          disabled={aiBusy || (!d && !isMulti)}
+          disabled={aiBusy || selectedIds.length === 0}
           onClick={() => {
-            if (!d) {
-              addToast('Select a single asset to generate a description.', 'info');
-              return;
-            }
+            if (selectedIds.length === 0) return;
             setAiBusy(true);
-            void aiDescribeEntry(d.id, Boolean(d.ai_description))
-              .then((description) => {
-                if (description) setAiResult((prev) => ({ ...prev, description }));
+            void aiBatchDescribe(selectedIds, {
+              detailTier: aiTier,
+              force: aiRefreshExisting,
+            })
+              .then((outcome) => {
+                setAiDescriptionResult(outcome);
+                if (outcome.items.length > 0) {
+                  const reused = outcome.cached_count > 0 ? ` · ${outcome.cached_count} reused` : '';
+                  const skipped =
+                    outcome.skipped_items.length > 0
+                      ? ` · ${outcome.skipped_items.length} skipped`
+                      : '';
+                  addToast(
+                    `Described ${outcome.described_count} item(s)${reused}${skipped}`,
+                    outcome.skipped_items.length > 0 ? 'info' : 'success',
+                  );
+                } else if (outcome.skipped_items.length > 0) {
+                  addToast(`No descriptions generated: ${outcome.skipped_items[0].reason}`, 'info');
+                }
               })
               .finally(() => setAiBusy(false));
           }}
@@ -1439,22 +1508,122 @@ export const InspectorPanelView: React.FC = () => {
         </button>
       </div>
 
-      {aiResult?.description && d && (
-        <div {...stylex.props(styles.recessedInset)}>
-          <PraxisText size="xs" color="secondary">
-            {aiResult.description}
-          </PraxisText>
-          <PraxisButton
-            label="Append to Note"
-            variant="ghost"
-            onClick={() => {
-              const next = d.note ? `${d.note}\n\n${aiResult.description}` : aiResult.description ?? '';
-              setNoteDraft(next);
-              void updateEntryMeta(d.id, undefined, next);
-            }}
-          />
-        </div>
-      )}
+      {aiDescriptionResult &&
+        (aiDescriptionResult.items.length > 0 ||
+          aiDescriptionResult.skipped_items.length > 0) && (
+          <div
+            {...stylex.props(styles.recessedInset)}
+            style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <PraxisText size="xs" weight="semibold">
+                Descriptions · {aiDescriptionResult.items.length} item(s)
+                {aiDescriptionResult.cached_count > 0
+                  ? ` · ${aiDescriptionResult.cached_count} reused`
+                  : ''}
+              </PraxisText>
+              {aiDescriptionResult.items.length > 0 && (
+                <PraxisButton
+                  label="Append all to notes"
+                  variant="ghost"
+                  onClick={() => {
+                    void appendNoteTexts(
+                      aiDescriptionResult.items.map((item) => ({
+                        entry_id: item.entry_id,
+                        text: item.description,
+                      })),
+                    ).then(() => {
+                      if (isMulti) setMultiRefreshTick((value) => value + 1);
+                    });
+                  }}
+                />
+              )}
+            </div>
+            {aiDescriptionResult.items.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {aiDescriptionResult.items.map((item) => (
+                  <div
+                    key={item.entry_id}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      paddingTop: 6,
+                      borderTop: `1px solid ${praxisVars.borderSubtle}`,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                      }}
+                    >
+                      <span
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                          color: praxisVars.textPrimary,
+                          fontSize: 12,
+                          fontWeight: 600,
+                        }}
+                        title={item.title}
+                      >
+                        {item.title}
+                      </span>
+                      {item.cached && <PraxisBadge label="Reused" variant="neutral" />}
+                      <PraxisButton
+                        label="Append to note"
+                        variant="ghost"
+                        onClick={() => {
+                          void appendNoteTexts([
+                            { entry_id: item.entry_id, text: item.description },
+                          ]).then(() => {
+                            if (isMulti) setMultiRefreshTick((value) => value + 1);
+                          });
+                        }}
+                      />
+                    </div>
+                    <PraxisText size="xs" color="secondary">
+                      {item.description}
+                    </PraxisText>
+                  </div>
+                ))}
+              </div>
+            )}
+            {aiDescriptionResult.skipped_items.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                {aiDescriptionResult.skipped_items.slice(0, 4).map((item) => (
+                  <PraxisText
+                    key={item.entry_id}
+                    size="xs"
+                    color="secondary"
+                    maxLines={2}
+                  >
+                    Skipped {item.title || `#${item.entry_id}`}: {item.reason}
+                  </PraxisText>
+                ))}
+                {aiDescriptionResult.skipped_items.length > 4 && (
+                  <PraxisText size="xs" color="secondary">
+                    +{aiDescriptionResult.skipped_items.length - 4} more skipped
+                  </PraxisText>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       {aiResult?.tags && aiResult.tags.length > 0 && d && (
         <div {...stylex.props(sharedStyles.rowWrap)}>
           {aiResult.tags.map((tag) => (

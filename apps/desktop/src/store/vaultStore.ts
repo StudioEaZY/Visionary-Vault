@@ -411,6 +411,33 @@ export interface ToastItem {
   persistent?: boolean;
 }
 
+export interface AiBatchDescriptionItem {
+  entry_id: number;
+  title: string;
+  description: string;
+  cached?: boolean;
+  cache_source?: 'description' | 'knowledge' | string;
+  sheet?: number | null;
+  tile?: number | null;
+}
+
+export interface AiBatchDescriptionSkippedItem {
+  entry_id: number;
+  title: string;
+  reason: string;
+}
+
+export interface AiBatchDescriptionOutcome {
+  items: AiBatchDescriptionItem[];
+  skipped_items: AiBatchDescriptionSkippedItem[];
+  requested_count: number;
+  described_count: number;
+  cached_count: number;
+  sheets_sent: number;
+  estimated_tokens_used: number;
+  detail_tier: string;
+}
+
 export const DEFAULT_FILTERS: ActiveFiltersState = {
   tags: [],
   fileTypes: [],
@@ -648,6 +675,7 @@ export interface VaultStoreState {
   assignEntriesToFolder: (folderId: string, entryIds: number[]) => Promise<void>;
   unassignEntriesFromFolder: (folderId: string, entryIds: number[]) => Promise<void>;
   updateEntryMeta: (entryId: number, title?: string, note?: string) => Promise<void>;
+  appendNoteTexts: (updates: Array<{ entry_id: number; text: string }>) => Promise<void>;
   renameEntryOnDisk: (entryId: number, newFilename: string) => Promise<void>;
   setEntryLinks: (entryId: number, links: string[]) => Promise<void>;
   setEntryPalette: (entryId: number, colors: string[]) => Promise<void>;
@@ -731,6 +759,13 @@ export interface VaultStoreState {
     imageExt?: string | null,
   ) => Promise<void>;
   aiDescribeEntry: (entryId: number, force?: boolean) => Promise<string | null>;
+  aiBatchDescribe: (
+    entryIds: number[],
+    options?: {
+      detailTier?: 'fast_4x4' | 'detailed_2x2' | 'deep_1x1';
+      force?: boolean;
+    },
+  ) => Promise<AiBatchDescriptionOutcome>;
   aiSuggestTags: (entryId: number) => Promise<string[]>;
   aiSuggestFolders: (entryId: number) => Promise<Array<{
     folder_id: string | null;
@@ -2587,6 +2622,36 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
+  appendNoteTexts: async (updates) => {
+    if (updates.length === 0) return;
+    try {
+      const res = await vaultTransport.query<{ details?: EntryDetailDto[] }>(
+        'entry.get_details_batch',
+        { entry_ids: updates.map((update) => update.entry_id) },
+      );
+      const notes = new Map<number, string>();
+      for (const detail of res.details ?? []) notes.set(detail.id, detail.note ?? '');
+      let applied = 0;
+      for (const update of updates) {
+        const text = update.text.trim();
+        const current = notes.get(update.entry_id);
+        if (!text || current === undefined) continue;
+        const next = current.trim() ? `${current}\n\n${text}` : text;
+        const outcome = await vaultTransport.dispatch('entry.update_meta', {
+          entry_id: update.entry_id,
+          title: null,
+          note: next,
+        });
+        get().notifyDocumentEdit();
+        await get().applyDelta(outcome.delta);
+        applied += 1;
+      }
+      get().addToast(`Appended ${applied} description(s) to notes`, 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
   renameEntryOnDisk: async (entryId, newFilename) => {
     try {
       const outcome = await vaultTransport.dispatch('entry.rename_on_disk', {
@@ -3330,6 +3395,45 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       return null;
+    }
+  },
+
+  aiBatchDescribe: async (entryIds, options = {}) => {
+    const empty: AiBatchDescriptionOutcome = {
+      items: [],
+      skipped_items: [],
+      requested_count: entryIds.length,
+      described_count: 0,
+      cached_count: 0,
+      sheets_sent: 0,
+      estimated_tokens_used: 0,
+      detail_tier: options.detailTier ?? 'detailed_2x2',
+    };
+    if (entryIds.length === 0) return empty;
+    try {
+      const res = await vaultTransport.query<AiBatchDescriptionOutcome>('ai.describe_batch', {
+        entry_ids: entryIds,
+        detail_tier: options.detailTier ?? 'detailed_2x2',
+        ...(options.force ? { force: true } : {}),
+      });
+      const items = res.items ?? [];
+      const matched = items.find((item) => get().selectedDetail?.id === item.entry_id);
+      if (matched) {
+        set((s) => ({
+          selectedDetail: s.selectedDetail
+            ? { ...s.selectedDetail, ai_description: matched.description }
+            : null,
+        }));
+      }
+      return {
+        ...empty,
+        ...res,
+        items,
+        skipped_items: res.skipped_items ?? [],
+      };
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return empty;
     }
   },
 
