@@ -249,6 +249,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
     '10',
   );
   const [massDeleteCustomThreshold, setMassDeleteCustomThreshold] = useState('10');
+  const [massDeleteSchedulerEnabled, setMassDeleteSchedulerEnabled] = useState(false);
   const themeFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -275,6 +276,10 @@ export const SettingsSnapshotsModal: React.FC = () => {
           threshold === 10 ? '10' : threshold === 100 ? '100' : 'custom',
         );
         setMassDeleteCustomThreshold(String(threshold));
+        const rawScheduler = settings.mass_deletion_scheduler_enabled;
+        setMassDeleteSchedulerEnabled(
+          rawScheduler === true || rawScheduler === 'true',
+        );
       })
       .catch(() => {});
     return () => {
@@ -442,6 +447,26 @@ export const SettingsSnapshotsModal: React.FC = () => {
     }
   };
 
+  const setMassDeletionScheduler = async (enabled: boolean) => {
+    try {
+      const outcome = await vaultTransport.dispatch<{
+        enabled?: boolean;
+        task_name?: string;
+        script_path?: string;
+      }>('vault.set_mass_deletion_scheduler', { enabled });
+      const next = outcome.payload.enabled === true;
+      setMassDeleteSchedulerEnabled(next);
+      addToast(
+        next
+          ? 'Scheduled mass-deletion sweep enabled (daily at 03:00)'
+          : 'Scheduled mass-deletion sweep disabled',
+        next ? 'success' : 'info',
+      );
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
   const handleSaveLayout = () => {
     const entry = saveCurrentLayout(layoutName, colorMode);
     if (!entry) {
@@ -603,6 +628,29 @@ export const SettingsSnapshotsModal: React.FC = () => {
                       }}
                     />
                   </div>
+                )}
+                {typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent) ? (
+                  <div {...stylex.props(styles.rowItem)}>
+                    <div style={{ maxWidth: 520 }}>
+                      <PraxisText size="xs" color="secondary">
+                        Daily Windows Task Scheduler sweep
+                      </PraxisText>
+                      <PraxisText size="xs" color="secondary">
+                        Off by default. Runs a headless scan at 03:00 and only creates review
+                        records; it never deletes. Requires the vvault CLI next to the app or on
+                        PATH and is removed when the vault is deleted or permanently left.
+                      </PraxisText>
+                    </div>
+                    <PraxisSwitch
+                      label="Scheduled sweep"
+                      checked={massDeleteSchedulerEnabled}
+                      onChange={(value) => void setMassDeletionScheduler(value)}
+                    />
+                  </div>
+                ) : (
+                  <PraxisText size="xs" color="secondary">
+                    Daily scheduled sweeps are available on Windows only.
+                  </PraxisText>
                 )}
                 <PraxisText size="xs" color="secondary">
                   Review happens after a scan and after safe relinking attempts. Keeping a batch

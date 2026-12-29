@@ -46,6 +46,7 @@ pub enum VaultAction {
         purge_app_data: bool,
         confirm: String,
     },
+    SetMassDeletionScheduler { enabled: bool },
     ImportPaths {
         paths: Vec<String>,
     },
@@ -1032,6 +1033,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.backup", OpKind::Message, "Create a point-in-time SQLite vault backup", serde_json::json!({"type":"object"})),
         spec("vault.delete", OpKind::Message, "Delete a vVault database folder cleanly without touching external attached roots", serde_json::json!({"type":"object","required":["vault_dir"]})),
         spec("vault.leave", OpKind::Message, "Export and verify a Desktop vvault_goodbye bundle, then permanently leave the vault after confirmation", serde_json::json!({"type":"object","properties":{"vault_dir":{"type":"string"},"purge_app_data":{"type":"boolean"},"confirm":{"type":"string"}},"required":["confirm"]})),
+        spec("vault.set_mass_deletion_scheduler", OpKind::Message, "Enable or disable the optional daily Windows Task Scheduler mass-deletion review sweep", serde_json::json!({"type":"object","required":["enabled"]})),
         spec("vault.stats", OpKind::Query, "Return engine & vault statistics", serde_json::json!({"type":"object"})),
         spec("vault.info", OpKind::Query, "Return open vault metadata", serde_json::json!({"type":"object"})),
         spec("vault.ops_catalog", OpKind::Query, "Return all projected ops with schemas", serde_json::json!({"type":"object"})),

@@ -149,6 +149,7 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
             if closed_active {
                 *db = None;
             }
+            let _ = crate::mass_deletion_scheduler::remove_for_vault(&target_canon);
             fs::remove_dir_all(&target_canon)?;
             Ok((
                 json!({
@@ -220,6 +221,11 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
                 vec![],
                 None,
             ))
+        }
+        VaultAction::SetMassDeletionScheduler { enabled } => {
+            let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+            let payload = crate::mass_deletion_scheduler::set_enabled(vault, enabled)?;
+            Ok((payload, StateDelta::default(), vec![], None))
         }
         VaultAction::ImportPaths { paths } => {
             let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;

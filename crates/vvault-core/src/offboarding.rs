@@ -395,6 +395,7 @@ pub fn finalize_leave(
         )));
     }
 
+    let _ = crate::mass_deletion_scheduler::remove_for_vault(vault_dir);
     let removed_vault_dir = safe_remove_dir(vault_dir)?;
     let mut deleted_credentials = 0usize;
     let mut purge_errors: Vec<String> = Vec::new();
