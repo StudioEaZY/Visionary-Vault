@@ -12,6 +12,7 @@ import {
 import {
   PraxisBadge,
   PraxisButton,
+  PraxisSegmented,
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
@@ -255,6 +256,7 @@ const CollapsibleTree: React.FC<{
   selectedSet: Set<string>;
   activeId: string;
   expanded: Set<string>;
+  countWithChildren: boolean;
   onToggleExpand: (id: string) => void;
   onToggleCheck?: (id: string) => void;
   onSelectSingle?: (id: string) => void;
@@ -265,6 +267,7 @@ const CollapsibleTree: React.FC<{
   selectedSet,
   activeId,
   expanded,
+  countWithChildren,
   onToggleExpand,
   onToggleCheck,
   onSelectSingle,
@@ -320,9 +323,17 @@ const CollapsibleTree: React.FC<{
                 {node.name}
               </PraxisText>
             </div>
-            <PraxisText type="code" size="xs" color="secondary" tabularNums>
-              {node.count}
-            </PraxisText>
+            <span
+              title={
+                countWithChildren
+                  ? 'Assets in this folder and its subfolders'
+                  : 'Assets directly in this folder'
+              }
+            >
+              <PraxisText type="code" size="xs" color="secondary" tabularNums>
+                {countWithChildren ? node.count : node.direct_count}
+              </PraxisText>
+            </span>
           </div>
           {hasChildren && isOpen && renderLevel(node.children, depth + 1, path)}
         </React.Fragment>
@@ -382,6 +393,7 @@ export const ManageFoldersModal: React.FC = () => {
 
   // Manage tab state
   const [manageQuery, setManageQuery] = useState('');
+  const [countMode, setCountMode] = useState<'with_children' | 'direct'>('with_children');
   const [selectedFolderSet, setSelectedFolderSet] = useState<Set<string>>(new Set());
   const [initialAssignments, setInitialAssignments] = useState<string[]>([]);
   const [aiSuggestions, setAiSuggestions] = useState<
@@ -711,6 +723,15 @@ export const ManageFoldersModal: React.FC = () => {
                     ariaLabel="Search folders"
                   />
                 </div>
+                <PraxisSegmented<'with_children' | 'direct'>
+                  ariaLabel="Folder asset count mode"
+                  value={countMode}
+                  onChange={setCountMode}
+                  options={[
+                    { value: 'with_children', label: 'Incl. children' },
+                    { value: 'direct', label: 'Direct' },
+                  ]}
+                />
               </div>
               <div {...stylex.props(styles.treeScroll)}>
                 {folders.length === 0 ? (
@@ -725,6 +746,7 @@ export const ManageFoldersModal: React.FC = () => {
                     selectedSet={selectedFolderSet}
                     activeId=""
                     expanded={expandedManage}
+                    countWithChildren={countMode === 'with_children'}
                     onToggleExpand={(id) => toggleExpand('manage', id)}
                     onToggleCheck={toggleFolderCheck}
                   />
@@ -957,6 +979,7 @@ export const ManageFoldersModal: React.FC = () => {
                   selectedSet={new Set()}
                   activeId={parentId}
                   expanded={expandedCreate}
+                  countWithChildren={countMode === 'with_children'}
                   onToggleExpand={(id) => toggleExpand('create', id)}
                   onSelectSingle={(id) => setParentId(id)}
                 />

@@ -24,6 +24,8 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Lightbox Markup workspace with full drawing-tool palette, shape overlays, inline labels, style controls, text/range editing, delete, undo/redo, and timeline ranges with draggable start/end handles and playhead-based visibility.
 - Context menu cleanup across Trash, Salvage Yard, Tags, and the vault tree: quick actions no longer repeat in lists, maintenance actions are grouped, folder-name copying is distinct from folder-payload copying, and duplicate menu IDs are sanitized with warnings.
 - Contextual selection recovery: active search/filter resets move selection to the nearest visible card when the fully loaded result set hides all selected items, without touching explicit deselect or modal focus.
+- Manage Folders asset-count toggle (`Incl. children` default / `Direct`), clearer Vault & Monitored Folders wording, and backup/refresh actions moved to Maintenance.
+- AWE stacked-panel bridge polish for tab strips, seam clipping, resize gutters, focused/collapsed states, floating/popout panels, and light/dark tabs.
 - Reusable action-toast host with Undo actions, persistent error toasts, hover/focus pause, and ARIA status/alert semantics; folder creation exposes the first Undo action.
 
 ### Changed

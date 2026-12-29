@@ -20,6 +20,7 @@
 - Full Lightbox Markup tools, styling, edit/delete, undo/redo, and draggable timeline ranges.
 - Deduplicated context menus with grouped maintenance actions and duplicate-ID sanitization.
 - Nearest-visible selection recovery when searches or filters hide the active selection.
+- Folder count-mode clarity and Vault & Monitored Folders wording, plus AWE stacked-panel bridge polish.
 - Reusable action toasts with Undo support and hover/focus pause.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,

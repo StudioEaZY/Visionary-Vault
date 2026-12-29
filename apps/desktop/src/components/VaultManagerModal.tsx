@@ -138,7 +138,7 @@ export const VaultManagerModal: React.FC = () => {
     <StudioDialog
       isOpen={open}
       onOpenChange={setOpen}
-      title="Vault & Monitored Roots"
+      title="Vault & Monitored Folders"
       width="min(720px, 92vw)"
       maxHeight="86dvh"
     >
@@ -164,29 +164,6 @@ export const VaultManagerModal: React.FC = () => {
                     setEagleModalOpen(true);
                   }}
                 />
-                {stats?.vault_open && (
-                  <PraxisButton
-                    label="Refresh Affinity / Missing Thumbs"
-                    variant="ghost"
-                    icon={<RefreshCw size={13} />}
-                    isDisabled={busy}
-                    onClick={() =>
-                      void regenEntryThumbs(
-                        [],
-                        ['af', 'afphoto', 'afdesign', 'afpub', 'ai', 'fig', 'psd', 'psb'],
-                        true,
-                      )
-                    }
-                  />
-                )}
-                {stats?.vault_open && (
-                  <PraxisButton
-                    label="Backup DB"
-                    variant="ghost"
-                    icon={<ShieldCheck size={13} />}
-                    onClick={() => void backupVault()}
-                  />
-                )}
               </div>
             </div>
             {stats?.vault_dir && (
@@ -359,7 +336,7 @@ export const VaultManagerModal: React.FC = () => {
 
         <PraxisSurface variant="inset" padding="sm" noise={false}>
           <div {...stylex.props(styles.cardInner)}>
-            <span {...stylex.props(sharedStyles.sectionHeader)}>Create New Multi-Root Vault</span>
+            <span {...stylex.props(sharedStyles.sectionHeader)}>Create New Vault</span>
             <PraxisSegmented<PresetId>
               ariaLabel="Vault storage location preset"
               value={preset}
@@ -414,8 +391,8 @@ export const VaultManagerModal: React.FC = () => {
               </PraxisText>
             )}
             <PraxisText type="supporting" size="xs">
-              Vault database, WebP thumbnails, and Git snapshots live here without adding sidecars to
-              your media directories.
+              Vault database, WebP thumbnails, and Git-friendly snapshots live here without adding
+              sidecars to your media folders. You can monitor multiple folders after creation.
             </PraxisText>
           </div>
         </PraxisSurface>
@@ -425,16 +402,20 @@ export const VaultManagerModal: React.FC = () => {
             <div {...stylex.props(styles.cardInner)}>
               <div {...stylex.props(sharedStyles.rowBetween)}>
                 <span {...stylex.props(sharedStyles.sectionHeader)}>
-                  Attached Roots ({roots.length})
+                  Monitored Folders ({roots.length})
                 </span>
                 <PraxisButton
-                  label="Scan All"
+                  label="Scan All Folders"
                   variant="secondary"
                   icon={<RefreshCw size={13} />}
                   isDisabled={busy || roots.length === 0}
                   onClick={() => void scanRoots()}
                 />
               </div>
+              <PraxisText type="supporting" size="xs">
+                Folders are indexed in place; originals never move. Mirror Folders mirrors each
+                folder hierarchy into the vault tree.
+              </PraxisText>
 
               {roots.map((r) => (
                 <div key={r.id} {...stylex.props(styles.rootRow)}>
@@ -444,9 +425,9 @@ export const VaultManagerModal: React.FC = () => {
                       <PraxisText size="sm" weight="semibold">
                         {r.label}
                       </PraxisText>
-                      <PraxisBadge label={`${r.entry_count}`} />
+                      <PraxisBadge label={`${r.entry_count} assets`} />
                       <PraxisBadge
-                        label={r.same_volume_shadow ? '0-KB Hardlink Ready' : 'Different Drive'}
+                        label={r.same_volume_shadow ? '0-KB Hardlink Ready' : 'Shadow unavailable'}
                         variant={r.same_volume_shadow ? 'success' : 'warning'}
                       />
                     </div>
@@ -488,14 +469,14 @@ export const VaultManagerModal: React.FC = () => {
                       size="sm"
                       variant="ghost"
                       icon={<RefreshCw size={12} />}
-                      ariaLabel={`Scan ${r.label}`}
+                      ariaLabel={`Scan folder ${r.label}`}
                       onClick={() => void scanRoots(r.id)}
                     />
                     <PraxisIconButton
                       size="sm"
                       variant="ghost"
                       icon={<Trash2 size={12} />}
-                      ariaLabel={`Detach ${r.label}`}
+                      ariaLabel={`Stop monitoring ${r.label}`}
                       onClick={() => void removeRoot(r.id)}
                     />
                   </div>
@@ -507,8 +488,8 @@ export const VaultManagerModal: React.FC = () => {
                   <PraxisTextInput
                     value={rootLabel}
                     onChange={setRootLabel}
-                    placeholder="Label"
-                    ariaLabel="Root label"
+                    placeholder="Folder label"
+                    ariaLabel="Monitored folder label"
                   />
                 </div>
                 <PraxisTextInput
@@ -521,17 +502,17 @@ export const VaultManagerModal: React.FC = () => {
                     }
                   }}
                   placeholder="C:\\Folder\\With\\Assets"
-                  ariaLabel="Root folder path"
+                  ariaLabel="Monitored folder path"
                 />
                 {vaultTransport.runtimeKind === 'tauri' && (
                   <PraxisIconButton
                     icon={<FolderOpen size={14} />}
-                    ariaLabel="Browse asset root folder"
+                   ariaLabel="Browse monitored asset folder"
                     onClick={() => void handleBrowse(setRootPath, 'Attach Asset Root Folder')}
                   />
                 )}
                 <PraxisButton
-                  label="Attach"
+                  label="Monitor"
                   variant="primary"
                   icon={<FolderPlus size={13} />}
                   isDisabled={busy || !rootLabel.trim() || !rootPath.trim()}
@@ -546,13 +527,46 @@ export const VaultManagerModal: React.FC = () => {
             </div>
           </PraxisSurface>
         )}
+
+        {stats?.vault_open && (
+          <PraxisSurface variant="inset" padding="sm" noise={false}>
+            <div {...stylex.props(styles.cardInner)}>
+              <span {...stylex.props(sharedStyles.sectionHeader)}>Maintenance</span>
+              <div {...stylex.props(sharedStyles.rowWrap)}>
+                <PraxisButton
+                  label="Backup Vault Database"
+                  variant="secondary"
+                  icon={<ShieldCheck size={13} />}
+                  onClick={() => void backupVault()}
+                />
+                <PraxisButton
+                  label="Refresh Affinity / Missing Thumbs"
+                  variant="ghost"
+                  icon={<RefreshCw size={13} />}
+                  isDisabled={busy}
+                  onClick={() =>
+                    void regenEntryThumbs(
+                      [],
+                      ['af', 'afphoto', 'afdesign', 'afpub', 'ai', 'fig', 'psd', 'psb'],
+                      true,
+                    )
+                  }
+                />
+              </div>
+              <PraxisText type="supporting" size="xs">
+                Backups capture the vault database, thumbnails, and snapshots. Media folders remain
+                untouched.
+              </PraxisText>
+            </div>
+          </PraxisSurface>
+        )}
       </div>
 
       <StudioDialog
         isOpen={Boolean(confirmDeleteVault)}
         onOpenChange={(v) => !v && setConfirmDeleteVault(null)}
         title="Delete Vault Database?"
-        subtitle="Only the SQLite vault database folder (thumbs, snapshots, shadows) will be removed. Your attached external folders and original media files remain completely untouched."
+        subtitle="Only the SQLite vault database folder (thumbs, snapshots, shadows) will be removed. Your monitored folders and original media files remain completely untouched."
         width="min(480px, 92vw)"
         footer={
           <>
