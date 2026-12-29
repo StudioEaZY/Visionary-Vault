@@ -385,6 +385,13 @@ pub enum SnapshotAction {
         #[serde(default)]
         dry_run: bool,
     },
+    GitSync {
+        repo_dir: String,
+        #[serde(default)]
+        remote_url: Option<String>,
+        #[serde(default)]
+        message: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1141,6 +1148,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("snapshot.export", OpKind::Message, "Export Git-friendly JSONL or RDF Turtle (.ttl) snapshot", serde_json::json!({"type":"object","required":["format"]})),
         spec("snapshot.import", OpKind::Message, "Preview or import JSONL/Turtle snapshots with merge or replace content mode", serde_json::json!({"type":"object","properties":{"format":{"type":"string"},"in_path":{"type":"string"},"mode":{"type":"string","enum":["merge","replace"]},"dry_run":{"type":"boolean"}},"required":["format","in_path"]})),
         spec("snapshot.diff", OpKind::Query, "Compare current vault state against latest exported snapshot", serde_json::json!({"type":"object"})),
+        spec("snapshot.git_sync", OpKind::Message, "Commit redacted JSONL/Turtle snapshots to a local Git repo and push with system credentials, never force-pushing", serde_json::json!({"type":"object","required":["repo_dir"]})),
         spec("clipboard.ingest_smart", OpKind::Message, "Smart-ingest clipboard HTML/Markdown/URL/Email/Phone/Color", serde_json::json!({"type":"object"})),
         spec("ai.status", OpKind::Query, "Report configured AI providers, capabilities, and key-presence status without exposing secrets", serde_json::json!({"type":"object"})),
         spec("ai.test_provider", OpKind::Query, "Test an OpenAI-compatible provider and return latency/models", serde_json::json!({"type":"object","properties":{"provider_id":{"type":"string"},"base_url":{"type":"string"},"api_key_ref":{"type":"string"},"models_path":{"type":"string"}},"required":["provider_id"]})),

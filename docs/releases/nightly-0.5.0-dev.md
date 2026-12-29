@@ -27,6 +27,7 @@
 - EXIF/XMP metadata extraction and Properties refresh.
 - Batched missing-file review with configurable threshold and confirmed move-to-Trash.
 - Off-by-default daily Windows Task Scheduler sweep (review-only, never auto-deletes).
+- Optional Git/GitHub snapshot sync using system Git credentials, no force-push.
 - Reusable action toasts with Undo support and hover/focus pause.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,

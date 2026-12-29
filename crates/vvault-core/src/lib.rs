@@ -7,6 +7,7 @@ pub mod eagle;
 pub mod emmet;
 pub mod external_metadata;
 pub mod fs_engine;
+pub mod git_sync;
 pub mod handlers;
 pub mod idle_scheduler;
 pub mod mass_deletion;

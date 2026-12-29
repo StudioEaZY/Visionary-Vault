@@ -4,6 +4,7 @@ import {
   Cpu,
   Download,
   FileWarning,
+  FolderOpen,
   GitCompare,
   Keyboard,
   LayoutGrid,
@@ -64,6 +65,7 @@ import {
   vaultTransport,
   type SnapshotDiffDto,
   type SnapshotImportResult,
+  type GitSyncResult,
   type UpdateCheckResultDto,
 } from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
@@ -218,6 +220,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const exportSnapshot = useVaultStore((s) => s.exportSnapshot);
   const importSnapshot = useVaultStore((s) => s.importSnapshot);
   const checkSnapshotDiff = useVaultStore((s) => s.checkSnapshotDiff);
+  const gitSyncSnapshot = useVaultStore((s) => s.gitSyncSnapshot);
   const leaveVault = useVaultStore((s) => s.leaveVault);
   const addToast = useVaultStore((s) => s.addToast);
   const preferences = useAppPreferences((s) => s.preferences);
@@ -250,6 +253,10 @@ export const SettingsSnapshotsModal: React.FC = () => {
   );
   const [massDeleteCustomThreshold, setMassDeleteCustomThreshold] = useState('10');
   const [massDeleteSchedulerEnabled, setMassDeleteSchedulerEnabled] = useState(false);
+  const [gitSyncRepo, setGitSyncRepo] = useState('');
+  const [gitSyncRemote, setGitSyncRemote] = useState('');
+  const [gitSyncBusy, setGitSyncBusy] = useState(false);
+  const [gitSyncResult, setGitSyncResult] = useState<GitSyncResult | null>(null);
   const themeFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -279,6 +286,12 @@ export const SettingsSnapshotsModal: React.FC = () => {
         const rawScheduler = settings.mass_deletion_scheduler_enabled;
         setMassDeleteSchedulerEnabled(
           rawScheduler === true || rawScheduler === 'true',
+        );
+        setGitSyncRepo(
+          typeof settings.snapshot_git_repo === 'string' ? settings.snapshot_git_repo : '',
+        );
+        setGitSyncRemote(
+          typeof settings.snapshot_git_remote === 'string' ? settings.snapshot_git_remote : '',
         );
       })
       .catch(() => {});
@@ -422,6 +435,31 @@ export const SettingsSnapshotsModal: React.FC = () => {
     if (res) {
       setImportPreview(null);
       setReplaceAcknowledged(false);
+    }
+  };
+
+  const handleGitSync = async () => {
+    const repo = gitSyncRepo.trim();
+    if (!repo) return;
+    setGitSyncBusy(true);
+    try {
+      await vaultTransport.dispatch('settings.set', {
+        key: 'snapshot_git_repo',
+        value: repo,
+      });
+      await vaultTransport.dispatch('settings.set', {
+        key: 'snapshot_git_remote',
+        value: gitSyncRemote.trim(),
+      });
+      const result = await gitSyncSnapshot({
+        repoDir: repo,
+        remoteUrl: gitSyncRemote.trim() || undefined,
+      });
+      if (result) setGitSyncResult(result);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setGitSyncBusy(false);
     }
   };
 
@@ -1555,6 +1593,107 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     </div>
                   )}
                 </div>
+
+                <div
+                  style={{
+                    height: 1,
+                    backgroundColor: praxisVars.borderSubtle,
+                    margin: '4px 0',
+                  }}
+                />
+                <PraxisText size="xs" weight="semibold">
+                  Optional Git / GitHub Sync
+                </PraxisText>
+                <div {...stylex.props(sharedStyles.rowWrap)}>
+                  <div
+                    style={{
+                      flex: 1,
+                      minWidth: 230,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <PraxisTextInput
+                        value={gitSyncRepo}
+                        onChange={(value) => {
+                          setGitSyncRepo(value);
+                          setGitSyncResult(null);
+                        }}
+                        placeholder="Path to local Git repository folder..."
+                        ariaLabel="Git snapshot repository folder"
+                      />
+                    </div>
+                    {vaultTransport.runtimeKind === 'tauri' && (
+                      <PraxisIconButton
+                        size="sm"
+                        icon={<FolderOpen size={14} />}
+                        ariaLabel="Browse for Git snapshot repository folder"
+                        onClick={() => {
+                          void vaultTransport
+                            .pickDirectory('Choose Git snapshot repository folder')
+                            .then((picked) => {
+                              if (picked) {
+                                setGitSyncRepo(picked);
+                                setGitSyncResult(null);
+                              }
+                            });
+                        }}
+                      />
+                    )}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 230 }}>
+                    <PraxisTextInput
+                      value={gitSyncRemote}
+                      onChange={(value) => {
+                        setGitSyncRemote(value);
+                        setGitSyncResult(null);
+                      }}
+                      placeholder="Optional remote URL (HTTPS or SSH)"
+                      ariaLabel="Git snapshot remote URL"
+                    />
+                  </div>
+                  <PraxisButton
+                    label={gitSyncBusy ? 'Syncing...' : 'Git Sync'}
+                    variant="secondary"
+                    icon={<GitCompare size={13} />}
+                    isDisabled={
+                      !stats?.vault_open || !gitSyncRepo.trim() || gitSyncBusy
+                    }
+                    onClick={() => void handleGitSync()}
+                  />
+                </div>
+                {gitSyncResult && (
+                  <div {...stylex.props(sharedStyles.rowWrap)}>
+                    <PraxisBadge
+                      label={
+                        gitSyncResult.committed
+                          ? gitSyncResult.pushed
+                            ? 'Committed & pushed'
+                            : 'Committed locally'
+                          : 'Up to date'
+                      }
+                      variant="success"
+                    />
+                    <PraxisBadge label={gitSyncResult.branch} variant="info" />
+                    {gitSyncResult.commit_sha && (
+                      <PraxisBadge
+                        label={gitSyncResult.commit_sha.slice(0, 8)}
+                        variant="neutral"
+                      />
+                    )}
+                    {gitSyncResult.initialized && (
+                      <PraxisBadge label="Repo initialized" variant="neutral" />
+                    )}
+                  </div>
+                )}
+                <PraxisText size="xs" color="secondary">
+                  Writes only redacted vault.jsonl/vault.ttl, then commits and pushes with the
+                  system Git credential manager or SSH agent. Visionary Vault never stores a PAT
+                  and never force-pushes. Fresh folders get `git init`; existing clones keep their
+                  history.
+                </PraxisText>
               </div>
             </>
           )}

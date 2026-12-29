@@ -14,6 +14,7 @@ import {
   type EntryCardDto,
   type EntryDetailDto,
   type FolderTreeNodeDto,
+  type GitSyncResult,
   type GalleryVaultInfoDto,
   type GroupHeaderDto,
   type ImportPathsResultDto,
@@ -885,6 +886,11 @@ export interface VaultStoreState {
     options?: { mode?: 'merge' | 'replace'; dryRun?: boolean },
   ) => Promise<SnapshotImportResult | null>;
   checkSnapshotDiff: () => Promise<SnapshotDiffDto | null>;
+  gitSyncSnapshot: (options: {
+    repoDir: string;
+    remoteUrl?: string;
+    message?: string;
+  }) => Promise<GitSyncResult | null>;
   runDotOp: (op: string, params?: Record<string, unknown>) => Promise<unknown>;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
@@ -3831,6 +3837,26 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   checkSnapshotDiff: async () => {
     try {
       return await vaultTransport.query<SnapshotDiffDto>('snapshot.diff');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  gitSyncSnapshot: async (options) => {
+    try {
+      const outcome = await vaultTransport.dispatch<GitSyncResult>('snapshot.git_sync', {
+        repo_dir: options.repoDir,
+        ...(options.remoteUrl ? { remote_url: options.remoteUrl } : {}),
+        ...(options.message ? { message: options.message } : {}),
+      });
+      get().addToast(
+        outcome.payload.committed
+          ? `Git snapshot committed${outcome.payload.pushed ? ' and pushed' : ''} on ${outcome.payload.branch}`
+          : 'Git snapshot is up to date',
+        'success',
+      );
+      return outcome.payload;
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       return null;

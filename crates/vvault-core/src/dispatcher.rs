@@ -226,6 +226,20 @@ impl Dispatcher {
                             import_snapshot(vault, format, &in_path, mode.as_deref(), dry_run)?;
                         Ok((payload, delta, vec![], None))
                     }
+                    SnapshotAction::GitSync {
+                        repo_dir,
+                        remote_url,
+                        message,
+                    } => {
+                        let vault = self.db.as_ref().ok_or(CoreError::VaultNotOpen)?;
+                        let payload = crate::git_sync::git_sync(
+                            vault,
+                            &repo_dir,
+                            remote_url.as_deref(),
+                            message.as_deref(),
+                        )?;
+                        Ok((payload, StateDelta::default(), vec![], None))
+                    }
                 }
             }
             VaultMessage::Clipboard(action) => handle_clipboard_action(&mut self.db, action),

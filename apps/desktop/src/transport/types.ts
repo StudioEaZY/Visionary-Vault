@@ -627,6 +627,22 @@ export interface VaultLeaveResult {
   purge_errors: string[];
 }
 
+export interface GitSyncResult {
+  synced: boolean;
+  repo_dir: string;
+  initialized: boolean;
+  branch: string;
+  remote?: string | null;
+  committed: boolean;
+  pushed: boolean;
+  up_to_date: boolean;
+  commit_sha?: string;
+  message?: string;
+  files: Array<{ path: string; bytes: number }>;
+  credentials?: string;
+  force_push?: boolean;
+}
+
 export interface DeletionReviewEntryDto {
   entry_id: number;
   title: string;
