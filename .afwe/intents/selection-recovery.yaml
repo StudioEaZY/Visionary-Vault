@@ -1,0 +1,17 @@
+id: selection-recovery
+title: Recover nearest visible selection after search/filter reset hides selection
+statement: 'Batch 3I: recover the nearest visible selection when a search or filter reset hides the active selection, without mutating explicit deselect or modal-focus state.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/store/vaultStore.ts
+from_turns:
+- t0042
+history:
+- turn: t0042
+  ts: 2026-12-29T22:15:10Z
+  statement: 'Batch 3I: recover the nearest visible selection when a search or filter reset hides the active selection, without mutating explicit deselect or modal-focus state.'
+created: 2026-12-29T22:15:10Z
+updated: 2026-12-29T22:15:10Z
+task: task-t0042

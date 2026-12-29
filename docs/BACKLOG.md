@@ -39,7 +39,7 @@
 | R7 | P1 | Done | **Toasts are not reusable and cannot Undo.** | Extracted `ToastHost` with action buttons, Undo support, persistent errors, hover/focus pause, capped stacks, and ARIA alert/status roles; folder creation now offers Undo and the API is reusable by other workflows. |
 | R8 | P1 | Open | **Manage Folders counts and Vault & Monitored Folders wording/layout are confusing.** | Child-folder/Assets count toggle with child default; redesigned Vault & Monitored Folders with clearer policy names/defaults and backups under Maintenance. |
 | R9 | P1 | Open | **Trash motion, OGV, 3D parity, and multi-root tuning need cleanup.** | Port vVaultNew trash shaders/particles 1:1; lazy offline OGV fallback; viewer parity without automatic textures; modest 10-root performance pass. |
-| R10 | P2 | Open | **Selection can disappear behind filters.** | Contextual nearest-visible recovery only when a filter/search hides active selection; no surprise auto-select after explicit clear. |
+| R10 | P2 | Done | **Selection can disappear behind filters.** | A reset fetch triggered by active search/filters now recovers the nearest visible card when the fully loaded result set no longer contains any selected item, anchoring around the last clicked index. Explicit deselection, modal focus, and clear-filter flows stay untouched. |
 
 ### Batch Vision Handoff detail (R3)
 

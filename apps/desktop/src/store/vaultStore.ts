@@ -490,6 +490,16 @@ export const DEFAULT_FILTERS: ActiveFiltersState = {
   customFields: [],
 };
 
+function hasActiveSearchOrFilters(state: {
+  searchText: string;
+  filters: ActiveFiltersState;
+}): boolean {
+  return (
+    state.searchText.trim().length > 0 ||
+    JSON.stringify(state.filters) !== JSON.stringify(DEFAULT_FILTERS)
+  );
+}
+
 const PAGE_SIZE = 100;
 
 export interface VaultStoreState {
@@ -1668,6 +1678,36 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           searchRefining: shouldProgressiveSemantic,
         };
       });
+
+      if (reset && alignedOffset === 0) {
+        const after = get();
+        if (after.selectedIds.length > 0 && after.totalCount > 0) {
+          const cards = Object.values(after.cardsByIndex);
+          const visibleIds = new Set(cards.map((card) => card.id));
+          const anySelectionVisible = after.selectedIds.some((id) => visibleIds.has(id));
+          const allResultsLoaded = cards.length >= after.totalCount;
+          if (!anySelectionVisible && allResultsLoaded && hasActiveSearchOrFilters(after)) {
+            const anchor = Math.max(
+              0,
+              Math.min(after.totalCount - 1, after.lastClickedIndex ?? 0),
+            );
+            let nearest: { index: number; id: number } | null = null;
+            for (const [indexKey, card] of Object.entries(after.cardsByIndex)) {
+              const index = Number(indexKey);
+              if (
+                !nearest ||
+                Math.abs(index - anchor) < Math.abs(nearest.index - anchor)
+              ) {
+                nearest = { index, id: card.id };
+              }
+            }
+            if (nearest) {
+              set({ selectedIds: [nearest.id], lastClickedIndex: nearest.index });
+              void get().loadEntryDetail(nearest.id);
+            }
+          }
+        }
+      }
 
       if (shouldProgressiveSemantic) {
         const semParams = buildSearchParams(get(), 0, nextSeq);
