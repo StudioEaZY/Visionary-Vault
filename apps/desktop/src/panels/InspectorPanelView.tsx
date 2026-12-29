@@ -53,6 +53,7 @@ import { formatBytes, formatDateShort, sharedStyles, tagBadgeColor } from '../st
 import { THUMBNAILABLE_EXTS } from '../components/GalleryCard';
 import { PaletteEyedropperModal } from '../components/PaletteEyedropperModal';
 import { RevealTargetsModal, smartRevealEntry } from '../components/RevealTargetsModal';
+import { useManagedMediaRef } from '../media/playbackCoordinator';
 
 const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
@@ -738,6 +739,14 @@ function folderSummaryList(details: EntryDetailDto[]) {
 export const InspectorPanelView: React.FC = () => {
   const stats = useVaultStore((s) => s.stats);
   const selectedIds = useVaultStore((s) => s.selectedIds);
+  const managedPreviewVideoRef = useManagedMediaRef(
+    'inspector',
+    selectedIds.length === 1 ? selectedIds[0] : 0,
+  );
+  const managedPreviewAudioRef = useManagedMediaRef(
+    'inspector',
+    selectedIds.length === 1 ? selectedIds[0] : 0,
+  );
   const selectedDetail = useVaultStore((s) => s.selectedDetail);
   const detailLoading = useVaultStore((s) => s.detailLoading);
   const cardsByIndex = useVaultStore((s) => s.cardsByIndex);
@@ -1941,6 +1950,7 @@ export const InspectorPanelView: React.FC = () => {
           ) : VIDEO_EXTS.has(d.ext.toLowerCase()) ? (
             <video
               key={d.id}
+              ref={managedPreviewVideoRef}
               src={`${vaultTransport.resolveAssetUrl(d.id)}#t=0.1`}
               controls
               playsInline
@@ -1965,6 +1975,7 @@ export const InspectorPanelView: React.FC = () => {
               <Music size={28} />
               <audio
                 key={d.id}
+                ref={managedPreviewAudioRef}
                 src={vaultTransport.resolveAssetUrl(d.id)}
                 controls
                 preload="metadata"

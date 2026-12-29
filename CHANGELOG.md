@@ -14,6 +14,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Vault schema v8 foundations: root storage policy/cloud hints, Markup annotations, external metadata, Shadow Guard conflicts, mass-deletion reviews, and AI knowledge `asset_type`/`visible_text`/`detail_tier` (the last two are also indexed in FTS5).
 - Semantic Lightbox theme tokens (opaque media matte, chrome, panels, borders, overlay text, Markup accent), including built-in light/dark values, theme-editor controls, and AI theme generation guidance.
 - Gallery item context menu no longer repeats quick actions in the main list and separates maintenance actions from everyday actions.
+- Shared media playback coordinator for gallery hover, Inspector, and Lightbox; competing audio/video pauses and active Lightbox/Inspector videos can auto-enter Picture-in-Picture when VVault backgrounds, restoring on focus unless manually dismissed.
 
 ### Changed
 
@@ -31,6 +32,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Shadow Guard deactivation now removes redundant vault hardlinks while preserving missing-original and content-diverged conflicts for explicit resolution; reactivation restores missing links.
 - Attaching folders now backfills OKLab palettes even when thumbnails already exist.
 - Lightbox and timestamped annotation bars no longer hard-code dark/amber surfaces that clash with light or custom themes.
+- Leaving Lightbox/Inspector contexts now pauses registered media instead of leaving stray audio playing.
 - Documentation no longer reports implemented semantic search or the theme editor as missing.
 
 ## [0.1.0-alpha] - 2026-12-01

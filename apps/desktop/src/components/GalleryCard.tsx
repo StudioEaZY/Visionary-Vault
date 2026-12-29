@@ -22,6 +22,7 @@ import { formatBytes } from '../styles/shared';
 import { vaultTransport, type EntryCardDto } from '../transport';
 import { type HoverPreviewAnchor, useAppPreferences } from '../store/preferencesStore';
 import { useHoverPreviewStore } from '../store/hoverPreviewStore';
+import { registerManagedMedia } from '../media/playbackCoordinator';
 
 const styles = stylex.create({
   card: {
@@ -470,6 +471,18 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const hoverAudioRef = useRef<HTMLAudioElement>(null);
     const modelViewerRef = useRef<HTMLElement | null>(null);
     const copyTimerRef = useRef<number | null>(null);
+
+    useEffect(() => {
+      const video = hoverVideoRef.current;
+      if (!video || !videoHover) return;
+      return registerManagedMedia(`gallery-video:${card.id}`, 'gallery-hover', card.id, video);
+    }, [card.id, videoHover]);
+
+    useEffect(() => {
+      const audio = hoverAudioRef.current;
+      if (!audio || !audioHover) return;
+      return registerManagedMedia(`gallery-audio:${card.id}`, 'gallery-hover', card.id, audio);
+    }, [card.id, audioHover]);
 
     useEffect(() => {
       setImgFailed(false);

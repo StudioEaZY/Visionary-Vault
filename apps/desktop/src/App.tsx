@@ -43,6 +43,7 @@ import { useVaultStore } from './store/vaultStore';
 import { BUILT_IN_THEMES, useAppPreferences } from './store/preferencesStore';
 import { resolveShortcut, type ShortcutCommandId } from './keyboard/shortcuts';
 import { AtmosphereCanvas } from './components/AtmosphereCanvas';
+import { installPlaybackCoordinator } from './media/playbackCoordinator';
 import { copySelection, duplicateSelection, pasteClipboard } from './clipboard/clipboardActions';
 import { useClipboardStore, type FocusZone } from './clipboard/clipboardStore';
 import { vaultTransport, type CrashReportDto } from './transport';
@@ -288,6 +289,10 @@ export default function App() {
     y: number;
   } | null>(null);
   const [lastCrash, setLastCrash] = useState<CrashReportDto | null>(null);
+
+  useEffect(() => {
+    installPlaybackCoordinator();
+  }, []);
   const externalPathsRef = useRef<string[]>([]);
 
   const handleExternalDrop = async (paths: string[], target: DropTarget | null) => {

@@ -17,6 +17,7 @@ import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type EntryDetailDto } from '../../transport';
 import { formatBytes, sharedStyles } from '../../styles/shared';
 import { usePaletteSwatchMenu } from '../../hooks/usePaletteSwatchMenu';
+import { useManagedMediaRef } from '../../media/playbackCoordinator';
 import { OdtViewer, RtfViewer } from './RichTextViewer';
 
 const styles = stylex.create({
@@ -1626,6 +1627,7 @@ const VideoAssetViewer: React.FC<{
   filename: string;
 }> = ({ entryId, assetUrl, ext, filename }) => {
   const [failed, setFailed] = useState(false);
+  const managedVideoRef = useManagedMediaRef('lightbox', entryId);
 
   useEffect(() => {
     setFailed(false);
@@ -1660,6 +1662,7 @@ const VideoAssetViewer: React.FC<{
     <div {...stylex.props(styles.stage)}>
       <video
         key={assetUrl}
+        ref={managedVideoRef}
         src={assetUrl}
         controls
         autoPlay
