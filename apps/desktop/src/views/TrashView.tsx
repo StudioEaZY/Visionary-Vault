@@ -676,12 +676,6 @@ export const TrashView: React.FC = () => {
     const fIds = ctxMenu.target.kind === 'folder' ? [ctxMenu.target.item.id] : [];
     return [
       {
-        id: 'restore',
-        label: 'Restore to Library',
-        icon: <RotateCcw size={13} />,
-        onClick: () => beginRestore(eIds, fIds),
-      },
-      {
         id: 'policy',
         label: 'Retention Policy',
         icon: <Clock size={13} />,
@@ -691,16 +685,8 @@ export const TrashView: React.FC = () => {
           onClick: () => void setTrashPolicy(eIds, fIds, opt.value),
         })),
       },
-      { kind: 'separator', id: 'sep-t' },
-      {
-        id: 'purge',
-        label: 'Purge Metadata Permanently',
-        icon: <Flame size={13} />,
-        danger: true,
-        onClick: () => void purgeFromTrash(eIds, fIds),
-      },
     ];
-  }, [ctxMenu, restoreFromTrash, setTrashPolicy, purgeFromTrash]);
+  }, [ctxMenu, setTrashPolicy]);
 
   return (
     <div {...stylex.props(styles.root)}>

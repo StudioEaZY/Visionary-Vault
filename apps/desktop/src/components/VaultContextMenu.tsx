@@ -37,6 +37,55 @@ export interface VaultContextMenuProps {
   items: VaultMenuItem[];
 }
 
+function sanitizeQuickActions(actions: VaultQuickAction[]): VaultQuickAction[] {
+  const seen = new Set<string>();
+  return actions.filter((action) => {
+    if (seen.has(action.id)) {
+      console.warn(`VaultContextMenu skipped duplicate quick action id "${action.id}"`);
+      return false;
+    }
+    seen.add(action.id);
+    return true;
+  });
+}
+
+function sanitizeMenuItems(
+  items: VaultMenuItem[],
+  scope: string,
+  seen: Set<string>,
+): VaultMenuItem[] {
+  const out: VaultMenuItem[] = [];
+  let previousWasSeparator = false;
+  for (const item of items) {
+    if (item.kind === 'separator') {
+      if (previousWasSeparator) continue;
+      if (item.id) {
+        if (seen.has(item.id)) {
+          console.warn(`VaultContextMenu skipped duplicate separator id "${item.id}"`);
+          continue;
+        }
+        seen.add(item.id);
+      }
+      out.push(item);
+      previousWasSeparator = true;
+      continue;
+    }
+    if (seen.has(item.id)) {
+      console.warn(`VaultContextMenu skipped duplicate action id "${item.id}" in ${scope}`);
+      continue;
+    }
+    seen.add(item.id);
+    const subitems = item.subitems
+      ? sanitizeMenuItems(item.subitems, `${scope}/${item.id}`, seen)
+      : undefined;
+    out.push(subitems ? { ...item, subitems } : item);
+    previousWasSeparator = false;
+  }
+  while (out.length > 0 && out[0].kind === 'separator') out.shift();
+  while (out.length > 0 && out[out.length - 1].kind === 'separator') out.pop();
+  return out;
+}
+
 const styles = stylex.create({
   menuRoot: {
     position: 'fixed',
@@ -299,6 +348,12 @@ export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
     });
 
   const normalizedQuery = query.trim().toLowerCase();
+  const safeQuickActions = sanitizeQuickActions(quickActions);
+  const safeItems = sanitizeMenuItems(
+    items,
+    'menu',
+    new Set(safeQuickActions.map((action) => action.id)),
+  );
   const filterItems = (list: VaultMenuItem[]): VaultMenuItem[] => {
     if (!normalizedQuery) return list;
     const out: VaultMenuItem[] = [];
@@ -314,10 +369,10 @@ export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
     }
     return out;
   };
-  const filteredItems = filterItems(items);
+  const filteredItems = filterItems(safeItems);
   const filteredQuickActions = normalizedQuery
-    ? quickActions.filter((qa) => qa.label.toLowerCase().includes(normalizedQuery))
-    : quickActions;
+    ? safeQuickActions.filter((qa) => qa.label.toLowerCase().includes(normalizedQuery))
+    : safeQuickActions;
 
   return createPortal(
     <>

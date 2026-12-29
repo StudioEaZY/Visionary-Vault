@@ -18,6 +18,7 @@
 - Unified Organize with AI replacing separate tag/folder suggestion actions, including existing-first matches and per-item/all apply.
 - Markup annotation CRUD API with temporal ranges and compatibility for legacy Lightbox comments.
 - Full Lightbox Markup tools, styling, edit/delete, undo/redo, and draggable timeline ranges.
+- Deduplicated context menus with grouped maintenance actions and duplicate-ID sanitization.
 - Reusable action toasts with Undo support and hover/focus pause.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,

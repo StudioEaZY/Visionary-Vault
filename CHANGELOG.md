@@ -22,6 +22,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Unified Organize with AI for tag and folder suggestions, with existing-first matching, stored AI context reuse, explicit New/Existing labels, per-item/suggestion/all apply, and safe nested-path creation for new folder suggestions.
 - Canonical Markup annotation storage/API for pin, note, rectangle, ellipse, arrow, freehand, and text with temporal ranges; legacy comment operations remain compatible and entry details now expose annotations.
 - Lightbox Markup workspace with full drawing-tool palette, shape overlays, inline labels, style controls, text/range editing, delete, undo/redo, and timeline ranges with draggable start/end handles and playhead-based visibility.
+- Context menu cleanup across Trash, Salvage Yard, Tags, and the vault tree: quick actions no longer repeat in lists, maintenance actions are grouped, folder-name copying is distinct from folder-payload copying, and duplicate menu IDs are sanitized with warnings.
 - Reusable action-toast host with Undo actions, persistent error toasts, hover/focus pause, and ARIA status/alert semantics; folder creation exposes the first Undo action.
 
 ### Changed

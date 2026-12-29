@@ -1031,18 +1031,29 @@ export const SidebarPanel: React.FC = () => {
     ? [
         {
           id: 'copy-id',
-          label: isMultiFolderCtx ? `Copy ${activeFolderActionIds.length}` : 'Copy Name',
+          label: isMultiFolderCtx
+            ? `Copy ${activeFolderActionIds.length} Names`
+            : 'Copy Name',
           icon: <Copy size={13} />,
           onClick: () => {
             if (isMultiFolderCtx) {
-              useClipboardStore.getState().setPayload({
-                kind: 'folders',
-                mode: 'copy',
-                folderIds: activeFolderActionIds,
-              });
-              addToast(`Copied ${activeFolderActionIds.length} folders`, 'info');
+              const names = new Map<string, string>();
+              const walk = (nodes: FolderTreeNodeDto[]) => {
+                for (const node of nodes) {
+                  names.set(node.id, node.name);
+                  walk(node.children);
+                }
+              };
+              walk(folders);
+              const text = activeFolderActionIds
+                .map((id) => names.get(id))
+                .filter((name): name is string => Boolean(name))
+                .join('\n');
+              void navigator.clipboard?.writeText(text);
+              addToast(`Copied ${activeFolderActionIds.length} folder names`, 'info');
             } else if (folderCtxMenu.folder) {
               void navigator.clipboard?.writeText(folderCtxMenu.folder.name);
+              addToast('Copied folder name', 'info');
             }
           },
         },
@@ -1129,6 +1140,7 @@ export const SidebarPanel: React.FC = () => {
             }
           },
         },
+        { kind: 'separator', id: 'sep-2' },
         {
           id: 'copy-folder',
           label: isMultiFolderCtx
