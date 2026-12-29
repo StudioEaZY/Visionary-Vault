@@ -792,6 +792,27 @@ export default function App() {
       if (typeof t.contextMenuSurface === 'string') {
         style['--vvault-context-menu-surface'] = t.contextMenuSurface;
       }
+      const isLightTheme = activeTheme.colorMode === 'light';
+      style['--vvault-lightbox-matte'] =
+        typeof t.lightboxMatte === 'string' ? t.lightboxMatte : isLightTheme ? '#e6eaf0' : '#0c0e13';
+      style['--vvault-lightbox-chrome'] =
+        typeof t.lightboxChrome === 'string' ? t.lightboxChrome : isLightTheme ? '#ffffff' : '#171a21';
+      style['--vvault-lightbox-panel'] =
+        typeof t.lightboxPanel === 'string' ? t.lightboxPanel : isLightTheme ? '#f8fafc' : '#1d212a';
+      style['--vvault-lightbox-border'] =
+        typeof t.lightboxBorder === 'string' ? t.lightboxBorder : isLightTheme ? '#b7c1cf' : '#343a47';
+      style['--vvault-lightbox-overlay-text'] =
+        typeof t.lightboxOverlayText === 'string'
+          ? t.lightboxOverlayText
+          : isLightTheme
+            ? '#17202b'
+            : '#f5f7fb';
+      style['--vvault-lightbox-annotation'] =
+        typeof t.lightboxAnnotation === 'string'
+          ? t.lightboxAnnotation
+          : isLightTheme
+            ? '#9a4d00'
+            : '#ffb347';
       if (typeof t.accentPrimary === 'string' && /^#[0-9a-fA-F]{6}$/.test(t.accentPrimary)) {
         const contrast = contrastTextForHex(t.accentPrimary);
         setVar(praxisVars.accentPrimary, t.accentPrimary);

@@ -8,6 +8,7 @@
 - Canonical categorized backlog and release documentation.
 - User-level AI provider configuration, legacy per-vault migration, channel-scoped keyring fallback, and canonical channel AppData for logs/models/cache.
 - Schema v8 metadata foundations, including annotation, external metadata, root-policy, deletion-review, and high-signal AI knowledge columns with FTS indexing.
+- Theme-aware Lightbox tokens with an opaque media matte and readable light/custom-theme Markup controls.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,
   multi-language support, and privacy/data-sharing controls.

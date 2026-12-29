@@ -53,6 +53,17 @@ const TOKEN_GROUPS: Array<{
       { key: 'contextMenuSurface', label: 'Context Menu BG' },
     ],
   },
+  {
+    title: 'Lightbox & Markup',
+    items: [
+      { key: 'lightboxMatte', label: 'Media Matte' },
+      { key: 'lightboxChrome', label: 'Chrome' },
+      { key: 'lightboxPanel', label: 'Panels' },
+      { key: 'lightboxBorder', label: 'Borders' },
+      { key: 'lightboxOverlayText', label: 'Overlay Text' },
+      { key: 'lightboxAnnotation', label: 'Markup Accent' },
+    ],
+  },
 ];
 
 function parseColorToHsv(input: string): { h: number; s: number; v: number; a: number } {

@@ -1055,6 +1055,12 @@ fn normalize_theme_tokens(data: &Value) -> Result<Value, CoreError> {
         "statusWarning",
         "statusDanger",
         "statusInfo",
+        "lightboxMatte",
+        "lightboxChrome",
+        "lightboxPanel",
+        "lightboxBorder",
+        "lightboxOverlayText",
+        "lightboxAnnotation",
     ];
     let mut safe = serde_json::Map::new();
     for key in allowed {
@@ -1583,7 +1589,7 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
         } => {
             let original_prompt = prompt.clone();
             let prompt = format!(
-                "Create a coherent {original_prompt} visual theme for a dark or light desktop asset manager. Return JSON: {{\"name\":\"...\",\"color_mode\":\"dark\",\"tokens\":{{\"accentPrimary\":\"#RRGGBB\",\"accentSecondary\":\"#RRGGBB\",\"accentHover\":\"#RRGGBB\",\"accentSoft\":\"rgba(...)\",\"accentContrast\":\"#RRGGBB\",\"surfaceCanvas\":\"#RRGGBB\",\"surfacePanel\":\"#RRGGBB\",\"surfaceStage\":\"#RRGGBB\",\"surfaceElevated\":\"#RRGGBB\",\"surfaceInset\":\"#RRGGBB\",\"surfaceOverlay\":\"rgba(...)\",\"borderSubtle\":\"rgba(...)\",\"borderStrong\":\"rgba(...)\",\"borderFocus\":\"#RRGGBB\",\"textPrimary\":\"#RRGGBB\",\"textSecondary\":\"#RRGGBB\",\"textMuted\":\"#RRGGBB\",\"statusSuccess\":\"#RRGGBB\",\"statusWarning\":\"#RRGGBB\",\"statusDanger\":\"#RRGGBB\",\"statusInfo\":\"#RRGGBB\"}},\"visual_options\":{{\"colorMode\":\"dark\",\"density\":\"comfortable\",\"treeLineStyle\":\"classic\",\"atmosphere\":true,\"paletteShapeMode\":\"pill\"}}}}. Use valid hex/rgba colors and ensure strong readable contrast."
+                "Create a coherent {original_prompt} visual theme for a dark or light desktop asset manager. Return JSON: {{\"name\":\"...\",\"color_mode\":\"dark\",\"tokens\":{{\"accentPrimary\":\"#RRGGBB\",\"accentSecondary\":\"#RRGGBB\",\"accentHover\":\"#RRGGBB\",\"accentSoft\":\"rgba(...)\",\"accentContrast\":\"#RRGGBB\",\"surfaceCanvas\":\"#RRGGBB\",\"surfacePanel\":\"#RRGGBB\",\"surfaceStage\":\"#RRGGBB\",\"surfaceElevated\":\"#RRGGBB\",\"surfaceInset\":\"#RRGGBB\",\"surfaceOverlay\":\"rgba(...)\",\"borderSubtle\":\"rgba(...)\",\"borderStrong\":\"rgba(...)\",\"borderFocus\":\"#RRGGBB\",\"textPrimary\":\"#RRGGBB\",\"textSecondary\":\"#RRGGBB\",\"textMuted\":\"#RRGGBB\",\"statusSuccess\":\"#RRGGBB\",\"statusWarning\":\"#RRGGBB\",\"statusDanger\":\"#RRGGBB\",\"statusInfo\":\"#RRGGBB\",\"lightboxMatte\":\"#RRGGBB\",\"lightboxChrome\":\"#RRGGBB\",\"lightboxPanel\":\"#RRGGBB\",\"lightboxBorder\":\"#RRGGBB\",\"lightboxOverlayText\":\"#RRGGBB\",\"lightboxAnnotation\":\"#RRGGBB\"}},\"visual_options\":{{\"colorMode\":\"dark\",\"density\":\"comfortable\",\"treeLineStyle\":\"classic\",\"atmosphere\":true,\"paletteShapeMode\":\"pill\"}}}}. Use valid hex/rgba colors and ensure strong readable contrast. lightboxMatte must be opaque and distinct from lightboxChrome/lightboxPanel; lightboxOverlayText and lightboxAnnotation must remain readable on all lightbox surfaces."
             );
             let (payload, target) = run_remote_or_local(
                 vault,

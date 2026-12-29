@@ -48,6 +48,12 @@ export interface CustomThemeTokens {
   treeLine?: string;
   popupSurface?: string;
   contextMenuSurface?: string;
+  lightboxMatte?: string;
+  lightboxChrome?: string;
+  lightboxPanel?: string;
+  lightboxBorder?: string;
+  lightboxOverlayText?: string;
+  lightboxAnnotation?: string;
   popupAlpha?: number;
   popupBlur?: number;
   [key: string]: string | number | undefined;
@@ -78,6 +84,12 @@ export const BUILT_IN_THEMES: CustomThemeDef[] = [
       textPrimary: '#f0f3f8',
       textSecondary: '#9ea8b8',
       textMuted: '#6f7889',
+      lightboxMatte: '#0c0e13',
+      lightboxChrome: '#171a21',
+      lightboxPanel: '#1d212a',
+      lightboxBorder: '#343a47',
+      lightboxOverlayText: '#f5f7fb',
+      lightboxAnnotation: '#ffb347',
       popupAlpha: 0.96,
       popupBlur: 26,
     },
@@ -97,6 +109,12 @@ export const BUILT_IN_THEMES: CustomThemeDef[] = [
       textPrimary: '#e2e8f0',
       textSecondary: '#94a3b8',
       textMuted: '#64748b',
+      lightboxMatte: '#0d0f12',
+      lightboxChrome: '#18191d',
+      lightboxPanel: '#202228',
+      lightboxBorder: '#3b3e48',
+      lightboxOverlayText: '#f1f5f9',
+      lightboxAnnotation: '#f8d352',
       popupAlpha: 0.92,
       popupBlur: 24,
     },
@@ -116,6 +134,12 @@ export const BUILT_IN_THEMES: CustomThemeDef[] = [
       textPrimary: '#111827',
       textSecondary: '#4b5563',
       textMuted: '#6b7280',
+      lightboxMatte: '#e6eaf0',
+      lightboxChrome: '#ffffff',
+      lightboxPanel: '#f8fafc',
+      lightboxBorder: '#b7c1cf',
+      lightboxOverlayText: '#17202b',
+      lightboxAnnotation: '#9a4d00',
       popupAlpha: 0.98,
       popupBlur: 12,
     },

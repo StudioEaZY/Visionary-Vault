@@ -1,0 +1,22 @@
+id: lightbox-theme-tokens
+title: Add and apply semantic Lightbox tokens across themes and timeline controls
+statement: 'Batch 2B: make Lightbox and timeline annotations theme-aware with opaques media tokens and AI theme support.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/TimelineAnnotationBar.tsx
+  - apps/desktop/src/components/ThemeEditorPanel.tsx
+  - crates/vvault-core/src/ai.rs
+from_turns:
+- t0030
+history:
+- turn: t0030
+  ts: 2026-12-29T21:05:53Z
+  statement: 'Batch 2B: make Lightbox and timeline annotations theme-aware with opaques media tokens and AI theme support.'
+created: 2026-12-29T21:05:53Z
+updated: 2026-12-29T21:05:53Z
+task: task-t0030
