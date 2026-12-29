@@ -408,85 +408,6 @@ export const GalleryPanel: React.FC = () => {
 
     return [
       {
-        id: 'open-lightbox',
-        label: 'Open in Lightbox',
-        icon: <Maximize2 size={13} />,
-        shortcut: 'Space',
-        onClick: () => openLightbox(ctxMenu.entryId),
-      },
-      {
-        id: 'find-similar',
-        label: 'Find Visually Similar / Duplicates',
-        icon: <ScanSearch size={13} />,
-        onClick: () =>
-          void runReverseImageSearch({
-            entryId: ctxMenu.entryId,
-            label: card ? card.title : `Asset #${ctxMenu.entryId}`,
-            mode: 'all',
-          }),
-      },
-      {
-        id: 'run-ocr',
-        label: targetEntryIds.length > 1 ? `Run OCR (${targetEntryIds.length})` : 'Run OCR',
-        icon: <ScanText size={13} />,
-        onClick: () => void runEntryOcr(targetEntryIds),
-      },
-      {
-        id: 'regen-thumb',
-        label:
-          targetEntryIds.length > 1
-            ? `Refresh Thumbnails (${targetEntryIds.length})`
-            : 'Refresh Thumbnail',
-        icon: <RefreshCw size={13} />,
-        onClick: () => void regenEntryThumbs(targetEntryIds, [], true),
-      },
-      {
-        id: 'refresh-palette',
-        label:
-          targetEntryIds.length > 1
-            ? `Refresh OKLab Palette (${targetEntryIds.length})`
-            : 'Refresh OKLab Palette',
-        icon: <RefreshCw size={13} />,
-        onClick: () => {
-          void vaultTransport
-            .dispatch<{ updated?: number }>('entry.refresh_palettes', {
-              entry_ids: targetEntryIds,
-              force: true,
-            })
-            .then((out) => {
-              addToast(`Refreshed OKLab palette for ${out.payload.updated ?? 0} item(s)`, 'success');
-              void useVaultStore.getState().applyDelta(out.delta);
-            })
-            .catch((err) => addToast(String(err), 'error'));
-        },
-      },
-      {
-        id: 'ignore-pattern',
-        label: 'Ignore File / Pattern...',
-        onClick: () => {
-          const suggested = card ? card.title : '';
-          const pat = window.prompt(
-            'Add filename or glob pattern to vault ignore rules (e.g. *.tmp, config.json):',
-            suggested,
-          );
-          if (!pat || !pat.trim()) return;
-          void vaultTransport
-            .query<Record<string, unknown>>('vault.settings')
-            .then((settings) => {
-              const cur = Array.isArray(settings.vault_ignore_rules)
-                ? (settings.vault_ignore_rules as string[])
-                : [];
-              const next = Array.from(new Set([...cur, pat.trim()]));
-              return vaultTransport.dispatch('settings.set', {
-                key: 'vault_ignore_rules',
-                value: next,
-              });
-            })
-            .then(() => addToast(`Added ignore rule "${pat.trim()}"`, 'success'))
-            .catch((err) => addToast(String(err), 'error'));
-        },
-      },
-      {
         id: 'manage-tags',
         label: `Manage Tags (${targetEntryIds.length})`,
         icon: <Tag size={13} />,
@@ -616,19 +537,79 @@ export const GalleryPanel: React.FC = () => {
           });
         },
       },
-      ...(vaultTransport.runtimeKind === 'tauri'
-        ? [
-            {
-              id: 'reveal-os',
-              label: 'Reveal in Explorer',
-              icon: <ExternalLink size={13} />,
-              onClick: () =>
-                void smartRevealEntry(ctxMenu.entryId, setRevealEntryId, (msg) =>
-                  addToast(msg, 'error'),
-                ),
-            } as VaultMenuItem,
-          ]
-        : []),
+      { kind: 'separator', id: 'sep-maintenance' },
+      {
+        id: 'find-similar',
+        label: 'Find Visually Similar / Duplicates',
+        icon: <ScanSearch size={13} />,
+        onClick: () =>
+          void runReverseImageSearch({
+            entryId: ctxMenu.entryId,
+            label: card ? card.title : `Asset #${ctxMenu.entryId}`,
+            mode: 'all',
+          }),
+      },
+      {
+        id: 'run-ocr',
+        label: targetEntryIds.length > 1 ? `Run OCR (${targetEntryIds.length})` : 'Run OCR',
+        icon: <ScanText size={13} />,
+        onClick: () => void runEntryOcr(targetEntryIds),
+      },
+      {
+        id: 'regen-thumb',
+        label:
+          targetEntryIds.length > 1
+            ? `Refresh Thumbnails (${targetEntryIds.length})`
+            : 'Refresh Thumbnail',
+        icon: <RefreshCw size={13} />,
+        onClick: () => void regenEntryThumbs(targetEntryIds, [], true),
+      },
+      {
+        id: 'refresh-palette',
+        label:
+          targetEntryIds.length > 1
+            ? `Refresh OKLab Palette (${targetEntryIds.length})`
+            : 'Refresh OKLab Palette',
+        icon: <RefreshCw size={13} />,
+        onClick: () => {
+          void vaultTransport
+            .dispatch<{ updated?: number }>('entry.refresh_palettes', {
+              entry_ids: targetEntryIds,
+              force: true,
+            })
+            .then((out) => {
+              addToast(`Refreshed OKLab palette for ${out.payload.updated ?? 0} item(s)`, 'success');
+              void useVaultStore.getState().applyDelta(out.delta);
+            })
+            .catch((err) => addToast(String(err), 'error'));
+        },
+      },
+      {
+        id: 'ignore-pattern',
+        label: 'Ignore File / Pattern...',
+        onClick: () => {
+          const suggested = card ? card.title : '';
+          const pat = window.prompt(
+            'Add filename or glob pattern to vault ignore rules (e.g. *.tmp, config.json):',
+            suggested,
+          );
+          if (!pat || !pat.trim()) return;
+          void vaultTransport
+            .query<Record<string, unknown>>('vault.settings')
+            .then((settings) => {
+              const cur = Array.isArray(settings.vault_ignore_rules)
+                ? (settings.vault_ignore_rules as string[])
+                : [];
+              const next = Array.from(new Set([...cur, pat.trim()]));
+              return vaultTransport.dispatch('settings.set', {
+                key: 'vault_ignore_rules',
+                value: next,
+              });
+            })
+            .then(() => addToast(`Added ignore rule "${pat.trim()}"`, 'success'))
+            .catch((err) => addToast(String(err), 'error'));
+        },
+      },
       { kind: 'separator', id: 'sep-trash' },
       {
         id: 'move-trash',

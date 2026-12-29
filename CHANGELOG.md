@@ -13,6 +13,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Channel-scoped AppData folders for logs, local models, and the Eagle ghost cache; legacy `%LOCALAPPDATA%\vVault` models/logs migrate once and empty legacy folders are removed.
 - Vault schema v8 foundations: root storage policy/cloud hints, Markup annotations, external metadata, Shadow Guard conflicts, mass-deletion reviews, and AI knowledge `asset_type`/`visible_text`/`detail_tier` (the last two are also indexed in FTS5).
 - Semantic Lightbox theme tokens (opaque media matte, chrome, panels, borders, overlay text, Markup accent), including built-in light/dark values, theme-editor controls, and AI theme generation guidance.
+- Gallery item context menu no longer repeats quick actions in the main list and separates maintenance actions from everyday actions.
 
 ### Changed
 

@@ -1,0 +1,17 @@
+id: gallery-menu-grouping
+title: Remove quick-action duplicates and move maintenance items below everyday menu actions
+statement: 'Batch 2C: deduplicate Gallery item context menu and move maintenance actions below everyday actions.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/panels/GalleryPanel.tsx
+from_turns:
+- t0031
+history:
+- turn: t0031
+  ts: 2026-12-29T21:09:07Z
+  statement: 'Batch 2C: deduplicate Gallery item context menu and move maintenance actions below everyday actions.'
+created: 2026-12-29T21:09:07Z
+updated: 2026-12-29T21:09:07Z
+task: task-t0031
