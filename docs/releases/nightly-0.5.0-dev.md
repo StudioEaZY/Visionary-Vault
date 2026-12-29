@@ -12,6 +12,7 @@
 - Cleaner Gallery item context menu grouping with maintenance actions moved below everyday actions.
 - Shared media playback coordination and Lightbox/Inspector auto Picture-in-Picture on backgrounding.
 - Inline NewFolder creation directly in the vault tree, replacing the create-folder modal.
+- Deduplicated multi-select Inspector with real aggregate Properties and the destructive action placed before Properties.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,
   multi-language support, and privacy/data-sharing controls.

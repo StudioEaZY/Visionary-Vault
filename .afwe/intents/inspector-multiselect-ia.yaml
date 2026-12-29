@@ -1,0 +1,17 @@
+id: inspector-multiselect-ia
+title: Render ordered multi-select Inspector sections once and replace fake properties
+statement: 'Batch 3A: rebuild multi-select Inspector as one ordered non-duplicated layout with real aggregate properties.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+from_turns:
+- t0034
+history:
+- turn: t0034
+  ts: 2026-12-29T21:20:13Z
+  statement: 'Batch 3A: rebuild multi-select Inspector as one ordered non-duplicated layout with real aggregate properties.'
+created: 2026-12-29T21:20:13Z
+updated: 2026-12-29T21:20:13Z
+task: task-t0034

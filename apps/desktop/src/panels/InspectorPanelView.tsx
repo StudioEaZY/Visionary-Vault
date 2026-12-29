@@ -1878,32 +1878,6 @@ export const InspectorPanelView: React.FC = () => {
           </div>
 
           {renderPaletteBar(combinedPalette, false)}
-          {renderOrganization()}
-          {renderNotes()}
-          {renderLinks(combinedLinks)}
-
-          <div {...stylex.props(styles.section)}>
-            <span {...stylex.props(styles.sectionTitle)}>Properties</span>
-            <div {...stylex.props(styles.propsInlineRow)}>
-              <span>Selected · <strong style={{ color: praxisVars.textPrimary }}>{selectedIds.length} items</strong></span>
-              <span>Total Size · <strong style={{ color: praxisVars.textPrimary }}>{formatBytes(totalSelectedSize)}</strong></span>
-              <span>Formats · <strong style={{ color: praxisVars.textPrimary }}>{selectedTypes.length > 0 ? selectedTypes.join(', ') : 'None'}</strong></span>
-            </div>
-            {detailsTruncated && (
-              <span {...stylex.props(styles.emptyHint)}>
-                Showing metadata for the first {MULTI_DETAIL_LIMIT} items.
-              </span>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => void useVaultStore.getState().requestTrashEntries(selectedIds)}
-            {...stylex.props(styles.dangerTrashBtn)}
-          >
-            <Trash2 size={13} />
-            <span>Move {selectedIds.length} items to Trash</span>
-          </button>
         </>
       );
     }
@@ -2330,31 +2304,63 @@ export const InspectorPanelView: React.FC = () => {
 
   const renderPropertiesTab = () => {
     if (isMulti) {
+      const createdDates = details
+        .map((item) => item.created_at)
+        .filter((value): value is string => Boolean(value))
+        .sort();
+      const modifiedDates = details
+        .map((item) => item.modified_at)
+        .filter((value): value is string => Boolean(value))
+        .sort();
+      const dateRange = (values: string[]) => {
+        if (values.length === 0) return 'Unknown';
+        if (values.length === 1 || values[0] === values[values.length - 1]) {
+          return formatDateShort(values[0]);
+        }
+        return `${formatDateShort(values[0])} – ${formatDateShort(values[values.length - 1])}`;
+      };
+      const dimensions = Array.from(
+        new Set(
+          selectedCards
+            .filter((item) => item.w > 0 && item.h > 0)
+            .map((item) => `${item.w} × ${item.h}`),
+        ),
+      );
+      const dimensionLabel =
+        dimensions.length === 0
+          ? 'Unknown'
+          : dimensions.length === 1
+            ? dimensions[0]
+            : `Mixed (${dimensions.length} sizes)`;
       return (
         <div {...stylex.props(styles.section)}>
           <span {...stylex.props(styles.sectionTitle)}>Properties</span>
           <div {...stylex.props(styles.recessedInset)}>
             <div {...stylex.props(styles.propRow)}>
-              <PraxisText size="xs" color="secondary">Selected</PraxisText>
-              <PraxisText type="code" size="xs" tabularNums>{selectedIds.length}</PraxisText>
+              <PraxisText size="xs" color="secondary">Link Status</PraxisText>
+              <PraxisText type="code" size="xs">
+                {missingLinks > 0 ? `${missingLinks} missing` : 'All available'}
+              </PraxisText>
             </div>
             <div {...stylex.props(styles.propRow)}>
-              <PraxisText size="xs" color="secondary">Total Size</PraxisText>
-              <PraxisText type="code" size="xs" tabularNums>{formatBytes(totalSelectedSize)}</PraxisText>
+              <PraxisText size="xs" color="secondary">Dimensions</PraxisText>
+              <PraxisText type="code" size="xs">{dimensionLabel}</PraxisText>
             </div>
             <div {...stylex.props(styles.propRow)}>
-              <PraxisText size="xs" color="secondary">Formats</PraxisText>
-              <PraxisText type="code" size="xs">{selectedTypes.length > 0 ? selectedTypes.join(', ') : 'None'}</PraxisText>
+              <PraxisText size="xs" color="secondary">Created</PraxisText>
+              <PraxisText type="code" size="xs">{dateRange(createdDates)}</PraxisText>
             </div>
-            {missingLinks > 0 && (
-              <div {...stylex.props(styles.propRow)}>
-                <PraxisText size="xs" color="secondary">Missing Links</PraxisText>
-                <PraxisText type="code" size="xs">{missingLinks}</PraxisText>
-              </div>
-            )}
+            <div {...stylex.props(styles.propRow)}>
+              <PraxisText size="xs" color="secondary">Modified</PraxisText>
+              <PraxisText type="code" size="xs">{dateRange(modifiedDates)}</PraxisText>
+            </div>
           </div>
-          {isLoadingDetails && (
-            <PraxisText size="xs" color="secondary">Loading selected details...</PraxisText>
+          {(isLoadingDetails || detailsTruncated) && (
+            <PraxisText size="xs" color="secondary">
+              {isLoadingDetails
+                ? 'Loading selected details...'
+                : `Calculated from the first ${MULTI_DETAIL_LIMIT} items.`}
+            </PraxisText>
           )}
         </div>
       );
@@ -2487,7 +2493,7 @@ export const InspectorPanelView: React.FC = () => {
 
   return (
     <div {...stylex.props(styles.root)} data-vvault-zone="inspector">
-      <div {...stylex.props(styles.tabBar)}>
+      {!isMulti && <div {...stylex.props(styles.tabBar)}>
         <div {...stylex.props(styles.tabs)}>
           {tabDefs.map((item) => {
             const isSelected = visibleTabs.includes(item.id);
@@ -2538,10 +2544,35 @@ export const InspectorPanelView: React.FC = () => {
             </button>
           </div>
         )}
-      </div>
+      </div>}
 
       <div {...stylex.props(styles.scroll)}>
-        {orderedTabs.map((id, idx) => (
+        {isMulti ? (
+          <>
+            {renderDetailsTab()}
+            <div {...stylex.props(styles.hairlineDivider)} />
+            {renderOrganization()}
+            <div {...stylex.props(styles.hairlineDivider)} />
+            {renderNotes()}
+            <div {...stylex.props(styles.hairlineDivider)} />
+            {renderLinks(combinedLinks)}
+            <div {...stylex.props(styles.hairlineDivider)} />
+            {renderRelationsAndFieldsTab()}
+            <div {...stylex.props(styles.hairlineDivider)} />
+            <div {...stylex.props(styles.section)}>
+              <button
+                type="button"
+                onClick={() => void useVaultStore.getState().requestTrashEntries(selectedIds)}
+                {...stylex.props(styles.dangerTrashBtn)}
+              >
+                <Trash2 size={13} />
+                <span>Move {selectedIds.length} items to Trash</span>
+              </button>
+            </div>
+            <div {...stylex.props(styles.hairlineDivider)} />
+            {renderPropertiesTab()}
+          </>
+        ) : orderedTabs.map((id, idx) => (
           <React.Fragment key={id}>
             {idx > 0 && <div {...stylex.props(styles.hairlineDivider)} />}
             {renderSingleTab(id)}

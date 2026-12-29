@@ -16,6 +16,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Gallery item context menu no longer repeats quick actions in the main list and separates maintenance actions from everyday actions.
 - Shared media playback coordinator for gallery hover, Inspector, and Lightbox; competing audio/video pauses and active Lightbox/Inspector videos can auto-enter Picture-in-Picture when VVault backgrounds, restoring on focus unless manually dismissed.
 - Inline vault-tree folder creation: new folders start as `NewFolder` in edit mode and commit with Enter/blur or cancel with Escape; the old New Folder dialog is removed.
+- Rebuilt multi-select Inspector into one non-duplicated sequence: Details, Organization, Notes, Links, Custom Fields/Relations, Move to Trash, then real aggregate Properties.
 
 ### Changed
 
