@@ -461,10 +461,16 @@ export const SidebarPanel: React.FC = () => {
   } | null>(null);
   const [folderDialog, setFolderDialog] = useState<{
     open: boolean;
-    mode: 'create' | 'rename';
     targetId: string | null;
     value: string;
-  }>({ open: false, mode: 'create', targetId: null, value: '' });
+  }>({ open: false, targetId: null, value: '' });
+  const [inlineCreate, setInlineCreate] = useState<{
+    parentId: string | null;
+    value: string;
+    busy: boolean;
+  } | null>(null);
+  const inlineCreateInputRef = useRef<HTMLInputElement>(null);
+  const inlineCreateCancelledRef = useRef(false);
   const [folderCtxMenu, setFolderCtxMenu] = useState<{
     open: boolean;
     x: number;
@@ -498,6 +504,15 @@ export const SidebarPanel: React.FC = () => {
       if (secondFrame) window.cancelAnimationFrame(secondFrame);
     };
   }, [revealFolderRequest, folders]);
+
+  useEffect(() => {
+    if (!inlineCreate) return;
+    const frame = requestAnimationFrame(() => {
+      inlineCreateInputRef.current?.focus();
+      inlineCreateInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [inlineCreate?.parentId]);
 
   const [draftIcon, setDraftIcon] = useState('folder');
   const draggedViewRef = useRef<ActiveViewKind | null>(null);
@@ -657,12 +672,87 @@ export const SidebarPanel: React.FC = () => {
   const commitFolderDialog = () => {
     const val = folderDialog.value.trim();
     if (!val) return;
-    if (folderDialog.mode === 'create') {
-      void createFolder(val, folderDialog.targetId);
-    } else if (folderDialog.targetId) {
+    if (folderDialog.targetId) {
       void renameFolder(folderDialog.targetId, val);
     }
     setFolderDialog((s) => ({ ...s, open: false }));
+  };
+
+  const beginInlineCreate = (parentId: string | null) => {
+    if (parentId) {
+      setCollapsedIds((prev) => ({ ...prev, [parentId]: false }));
+    }
+    setFolderCtxMenu((prev) => ({ ...prev, open: false }));
+    inlineCreateCancelledRef.current = false;
+    setInlineCreate({ parentId, value: 'NewFolder', busy: false });
+  };
+
+  const commitInlineCreate = async () => {
+    const pending = inlineCreate;
+    if (!pending || pending.busy) return;
+    const name = pending.value.trim();
+    if (!name) {
+      setInlineCreate(null);
+      return;
+    }
+    setInlineCreate({ ...pending, busy: true });
+    const id = await createFolder(name, pending.parentId);
+    if (id) {
+      setInlineCreate(null);
+    } else {
+      setInlineCreate({ ...pending, busy: false });
+    }
+  };
+
+  const renderInlineCreateRow = (parentId: string | null, depth: number) => {
+    if (!inlineCreate || inlineCreate.parentId !== parentId) return null;
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: `3px 8px 3px ${10 + depth * 14}px`,
+          minHeight: 28,
+        }}
+      >
+        <Folder size={13} color={praxisVars.accentPrimary} />
+        <input
+          ref={inlineCreateInputRef}
+          value={inlineCreate.value}
+          disabled={inlineCreate.busy}
+          aria-label="New folder name"
+          onChange={(e) =>
+            setInlineCreate((prev) => (prev ? { ...prev, value: e.target.value } : prev))
+          }
+          onBlur={() => {
+            if (!inlineCreate.busy && !inlineCreateCancelledRef.current) void commitInlineCreate();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void commitInlineCreate();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              inlineCreateCancelledRef.current = true;
+              setInlineCreate(null);
+            }
+          }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            outline: 'none',
+            border: `1px solid ${praxisVars.accentPrimary}`,
+            borderRadius: 5,
+            backgroundColor: praxisVars.surfaceInset,
+            color: praxisVars.textPrimary,
+            fontFamily: praxisVars.fontUi,
+            fontSize: 12,
+            padding: '2px 6px',
+          }}
+        />
+      </div>
+    );
   };
 
   const handleFolderClick = (e: React.MouseEvent, node: FolderTreeNodeDto) => {
@@ -915,6 +1005,7 @@ export const SidebarPanel: React.FC = () => {
           )}
         </div>
 
+        {!isCollapsed && renderInlineCreateRow(node.id, depth + 1)}
         {!isCollapsed &&
           node.children.map((child, idx) =>
             renderFolderNode(
@@ -964,7 +1055,6 @@ export const SidebarPanel: React.FC = () => {
             if (folderCtxMenu.folder && !isMultiFolderCtx) {
               setFolderDialog({
                 open: true,
-                mode: 'rename',
                 targetId: folderCtxMenu.folder.id,
                 value: folderCtxMenu.folder.name,
               });
@@ -998,26 +1088,14 @@ export const SidebarPanel: React.FC = () => {
           id: 'new-sibling',
           label: 'New Folder',
           icon: <FolderPlus size={13} />,
-          onClick: () =>
-            setFolderDialog({
-              open: true,
-              mode: 'create',
-              targetId: folderCtxMenu.folder?.parent_id ?? null,
-              value: '',
-            }),
+          onClick: () => beginInlineCreate(folderCtxMenu.folder?.parent_id ?? null),
         },
         {
           id: 'new-child',
           label: 'New Subfolder',
           icon: <Plus size={13} />,
           disabled: isMultiFolderCtx,
-          onClick: () =>
-            setFolderDialog({
-              open: true,
-              mode: 'create',
-              targetId: folderCtxMenu.folder?.id ?? null,
-              value: '',
-            }),
+          onClick: () => beginInlineCreate(folderCtxMenu.folder?.id ?? null),
         },
         {
           id: 'emmet-batch',
@@ -1354,13 +1432,12 @@ export const SidebarPanel: React.FC = () => {
                 icon={<Plus size={12} />}
                 ariaLabel="Create root virtual folder"
                 isDisabled={!stats?.vault_open}
-                onClick={() =>
-                  setFolderDialog({ open: true, mode: 'create', targetId: null, value: '' })
-                }
+                onClick={() => beginInlineCreate(null)}
               />
             </div>
           </div>
 
+          {renderInlineCreateRow(null, 0)}
           {folders.map((node, idx) =>
             renderFolderNode(node, 0, [], idx === folders.length - 1, null),
           )}
@@ -1420,7 +1497,7 @@ export const SidebarPanel: React.FC = () => {
       <StudioDialog
         isOpen={folderDialog.open}
         onOpenChange={(open) => setFolderDialog((s) => ({ ...s, open }))}
-        title={folderDialog.mode === 'create' ? 'New Virtual Folder' : 'Rename Folder'}
+        title="Rename Folder"
         width="min(420px, 92vw)"
         footer={
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -1430,7 +1507,7 @@ export const SidebarPanel: React.FC = () => {
               onClick={() => setFolderDialog((s) => ({ ...s, open: false }))}
             />
             <PraxisButton
-              label={folderDialog.mode === 'create' ? 'Create Folder' : 'Save Name'}
+               label="Save Name"
               variant="primary"
               onClick={commitFolderDialog}
             />

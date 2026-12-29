@@ -625,7 +625,7 @@ export interface VaultStoreState {
   unassignAllFolders: (entryIds: number[]) => Promise<void>;
   clearTagsFromEntries: (entryIds: number[]) => Promise<void>;
   createVirtualEntry: (title: string, fileType: string, note?: string) => Promise<void>;
-  createFolder: (name: string, parentId?: string | null) => Promise<void>;
+  createFolder: (name: string, parentId?: string | null) => Promise<string | null>;
   renameFolder: (folderId: string, name: string) => Promise<void>;
   assignEntriesToFolder: (folderId: string, entryIds: number[]) => Promise<void>;
   unassignEntriesFromFolder: (folderId: string, entryIds: number[]) => Promise<void>;
@@ -2364,14 +2364,16 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   createFolder: async (name, parentId = null) => {
     try {
-      const outcome = await vaultTransport.dispatch('folder.create', {
+      const outcome = await vaultTransport.dispatch<{ folder_id?: string }>('folder.create', {
         name,
         parent_id: parentId,
       });
       await get().applyDelta(outcome.delta);
       get().addToast(`Created folder "${name}"`, 'success');
+      return typeof outcome.payload.folder_id === 'string' ? outcome.payload.folder_id : null;
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
     }
   },
 
