@@ -160,8 +160,18 @@ pnpm --dir apps/desktop tauri build --config src-tauri/tauri.msix.conf.json --bu
 
 ---
 
-## Contributing & License
+## Ground Rules
 
-Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for our project stance and ground rules before opening an issue or pull request.
+* **Newcomers welcome:** Strict on code, fair to people. Start with bugs, docs, or small fixes, and open an issue before investing time in a big PR.
+* **Restraint over bloat:** Most feature requests will be declined, though genuinely novel ideas are always welcome. We protect structural clarity above all else, and deleting code is more likely to get merged than adding it.
+* **Primitives over patches:** We will not bolt on 100 specific features when one generalized design can handle 99% of them.
+* **Merit over origin:** Human-written or AI-assisted makes no difference here. Bring sharp thinking, minimal diffs, and zero slop.
+* **Strictly apolitical:** No politics, activism, or outside causes, whether framed as good or neutral. Political posts will be removed without debate and can result in an immediate ban.
+
+Read the full project stance in [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull request.
+
+---
+
+## License
 
 Licensed under the [MIT License](LICENSE). Built by [studioEaZY](https://studioeazy.com).
