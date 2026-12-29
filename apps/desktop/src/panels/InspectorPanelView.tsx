@@ -84,6 +84,13 @@ function stripExtension(title: string, ext: string): string {
   return title;
 }
 
+function formatMetadataValue(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  if (Array.isArray(value)) return value.map((item) => formatMetadataValue(item)).join(', ');
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
 function aiTagSuggestionKey(entryId: number, name: string): string {
   return `tag:${entryId}:${name.trim().toLowerCase()}`;
 }
@@ -796,6 +803,7 @@ export const InspectorPanelView: React.FC = () => {
   const aiBatchDescribe = useVaultStore((s) => s.aiBatchDescribe);
   const aiOrganizeEntries = useVaultStore((s) => s.aiOrganizeEntries);
   const appendNoteTexts = useVaultStore((s) => s.appendNoteTexts);
+  const extractExternalMetadata = useVaultStore((s) => s.extractExternalMetadata);
   const addToast = useVaultStore((s) => s.addToast);
 
   const activeTabs = useAppPreferences((s) => s.preferences.inspectorTabs);
@@ -847,6 +855,7 @@ export const InspectorPanelView: React.FC = () => {
     useState<AiBatchDescriptionOutcome | null>(null);
   const [aiOrganizeResult, setAiOrganizeResult] = useState<AiOrganizeOutcome | null>(null);
   const [aiAppliedOrganize, setAiAppliedOrganize] = useState<Set<string>>(new Set());
+  const [metadataBusy, setMetadataBusy] = useState(false);
   const [multiDetails, setMultiDetails] = useState<EntryDetailDto[]>([]);
   const [multiDetailsLoading, setMultiDetailsLoading] = useState(false);
   const [multiRefreshTick, setMultiRefreshTick] = useState(0);
@@ -2809,6 +2818,8 @@ export const InspectorPanelView: React.FC = () => {
     }
 
     if (!d) return null;
+    const exifEntries = Object.entries(d.external_metadata?.exif ?? {});
+    const xmpEntries = Object.entries(d.external_metadata?.xmp ?? {});
     return (
       <div {...stylex.props(styles.section)}>
         <span {...stylex.props(styles.sectionTitle)}>Properties</span>
@@ -2863,6 +2874,84 @@ export const InspectorPanelView: React.FC = () => {
             <PraxisText type="code" size="xs" color="secondary" maxLines={2}>
               {d.rel_path ?? d.last_known_abs_path}
             </PraxisText>
+          )}
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            }}
+          >
+            <PraxisText size="xs" weight="semibold">
+              EXIF / XMP Metadata
+            </PraxisText>
+            <PraxisButton
+              label={metadataBusy ? 'Scanning...' : 'Refresh metadata'}
+              variant="ghost"
+              isDisabled={metadataBusy || d.link_status === 'cloud_offline'}
+              onClick={() => {
+                setMetadataBusy(true);
+                void extractExternalMetadata(d.id).finally(() => setMetadataBusy(false));
+              }}
+            />
+          </div>
+          {d.link_status === 'cloud_offline' ? (
+            <PraxisText size="xs" color="secondary">
+              Cloud-only placeholder metadata scan is skipped until the file is available.
+            </PraxisText>
+          ) : (
+            <>
+              {d.external_metadata?.error && (
+                <PraxisText size="xs" color="secondary" maxLines={2}>
+                  {d.external_metadata.error}
+                </PraxisText>
+              )}
+              {exifEntries.length === 0 && xmpEntries.length === 0 ? (
+                <PraxisText size="xs" color="secondary">
+                  No EXIF/XMP metadata stored yet. Use Refresh metadata to scan this file.
+                </PraxisText>
+              ) : (
+                <>
+                  {exifEntries.length > 0 && (
+                    <div {...stylex.props(styles.recessedInset)}>
+                      <PraxisText size="xs" color="secondary" weight="semibold">
+                        EXIF
+                      </PraxisText>
+                      {exifEntries.map(([key, value]) => (
+                        <div key={`exif-${key}`} {...stylex.props(styles.propRow)}>
+                          <PraxisText size="xs" color="secondary">
+                            {key.replace(/_/g, ' ')}
+                          </PraxisText>
+                          <PraxisText type="code" size="xs" maxLines={2}>
+                            {formatMetadataValue(value)}
+                          </PraxisText>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {xmpEntries.length > 0 && (
+                    <div {...stylex.props(styles.recessedInset)}>
+                      <PraxisText size="xs" color="secondary" weight="semibold">
+                        XMP
+                      </PraxisText>
+                      {xmpEntries.map(([key, value]) => (
+                        <div key={`xmp-${key}`} {...stylex.props(styles.propRow)}>
+                          <PraxisText size="xs" color="secondary">
+                            {key.replace(/_/g, ' ')}
+                          </PraxisText>
+                          <PraxisText type="code" size="xs" maxLines={2}>
+                            {formatMetadataValue(value)}
+                          </PraxisText>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </>
           )}
         </div>
       </div>

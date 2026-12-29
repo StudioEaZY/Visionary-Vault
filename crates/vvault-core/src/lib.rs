@@ -5,6 +5,7 @@ pub mod db;
 pub mod dispatcher;
 pub mod eagle;
 pub mod emmet;
+pub mod external_metadata;
 pub mod fs_engine;
 pub mod handlers;
 pub mod idle_scheduler;

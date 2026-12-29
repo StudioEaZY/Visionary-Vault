@@ -471,6 +471,19 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 None,
             ))
         }
+        EntryAction::ExtractExternalMetadata { entry_id } => {
+            ensure_entry_exists(&vault.reader, entry_id)?;
+            let payload = crate::external_metadata::extract_entry_metadata(vault, entry_id)?;
+            Ok((
+                payload,
+                StateDelta {
+                    updated_entry_ids: vec![entry_id],
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
         EntryAction::Duplicate {
             entry_ids,
             folder_override,
@@ -1364,6 +1377,25 @@ fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreErro
 
     let comments = fetch_comments(&vault.reader, entry_id)?;
     let annotations = fetch_annotations(&vault.reader, entry_id)?;
+    let external_metadata: Option<Value> = vault
+        .reader
+        .query_row(
+            "SELECT exif_json, xmp_json, source_hash, extracted_at, error
+             FROM entry_external_metadata WHERE entry_id = ?1",
+            params![entry_id],
+            |row| {
+                let exif_json: String = row.get(0)?;
+                let xmp_json: String = row.get(1)?;
+                Ok(json!({
+                    "exif": serde_json::from_str::<Value>(&exif_json).unwrap_or_else(|_| json!({})),
+                    "xmp": serde_json::from_str::<Value>(&xmp_json).unwrap_or_else(|_| json!({})),
+                    "source_hash": row.get::<_, Option<String>>(2)?,
+                    "extracted_at": row.get::<_, Option<String>>(3)?,
+                    "error": row.get::<_, Option<String>>(4)?,
+                }))
+            },
+        )
+        .ok();
 
     let mut detail = row;
     if let Some(obj) = detail.as_object_mut() {
@@ -1378,6 +1410,10 @@ fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreErro
         obj.insert("relations".into(), Value::Array(relations));
         obj.insert("comments".into(), Value::Array(comments));
         obj.insert("annotations".into(), Value::Array(annotations));
+        obj.insert(
+            "external_metadata".into(),
+            external_metadata.unwrap_or(Value::Null),
+        );
     }
     Ok(detail)
 }

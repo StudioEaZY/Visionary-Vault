@@ -29,6 +29,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Git-friendly Snapshot backend completion: root policies, smart folders, AI knowledge, annotations, external metadata, hidden fields, relations, settings/themes, secret redaction, atomic export, and import dry-run/merge/replace with JSONL/Turtle round-trip tests.
 - Snapshot Settings UI now supports import preview, merge/replace content mode, explicit replace confirmation, and refreshes vault folders/tags after import.
 - Two-tier offboarding: explicit Permanent Leave builds and verifies a `Desktop\vvault_goodbye\...` bundle with snapshots, SQLite backup, managed files, checksums, and restore notes before removing the vault; shared app data and saved AI credentials are opt-in removable. Normal uninstall keeps data, and Settings documents the MSIX flow.
+- EXIF/XMP metadata extraction: bounded parser, background jobs for new/relinked images, on-demand refresh, normalized camera/XMP fields, cloud-placeholder skip, GPS excluded, and real Properties rows with refresh.
 - Reusable action-toast host with Undo actions, persistent error toasts, hover/focus pause, and ARIA status/alert semantics; folder creation exposes the first Undo action.
 
 ### Changed

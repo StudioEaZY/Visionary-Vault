@@ -1,0 +1,17 @@
+id: exif-xmp-parsers
+title: Expose tested EXIF/XMP parser helpers used by the extraction pipeline
+statement: 'Batch 4D: add bounded EXIF/XMP extraction, background metadata jobs during scan, on-demand entry refresh, normalized storage, and entry-detail exposure.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/external_metadata.rs
+from_turns:
+- t0047
+history:
+- turn: t0047
+  ts: 2026-12-29T23:01:09Z
+  statement: 'Batch 4D: add bounded EXIF/XMP extraction, background metadata jobs during scan, on-demand entry refresh, normalized storage, and entry-detail exposure.'
+created: 2026-12-29T23:01:09Z
+updated: 2026-12-29T23:01:09Z
+task: task-t0047

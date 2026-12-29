@@ -244,6 +244,14 @@ export interface EntryAnnotationDto {
   updated_at: string;
 }
 
+export interface EntryExternalMetadataDto {
+  exif: Record<string, unknown>;
+  xmp: Record<string, unknown>;
+  source_hash?: string | null;
+  extracted_at?: string | null;
+  error?: string | null;
+}
+
 export interface EntryDetailDto {
   id: number;
   root_id: number | null;
@@ -291,6 +299,7 @@ export interface EntryDetailDto {
   relations: RelationDto[];
   comments: EntryCommentDto[];
   annotations: EntryAnnotationDto[];
+  external_metadata?: EntryExternalMetadataDto | null;
 }
 
 export type SearchMode = 'auto' | 'hybrid' | 'exact' | 'fuzzy' | 'semantic';

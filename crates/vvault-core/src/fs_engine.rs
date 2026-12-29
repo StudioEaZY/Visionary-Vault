@@ -388,6 +388,7 @@ pub fn scan_roots_with_progress(
     let mut eagle_libs_found: Vec<String> = Vec::new();
     let mut updated_ids = Vec::new();
     let mut thumb_jobs: Vec<(i64, PathBuf, String, String)> = Vec::new();
+    let mut metadata_jobs: Vec<(i64, PathBuf, String, String)> = Vec::new();
     let mut last_emit = Instant::now()
         .checked_sub(Duration::from_millis(200))
         .unwrap_or_else(Instant::now);
@@ -807,6 +808,12 @@ pub fn scan_roots_with_progress(
                     )?;
                     refresh_entry_fts(&tx, relink_eid)?;
                     updated_ids.push(relink_eid);
+                    metadata_jobs.push((
+                        relink_eid,
+                        abs_file.clone(),
+                        sf.ext.clone(),
+                        sf.quick_hash.clone(),
+                    ));
                     total_relinked += 1;
                     missing_by_hash_size.remove(&key);
                     total_missing = total_missing.saturating_sub(1);
@@ -870,6 +877,12 @@ pub fn scan_roots_with_progress(
                 ) {
                     thumb_jobs.push((new_eid, abs_file, sf.ext.clone(), sf.quick_hash.clone()));
                 }
+                metadata_jobs.push((
+                    new_eid,
+                    root_path.join(&sf.rel_path),
+                    sf.ext.clone(),
+                    sf.quick_hash.clone(),
+                ));
                 if mirror_folders
                     && ensure_and_assign_mirrored_folder(
                         &tx,
@@ -905,6 +918,13 @@ pub fn scan_roots_with_progress(
                 }
             }
         }
+    }
+
+    if !metadata_jobs.is_empty() {
+        let _ = crate::external_metadata::spawn_background_metadata_worker(
+            vault.vault_dir.clone(),
+            metadata_jobs,
+        );
     }
 
     // Stage 2: Decoupled low-priority background thumbnail & OKLab palette warm-up (zero lock contention!)

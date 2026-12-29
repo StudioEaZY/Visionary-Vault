@@ -196,6 +196,7 @@ pub enum EntryAction {
         page_index: Option<i64>,
     },
     DeleteAnnotation { entry_id: i64, annotation_id: String },
+    ExtractExternalMetadata { entry_id: i64 },
     Duplicate {
         entry_ids: Vec<i64>,
         #[serde(default)]
@@ -1058,6 +1059,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("entry.add_annotation", OpKind::Message, "Add a Lightbox markup annotation with optional temporal range", serde_json::json!({"type":"object","required":["entry_id","kind"]})),
         spec("entry.update_annotation", OpKind::Message, "Update a Lightbox markup annotation, style, or temporal range", serde_json::json!({"type":"object","required":["entry_id","annotation_id"]})),
         spec("entry.delete_annotation", OpKind::Message, "Delete a Lightbox markup annotation", serde_json::json!({"type":"object","required":["entry_id","annotation_id"]})),
+        spec("entry.extract_external_metadata", OpKind::Message, "Extract bounded EXIF/XMP metadata for one available entry", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("entry.duplicate", OpKind::Message, "Duplicate entries with copied files and cloned metadata", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.regen_thumbs", OpKind::Message, "Regenerate missing or stale thumbnails (including Affinity Windows Shell previews)", serde_json::json!({"type":"object"})),
         spec("entry.run_ocr", OpKind::Message, "Extract sharp-resolution OCR text from source images into FTS5 and trigram indexes", serde_json::json!({"type":"object"})),
