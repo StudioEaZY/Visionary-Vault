@@ -165,6 +165,62 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
                 None,
             ))
         }
+        VaultAction::Leave {
+            vault_dir,
+            purge_app_data,
+            confirm,
+        } => {
+            if confirm.trim() != "LEAVE" {
+                return Err(CoreError::Validation(
+                    "permanent leave requires confirm = LEAVE".into(),
+                ));
+            }
+            let target_path = if let Some(dir) = vault_dir {
+                PathBuf::from(dir)
+            } else if let Some(current) = db.as_ref() {
+                current.vault_dir.clone()
+            } else {
+                return Err(CoreError::VaultNotOpen);
+            };
+            if !target_path.join("vault.sqlite").is_file() {
+                return Err(CoreError::NotFound(format!(
+                    "vault.sqlite not found in {}",
+                    target_path.to_string_lossy()
+                )));
+            }
+            let target_canon =
+                fs::canonicalize(&target_path).unwrap_or_else(|_| target_path.clone());
+            let is_active = db
+                .as_ref()
+                .map(|current| {
+                    let current_canon = fs::canonicalize(&current.vault_dir)
+                        .unwrap_or_else(|_| current.vault_dir.clone());
+                    current_canon == target_canon
+                })
+                .unwrap_or(false);
+            let bundle = if is_active {
+                let vault = db.as_ref().ok_or(CoreError::VaultNotOpen)?;
+                crate::offboarding::prepare_goodbye(vault)?
+            } else {
+                let opened = VaultDb::open(&target_path)?;
+                crate::offboarding::prepare_goodbye(&opened)?
+            };
+            if is_active {
+                *db = None;
+            }
+            let payload =
+                crate::offboarding::finalize_leave(&target_path, &bundle, purge_app_data)?;
+            Ok((
+                payload,
+                StateDelta {
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
         VaultAction::ImportPaths { paths } => {
             let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
             let (payload, delta) = import_external_paths(vault, &paths)?;

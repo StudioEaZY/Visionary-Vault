@@ -39,6 +39,13 @@ pub enum VaultAction {
     Rename { vault_dir: String, new_name: String },
     Backup { dest_dir: Option<String> },
     Delete { vault_dir: String },
+    Leave {
+        #[serde(default)]
+        vault_dir: Option<String>,
+        #[serde(default = "default_true")]
+        purge_app_data: bool,
+        confirm: String,
+    },
     ImportPaths {
         paths: Vec<String>,
     },
@@ -1016,6 +1023,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.rename", OpKind::Message, "Rename a vault display name in vault_meta", serde_json::json!({"type":"object","required":["vault_dir","new_name"]})),
         spec("vault.backup", OpKind::Message, "Create a point-in-time SQLite vault backup", serde_json::json!({"type":"object"})),
         spec("vault.delete", OpKind::Message, "Delete a vVault database folder cleanly without touching external attached roots", serde_json::json!({"type":"object","required":["vault_dir"]})),
+        spec("vault.leave", OpKind::Message, "Export and verify a Desktop vvault_goodbye bundle, then permanently leave the vault after confirmation", serde_json::json!({"type":"object","properties":{"vault_dir":{"type":"string"},"purge_app_data":{"type":"boolean"},"confirm":{"type":"string"}},"required":["confirm"]})),
         spec("vault.stats", OpKind::Query, "Return engine & vault statistics", serde_json::json!({"type":"object"})),
         spec("vault.info", OpKind::Query, "Return open vault metadata", serde_json::json!({"type":"object"})),
         spec("vault.ops_catalog", OpKind::Query, "Return all projected ops with schemas", serde_json::json!({"type":"object"})),

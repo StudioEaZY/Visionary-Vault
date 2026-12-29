@@ -218,6 +218,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const exportSnapshot = useVaultStore((s) => s.exportSnapshot);
   const importSnapshot = useVaultStore((s) => s.importSnapshot);
   const checkSnapshotDiff = useVaultStore((s) => s.checkSnapshotDiff);
+  const leaveVault = useVaultStore((s) => s.leaveVault);
   const addToast = useVaultStore((s) => s.addToast);
   const preferences = useAppPreferences((s) => s.preferences);
   const updatePreferences = useAppPreferences((s) => s.update);
@@ -233,6 +234,9 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [importPreview, setImportPreview] = useState<SnapshotImportResult | null>(null);
   const [replaceAcknowledged, setReplaceAcknowledged] = useState(false);
+  const [leaveConfirmText, setLeaveConfirmText] = useState('');
+  const [leavePurgeAppData, setLeavePurgeAppData] = useState(true);
+  const [leaveBusy, setLeaveBusy] = useState(false);
   const [diff, setDiff] = useState<SnapshotDiffDto | null>(null);
   const [layoutName, setLayoutName] = useState('');
   const [savedLayouts, setSavedLayouts] = useState<SavedWorkspaceLayout[]>([]);
@@ -383,6 +387,20 @@ export const SettingsSnapshotsModal: React.FC = () => {
     if (res) {
       setImportPreview(null);
       setReplaceAcknowledged(false);
+    }
+  };
+
+  const handlePermanentLeave = async () => {
+    if (leaveConfirmText.trim() !== 'LEAVE' || !stats?.vault_open) return;
+    setLeaveBusy(true);
+    try {
+      const result = await leaveVault({ purgeAppData: leavePurgeAppData });
+      if (result) {
+        setLeaveConfirmText('');
+        setTab('general');
+      }
+    } finally {
+      setLeaveBusy(false);
     }
   };
 
@@ -1507,6 +1525,55 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   Visionary Vault {vaultTransport.runtimeKind} runtime · engine{' '}
                   {stats?.engine_version ?? '-'} · {preferences.density} density
                 </PraxisText>
+              </div>
+
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <div {...stylex.props(sharedStyles.rowCompact)}>
+                    <Trash2 size={14} />
+                    <PraxisText size="xs" weight="semibold">
+                      Permanent Leave
+                    </PraxisText>
+                  </div>
+                  <PraxisBadge label="Verified export first" variant="warning" />
+                </div>
+                <PraxisText size="xs" color="secondary">
+                  A normal uninstall keeps your vault, settings, and snapshots. Permanent Leave
+                  creates a verified bundle in{' '}
+                  <code>Desktop\vvault_goodbye\&lt;vault&gt;-&lt;timestamp&gt;\</code> with
+                  JSONL/Turtle snapshots, a consistent SQLite backup, managed vault files, and a
+                  SHA-256 manifest. Only after verification does it remove this vault.
+                </PraxisText>
+                <PraxisText size="xs" color="secondary">
+                  Originals in monitored folders are never included in the bundle and are never
+                  deleted. MSIX users should use this Settings flow before uninstalling.
+                </PraxisText>
+                <PraxisSwitch
+                  label="Also remove shared app data and saved AI credentials"
+                  checked={leavePurgeAppData}
+                  onChange={setLeavePurgeAppData}
+                />
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <div style={{ flex: 1 }}>
+                    <PraxisTextInput
+                      value={leaveConfirmText}
+                      onChange={setLeaveConfirmText}
+                      placeholder="Type LEAVE to confirm permanent leave"
+                      ariaLabel="Type LEAVE to confirm permanent leave"
+                    />
+                  </div>
+                  <PraxisButton
+                    label={leaveBusy ? 'Preparing verified bundle...' : 'Permanent Leave'}
+                    variant="primary"
+                    icon={<Trash2 size={13} />}
+                    isDisabled={
+                      leaveBusy ||
+                      !stats?.vault_open ||
+                      leaveConfirmText.trim() !== 'LEAVE'
+                    }
+                    onClick={() => void handlePermanentLeave()}
+                  />
+                </div>
               </div>
             </>
           )}

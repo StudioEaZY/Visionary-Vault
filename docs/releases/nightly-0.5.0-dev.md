@@ -23,6 +23,7 @@
 - Folder count-mode clarity and Vault & Monitored Folders wording, plus AWE stacked-panel bridge polish.
 - Broader deterministic JSONL/Turtle snapshots with secret redaction, atomic export, and import dry-run/merge/replace.
 - Snapshot import preview and merge/replace controls in Settings.
+- Verified Permanent Leave bundle under `Desktop\vvault_goodbye\` before vault/app-data/credential removal.
 - Reusable action toasts with Undo support and hover/focus pause.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,

@@ -11,6 +11,7 @@ pub mod idle_scheduler;
 pub mod media;
 pub mod messages;
 pub mod ocr;
+pub mod offboarding;
 pub mod shadow;
 pub mod snapshot;
 pub mod storage;

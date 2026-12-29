@@ -31,6 +31,7 @@ import {
   type SmartFolderDto,
   type SnapshotDiffDto,
   type SnapshotImportResult,
+  type VaultLeaveResult,
   type StateDelta,
   type TagDetailDto,
   type TagGroupDto,
@@ -631,6 +632,7 @@ export interface VaultStoreState {
   updateTagGroup: (groupId: string, patch: { name?: string; color?: string }) => Promise<void>;
   switchVault: (vaultDir: string) => Promise<void>;
   deleteVault: (vaultDir: string) => Promise<void>;
+  leaveVault: (options?: { purgeAppData?: boolean }) => Promise<VaultLeaveResult | null>;
   removeKnownVault: (vaultDir: string) => void;
   refreshKnownVaults: () => Promise<void>;
   renameVault: (vaultDir: string, newName: string) => Promise<void>;
@@ -2021,6 +2023,44 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     } catch (err) {
       set({ busy: false });
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  leaveVault: async (options = {}) => {
+    const currentDir = get().vaultInfo?.vault_dir ?? null;
+    set({ busy: true });
+    try {
+      const outcome = await vaultTransport.dispatch<VaultLeaveResult>('vault.leave', {
+        ...(currentDir ? { vault_dir: currentDir } : {}),
+        purge_app_data: options.purgeAppData ?? true,
+        confirm: 'LEAVE',
+      });
+      if (currentDir) get().removeKnownVault(currentDir);
+      set({
+        stats: null,
+        vaultInfo: null,
+        roots: [],
+        folders: [],
+        tags: [],
+        tagGroups: [],
+        cardsByIndex: {},
+        loadedPages: {},
+        loadingPages: {},
+        totalCount: 0,
+        selectedIds: [],
+        selectedDetail: null,
+        lightboxEntryId: null,
+        lightboxDetail: null,
+        settingsModalOpen: false,
+        busy: false,
+      });
+      await get().bootstrap();
+      get().addToast(`Goodbye bundle saved to ${outcome.payload.goodbye_dir}`, 'success');
+      return outcome.payload;
+    } catch (err) {
+      set({ busy: false });
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
     }
   },
 

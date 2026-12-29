@@ -602,6 +602,22 @@ export interface SnapshotImportResult {
   by_kind?: Record<string, number>;
 }
 
+export interface VaultLeaveResult {
+  left: boolean;
+  verified: boolean;
+  goodbye_dir: string;
+  manifest_path: string;
+  db_backup: string;
+  jsonl_export: string;
+  turtle_export: string;
+  files: Array<{ path: string; size_bytes: number; sha256: string }>;
+  total_bytes: number;
+  removed_vault_dir: boolean;
+  purged_app_data: boolean;
+  deleted_credentials: number;
+  purge_errors: string[];
+}
+
 export interface ScanJobStatusDto {
   running: boolean;
   phase: string;
