@@ -37,6 +37,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - Cloud-only placeholder handling: explicit provider-aware hydration for OneDrive/Dropbox/Google Drive/iCloud/Box and generic sync folders, cached previews, a 20-second timeout with retry, asset-route 204 replacement when online, and scan status refresh without hydrating during scans.
 - First-class cloud folders: persisted provider hints on monitored roots, Monitored Folders badges, checksummed JSONL/Turtle snapshot bundles under `VisionaryVault-Snapshots` in a cloud-synced folder, bundle listing, explicit preview/import restore, and honest "upload timing controlled by the sync client" status.
 - First-run onboarding: separate persisted Vault and Gallery tracks (new installs opt in to Gallery Vault), create/open/monitor vault paths, a persisted Smart/Copy/Track drop policy honored by external imports, an 8-second default-yes local model download/index countdown with live progress and OCR fallback, and a Google AI Studio key walkthrough that stores secrets only in the OS keyring.
+- Typed i18n foundation with English fallback, built-in Spanish, persisted locale/custom locales/overrides, validated locale JSON import/export, and opt-in AI locale generation through `ai.translate_locale`; onboarding, Settings navigation, and Language settings are localized.
 - Reusable action-toast host with Undo actions, persistent error toasts, hover/focus pause, and ARIA status/alert semantics; folder creation exposes the first Undo action.
 
 ### Changed

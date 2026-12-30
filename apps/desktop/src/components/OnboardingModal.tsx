@@ -23,6 +23,7 @@ import {
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { getProviderPreset } from '../ai/providerPresets';
+import { useI18n } from '../i18n/i18nStore';
 import { loadOnboarding, markGallerySeeded, saveOnboarding, type OnboardingRecord } from '../onboarding/onboardingState';
 import { useAppPreferences, type DropPolicy } from '../store/preferencesStore';
 import { useVaultStore } from '../store/vaultStore';
@@ -101,6 +102,7 @@ function joinPath(base: string, child: string): string {
 }
 
 export const OnboardingModal: React.FC = () => {
+  const { t } = useI18n();
   const open = useVaultStore((s) => s.onboardingOpen);
   const setOpen = useVaultStore((s) => s.setOnboardingOpen);
   const setVaultModalOpen = useVaultStore((s) => s.setVaultModalOpen);
@@ -526,17 +528,21 @@ export const OnboardingModal: React.FC = () => {
       onOpenChange={(next) => {
         if (!next) finish();
       }}
-      title="Welcome to Visionary Vault"
-      subtitle="Set up your working vault and Gallery independently. Everything can be changed later."
+      title={t('onboarding.title')}
+      subtitle={t('onboarding.subtitle')}
       width="min(900px, 94vw)"
       maxHeight="90dvh"
       footer={
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <PraxisText size="xs" color="secondary">
-            Setup progress is saved locally.
+            {t('onboarding.footerNote')}
           </PraxisText>
           <PraxisButton
-            label={record.vaultComplete && record.galleryComplete ? 'Finish' : 'Close'}
+            label={
+              record.vaultComplete && record.galleryComplete
+                ? t('common.finish')
+                : t('common.close')
+            }
             variant="secondary"
             onClick={finish}
           />
@@ -546,22 +552,32 @@ export const OnboardingModal: React.FC = () => {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div {...stylex.props(sharedStyles.rowWrap)}>
           <PraxisSegmented<'vault' | 'gallery'>
-            ariaLabel="Onboarding track"
+            ariaLabel={t('onboarding.track')}
             value={tab}
             onChange={setTab}
             options={[
               {
                 value: 'vault',
-                label: record.vaultComplete && !record.vaultSkipped ? 'Vault · Ready' : 'Vault setup',
+                label:
+                  record.vaultComplete && !record.vaultSkipped
+                    ? t('onboarding.tab.vaultReady')
+                    : t('onboarding.tab.vaultSetup'),
               },
               {
                 value: 'gallery',
-                label: record.galleryComplete && !record.gallerySkipped ? 'Gallery · Ready' : 'Gallery setup',
+                label:
+                  record.galleryComplete && !record.gallerySkipped
+                    ? t('onboarding.tab.galleryReady')
+                    : t('onboarding.tab.gallerySetup'),
               },
             ]}
           />
           <PraxisBadge
-            label={vaultInfo?.vault_name ? `Active: ${vaultInfo.vault_name}` : 'No vault open'}
+            label={
+              vaultInfo?.vault_name
+                ? t('onboarding.activeVault', { name: vaultInfo.vault_name })
+                : t('onboarding.noVault')
+            }
             variant={vaultOpen ? 'success' : 'warning'}
           />
         </div>
@@ -573,24 +589,27 @@ export const OnboardingModal: React.FC = () => {
                 <div {...stylex.props(sharedStyles.rowBetween)}>
                   <div>
                     <PraxisText size="sm" weight="semibold">
-                      Your working vault
+                      {t('onboarding.workingVault')}
                     </PraxisText>
                     <PraxisText size="xs" color="secondary">
                       Pick how files enter your library. Nothing is copied unless you choose that path.
                     </PraxisText>
                   </div>
                   {record.vaultComplete && (
-                    <PraxisBadge label={record.vaultSkipped ? 'Set up later' : 'Ready'} variant="success" />
+                    <PraxisBadge
+                      label={record.vaultSkipped ? t('onboarding.deferred') : t('onboarding.ready')}
+                      variant="success"
+                    />
                   )}
                 </div>
                 <PraxisSegmented<'create' | 'open' | 'monitor'>
-                  ariaLabel="Vault setup path"
+                  ariaLabel={t('onboarding.vaultPath')}
                   value={vaultPath}
                   onChange={setVaultPath}
                   options={[
-                    { value: 'create', label: 'Create new' },
-                    { value: 'open', label: 'Open existing' },
-                    { value: 'monitor', label: 'Monitor folders' },
+                    { value: 'create', label: t('onboarding.path.create') },
+                    { value: 'open', label: t('onboarding.path.open') },
+                    { value: 'monitor', label: t('onboarding.path.monitor') },
                   ]}
                 />
 
@@ -629,7 +648,7 @@ export const OnboardingModal: React.FC = () => {
                         />
                       )}
                       <PraxisButton
-                        label={busy ? 'Creating...' : 'Create vault'}
+                        label={busy ? t('onboarding.creating') : t('onboarding.createVault')}
                         variant="primary"
                         icon={<HardDrive size={13} />}
                         isDisabled={busy || !vaultName.trim() || !vaultDir.trim()}
@@ -666,7 +685,7 @@ export const OnboardingModal: React.FC = () => {
                         />
                       )}
                       <PraxisButton
-                        label={busy ? 'Opening...' : 'Open vault'}
+                        label={busy ? t('onboarding.opening') : t('onboarding.openVault')}
                         variant="primary"
                         icon={<FolderOpen size={13} />}
                         isDisabled={busy || !openDir.trim()}
@@ -703,7 +722,13 @@ export const OnboardingModal: React.FC = () => {
                         />
                       )}
                       <PraxisButton
-                        label={busy ? 'Attaching...' : vaultOpen ? 'Monitor folder' : 'Create vault + monitor'}
+                        label={
+                          busy
+                            ? t('onboarding.attaching')
+                            : vaultOpen
+                              ? t('onboarding.monitorFolder')
+                              : t('onboarding.createAndMonitor')
+                        }
                         variant="primary"
                         icon={<Images size={13} />}
                         isDisabled={busy || !monitorDir.trim()}
@@ -723,22 +748,22 @@ export const OnboardingModal: React.FC = () => {
                 <div {...stylex.props(sharedStyles.rowBetween)}>
                   <div>
                     <PraxisText size="sm" weight="semibold">
-                      Drop policy
+                      {t('onboarding.dropPolicy')}
                     </PraxisText>
                     <PraxisText size="xs" color="secondary">
                       Persisted for every future drop into this app.
                     </PraxisText>
                   </div>
-                  <PraxisBadge label="Saved preference" variant="neutral" />
+                  <PraxisBadge label={t('onboarding.savedPreference')} variant="neutral" />
                 </div>
                 <PraxisSegmented<DropPolicy>
-                  ariaLabel="Onboarding drop policy"
+                  ariaLabel={t('onboarding.dropPolicy')}
                   value={preferences.dropPolicy}
                   onChange={(value) => updatePreferences({ dropPolicy: value })}
                   options={[
-                    { value: 'smart', label: 'Smart' },
-                    { value: 'copy', label: 'Copy into vault' },
-                    { value: 'track', label: 'Track in place' },
+                    { value: 'smart', label: t('onboarding.dropPolicy.smart') },
+                    { value: 'copy', label: t('onboarding.dropPolicy.copy') },
+                    { value: 'track', label: t('onboarding.dropPolicy.track') },
                   ]}
                 />
                 <PraxisText size="xs" color="secondary">
@@ -755,22 +780,34 @@ export const OnboardingModal: React.FC = () => {
                       <Cpu size={16} />
                       <div>
                         <PraxisText size="sm" weight="semibold">
-                          Local vision and OCR setup
+                          {t('onboarding.modelsTitle')}
                         </PraxisText>
                         <PraxisText size="xs" color="secondary">
-                          The 8-second countdown defaults to yes. You can start now or skip.
+                          {t('onboarding.modelsHint')}
                         </PraxisText>
                       </div>
                     </div>
                     <PraxisBadge
-                      label={modelsReady ? 'Models ready' : missingModels.length > 0 ? `${missingModels.length} model pack(s) missing` : 'Checking models'}
+                      label={
+                        modelsReady
+                          ? t('onboarding.modelsReady')
+                          : missingModels.length > 0
+                            ? t('onboarding.modelsMissing', { count: missingModels.length })
+                            : t('onboarding.modelsChecking')
+                      }
                       variant={modelsReady ? 'success' : 'warning'}
                     />
                   </div>
                   {indexPending && !record.vaultSkipped && (
                     <div {...stylex.props(sharedStyles.rowWrap)}>
                       <PraxisBadge
-                        label={setupBusy ? 'Starting...' : countdown > 0 ? `Auto-starting in ${countdown}s` : 'Starting automatically'}
+                        label={
+                          setupBusy
+                            ? t('onboarding.starting')
+                            : countdown > 0
+                              ? t('onboarding.autoStarting', { seconds: countdown })
+                              : t('onboarding.startingAutomatically')
+                        }
                         variant="info"
                       />
                       {modelStatus && (
@@ -790,10 +827,10 @@ export const OnboardingModal: React.FC = () => {
                     <PraxisButton
                       label={
                         setupBusy
-                          ? 'Preparing models...'
+                          ? t('onboarding.starting')
                           : record.indexChoice === 'accepted'
                             ? 'Index again'
-                            : 'Start download and index now'
+                            : t('onboarding.startNow')
                       }
                       variant="primary"
                       icon={setupBusy ? <RefreshCw size={13} /> : <CloudDownload size={13} />}
@@ -806,7 +843,7 @@ export const OnboardingModal: React.FC = () => {
                     />
                     {indexPending && (
                       <PraxisButton
-                        label="Not now"
+                        label={t('onboarding.notNow')}
                         variant="ghost"
                         isDisabled={setupBusy}
                         onClick={skipIndex}
@@ -830,7 +867,7 @@ export const OnboardingModal: React.FC = () => {
 
             {!record.vaultComplete && (
               <PraxisButton
-                label="Skip vault setup for now"
+                label={t('onboarding.skipVault')}
                 variant="ghost"
                 onClick={skipVault}
               />
@@ -841,16 +878,16 @@ export const OnboardingModal: React.FC = () => {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <KeyRound size={15} />
                   <PraxisText size="sm" weight="semibold">
-                    Optional: Connect Google AI Studio
+                    {t('onboarding.aiTitle')}
                   </PraxisText>
-                  {aiSaved && <PraxisBadge label="Keyring connected" variant="success" />}
+                  {aiSaved && <PraxisBadge label={t('onboarding.aiConnected')} variant="success" />}
                 </div>
                 <PraxisText size="xs" color="secondary">
                   1. Open Google AI Studio and sign in. 2. Create an API key. 3. Paste it below. AI requests send selected content to Google through your key.
                 </PraxisText>
                 <div {...stylex.props(sharedStyles.rowWrap)}>
                   <PraxisButton
-                    label="Open Google AI Studio"
+                    label={t('onboarding.openAIStudio')}
                     variant="secondary"
                     icon={<ExternalLink size={13} />}
                     onClick={() => window.open('https://aistudio.google.com/apikey', '_blank', 'noopener,noreferrer')}
@@ -865,7 +902,7 @@ export const OnboardingModal: React.FC = () => {
                     />
                   </div>
                   <PraxisButton
-                    label={aiBusy ? 'Saving...' : 'Save key'}
+                    label={aiBusy ? t('onboarding.saving') : t('onboarding.saveKey')}
                     variant="primary"
                     icon={<KeyRound size={13} />}
                     isDisabled={aiBusy || !aiKey.trim()}
@@ -888,7 +925,7 @@ export const OnboardingModal: React.FC = () => {
                   <Images size={16} />
                   <div>
                     <PraxisText size="sm" weight="semibold">
-                      Gallery onboarding
+                      {t('onboarding.galleryTitle')}
                     </PraxisText>
                     <PraxisText size="xs" color="secondary">
                       Gallery Vault is separate from your working vault. Opt in to detected photo folders, or skip it.
@@ -897,7 +934,7 @@ export const OnboardingModal: React.FC = () => {
                 </div>
                 {record.galleryComplete && (
                   <PraxisBadge
-                    label={record.gallerySkipped ? 'Skipped' : 'Ready'}
+                    label={record.gallerySkipped ? t('onboarding.gallerySkipped') : t('onboarding.ready')}
                     variant={record.gallerySkipped ? 'neutral' : 'success'}
                   />
                 )}
@@ -945,7 +982,7 @@ export const OnboardingModal: React.FC = () => {
                   </div>
                   <div {...stylex.props(sharedStyles.rowWrap)}>
                     <PraxisButton
-                      label={galleryLoading ? 'Refreshing...' : 'Add folder...'}
+                      label={galleryLoading ? t('common.refresh') : t('onboarding.addFolder')}
                       variant="secondary"
                       icon={<FolderOpen size={13} />}
                       isDisabled={busy || galleryLoading}
@@ -954,10 +991,10 @@ export const OnboardingModal: React.FC = () => {
                     <PraxisButton
                       label={
                         busy
-                          ? 'Preparing Gallery...'
+                          ? t('onboarding.preparingGallery')
                           : gallery.exists
-                            ? 'Update Gallery Vault'
-                            : 'Create Gallery Vault'
+                            ? t('onboarding.updateGalleryVault')
+                            : t('onboarding.createGalleryVault')
                       }
                       variant="primary"
                       icon={<CheckCircle2 size={13} />}
@@ -965,14 +1002,14 @@ export const OnboardingModal: React.FC = () => {
                       onClick={() => void handleGallerySetup()}
                     />
                     <PraxisButton
-                      label="Skip Gallery for now"
+                      label={t('onboarding.skipGallery')}
                       variant="ghost"
                       isDisabled={busy}
                       onClick={skipGallery}
                     />
                     {gallery.exists && (
                       <PraxisButton
-                        label="Open Gallery Vault"
+                        label={t('onboarding.openGalleryVault')}
                         variant="secondary"
                         icon={<Images size={13} />}
                         isDisabled={busy}
@@ -1006,15 +1043,27 @@ export const OnboardingModal: React.FC = () => {
 
         <div {...stylex.props(sharedStyles.rowWrap)}>
           <PraxisBadge
-            label={record.vaultComplete ? (record.vaultSkipped ? 'Vault deferred' : 'Vault resolved') : 'Vault still to set up'}
+            label={
+              record.vaultComplete
+                ? record.vaultSkipped
+                  ? t('onboarding.vaultDeferred')
+                  : t('onboarding.vaultResolved')
+                : t('onboarding.vaultTodo')
+            }
             variant={record.vaultComplete ? 'success' : 'neutral'}
           />
           <PraxisBadge
-            label={record.galleryComplete ? (record.gallerySkipped ? 'Gallery deferred' : 'Gallery resolved') : 'Gallery still to set up'}
+            label={
+              record.galleryComplete
+                ? record.gallerySkipped
+                  ? t('onboarding.galleryDeferred')
+                  : t('onboarding.galleryResolved')
+                : t('onboarding.galleryTodo')
+            }
             variant={record.galleryComplete ? 'success' : 'neutral'}
           />
           {record.vaultComplete && record.galleryComplete && (
-            <PraxisButton label="Finish setup" variant="primary" onClick={finish} />
+            <PraxisButton label={t('onboarding.finishSetup')} variant="primary" onClick={finish} />
           )}
         </div>
       </div>

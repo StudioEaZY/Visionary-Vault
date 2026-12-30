@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
@@ -97,6 +98,48 @@ impl Default for AiConfig {
             routing: BTreeMap::new(),
             personalization: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod locale_tests {
+    use super::normalize_locale_translations;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    fn source() -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("hello".to_string(), "Hello {name}".to_string()),
+            ("open".to_string(), "Open".to_string()),
+            ("count".to_string(), "{count} assets".to_string()),
+        ])
+    }
+
+    #[test]
+    fn locale_validation_keeps_known_keys_and_valid_placeholders() {
+        let parsed = json!({
+            "messages": {
+                "hello": "Hola {name}",
+                "open": "Abrir",
+                "count": "{count} recursos",
+                "unknown": "ignored"
+            }
+        });
+        let got = normalize_locale_translations(&parsed, &source());
+        assert_eq!(got.len(), 3);
+        assert_eq!(got["hello"], "Hola {name}");
+        assert!(!got.contains_key("unknown"));
+    }
+
+    #[test]
+    fn locale_validation_rejects_empty_or_placeholder_drift() {
+        let parsed = json!({
+            "hello": "Hola",
+            "open": "  ",
+            "count": "{totally_wrong} assets"
+        });
+        let got = normalize_locale_translations(&parsed, &source());
+        assert!(got.is_empty());
     }
 }
 
@@ -1550,6 +1593,52 @@ fn persist_salvage_lore(vault_dir: &std::path::Path, salvage_id: i64, lore: &str
     }
 }
 
+fn locale_placeholder_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"\{[A-Za-z0-9_]+\}").expect("locale placeholder regex is valid")
+    })
+}
+
+fn locale_placeholders(value: &str) -> Vec<String> {
+    let mut found: Vec<String> = locale_placeholder_re()
+        .find_iter(value)
+        .map(|m| m.as_str().to_string())
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn normalize_locale_translations(
+    payload: &Value,
+    source: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let map = payload
+        .get("messages")
+        .and_then(Value::as_object)
+        .or_else(|| payload.get("translations").and_then(Value::as_object))
+        .or_else(|| payload.as_object());
+    let Some(map) = map else {
+        return BTreeMap::new();
+    };
+    let mut translations = BTreeMap::new();
+    for (key, english) in source {
+        let Some(value) = map.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if locale_placeholders(english) != locale_placeholders(value) {
+            continue;
+        }
+        translations.insert(key.clone(), value.to_string());
+    }
+    translations
+}
+
 pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value, CoreError> {
     let vault = db.ok_or(CoreError::VaultNotOpen)?;
     let config = load_config(vault)?;
@@ -2411,6 +2500,70 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                         "existing_count": analysis.existing_count,
                         "total_count": analysis.total_count,
                     }
+                }),
+                &target,
+            ))
+        }
+        AiQuery::TranslateLocale {
+            locale,
+            locale_label,
+            messages: source_messages,
+            provider_id,
+            model,
+        } => {
+            let locale = locale.trim().to_string();
+            let locale_label = locale_label.trim().to_string();
+            if locale.is_empty() || locale_label.is_empty() {
+                return Err(CoreError::Validation(
+                    "locale id and label are required for AI translation".into(),
+                ));
+            }
+            if source_messages.is_empty() {
+                return Err(CoreError::Validation(
+                    "no UI strings were supplied for AI translation".into(),
+                ));
+            }
+            if source_messages.len() > 800 {
+                return Err(CoreError::Validation(
+                    "AI locale translation is limited to 800 strings per request".into(),
+                ));
+            }
+            let target = resolve_target(&config, false, provider_id.as_deref(), model.as_deref())?;
+            if target.local {
+                return Err(CoreError::Validation(
+                    "AI locale generation needs a configured remote chat provider".into(),
+                ));
+            }
+            let provider = target
+                .provider
+                .clone()
+                .ok_or_else(|| CoreError::Validation("resolved AI provider is missing".into()))?;
+            let source_json = serde_json::to_string(&source_messages)?;
+            let system = "You are a UI localization engine for Visionary Vault, a desktop media library. Return only valid JSON. Preserve every key exactly. Preserve placeholders such as {name} and {count} exactly. Keep product names, provider names, file paths, code identifiers, and keyboard shortcuts unchanged. Use concise, natural UI language with no added commentary.";
+            let user = format!(
+                "Translate the following English UI catalog into {locale_label} (locale code: {locale}). Return a JSON object mapping each exact English key to its translated string. Every key supplied must appear exactly once. Source catalog: {source_json}"
+            );
+            let chat_messages = vec![
+                json!({ "role": "system", "content": system }),
+                json!({ "role": "user", "content": user }),
+            ];
+            let text = complete_text(&provider, &target.model, &chat_messages)?;
+            let parsed = extract_json(&text)?;
+            let translations = normalize_locale_translations(&parsed, &source_messages);
+            if translations.is_empty() {
+                return Err(CoreError::Validation(
+                    "AI provider returned no valid locale translations".into(),
+                ));
+            }
+            let missing_count = source_messages.len().saturating_sub(translations.len());
+            Ok(with_engine(
+                json!({
+                    "locale": locale,
+                    "locale_label": locale_label,
+                    "translations": translations,
+                    "translated_count": translations.len(),
+                    "requested_count": source_messages.len(),
+                    "missing_count": missing_count,
                 }),
                 &target,
             ))

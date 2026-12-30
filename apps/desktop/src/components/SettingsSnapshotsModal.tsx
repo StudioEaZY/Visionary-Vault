@@ -8,6 +8,7 @@ import {
   FolderOpen,
   GitCompare,
   Keyboard,
+  Languages,
   LayoutGrid,
   Palette,
   Pencil,
@@ -64,6 +65,8 @@ import {
   useAppPreferences,
 } from '../store/preferencesStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
+import type { MessageKey } from '../i18n/catalog';
+import { useI18n } from '../i18n/i18nStore';
 import {
   vaultTransport,
   type CloudSnapshotBackupDto,
@@ -75,6 +78,7 @@ import {
 } from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
 import { LocalBrainPanel } from './LocalBrainPanel';
+import { LanguageSettingsPanel } from './LanguageSettingsPanel';
 import { ShortcutSettings } from './ShortcutSettings';
 import { StudioDialog } from './StudioDialog';
 import { ThemeEditorPanel } from './ThemeEditorPanel';
@@ -87,15 +91,23 @@ const BrainTuningLab = __VVAULT_NIGHTLY__
 
 type PraxisPlatform = 'desktop' | 'web' | 'mobile';
 type ColorMode = 'dark' | 'light';
-type SettingsTab = 'general' | 'appearance' | 'ai' | 'shortcuts' | 'workspace' | 'about';
+type SettingsTab =
+  | 'general'
+  | 'appearance'
+  | 'ai'
+  | 'language'
+  | 'shortcuts'
+  | 'workspace'
+  | 'about';
 
-const NAV_ITEMS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
-  { id: 'general', label: 'General', icon: <Settings size={14} /> },
-  { id: 'appearance', label: 'Appearance', icon: <Palette size={14} /> },
-  { id: 'ai', label: 'AI Studio', icon: <Cpu size={14} /> },
-  { id: 'shortcuts', label: 'Shortcuts', icon: <Keyboard size={14} /> },
-  { id: 'workspace', label: 'Workspace', icon: <LayoutGrid size={14} /> },
-  { id: 'about', label: 'About & Logs', icon: <FileWarning size={14} /> },
+const NAV_ITEMS: Array<{ id: SettingsTab; labelKey: MessageKey; icon: React.ReactNode }> = [
+  { id: 'general', labelKey: 'settings.nav.general', icon: <Settings size={14} /> },
+  { id: 'appearance', labelKey: 'settings.nav.appearance', icon: <Palette size={14} /> },
+  { id: 'ai', labelKey: 'settings.nav.ai', icon: <Cpu size={14} /> },
+  { id: 'language', labelKey: 'settings.nav.language', icon: <Languages size={14} /> },
+  { id: 'shortcuts', labelKey: 'settings.nav.shortcuts', icon: <Keyboard size={14} /> },
+  { id: 'workspace', labelKey: 'settings.nav.workspace', icon: <LayoutGrid size={14} /> },
+  { id: 'about', labelKey: 'settings.nav.about', icon: <FileWarning size={14} /> },
 ];
 
 const styles = stylex.create({
@@ -211,6 +223,7 @@ const styles = stylex.create({
 });
 
 export const SettingsSnapshotsModal: React.FC = () => {
+  const { t } = useI18n();
   const open = useVaultStore((s) => s.settingsModalOpen);
   const setOpen = useVaultStore((s) => s.setSettingsModalOpen);
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
@@ -610,7 +623,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
     <StudioDialog
       isOpen={open}
       onOpenChange={setOpen}
-      title="Settings"
+      title={t('settings.title')}
       subtitle="Studio preferences, custom themes, AI providers, shortcuts, storage, and diagnostics."
       width="min(880px, 94vw)"
       footer={<PraxisButton label="Close" variant="ghost" onClick={() => setOpen(false)} />}
@@ -628,7 +641,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
               {...stylex.props(styles.navBtn, tab === item.id && styles.navBtnActive)}
             >
               {item.icon}
-              <span>{item.label}</span>
+              <span>{t(item.labelKey)}</span>
             </button>
           ))}
         </nav>
@@ -1953,6 +1966,8 @@ export const SettingsSnapshotsModal: React.FC = () => {
               </div>
             </>
           )}
+
+          {tab === 'language' && <LanguageSettingsPanel />}
 
           {tab === 'about' && (
             <>

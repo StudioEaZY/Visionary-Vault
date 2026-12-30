@@ -32,6 +32,7 @@
 - Cloud-only files can be downloaded explicitly with timeout/retry and cached previews; scans stay network-free.
 - Cloud-synced folders are detected and labeled in Monitored Folders; snapshot bundles can be written to and restored from a cloud folder with checksum manifests and honest transfer status.
 - Separate Vault and Gallery onboarding with create/open/monitor paths, persisted Smart/Copy/Track drop policy, default-yes 8-second local model/index countdown, OCR fallback, and a Google AI Studio keyring walkthrough.
+- Typed multi-language foundation with English fallback, persisted locale/overrides, validated locale import/export, and opt-in AI locale generation; onboarding and Language settings are localized.
 - Reusable action toasts with Undo support and hover/focus pause.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,
