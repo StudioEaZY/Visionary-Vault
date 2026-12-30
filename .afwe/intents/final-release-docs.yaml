@@ -1,0 +1,18 @@
+id: final-release-docs
+title: Record final Batch 6 verification and bundle evidence
+statement: 'Batch 6B: record verified nightly installer install, normal 0.5.0 bundle validation, full tests, and clippy evidence in the release notes.'
+status: active
+origin: human
+attaches:
+  files:
+  - docs/releases/nightly-0.5.0-dev.md
+  - CHANGELOG.md
+from_turns:
+- t0060
+history:
+- turn: t0060
+  ts: 2026-12-30T09:10:37Z
+  statement: 'Batch 6B: record verified nightly installer install, normal 0.5.0 bundle validation, full tests, and clippy evidence in the release notes.'
+created: 2026-12-30T09:10:37Z
+updated: 2026-12-30T09:10:37Z
+task: task-t0060

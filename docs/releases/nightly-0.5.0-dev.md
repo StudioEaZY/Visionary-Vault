@@ -1,7 +1,8 @@
-# Visionary Vault Dev 0.5.0-dev — Development Draft
+# Visionary Vault Dev 0.5.0-dev — Verified Nightly Build
 
-> **Status:** In development — this draft is updated as implementation batches land.
-> The installer is not ready until the final verification batch completes.
+> **Status:** Verified nightly build (2026-12-30). The nightly installer was built and
+> installed as Visionary Vault Dev 0.5.0-dev; the normal Visionary Vault 0.5.0 NSIS
+> bundle was also built and production assets exclude nightly-only tuning.
 
 ## Added
 
@@ -52,6 +53,19 @@
 - OKLab palette extraction now backfills from cached thumbnails when a thumbnail already exists.
 - Stray video/audio playback no longer continues after leaving Inspector or Lightbox contexts.
 - Stale documentation status for completed semantic search and theme editing.
+
+## Verification
+
+- `cargo test --workspace --offline -j 1` passed (all unit, integration, CLI, desktop,
+  and doc-test targets).
+- `cargo clippy --workspace --all-targets --offline -j 1 -- -D warnings` passed cleanly.
+- `pnpm --dir apps/desktop typecheck` passed.
+- Nightly web build and NSIS installer produced
+  `target/nightly/bundle/nsis/Visionary Vault Dev_0.5.0-dev_x64-setup.exe` and installed
+  `%LOCALAPPDATA%\Visionary Vault Dev\vvault-desktop.exe` at version `0.5.0-dev`.
+- Normal release build produced
+  `target/release/bundle/nsis/Visionary Vault_0.5.0_x64-setup.exe`; its production
+  assets do not include the nightly-only `BrainTuningLab` chunk.
 
 ## Deferred / Known Limits
 
