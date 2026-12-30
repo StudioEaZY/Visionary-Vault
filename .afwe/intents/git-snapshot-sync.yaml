@@ -1,0 +1,22 @@
+id: git-snapshot-sync
+title: Add optional system-git snapshot sync backend and Settings UI
+statement: 'Batch 4G: add optional thin Git/GitHub snapshot sync using system git credentials, snapshot JSONL/Turtle files, never storing PATs and never force-pushing, with local bare-repo roundtrip test.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/lib.rs
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+from_turns:
+- t0050
+history:
+- turn: t0050
+  ts: 2026-12-29T23:38:33Z
+  statement: 'Batch 4G: add optional thin Git/GitHub snapshot sync using system git credentials, snapshot JSONL/Turtle files, never storing PATs and never force-pushing, with local bare-repo roundtrip test.'
+created: 2026-12-29T23:38:33Z
+updated: 2026-12-29T23:43:44Z
+task: task-t0050

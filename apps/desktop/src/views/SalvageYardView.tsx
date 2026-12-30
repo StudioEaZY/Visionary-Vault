@@ -475,22 +475,8 @@ export const SalvageYardView: React.FC = () => {
         icon: <Cpu size={13} />,
         onClick: () => void handleLore(ctxMenu.item, hasLore),
       },
-      {
-        id: 'restore',
-        label: 'Restore Entry Snapshot',
-        icon: <RotateCcw size={13} />,
-        onClick: () => void restoreSalvage(ctxMenu.item.id),
-      },
-      { kind: 'separator', id: 'sep' },
-      {
-        id: 'del',
-        label: 'Destroy Echo Permanently',
-        icon: <Trash2 size={13} />,
-        danger: true,
-        onClick: () => void deleteSalvage(ctxMenu.item.id),
-      },
     ];
-  }, [ctxMenu, loreById, restoreSalvage, deleteSalvage]);
+  }, [ctxMenu, loreById, handleLore]);
 
   const gridStyle: React.CSSProperties =
     salvagePreferences.salvageColumns === 0

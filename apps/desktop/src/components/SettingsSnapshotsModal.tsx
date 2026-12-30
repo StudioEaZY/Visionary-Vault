@@ -1,17 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
+  CloudUpload,
   Cpu,
   Download,
   FileWarning,
+  FolderOpen,
   GitCompare,
   Keyboard,
+  Languages,
   LayoutGrid,
   Palette,
   Pencil,
+  RefreshCw,
   RotateCcw,
   Save,
   Settings,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -51,34 +56,61 @@ import {
   BUILT_IN_THEMES,
   type CustomThemeDef,
   type DensityPreference,
+  type DropPolicy,
   type ExpressiveRandomizeTiming,
   type HoverPreviewAnchor,
   type HoverPreviewMode,
   type PaletteSwatchShape,
-  type PasteBehavior,
   type TrashPreference,
   useAppPreferences,
 } from '../store/preferencesStore';
-import { sharedStyles } from '../styles/shared';
-import { vaultTransport, type SnapshotDiffDto, type UpdateCheckResultDto } from '../transport';
+import { formatBytes, sharedStyles } from '../styles/shared';
+import type { MessageKey } from '../i18n/catalog';
+import { useI18n } from '../i18n/i18nStore';
+import {
+  vaultTransport,
+  type CloudSnapshotBackupDto,
+  type CloudSnapshotBundleDto,
+  type SnapshotDiffDto,
+  type SnapshotImportResult,
+  type GitSyncResult,
+  type UpdateCheckResultDto,
+} from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
-import { BrainTuningLab } from './BrainTuningLab';
 import { LocalBrainPanel } from './LocalBrainPanel';
+import { PrivacySettingsPanel } from './PrivacySettingsPanel';
+import { LanguageSettingsPanel } from './LanguageSettingsPanel';
 import { ShortcutSettings } from './ShortcutSettings';
 import { StudioDialog } from './StudioDialog';
 import { ThemeEditorPanel } from './ThemeEditorPanel';
 
+const BrainTuningLab = __VVAULT_NIGHTLY__
+  ? React.lazy(() =>
+      import('./BrainTuningLab').then((module) => ({ default: module.BrainTuningLab })),
+    )
+  : null;
+
 type PraxisPlatform = 'desktop' | 'web' | 'mobile';
 type ColorMode = 'dark' | 'light';
-type SettingsTab = 'general' | 'appearance' | 'ai' | 'shortcuts' | 'workspace' | 'about';
+type SettingsTab =
+  | 'general'
+  | 'appearance'
+  | 'ai'
+  | 'language'
+  | 'shortcuts'
+  | 'workspace'
+  | 'privacy'
+  | 'about';
 
-const NAV_ITEMS: Array<{ id: SettingsTab; label: string; icon: React.ReactNode }> = [
-  { id: 'general', label: 'General', icon: <Settings size={14} /> },
-  { id: 'appearance', label: 'Appearance', icon: <Palette size={14} /> },
-  { id: 'ai', label: 'AI Studio', icon: <Cpu size={14} /> },
-  { id: 'shortcuts', label: 'Shortcuts', icon: <Keyboard size={14} /> },
-  { id: 'workspace', label: 'Workspace', icon: <LayoutGrid size={14} /> },
-  { id: 'about', label: 'About & Logs', icon: <FileWarning size={14} /> },
+const NAV_ITEMS: Array<{ id: SettingsTab; labelKey: MessageKey; icon: React.ReactNode }> = [
+  { id: 'general', labelKey: 'settings.nav.general', icon: <Settings size={14} /> },
+  { id: 'appearance', labelKey: 'settings.nav.appearance', icon: <Palette size={14} /> },
+  { id: 'ai', labelKey: 'settings.nav.ai', icon: <Cpu size={14} /> },
+  { id: 'language', labelKey: 'settings.nav.language', icon: <Languages size={14} /> },
+  { id: 'shortcuts', labelKey: 'settings.nav.shortcuts', icon: <Keyboard size={14} /> },
+  { id: 'workspace', labelKey: 'settings.nav.workspace', icon: <LayoutGrid size={14} /> },
+  { id: 'privacy', labelKey: 'settings.nav.privacy', icon: <ShieldCheck size={14} /> },
+  { id: 'about', labelKey: 'settings.nav.about', icon: <FileWarning size={14} /> },
 ];
 
 const styles = stylex.create({
@@ -194,8 +226,12 @@ const styles = stylex.create({
 });
 
 export const SettingsSnapshotsModal: React.FC = () => {
+  const { t } = useI18n();
   const open = useVaultStore((s) => s.settingsModalOpen);
+  const settingsRequestedTab = useVaultStore((s) => s.settingsRequestedTab);
+  const setSettingsRequestedTab = useVaultStore((s) => s.setSettingsRequestedTab);
   const setOpen = useVaultStore((s) => s.setSettingsModalOpen);
+  const setOnboardingOpen = useVaultStore((s) => s.setOnboardingOpen);
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
   const setPraxisPlatform = useVaultStore((s) => s.setPraxisPlatform);
   const colorMode = useVaultStore((s) => s.colorMode);
@@ -208,25 +244,81 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const exportSnapshot = useVaultStore((s) => s.exportSnapshot);
   const importSnapshot = useVaultStore((s) => s.importSnapshot);
   const checkSnapshotDiff = useVaultStore((s) => s.checkSnapshotDiff);
+  const gitSyncSnapshot = useVaultStore((s) => s.gitSyncSnapshot);
+  const backupSnapshotToCloud = useVaultStore((s) => s.backupSnapshotToCloud);
+  const listCloudSnapshots = useVaultStore((s) => s.listCloudSnapshots);
   const addToast = useVaultStore((s) => s.addToast);
   const preferences = useAppPreferences((s) => s.preferences);
   const updatePreferences = useAppPreferences((s) => s.update);
   const resetPreferences = useAppPreferences((s) => s.reset);
 
   const [tab, setTab] = useState<SettingsTab>('general');
+  const [searchAiSubTab, setSearchAiSubTab] = useState<'overview' | 'models' | 'providers' | 'tuning'>('overview');
+  const [globalStatus, setGlobalStatus] = useState<{
+    installed: boolean;
+    index_state: { running: boolean; paused: boolean; pending: number; done: number; failed: number; total_embeddings: number };
+    pipeline?: {
+      total_entries: number;
+      missing_entries: number;
+      palettes_done: number;
+      ocr_scanned: number;
+      ocr_with_text: number;
+      visual_hashes_done: number;
+      cloud_ai_done: number;
+      heavy_thumbs_pending: number;
+      heavy_thumbs_failed: number;
+    };
+    pipeline_stages?: {
+      paused: boolean;
+      cloud_vision_mode: 'manual' | 'automatic';
+      total_active: number;
+      stages: Array<{
+        stage: string;
+        label: string;
+        total: number;
+        ready: number;
+        pending: number;
+        failed: number;
+        skipped: number;
+      }>;
+    };
+  } | null>(null);
+  const [selectedFailedStage, setSelectedFailedStage] = useState<string | null>(null);
+  const [globalFailed, setGlobalFailed] = useState<
+    Array<{ entry_id: number; stage?: string; title: string | null; filename?: string | null; last_error: string | null; attempts: number }>
+  >([]);
+  const [globalReindexBusy, setGlobalReindexBusy] = useState(false);
   const [editingTheme, setEditingTheme] = useState<CustomThemeDef | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [themePrompt, setThemePrompt] = useState('Cyber Neon Studio');
   const [aiThemeBusy, setAiThemeBusy] = useState(false);
   const [importPath, setImportPath] = useState('');
   const [importFormat, setImportFormat] = useState<'jsonl' | 'turtle'>('jsonl');
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [importPreview, setImportPreview] = useState<SnapshotImportResult | null>(null);
+  const [replaceAcknowledged, setReplaceAcknowledged] = useState(false);
   const [diff, setDiff] = useState<SnapshotDiffDto | null>(null);
   const [layoutName, setLayoutName] = useState('');
   const [savedLayouts, setSavedLayouts] = useState<SavedWorkspaceLayout[]>([]);
   const [accentPickerOpen, setAccentPickerOpen] = useState(false);
-  const [includePrerelease, setIncludePrerelease] = useState(true);
+  const [includePrerelease, setIncludePrerelease] = useState(__VVAULT_NIGHTLY__);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResultDto | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [massDeleteReviewEnabled, setMassDeleteReviewEnabled] = useState(true);
+  const [massDeleteThresholdMode, setMassDeleteThresholdMode] = useState<'10' | '100' | 'custom'>(
+    '10',
+  );
+  const [massDeleteCustomThreshold, setMassDeleteCustomThreshold] = useState('10');
+  const [massDeleteSchedulerEnabled, setMassDeleteSchedulerEnabled] = useState(false);
+  const [gitSyncRepo, setGitSyncRepo] = useState('');
+  const [gitSyncRemote, setGitSyncRemote] = useState('');
+  const [gitSyncBusy, setGitSyncBusy] = useState(false);
+  const [gitSyncResult, setGitSyncResult] = useState<GitSyncResult | null>(null);
+  const [cloudFolder, setCloudFolder] = useState('');
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudResult, setCloudResult] = useState<CloudSnapshotBackupDto | null>(null);
+  const [cloudBundles, setCloudBundles] = useState<CloudSnapshotBundleDto[]>([]);
+  const [cloudListing, setCloudListing] = useState(false);
   const themeFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -234,6 +326,131 @@ export const SettingsSnapshotsModal: React.FC = () => {
     setSavedLayouts(listSavedLayouts());
     setResetConfirmOpen(false);
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !settingsRequestedTab) return;
+    setTab(settingsRequestedTab);
+    setSettingsRequestedTab(null);
+  }, [open, settingsRequestedTab, setSettingsRequestedTab]);
+
+  useEffect(() => {
+    if (!open || !stats?.vault_open || tab !== 'ai') return;
+    let alive = true;
+    const poll = () => {
+      void vaultTransport
+        .query<{
+          installed: boolean;
+          index_state: { running: boolean; paused: boolean; pending: number; done: number; failed: number; total_embeddings: number };
+          pipeline?: {
+            total_entries: number;
+            missing_entries: number;
+            palettes_done: number;
+            ocr_scanned: number;
+            ocr_with_text: number;
+            visual_hashes_done: number;
+            cloud_ai_done: number;
+            heavy_thumbs_pending: number;
+            heavy_thumbs_failed: number;
+          };
+          pipeline_stages?: {
+            paused: boolean;
+            cloud_vision_mode: 'manual' | 'automatic';
+            total_active: number;
+            stages: Array<{
+              stage: string;
+              label: string;
+              total: number;
+              ready: number;
+              pending: number;
+              failed: number;
+              skipped: number;
+            }>;
+          };
+        }>('semantic.model_status')
+        .then((res) => {
+          if (!alive) return;
+          setGlobalStatus(res);
+          const anyFailed =
+            res.index_state.failed > 0 ||
+            Boolean(res.pipeline_stages?.stages.some((st) => st.failed > 0));
+          if (anyFailed) {
+            void vaultTransport
+              .query<{ items: Array<{ entry_id: number; stage?: string; title: string | null; filename?: string | null; last_error: string | null; attempts: number }> }>(
+                'semantic.stage_failed_items',
+                { stage: selectedFailedStage ?? undefined, limit: 40 },
+              )
+              .then((f) => {
+                if (alive) setGlobalFailed(f.items ?? []);
+              })
+              .catch(() => {});
+          } else {
+            setGlobalFailed([]);
+          }
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 1600);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [open, stats?.vault_open, tab, selectedFailedStage]);
+
+  useEffect(() => {
+    if (!open || !stats?.vault_open) return;
+    let alive = true;
+    void vaultTransport
+      .query<Record<string, unknown>>('vault.settings')
+      .then((settings) => {
+        if (!alive) return;
+        const rawThreshold = Number(settings.mass_deletion_threshold ?? 10);
+        const threshold =
+          Number.isFinite(rawThreshold) && rawThreshold >= 1 ? Math.round(rawThreshold) : 10;
+        const rawEnabled = settings.mass_deletion_review_enabled;
+        setMassDeleteReviewEnabled(
+          rawEnabled === undefined ? true : rawEnabled === true || rawEnabled === 'true',
+        );
+        setMassDeleteThresholdMode(
+          threshold === 10 ? '10' : threshold === 100 ? '100' : 'custom',
+        );
+        setMassDeleteCustomThreshold(String(threshold));
+        const rawScheduler = settings.mass_deletion_scheduler_enabled;
+        setMassDeleteSchedulerEnabled(
+          rawScheduler === true || rawScheduler === 'true',
+        );
+        setGitSyncRepo(
+          typeof settings.snapshot_git_repo === 'string' ? settings.snapshot_git_repo : '',
+        );
+        setGitSyncRemote(
+          typeof settings.snapshot_git_remote === 'string' ? settings.snapshot_git_remote : '',
+        );
+        const folder =
+          typeof settings.snapshot_cloud_folder === 'string'
+            ? settings.snapshot_cloud_folder
+            : '';
+        setCloudFolder(folder);
+        if (folder.trim()) {
+          setCloudListing(true);
+          void listCloudSnapshots(folder)
+            .then((res) => {
+              if (!alive) return;
+              if (res) setCloudBundles(res.bundles);
+              setCloudListing(false);
+            })
+            .catch(() => {
+              if (alive) setCloudListing(false);
+            });
+        } else {
+          setCloudBundles([]);
+          setCloudListing(false);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [open, stats?.vault_open, listCloudSnapshots]);
 
   const allThemes = [...BUILT_IN_THEMES, ...(preferences.customThemes ?? [])];
 
@@ -352,6 +569,138 @@ export const SettingsSnapshotsModal: React.FC = () => {
     if (res) setDiff(res);
   };
 
+  const handleSnapshotPreview = async () => {
+    const path = importPath.trim();
+    if (!path) return;
+    const res = await importSnapshot(importFormat, path, {
+      mode: importMode,
+      dryRun: true,
+    });
+    if (res) setImportPreview(res);
+  };
+
+  const handleSnapshotImport = async () => {
+    const path = importPath.trim();
+    if (!path) return;
+    if (importMode === 'replace' && !replaceAcknowledged) return;
+    const res = await importSnapshot(importFormat, path, { mode: importMode });
+    if (res) {
+      setImportPreview(null);
+      setReplaceAcknowledged(false);
+    }
+  };
+
+  const handleGitSync = async () => {
+    const repo = gitSyncRepo.trim();
+    if (!repo) return;
+    setGitSyncBusy(true);
+    try {
+      await vaultTransport.dispatch('settings.set', {
+        key: 'snapshot_git_repo',
+        value: repo,
+      });
+      await vaultTransport.dispatch('settings.set', {
+        key: 'snapshot_git_remote',
+        value: gitSyncRemote.trim(),
+      });
+      const result = await gitSyncSnapshot({
+        repoDir: repo,
+        remoteUrl: gitSyncRemote.trim() || undefined,
+      });
+      if (result) setGitSyncResult(result);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setGitSyncBusy(false);
+    }
+  };
+
+  const refreshCloudSnapshots = async () => {
+    const folder = cloudFolder.trim();
+    if (!folder) return;
+    setCloudListing(true);
+    try {
+      await vaultTransport.dispatch('settings.set', {
+        key: 'snapshot_cloud_folder',
+        value: folder,
+      });
+      const list = await listCloudSnapshots(folder);
+      if (list) setCloudBundles(list.bundles);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setCloudListing(false);
+    }
+  };
+
+  const handleCloudBackup = async () => {
+    const folder = cloudFolder.trim();
+    if (!folder) return;
+    setCloudBusy(true);
+    try {
+      await vaultTransport.dispatch('settings.set', {
+        key: 'snapshot_cloud_folder',
+        value: folder,
+      });
+      const result = await backupSnapshotToCloud(folder);
+      if (result) {
+        setCloudResult(result);
+        await refreshCloudSnapshots();
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCloudBundlePreview = async (bundle: CloudSnapshotBundleDto) => {
+    setImportFormat('jsonl');
+    setImportPath(bundle.restore_path);
+    setImportMode('merge');
+    setImportPreview(null);
+    setReplaceAcknowledged(false);
+    const res = await importSnapshot('jsonl', bundle.restore_path, {
+      mode: 'merge',
+      dryRun: true,
+    });
+    if (res) {
+      setImportPreview(res);
+      addToast(
+        'Cloud snapshot loaded for preview. Review it above, choose Merge or Replace, then click Import.',
+        'info',
+      );
+    }
+  };
+
+  const saveMassDeletionSetting = async (key: string, value: unknown) => {
+    try {
+      await vaultTransport.dispatch('settings.set', { key, value });
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const setMassDeletionScheduler = async (enabled: boolean) => {
+    try {
+      const outcome = await vaultTransport.dispatch<{
+        enabled?: boolean;
+        task_name?: string;
+        script_path?: string;
+      }>('vault.set_mass_deletion_scheduler', { enabled });
+      const next = outcome.payload.enabled === true;
+      setMassDeleteSchedulerEnabled(next);
+      addToast(
+        next
+          ? 'Scheduled mass-deletion sweep enabled (daily at 03:00)'
+          : 'Scheduled mass-deletion sweep disabled',
+        next ? 'success' : 'info',
+      );
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
   const handleSaveLayout = () => {
     const entry = saveCurrentLayout(layoutName, colorMode);
     if (!entry) {
@@ -367,7 +716,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
     <StudioDialog
       isOpen={open}
       onOpenChange={setOpen}
-      title="Settings"
+      title={t('settings.title')}
       subtitle="Studio preferences, custom themes, AI providers, shortcuts, storage, and diagnostics."
       width="min(880px, 94vw)"
       footer={<PraxisButton label="Close" variant="ghost" onClick={() => setOpen(false)} />}
@@ -385,7 +734,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
               {...stylex.props(styles.navBtn, tab === item.id && styles.navBtnActive)}
             >
               {item.icon}
-              <span>{item.label}</span>
+              <span>{t(item.labelKey)}</span>
             </button>
           ))}
         </nav>
@@ -397,20 +746,29 @@ export const SettingsSnapshotsModal: React.FC = () => {
                 <PraxisText size="xs" weight="semibold">
                   Workspace Behavior
                 </PraxisText>
-                <div {...stylex.props(styles.rowItem)}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div {...stylex.props(styles.rowItem)}>
+                    <PraxisText size="xs" color="secondary">
+                      {preferences.dropPolicy === 'smart'
+                        ? 'Dropped files and folders: Smart tracks dropped folders in place and copies loose files into the vault'
+                        : preferences.dropPolicy === 'copy'
+                          ? 'Dropped files and folders: Copies everything into the vault managed folder'
+                          : 'Dropped files and folders: Tracks dropped folders and files in place without copying'}
+                    </PraxisText>
+                    <PraxisSegmented<DropPolicy>
+                      ariaLabel="Drop policy"
+                      value={preferences.dropPolicy}
+                      onChange={(value) => updatePreferences({ dropPolicy: value })}
+                      options={[
+                        { value: 'smart', label: 'Smart' },
+                        { value: 'copy', label: 'Copy into vault' },
+                        { value: 'track', label: 'Track in place' },
+                      ]}
+                    />
+                  </div>
                   <PraxisText size="xs" color="secondary">
-                    Clipboard paste behavior when no folder is selected
+                    Tip: vVault is folder-first. Dropping an entire folder tracks it in place with zero duplicates, while dropping loose files copies them in Smart mode. Browser and non-disk drops save into library/clipboard/.
                   </PraxisText>
-                  <PraxisSegmented<PasteBehavior>
-                    ariaLabel="Paste behavior"
-                    value={preferences.pasteBehavior}
-                    onChange={(value) => updatePreferences({ pasteBehavior: value })}
-                    options={[
-                      { value: 'default', label: 'Clone folders' },
-                      { value: 'uncategorized', label: 'Uncategorized' },
-                      { value: 'ask', label: 'Ask' },
-                    ]}
-                  />
                 </div>
                 <div {...stylex.props(styles.rowItem)}>
                   <PraxisText size="xs" color="secondary">
@@ -444,6 +802,104 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     />
                   </div>
                 </div>
+              </div>
+
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <div>
+                    <PraxisText size="xs" weight="semibold">
+                      Mass-Deletion Review
+                    </PraxisText>
+                    <PraxisText size="xs" color="secondary">
+                      Detect a batch of files missing from monitored folders and ask before changing
+                      library records. Nothing is auto-deleted.
+                    </PraxisText>
+                  </div>
+                  <PraxisSwitch
+                    label="Detect missing batches"
+                    checked={massDeleteReviewEnabled}
+                    onChange={(value) => {
+                      setMassDeleteReviewEnabled(value);
+                      void saveMassDeletionSetting('mass_deletion_review_enabled', value);
+                    }}
+                  />
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Review when newly missing files reach
+                  </PraxisText>
+                  <PraxisSegmented<'10' | '100' | 'custom'>
+                    ariaLabel="Mass-deletion review threshold"
+                    value={massDeleteThresholdMode}
+                    onChange={(value) => {
+                      setMassDeleteThresholdMode(value);
+                      if (value === 'custom') return;
+                      const threshold = value === '100' ? 100 : 10;
+                      setMassDeleteCustomThreshold(String(threshold));
+                      void saveMassDeletionSetting('mass_deletion_threshold', threshold);
+                    }}
+                    options={[
+                      { value: '10', label: '10' },
+                      { value: '100', label: '100' },
+                      { value: 'custom', label: 'Custom' },
+                    ]}
+                  />
+                </div>
+                {massDeleteThresholdMode === 'custom' && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <div style={{ width: 110 }}>
+                      <PraxisTextInput
+                        value={massDeleteCustomThreshold}
+                        onChange={setMassDeleteCustomThreshold}
+                        placeholder="Threshold"
+                        ariaLabel="Custom mass-deletion review threshold"
+                      />
+                    </div>
+                    <PraxisButton
+                      label="Save threshold"
+                      variant="secondary"
+                      onClick={() => {
+                        const parsed = Number(massDeleteCustomThreshold);
+                        if (!Number.isFinite(parsed) || parsed < 1) {
+                          addToast('Threshold must be a positive number', 'error');
+                          return;
+                        }
+                        const threshold = Math.min(10_000, Math.round(parsed));
+                        setMassDeleteCustomThreshold(String(threshold));
+                        void saveMassDeletionSetting('mass_deletion_threshold', threshold);
+                        addToast(`Mass-deletion threshold set to ${threshold}`, 'success');
+                      }}
+                    />
+                  </div>
+                )}
+                {typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent) ? (
+                  <div {...stylex.props(styles.rowItem)}>
+                    <div style={{ maxWidth: 520 }}>
+                      <PraxisText size="xs" color="secondary">
+                        Daily Windows Task Scheduler sweep
+                      </PraxisText>
+                      <PraxisText size="xs" color="secondary">
+                        Off by default. Runs a headless scan at 03:00 and only creates review
+                        records; it never deletes. Requires the vvault CLI next to the app or on
+                        PATH and is removed when the vault is deleted or permanently left.
+                      </PraxisText>
+                    </div>
+                    <PraxisSwitch
+                      label="Scheduled sweep"
+                      checked={massDeleteSchedulerEnabled}
+                      onChange={(value) => void setMassDeletionScheduler(value)}
+                    />
+                  </div>
+                ) : (
+                  <PraxisText size="xs" color="secondary">
+                    Daily scheduled sweeps are available on Windows only.
+                  </PraxisText>
+                )}
+                <PraxisText size="xs" color="secondary">
+                  Review happens after a scan and after safe relinking attempts. Keeping a batch
+                  leaves records available for relinking; moving it to Trash requires typing REMOVE
+                  and remains recoverable from Trash. Originals are never deleted.
+                </PraxisText>
               </div>
 
               <div {...stylex.props(styles.card)}>
@@ -521,6 +977,19 @@ export const SettingsSnapshotsModal: React.FC = () => {
                 </div>
               ) : (
                 <div {...stylex.props(styles.card)}>
+                  <div {...stylex.props(styles.rowItem)}>
+                    <PraxisText size="xs" color="secondary">
+                      Re-open the welcome and setup guide anytime to test onboarding or reconnect AI keys.
+                    </PraxisText>
+                    <PraxisButton
+                      label="Replay Onboarding"
+                      variant="secondary"
+                      onClick={() => {
+                        setOpen(false);
+                        setOnboardingOpen(true);
+                      }}
+                    />
+                  </div>
                   <div {...stylex.props(styles.rowItem)}>
                     <PraxisText size="xs" color="secondary">
                       Reset all UI preferences. Vaults, files, and AI keys are untouched.
@@ -1082,12 +1551,216 @@ export const SettingsSnapshotsModal: React.FC = () => {
 
           {tab === 'ai' && (
             <>
-              <LocalBrainPanel active={open} />
-              <PraxisSurface variant="inset" padding="sm" noise={false}>
-                <AiSettingsPanel active={open} />
-              </PraxisSurface>
-              {/* [PRE-RC1 DEV TUNING LAB - REMOVE/COLLAPSE BEFORE RC1] */}
-              <BrainTuningLab active={open} />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+                <PraxisSegmented<'overview' | 'models' | 'providers' | 'tuning'>
+                  ariaLabel="Search and AI sections"
+                  value={searchAiSubTab}
+                  onChange={setSearchAiSubTab}
+                  options={[
+                    { value: 'overview', label: 'Overview' },
+                    { value: 'models', label: 'Local Brain & OCR' },
+                    { value: 'providers', label: 'Providers & Routing' },
+                    ...( __VVAULT_NIGHTLY__ && BrainTuningLab
+                      ? [{ value: 'tuning' as const, label: 'Tuning' }]
+                      : [] ),
+                  ]}
+                />
+              </div>
+
+              {searchAiSubTab === 'overview' && (
+                <div {...stylex.props(styles.card)}>
+                  <div {...stylex.props(styles.rowItem)}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <PraxisText size="sm" weight="semibold">
+                        Search & AI Asset Brain
+                      </PraxisText>
+                      <PraxisBadge
+                        label={
+                          globalStatus?.pipeline_stages?.paused
+                            ? 'Paused'
+                            : globalStatus?.index_state.running
+                              ? 'Running in background'
+                              : (globalStatus?.pipeline_stages?.stages.some((st) => st.pending > 0) ?? false)
+                                ? 'Catching up'
+                                : 'Up to Date'
+                        }
+                        variant={
+                          globalStatus?.pipeline_stages?.paused
+                            ? 'warning'
+                            : globalStatus?.index_state.running
+                              ? 'info'
+                              : 'success'
+                        }
+                      />
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <PraxisButton
+                        label={globalStatus?.pipeline_stages?.paused ? 'Resume Brain' : 'Pause Brain'}
+                        variant="secondary"
+                        isDisabled={!stats?.vault_open}
+                        onClick={() => {
+                          const pausing = !globalStatus?.pipeline_stages?.paused;
+                          void vaultTransport
+                            .dispatch(pausing ? 'semantic.index_pause' : 'semantic.index_start', {})
+                            .then(() => {
+                              addToast(
+                                pausing
+                                  ? 'Asset Brain paused (persisted across restarts)'
+                                  : 'Asset Brain resumed',
+                                'info',
+                              );
+                            })
+                            .catch((err) => addToast(String(err), 'error'));
+                        }}
+                      />
+                      <div
+                        title="Click: smart catch-up across missing/modified items only. Shift+Click: force clear local index caches and rebuild from scratch."
+                        onClick={(e) => {
+                          if (globalReindexBusy || !stats?.vault_open) return;
+                          const force = e.shiftKey;
+                          setGlobalReindexBusy(true);
+                          void vaultTransport
+                            .dispatch<{ enqueued_count?: number; brain_marked_pending?: number; brain_preserved_ready?: number }>('semantic.global_reindex', {
+                              force,
+                              include_visual_hashes: force,
+                            })
+                            .then((res) => {
+                              addToast(
+                                force
+                                  ? `Force rebuild queued (${res.payload.brain_marked_pending ?? res.payload.enqueued_count ?? 0} stage tasks)`
+                                  : `Smart catch-up started (${res.payload.brain_marked_pending ?? 0} pending, ${res.payload.brain_preserved_ready ?? 0} already ready)`,
+                                'success',
+                              );
+                            })
+                            .catch((err) => addToast(String(err), 'error'))
+                            .finally(() => setGlobalReindexBusy(false));
+                        }}
+                      >
+                        <PraxisButton
+                          label={globalReindexBusy ? 'Starting...' : 'Global Reindex'}
+                          variant="primary"
+                          icon={<RefreshCw size={12} />}
+                          isDisabled={!stats?.vault_open || globalReindexBusy}
+                          onClick={() => {}}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <PraxisText size="xs" color="secondary">
+                    Every engine tracks its own ready, pending, and failed state per file version. New or modified files queue automatically unless paused. Click Global Reindex to catch up only what changed; hold Shift+Click to rebuild from scratch. Vision Handoff runs automatically only when set to Automatic in Local Brain & OCR.
+                  </PraxisText>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 8 }}>
+                    {(globalStatus?.pipeline_stages?.stages ?? []).map((st) => {
+                      const denom = Math.max(1, st.total - st.skipped);
+                      const pct = Math.min(100, Math.round((st.ready / denom) * 100));
+                      const isSelected = selectedFailedStage === st.stage;
+                      return (
+                        <PraxisSurface key={st.stage} variant="inset" padding="sm" noise={false}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                              <PraxisText size="xs" weight="semibold">{st.label}</PraxisText>
+                              <PraxisText size="xs" color="secondary" tabularNums>{pct}%</PraxisText>
+                            </div>
+                            <div style={{ height: 5, borderRadius: 999, backgroundColor: praxisVars.surfaceElevated, overflow: 'hidden' }}>
+                              <div
+                                style={{
+                                  height: '100%',
+                                  width: `${pct}%`,
+                                  backgroundColor: st.failed > 0 ? '#d97706' : praxisVars.accentPrimary,
+                                  transition: 'width 200ms ease',
+                                }}
+                              />
+                            </div>
+                            <PraxisText size="xs" color="secondary" tabularNums>
+                              {st.ready} / {st.total - st.skipped} ready
+                              {st.pending > 0 ? ` · ${st.pending} pending` : ''}
+                              {st.skipped > 0 ? ` · ${st.skipped} n/a` : ''}
+                            </PraxisText>
+                            {st.failed > 0 && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <PraxisButton
+                                  label={isSelected ? `Hide ${st.failed} failed` : `${st.failed} failed`}
+                                  variant="ghost"
+                                  onClick={() => setSelectedFailedStage(isSelected ? null : st.stage)}
+                                />
+                                <PraxisButton
+                                  label="Retry"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    void vaultTransport
+                                      .dispatch<{ retried_count?: number }>('semantic.retry_failed', { stage: st.stage })
+                                      .then((r) => addToast(`Retrying ${r.payload.retried_count ?? 0} failed ${st.label} item(s)`, 'info'))
+                                      .catch((err) => addToast(String(err), 'error'));
+                                  }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </PraxisSurface>
+                      );
+                    })}
+                  </div>
+                  {globalFailed.length > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        border: `1px solid ${praxisVars.borderSubtle}`,
+                        backgroundColor: praxisVars.surfacePanel,
+                        maxHeight: 190,
+                        overflowY: 'auto',
+                      }}
+                    >
+                      <div {...stylex.props(styles.rowItem)}>
+                        <PraxisText size="xs" weight="semibold">
+                          Failed Items {selectedFailedStage ? `(${selectedFailedStage})` : '(all stages)'} · {globalFailed.length}
+                        </PraxisText>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {selectedFailedStage && (
+                            <PraxisButton
+                              label="Show All"
+                              variant="ghost"
+                              onClick={() => setSelectedFailedStage(null)}
+                            />
+                          )}
+                          <PraxisButton
+                            label="Retry All Failed"
+                            variant="secondary"
+                            onClick={() => {
+                              void vaultTransport
+                                .dispatch<{ retried_count?: number }>('semantic.retry_failed', {
+                                  stage: selectedFailedStage ?? undefined,
+                                })
+                                .then((r) => addToast(`Queued ${r.payload.retried_count ?? 0} failed item(s) for retry`, 'success'))
+                                .catch((err) => addToast(String(err), 'error'));
+                            }}
+                          />
+                        </div>
+                      </div>
+                      {globalFailed.map((it, idx) => (
+                        <PraxisText key={`${it.entry_id}-${it.stage ?? idx}`} type="code" size="xs" color="secondary">
+                          [{it.stage ?? 'semantic'}] #{it.entry_id} {it.title ?? it.filename ?? 'Untitled'} ({it.attempts}x): {it.last_error ?? 'unknown error'}
+                        </PraxisText>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {searchAiSubTab === 'models' && <LocalBrainPanel active={open} section="all" />}
+              {searchAiSubTab === 'providers' && (
+                <PraxisSurface variant="inset" padding="sm" noise={false}>
+                  <AiSettingsPanel active={open} />
+                </PraxisSurface>
+              )}
+              {searchAiSubTab === 'tuning' && __VVAULT_NIGHTLY__ && BrainTuningLab && (
+                <React.Suspense fallback={null}>
+                  <BrainTuningLab active={open} />
+                </React.Suspense>
+              )}
             </>
           )}
 
@@ -1222,35 +1895,382 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     )}
                   </div>
                 )}
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <PraxisSegmented<'jsonl' | 'turtle'>
-                    ariaLabel="Snapshot import format"
-                    value={importFormat}
-                    onChange={setImportFormat}
-                    options={[
-                      { value: 'jsonl', label: 'JSONL' },
-                      { value: 'turtle', label: 'TTL' },
-                    ]}
-                  />
-                  <div style={{ flex: 1 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 6,
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <PraxisSegmented<'jsonl' | 'turtle'>
+                      ariaLabel="Snapshot import format"
+                      value={importFormat}
+                      onChange={(value) => {
+                        setImportFormat(value);
+                        setImportPreview(null);
+                        setReplaceAcknowledged(false);
+                      }}
+                      options={[
+                        { value: 'jsonl', label: 'JSONL' },
+                        { value: 'turtle', label: 'TTL' },
+                      ]}
+                    />
+                    <div style={{ flex: 1, minWidth: 190 }}>
+                      <PraxisTextInput
+                        value={importPath}
+                        onChange={(value) => {
+                          setImportPath(value);
+                          setImportPreview(null);
+                          setReplaceAcknowledged(false);
+                        }}
+                        placeholder="Path to vault.jsonl or vault.ttl..."
+                        ariaLabel="Snapshot file path"
+                      />
+                    </div>
+                    <PraxisSegmented<'merge' | 'replace'>
+                      ariaLabel="Snapshot import mode"
+                      value={importMode}
+                      onChange={(value) => {
+                        setImportMode(value);
+                        setImportPreview(null);
+                        setReplaceAcknowledged(false);
+                      }}
+                      options={[
+                        { value: 'merge', label: 'Merge' },
+                        { value: 'replace', label: 'Replace content' },
+                      ]}
+                    />
+                    <PraxisButton
+                      label="Preview"
+                      variant="ghost"
+                      icon={<GitCompare size={13} />}
+                      isDisabled={!stats?.vault_open || !importPath.trim()}
+                      onClick={() => void handleSnapshotPreview()}
+                    />
+                    <PraxisButton
+                      label="Import"
+                      variant="secondary"
+                      icon={<Upload size={13} />}
+                      isDisabled={
+                        !stats?.vault_open ||
+                        !importPath.trim() ||
+                        (importMode === 'replace' && !replaceAcknowledged)
+                      }
+                      onClick={() => void handleSnapshotImport()}
+                    />
+                  </div>
+                  {importMode === 'replace' && (
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={replaceAcknowledged}
+                        onChange={(event) => setReplaceAcknowledged(event.target.checked)}
+                      />
+                      <PraxisText size="xs" color="secondary">
+                        Replace removes vault content not present in this snapshot. Redacted
+                        secrets stay local.
+                      </PraxisText>
+                    </label>
+                  )}
+                  {importPreview && (
+                    <div {...stylex.props(sharedStyles.rowWrap)}>
+                      <PraxisBadge
+                        label={`Preview · ${importPreview.mode}`}
+                        variant="info"
+                      />
+                      <PraxisBadge
+                        label={`+${importPreview.added} added`}
+                        variant="success"
+                      />
+                      <PraxisBadge
+                        label={`-${importPreview.removed} removed`}
+                        variant="warning"
+                      />
+                      <PraxisBadge
+                        label={`${importPreview.unchanged} unchanged`}
+                        variant="neutral"
+                      />
+                      <PraxisBadge
+                        label={`${importPreview.records} records`}
+                        variant="neutral"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    height: 1,
+                    backgroundColor: praxisVars.borderSubtle,
+                    margin: '4px 0',
+                  }}
+                />
+                <PraxisText size="xs" weight="semibold">
+                  Optional Git / GitHub Sync
+                </PraxisText>
+                <div {...stylex.props(sharedStyles.rowWrap)}>
+                  <div
+                    style={{
+                      flex: 1,
+                      minWidth: 230,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <PraxisTextInput
+                        value={gitSyncRepo}
+                        onChange={(value) => {
+                          setGitSyncRepo(value);
+                          setGitSyncResult(null);
+                        }}
+                        placeholder="Path to local Git repository folder..."
+                        ariaLabel="Git snapshot repository folder"
+                      />
+                    </div>
+                    {vaultTransport.runtimeKind === 'tauri' && (
+                      <PraxisIconButton
+                        size="sm"
+                        icon={<FolderOpen size={14} />}
+                        ariaLabel="Browse for Git snapshot repository folder"
+                        onClick={() => {
+                          void vaultTransport
+                            .pickDirectory('Choose Git snapshot repository folder')
+                            .then((picked) => {
+                              if (picked) {
+                                setGitSyncRepo(picked);
+                                setGitSyncResult(null);
+                              }
+                            });
+                        }}
+                      />
+                    )}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 230 }}>
                     <PraxisTextInput
-                      value={importPath}
-                      onChange={setImportPath}
-                      placeholder="Path to vault.jsonl or vault.ttl..."
-                      ariaLabel="Snapshot file path"
+                      value={gitSyncRemote}
+                      onChange={(value) => {
+                        setGitSyncRemote(value);
+                        setGitSyncResult(null);
+                      }}
+                      placeholder="Optional remote URL (HTTPS or SSH)"
+                      ariaLabel="Git snapshot remote URL"
                     />
                   </div>
                   <PraxisButton
-                    label="Import"
+                    label={gitSyncBusy ? 'Syncing...' : 'Git Sync'}
                     variant="secondary"
-                    icon={<Upload size={13} />}
-                    isDisabled={!stats?.vault_open || !importPath.trim()}
-                    onClick={() => void importSnapshot(importFormat, importPath.trim())}
+                    icon={<GitCompare size={13} />}
+                    isDisabled={
+                      !stats?.vault_open || !gitSyncRepo.trim() || gitSyncBusy
+                    }
+                    onClick={() => void handleGitSync()}
                   />
                 </div>
+                {gitSyncResult && (
+                  <div {...stylex.props(sharedStyles.rowWrap)}>
+                    <PraxisBadge
+                      label={
+                        gitSyncResult.committed
+                          ? gitSyncResult.pushed
+                            ? 'Committed & pushed'
+                            : 'Committed locally'
+                          : 'Up to date'
+                      }
+                      variant="success"
+                    />
+                    <PraxisBadge label={gitSyncResult.branch} variant="info" />
+                    {gitSyncResult.commit_sha && (
+                      <PraxisBadge
+                        label={gitSyncResult.commit_sha.slice(0, 8)}
+                        variant="neutral"
+                      />
+                    )}
+                    {gitSyncResult.initialized && (
+                      <PraxisBadge label="Repo initialized" variant="neutral" />
+                    )}
+                  </div>
+                )}
+                <PraxisText size="xs" color="secondary">
+                  Writes only redacted vault.jsonl/vault.ttl, then commits and pushes with the
+                  system Git credential manager or SSH agent. Visionary Vault never stores a PAT
+                  and never force-pushes. Fresh folders get `git init`; existing clones keep their
+                  history.
+                </PraxisText>
+              </div>
+
+              <div {...stylex.props(styles.card)}>
+                <PraxisText size="xs" weight="semibold">
+                  Cloud Folder Snapshot Backups
+                </PraxisText>
+                <div {...stylex.props(sharedStyles.rowWrap)}>
+                  <div
+                    style={{
+                      flex: 1,
+                      minWidth: 230,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <PraxisTextInput
+                        value={cloudFolder}
+                        onChange={(value) => {
+                          setCloudFolder(value);
+                          setCloudResult(null);
+                        }}
+                        placeholder="Path to a OneDrive, Dropbox, Google Drive, iCloud, Box or synced folder..."
+                        ariaLabel="Cloud snapshot backup folder"
+                      />
+                    </div>
+                    {vaultTransport.runtimeKind === 'tauri' && (
+                      <PraxisIconButton
+                        size="sm"
+                        icon={<FolderOpen size={14} />}
+                        ariaLabel="Browse for cloud snapshot backup folder"
+                        onClick={() => {
+                          void vaultTransport
+                            .pickDirectory('Choose cloud snapshot backup folder')
+                            .then((picked) => {
+                              if (picked) {
+                                setCloudFolder(picked);
+                                setCloudResult(null);
+                              }
+                            });
+                        }}
+                      />
+                    )}
+                  </div>
+                  <PraxisButton
+                    label={cloudBusy ? 'Writing snapshot...' : 'Back up to cloud folder'}
+                    variant="secondary"
+                    icon={<CloudUpload size={13} />}
+                    isDisabled={!stats?.vault_open || !cloudFolder.trim() || cloudBusy}
+                    onClick={() => void handleCloudBackup()}
+                  />
+                  <PraxisButton
+                    label={cloudListing ? 'Refreshing...' : 'Refresh'}
+                    variant="ghost"
+                    icon={<RefreshCw size={13} />}
+                    isDisabled={!stats?.vault_open || !cloudFolder.trim() || cloudListing}
+                    onClick={() => void refreshCloudSnapshots()}
+                  />
+                </div>
+                <PraxisText size="xs" color="secondary">
+                  Writes redacted vault.jsonl, vault.ttl, and a SHA-256 manifest under
+                  `VisionaryVault-Snapshots` in the selected folder. The sync client uploads them;
+                  Visionary Vault cannot confirm when that upload finishes.
+                </PraxisText>
+                {cloudResult && (
+                  <div {...stylex.props(sharedStyles.rowWrap)}>
+                    <PraxisBadge label="Snapshot written" variant="success" />
+                    <PraxisBadge label={cloudResult.provider_label} variant="info" />
+                    <PraxisBadge
+                      label={
+                        cloudResult.transfer.upload_confirmed
+                          ? 'Upload confirmed'
+                          : 'Upload not confirmed by Visionary Vault'
+                      }
+                      variant={cloudResult.transfer.upload_confirmed ? 'success' : 'warning'}
+                    />
+                    <PraxisBadge
+                      label={`${cloudResult.files.length} files · ${formatBytes(cloudResult.total_bytes)}`}
+                      variant="neutral"
+                    />
+                  </div>
+                )}
+                {cloudResult && (
+                  <PraxisText size="xs" color="secondary">
+                    {cloudResult.transfer.message}
+                  </PraxisText>
+                )}
+                {cloudBundles.length > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <PraxisText size="xs" weight="semibold">
+                      Bundles in this folder ({cloudBundles.length})
+                    </PraxisText>
+                    {cloudBundles.slice(0, 8).map((bundle) => (
+                      <div
+                        key={bundle.bundle_dir}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          border: `1px solid ${praxisVars.borderSubtle}`,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 2,
+                            minWidth: 0,
+                            flex: 1,
+                          }}
+                        >
+                          <PraxisText size="xs" weight="semibold">
+                            {bundle.vault_name} · {new Date(bundle.created_at).toLocaleString()}
+                          </PraxisText>
+                          <PraxisText size="xs" color="secondary">
+                            {bundle.provider_label} · {formatBytes(bundle.total_bytes)} ·{' '}
+                            {bundle.transfer.upload_confirmed
+                              ? 'Upload confirmed'
+                              : 'Sync client controls upload'}
+                          </PraxisText>
+                        </div>
+                        <PraxisButton
+                          label="Preview restore"
+                          variant="ghost"
+                          icon={<GitCompare size={13} />}
+                          isDisabled={!stats?.vault_open}
+                          onClick={() => void handleCloudBundlePreview(bundle)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {cloudFolder.trim() &&
+                  !cloudListing &&
+                  cloudBundles.length === 0 &&
+                  !cloudResult && (
+                    <PraxisText size="xs" color="secondary">
+                      No Visionary Vault snapshot bundles found in this folder yet.
+                    </PraxisText>
+                  )}
               </div>
             </>
           )}
+
+          {tab === 'language' && <LanguageSettingsPanel />}
+
+          {tab === 'privacy' && <PrivacySettingsPanel />}
 
           {tab === 'about' && (
             <>
@@ -1261,14 +2281,19 @@ export const SettingsSnapshotsModal: React.FC = () => {
                     <PraxisText size="xs" weight="semibold">
                       App Updates
                     </PraxisText>
-                    <PraxisBadge label="0.1.0-alpha" variant="neutral" />
+                    <PraxisBadge
+                      label={__VVAULT_NIGHTLY__ ? '0.5.0-dev' : '0.5.0-beta'}
+                      variant="neutral"
+                    />
                   </div>
                   <div {...stylex.props(sharedStyles.rowCompact)}>
-                    <PraxisSwitch
-                      label="Include Pre-Releases"
-                      checked={includePrerelease}
-                      onChange={setIncludePrerelease}
-                    />
+                    {__VVAULT_NIGHTLY__ && (
+                      <PraxisSwitch
+                        label="Include Pre-Releases"
+                        checked={includePrerelease}
+                        onChange={setIncludePrerelease}
+                      />
+                    )}
                     <PraxisButton
                       label={updateBusy ? 'Checking...' : 'Check for Updates'}
                       variant="primary"
@@ -1365,13 +2390,28 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   />
                 </div>
                 <PraxisText size="xs" color="secondary">
-                  Panics &amp; frontend errors log to <code>%LOCALAPPDATA%\vVault\logs\crash.log</code>.
+                  Panics &amp; frontend errors log to the channel-scoped
+                  <code>StudioEaZY.VisionaryVault\&lt;channel&gt;\logs\crash.log</code>.
                   Slow operations (&gt;250ms) and dispatcher stalls (&gt;5s) log to{' '}
                   <code>perf.log</code> in the same folder.
                 </PraxisText>
                 <PraxisText size="xs" color="secondary">
                   Visionary Vault {vaultTransport.runtimeKind} runtime · engine{' '}
                   {stats?.engine_version ?? '-'} · {preferences.density} density
+                </PraxisText>
+              </div>
+
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" weight="semibold">
+                    Uninstalling Visionary Vault
+                  </PraxisText>
+                  <PraxisBadge label="Handled in Uninstaller" variant="info" />
+                </div>
+                <PraxisText size="xs" color="secondary">
+                  Vault folders, original media files, and backups are always kept safe on uninstall.
+                  During uninstall on Windows, you will be asked if you also want to remove local
+                  app data (<code>%LOCALAPPDATA%\vVault</code>).
                 </PraxisText>
               </div>
             </>

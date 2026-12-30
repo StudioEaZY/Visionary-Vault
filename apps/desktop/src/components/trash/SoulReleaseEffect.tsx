@@ -19,20 +19,20 @@ class SoulOrb {
   maxLife: number;
 
   constructor(w: number, h: number, colors: string[]) {
-    this.x = w / 2 + (Math.random() - 0.5) * Math.min(w * 0.45, 320);
-    this.y = h + 30;
-    this.vx = (Math.random() - 0.5) * 2.2;
-    this.vy = -Math.random() * 5.2 - 4.4;
+    this.x = w / 2 + (Math.random() - 0.5) * 200;
+    this.y = h + 50;
+    this.vx = (Math.random() - 0.5) * 2;
+    this.vy = -Math.random() * 5 - 5;
     this.size = Math.random() * 8 + 4;
     this.color =
-      colors.length > 0 ? colors[Math.floor(Math.random() * colors.length)] : '#a78bfa';
+      colors.length > 0 ? colors[Math.floor(Math.random() * colors.length)] : '#ffffff';
     this.alpha = 1;
-    this.maxLife = 90 + Math.random() * 50;
+    this.maxLife = 100 + Math.random() * 50;
     this.life = this.maxLife;
   }
 
   update() {
-    this.x += this.vx + Math.sin(this.life * 0.11) * 0.6;
+    this.x += this.vx + Math.sin(this.life * 0.1) * 0.5;
     this.y += this.vy;
     this.alpha = Math.max(0, this.life / this.maxLife);
     this.life -= 1;
@@ -41,14 +41,14 @@ class SoulOrb {
   draw(ctx: CanvasRenderingContext2D) {
     ctx.globalAlpha = this.alpha;
     ctx.fillStyle = this.color;
-    ctx.shadowBlur = 16;
+    ctx.shadowBlur = 15;
     ctx.shadowColor = this.color;
     ctx.beginPath();
     ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
-    ctx.globalAlpha = this.alpha * 0.78;
+    ctx.globalAlpha = this.alpha * 0.8;
     ctx.beginPath();
     ctx.arc(this.x, this.y, this.size * 0.4, 0, Math.PI * 2);
     ctx.fill();
@@ -69,7 +69,7 @@ export const SoulReleaseEffect: React.FC<SoulReleaseEffectProps> = ({
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
 
-    const total = Math.max(12, Math.min(count * 12, 140));
+    const total = Math.min(count * 10, 150);
     const souls: SoulOrb[] = Array.from(
       { length: total },
       () => new SoulOrb(canvas.width, canvas.height, colors),
@@ -86,12 +86,8 @@ export const SoulReleaseEffect: React.FC<SoulReleaseEffectProps> = ({
       for (let i = souls.length - 1; i >= 0; i -= 1) {
         const s = souls[i];
         s.update();
-        if (s.life > 0 && s.y > -40) {
-          s.draw(ctx);
-          alive = true;
-        } else {
-          souls.splice(i, 1);
-        }
+        s.draw(ctx);
+        if (s.life > 0) alive = true;
       }
       if (alive) {
         raf = requestAnimationFrame(animate);

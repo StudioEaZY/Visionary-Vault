@@ -1,14 +1,73 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use chrono::Utc;
 use rusqlite::{params, Connection, OpenFlags};
 
 use crate::CoreError;
 
+static INITIALIZED_VAULT_DIRS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+static PERF_INDEXED_VAULT_DIRS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+fn ensure_perf_indexes_once(vault_dir: &Path, conn: &Connection) {
+    let cache = PERF_INDEXED_VAULT_DIRS.get_or_init(|| Mutex::new(HashSet::new()));
+    if let Ok(g) = cache.lock() {
+        if g.contains(vault_dir) {
+            return;
+        }
+    }
+    let _ = ensure_perf_indexes(conn);
+    if let Ok(mut g) = cache.lock() {
+        g.insert(vault_dir.to_path_buf());
+    }
+}
+
+fn ensure_perf_indexes(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_entries_active_created ON entries(deletion_date, created_at DESC, id);
+         CREATE INDEX IF NOT EXISTS idx_entries_active_title ON entries(deletion_date, title COLLATE NOCASE, id);
+         CREATE INDEX IF NOT EXISTS idx_entries_active_size ON entries(deletion_date, size_bytes DESC, id);
+         CREATE INDEX IF NOT EXISTS idx_entry_palettes_oklab ON entry_palettes(l, a, b_ok, entry_id);
+         CREATE TABLE IF NOT EXISTS asset_pipeline_state (
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            source_sig TEXT NOT NULL DEFAULT '',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (entry_id, stage)
+         );
+         CREATE INDEX IF NOT EXISTS idx_pipeline_stage_status ON asset_pipeline_state(stage, status, entry_id);",
+    )?;
+    Ok(())
+}
+
+fn ensure_vault_subdirs_once(vault_dir: &Path) -> Result<(), CoreError> {
+    let cache = INITIALIZED_VAULT_DIRS.get_or_init(|| Mutex::new(HashSet::new()));
+    if let Ok(g) = cache.lock() {
+        if g.contains(vault_dir) {
+            return Ok(());
+        }
+    }
+    fs::create_dir_all(vault_dir.join("library").join("files"))?;
+    fs::create_dir_all(vault_dir.join("library").join("clipboard"))?;
+    fs::create_dir_all(vault_dir.join("library").join("thumbs"))?;
+    fs::create_dir_all(vault_dir.join("snapshots"))?;
+    fs::create_dir_all(vault_dir.join("backups"))?;
+    fs::create_dir_all(vault_dir.join("shadow"))?;
+    fs::create_dir_all(vault_dir.join("logs"))?;
+    if let Ok(mut g) = cache.lock() {
+        g.insert(vault_dir.to_path_buf());
+    }
+    Ok(())
+}
+
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "7";
-const USER_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: &str = "9";
+const USER_VERSION: i64 = 9;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -23,13 +82,7 @@ impl VaultDb {
             return Err(CoreError::Validation("vault name cannot be empty".into()));
         }
         fs::create_dir_all(vault_dir)?;
-        fs::create_dir_all(vault_dir.join("library").join("files"))?;
-        fs::create_dir_all(vault_dir.join("library").join("clipboard"))?;
-        fs::create_dir_all(vault_dir.join("library").join("thumbs"))?;
-        fs::create_dir_all(vault_dir.join("snapshots"))?;
-        fs::create_dir_all(vault_dir.join("backups"))?;
-        fs::create_dir_all(vault_dir.join("shadow"))?;
-        fs::create_dir_all(vault_dir.join("logs"))?;
+        ensure_vault_subdirs_once(vault_dir)?;
 
         let db_path = vault_dir.join("vault.sqlite");
         if db_path.exists() {
@@ -79,13 +132,7 @@ impl VaultDb {
             )));
         }
 
-        fs::create_dir_all(vault_dir.join("library").join("files"))?;
-        fs::create_dir_all(vault_dir.join("library").join("clipboard"))?;
-        fs::create_dir_all(vault_dir.join("library").join("thumbs"))?;
-        fs::create_dir_all(vault_dir.join("snapshots"))?;
-        fs::create_dir_all(vault_dir.join("backups"))?;
-        fs::create_dir_all(vault_dir.join("shadow"))?;
-        fs::create_dir_all(vault_dir.join("logs"))?;
+        ensure_vault_subdirs_once(vault_dir)?;
 
         let writer = open_writer(&db_path)?;
         let cur_uv: i64 = writer
@@ -100,6 +147,7 @@ impl VaultDb {
                 params![SCHEMA_VERSION],
             );
         }
+        ensure_perf_indexes_once(vault_dir, &writer);
         let reader = open_reader(&db_path)?;
 
         Ok(Self {
@@ -154,6 +202,7 @@ impl VaultDb {
         }
         let reader = open_reader(&db_path)?;
         let writer = Connection::open_in_memory()?;
+        let _ = writer.execute_batch("PRAGMA cache_size = 10;");
         Ok(Self {
             vault_dir: vault_dir.to_path_buf(),
             db_path,
@@ -201,7 +250,8 @@ fn open_writer(db_path: &Path) -> Result<Connection, CoreError> {
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
          PRAGMA temp_store = MEMORY;
-         PRAGMA mmap_size = 268435456;
+         PRAGMA cache_size = -4000;
+         PRAGMA mmap_size = 16777216;
          PRAGMA busy_timeout = 5000;",
     )?;
     Ok(conn)
@@ -216,7 +266,8 @@ fn open_reader(db_path: &Path) -> Result<Connection, CoreError> {
         "PRAGMA query_only = ON;
          PRAGMA foreign_keys = ON;
          PRAGMA temp_store = MEMORY;
-         PRAGMA mmap_size = 268435456;
+         PRAGMA cache_size = -4000;
+         PRAGMA mmap_size = 16777216;
          PRAGMA busy_timeout = 5000;",
     )?;
     Ok(conn)
@@ -282,6 +333,32 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
     if !table_has_column(conn, "entry_ai_knowledge", "source_hash")? {
         conn.execute_batch("ALTER TABLE entry_ai_knowledge ADD COLUMN source_hash TEXT;")?;
     }
+    if !table_has_column(conn, "roots", "storage_policy")? {
+        conn.execute_batch(
+            "ALTER TABLE roots ADD COLUMN storage_policy TEXT NOT NULL DEFAULT 'reference';",
+        )?;
+        conn.execute_batch(
+            "UPDATE roots SET storage_policy = 'shadow_guard' WHERE shadow_enabled = 1;",
+        )?;
+    }
+    if !table_has_column(conn, "roots", "cloud_provider")? {
+        conn.execute_batch("ALTER TABLE roots ADD COLUMN cloud_provider TEXT;")?;
+    }
+    if !table_has_column(conn, "entry_ai_knowledge", "asset_type")? {
+        conn.execute_batch(
+            "ALTER TABLE entry_ai_knowledge ADD COLUMN asset_type TEXT NOT NULL DEFAULT '';",
+        )?;
+    }
+    if !table_has_column(conn, "entry_ai_knowledge", "visible_text")? {
+        conn.execute_batch(
+            "ALTER TABLE entry_ai_knowledge ADD COLUMN visible_text TEXT NOT NULL DEFAULT '';",
+        )?;
+    }
+    if !table_has_column(conn, "entry_ai_knowledge", "detail_tier")? {
+        conn.execute_batch(
+            "ALTER TABLE entry_ai_knowledge ADD COLUMN detail_tier TEXT NOT NULL DEFAULT 'fast_4x4';",
+        )?;
+    }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS entry_field_visibility (
             entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
@@ -291,7 +368,78 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
          );
          CREATE INDEX IF NOT EXISTS idx_entries_source_external_id ON entries(source_external_id);
          CREATE INDEX IF NOT EXISTS idx_entries_shadow_missing ON entries(link_status, shadow_rel_path);
-         CREATE INDEX IF NOT EXISTS idx_entries_dup_hash ON entries(quick_hash_blake3, size_bytes);",
+         CREATE INDEX IF NOT EXISTS idx_entries_dup_hash ON entries(quick_hash_blake3, size_bytes);
+         CREATE INDEX IF NOT EXISTS idx_entries_active_created ON entries(deletion_date, created_at DESC, id);
+         CREATE INDEX IF NOT EXISTS idx_entries_active_title ON entries(deletion_date, title COLLATE NOCASE, id);
+         CREATE INDEX IF NOT EXISTS idx_entries_active_size ON entries(deletion_date, size_bytes DESC, id);
+         CREATE INDEX IF NOT EXISTS idx_entry_palettes_oklab ON entry_palettes(l, a, b_ok, entry_id);
+         CREATE TABLE IF NOT EXISTS entry_annotations (
+            id TEXT PRIMARY KEY,
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL DEFAULT 'region_note',
+            text TEXT NOT NULL DEFAULT '',
+            geometry_json TEXT NOT NULL DEFAULT '{}',
+            style_json TEXT NOT NULL DEFAULT '{}',
+            time_start_ms INTEGER,
+            time_end_ms INTEGER,
+            frame_index INTEGER,
+            frame_end INTEGER,
+            fps REAL,
+            page_index INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_entry_annotations_entry ON entry_annotations(entry_id);
+         CREATE TABLE IF NOT EXISTS entry_external_metadata (
+            entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+            exif_json TEXT NOT NULL DEFAULT '{}',
+            xmp_json TEXT NOT NULL DEFAULT '{}',
+            source_hash TEXT,
+            extracted_at TEXT,
+            error TEXT
+         );
+         CREATE TABLE IF NOT EXISTS shadow_conflicts (
+            entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+            reason TEXT NOT NULL,
+            details_json TEXT NOT NULL DEFAULT '{}',
+            detected_at TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS deletion_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            root_id INTEGER REFERENCES roots(id) ON DELETE SET NULL,
+            reason TEXT NOT NULL DEFAULT 'external_mass_delete',
+            status TEXT NOT NULL DEFAULT 'pending',
+            resolution TEXT,
+            created_at TEXT NOT NULL,
+            resolved_at TEXT
+         );
+         CREATE TABLE IF NOT EXISTS deletion_review_entries (
+            review_id INTEGER NOT NULL REFERENCES deletion_reviews(id) ON DELETE CASCADE,
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            original_path TEXT,
+            PRIMARY KEY (review_id, entry_id)
+         );
+         CREATE TABLE IF NOT EXISTS asset_pipeline_state (
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            source_sig TEXT NOT NULL DEFAULT '',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (entry_id, stage)
+         );
+         CREATE INDEX IF NOT EXISTS idx_pipeline_stage_status ON asset_pipeline_state(stage, status, entry_id);",
+    )?;
+    conn.execute_batch(
+        "INSERT OR IGNORE INTO entry_annotations (
+            id, entry_id, kind, text, geometry_json, style_json,
+            time_start_ms, time_end_ms, frame_index, fps, created_at, updated_at
+         )
+         SELECT id, entry_id, 'region_note', text,
+                json_object('x', rect_x, 'y', rect_y, 'w', rect_w, 'h', rect_h),
+                '{}', time_start_ms, time_end_ms, frame_index, fps, created_at, created_at
+         FROM entry_comments;",
     )?;
     Ok(())
 }
@@ -363,21 +511,23 @@ fn refresh_entry_fts_inner(conn: &Connection, entry_id: i64) -> Result<(), CoreE
         return Ok(());
     };
 
-    let ai_row: Option<(String, String, String, String)> = conn
+    let ai_row: Option<(String, String, String, String, String, String)> = conn
         .query_row(
-            "SELECT summary, keywords_json, objects_json, style_mood FROM entry_ai_knowledge WHERE entry_id = ?1",
+            "SELECT summary, keywords_json, objects_json, style_mood,
+                    COALESCE(asset_type, ''), COALESCE(visible_text, '')
+             FROM entry_ai_knowledge WHERE entry_id = ?1",
             params![entry_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
         )
         .ok();
-    let ai_knowledge_blob = if let Some((summary, kw_json, obj_json, style_mood)) = ai_row {
+    let ai_knowledge_blob = if let Some((summary, kw_json, obj_json, style_mood, asset_type, visible_text)) = ai_row {
         let kw = serde_json::from_str::<Vec<String>>(&kw_json)
             .unwrap_or_default()
             .join(" ");
         let obj = serde_json::from_str::<Vec<String>>(&obj_json)
             .unwrap_or_default()
             .join(" ");
-        format!("{summary} {kw} {obj} {style_mood}")
+        format!("{asset_type} {visible_text} {summary} {kw} {obj} {style_mood}")
     } else {
         ai_desc
     };

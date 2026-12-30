@@ -272,13 +272,154 @@ pub fn set_root_shadow_enabled(
         return Err(CoreError::Validation(vol.reason));
     }
 
-    vault.writer.execute(
-        "UPDATE roots SET shadow_enabled = ?1 WHERE id = ?2",
-        params![i64::from(enabled), root_id],
-    )?;
-
     let mut linked_count = 0usize;
     let mut updated_ids = Vec::new();
+    let mut conflicts_preserved = 0usize;
+    let mut removed_shadow_links = 0usize;
+    let mut cleanup_errors: Vec<String> = Vec::new();
+
+    if !enabled {
+        let candidates: Vec<(i64, String, Option<String>)> = {
+            let mut stmt = vault.reader.prepare(
+                "SELECT id, rel_path, shadow_rel_path
+                 FROM entries
+                 WHERE root_id = ?1 AND rel_path IS NOT NULL AND deletion_date IS NULL
+                   AND shadow_rel_path IS NOT NULL",
+            )?;
+            let out = stmt
+                .query_map(params![root_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            out
+        };
+        let tx = vault.writer.transaction()?;
+        for (eid, rel, shadow_rel) in candidates {
+            let Some(shadow_rel) = shadow_rel else {
+                continue;
+            };
+            let shadow_path = shadow_dir.join(&shadow_rel);
+            let orig_path = Path::new(&root_abs).join(&rel);
+            let now = now_iso();
+            if !shadow_path.is_file() {
+                tx.execute(
+                    "UPDATE entries SET shadow_rel_path = NULL, shadow_mode = 'none' WHERE id = ?1",
+                    params![eid],
+                )?;
+                tx.execute(
+                    "DELETE FROM shadow_conflicts WHERE entry_id = ?1",
+                    params![eid],
+                )?;
+                updated_ids.push(eid);
+                continue;
+            }
+            if !orig_path.is_file() {
+                tx.execute(
+                    "INSERT INTO shadow_conflicts (entry_id, reason, details_json, detected_at)
+                     VALUES (?1, 'original_missing', ?2, ?3)
+                     ON CONFLICT(entry_id) DO UPDATE SET reason = excluded.reason,
+                        details_json = excluded.details_json, detected_at = excluded.detected_at",
+                    params![
+                        eid,
+                        json!({ "shadow_rel_path": shadow_rel }).to_string(),
+                        now
+                    ],
+                )?;
+                conflicts_preserved += 1;
+                updated_ids.push(eid);
+                continue;
+            }
+            let original_hash = compute_quick_hash_blake3(&orig_path).ok().map(|(h, _)| h);
+            let shadow_hash = compute_quick_hash_blake3(&shadow_path).ok().map(|(h, _)| h);
+            match (original_hash, shadow_hash) {
+                (Some(orig_h), Some(sh_h)) if orig_h == sh_h => {
+                    // Both paths point at identical content (normally the same hardlink).
+                    // Remove only the redundant vault-owned link; the original stays untouched.
+                    if let Err(err) = fs::remove_file(&shadow_path) {
+                        cleanup_errors.push(format!("{}: {err}", shadow_path.display()));
+                        tx.execute(
+                            "INSERT INTO shadow_conflicts (entry_id, reason, details_json, detected_at)
+                             VALUES (?1, 'remove_failed', ?2, ?3)
+                             ON CONFLICT(entry_id) DO UPDATE SET reason = excluded.reason,
+                                details_json = excluded.details_json, detected_at = excluded.detected_at",
+                            params![
+                                eid,
+                                json!({ "shadow_rel_path": shadow_rel }).to_string(),
+                                now
+                            ],
+                        )?;
+                        conflicts_preserved += 1;
+                    } else {
+                        tx.execute(
+                            "UPDATE entries SET shadow_rel_path = NULL, shadow_mode = 'none' WHERE id = ?1",
+                            params![eid],
+                        )?;
+                        tx.execute(
+                            "DELETE FROM shadow_conflicts WHERE entry_id = ?1",
+                            params![eid],
+                        )?;
+                        removed_shadow_links += 1;
+                    }
+                }
+                (Some(_), Some(_)) => {
+                    tx.execute(
+                        "INSERT INTO shadow_conflicts (entry_id, reason, details_json, detected_at)
+                         VALUES (?1, 'content_diverged', ?2, ?3)
+                         ON CONFLICT(entry_id) DO UPDATE SET reason = excluded.reason,
+                            details_json = excluded.details_json, detected_at = excluded.detected_at",
+                        params![
+                            eid,
+                            json!({ "shadow_rel_path": shadow_rel }).to_string(),
+                            now
+                        ],
+                    )?;
+                    conflicts_preserved += 1;
+                }
+                _ => {
+                    tx.execute(
+                        "INSERT INTO shadow_conflicts (entry_id, reason, details_json, detected_at)
+                         VALUES (?1, 'compare_failed', ?2, ?3)
+                         ON CONFLICT(entry_id) DO UPDATE SET reason = excluded.reason,
+                            details_json = excluded.details_json, detected_at = excluded.detected_at",
+                        params![
+                            eid,
+                            json!({ "shadow_rel_path": shadow_rel }).to_string(),
+                            now
+                        ],
+                    )?;
+                    conflicts_preserved += 1;
+                }
+            }
+            updated_ids.push(eid);
+        }
+        tx.execute(
+            "UPDATE roots
+             SET shadow_enabled = 0,
+                 storage_policy = CASE WHEN storage_policy = 'shadow_guard' THEN 'reference' ELSE storage_policy END
+             WHERE id = ?1",
+            params![root_id],
+        )?;
+        tx.commit()?;
+        return Ok((
+            json!({
+                "root_id": root_id,
+                "shadow_enabled": false,
+                "removed_shadow_links": removed_shadow_links,
+                "conflicts_preserved": conflicts_preserved,
+                "cleanup_errors": cleanup_errors,
+                "volume": vol,
+            }),
+            StateDelta {
+                updated_entry_ids: updated_ids,
+                ..Default::default()
+            },
+        ));
+    }
+
+    vault.writer.execute(
+        "UPDATE roots SET shadow_enabled = 1, storage_policy = 'shadow_guard' WHERE id = ?1",
+        params![root_id],
+    )?;
     if enabled {
         let candidates: Vec<(i64, String, String, Option<String>)> = {
             let mut stmt = vault.reader.prepare(
@@ -324,6 +465,7 @@ pub fn set_root_shadow_enabled(
             "root_id": root_id,
             "shadow_enabled": enabled,
             "linked_entries": linked_count,
+            "conflicts_preserved": conflicts_preserved,
             "volume": vol,
         }),
         StateDelta {
@@ -478,6 +620,10 @@ pub fn resolve_shadow_batch(
                         "UPDATE entries SET link_status = 'ok', original_missing_since = NULL, modified_at = ?1 WHERE id = ?2",
                         params![now, eid],
                     )?;
+                    tx.execute(
+                        "DELETE FROM shadow_conflicts WHERE entry_id = ?1",
+                        params![eid],
+                    )?;
                     updated_ids.push(eid);
                 } else {
                     let preserved_last = root_abs
@@ -492,6 +638,10 @@ pub fn resolve_shadow_batch(
                              original_missing_since = NULL, modified_at = ?2
                          WHERE id = ?3",
                         params![preserved_last, now, eid],
+                    )?;
+                    tx.execute(
+                        "DELETE FROM shadow_conflicts WHERE entry_id = ?1",
+                        params![eid],
                     )?;
                     kept_managed += 1;
                     updated_ids.push(eid);
@@ -524,6 +674,14 @@ pub fn resolve_shadow_batch(
                     trash_mode: None,
                 },
             )?;
+            if let Some(vault) = db.as_ref() {
+                for eid in entry_ids {
+                    let _ = vault.writer.execute(
+                        "DELETE FROM shadow_conflicts WHERE entry_id = ?1",
+                        params![eid],
+                    );
+                }
+            }
             Ok((payload, delta))
         }
         _ => Err(CoreError::Validation(format!(

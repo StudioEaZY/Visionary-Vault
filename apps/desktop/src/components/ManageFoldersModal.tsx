@@ -12,6 +12,7 @@ import {
 import {
   PraxisBadge,
   PraxisButton,
+  PraxisSegmented,
   PraxisText,
   PraxisTextInput,
 } from '@praxis/core';
@@ -56,6 +57,12 @@ function matchesSearch(path: string, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
   return path.toLowerCase().includes(q);
+}
+
+function countSubfolders(node: FolderTreeNodeDto): number {
+  let total = node.children.length;
+  for (const child of node.children) total += countSubfolders(child);
+  return total;
 }
 
 function folderSubtreeMatches(node: FolderTreeNodeDto, query: string, path: string): boolean {
@@ -255,6 +262,7 @@ const CollapsibleTree: React.FC<{
   selectedSet: Set<string>;
   activeId: string;
   expanded: Set<string>;
+  countWithChildren: boolean;
   onToggleExpand: (id: string) => void;
   onToggleCheck?: (id: string) => void;
   onSelectSingle?: (id: string) => void;
@@ -265,6 +273,7 @@ const CollapsibleTree: React.FC<{
   selectedSet,
   activeId,
   expanded,
+  countWithChildren,
   onToggleExpand,
   onToggleCheck,
   onSelectSingle,
@@ -320,9 +329,17 @@ const CollapsibleTree: React.FC<{
                 {node.name}
               </PraxisText>
             </div>
-            <PraxisText type="code" size="xs" color="secondary" tabularNums>
-              {node.count}
-            </PraxisText>
+            <span
+              title={
+                countWithChildren
+                  ? 'Assets in this folder and its subfolders'
+                  : 'Subfolders inside this folder'
+              }
+            >
+              <PraxisText type="code" size="xs" color="secondary" tabularNums>
+                {countWithChildren ? node.count : countSubfolders(node)}
+              </PraxisText>
+            </span>
           </div>
           {hasChildren && isOpen && renderLevel(node.children, depth + 1, path)}
         </React.Fragment>
@@ -382,6 +399,7 @@ export const ManageFoldersModal: React.FC = () => {
 
   // Manage tab state
   const [manageQuery, setManageQuery] = useState('');
+  const [countMode, setCountMode] = useState<'with_children' | 'direct'>('direct');
   const [selectedFolderSet, setSelectedFolderSet] = useState<Set<string>>(new Set());
   const [initialAssignments, setInitialAssignments] = useState<string[]>([]);
   const [aiSuggestions, setAiSuggestions] = useState<
@@ -438,7 +456,14 @@ export const ManageFoldersModal: React.FC = () => {
     setEmmetError(null);
     setParentId(defaultParentId ?? '');
     setAssignOnCreate(selectedIds.length > 0 && emmetOpen);
-    setAiSuggestions([]);
+    const cacheKey =
+      selectedIds.length === 1 && selectedDetail
+        ? `${selectedDetail.id}:${selectedDetail.modified_at}`
+        : null;
+    const cachedFolders = cacheKey
+      ? useVaultStore.getState().aiFolderSuggestionsCache[cacheKey]
+      : undefined;
+    setAiSuggestions(cachedFolders ?? []);
     const topIds = new Set(folders.map((f) => f.id));
     setExpandedManage(topIds);
     setExpandedCreate(topIds);
@@ -513,6 +538,13 @@ export const ManageFoldersModal: React.FC = () => {
     try {
       const res = await aiSuggestFolders(selectedIds[0]);
       setAiSuggestions(res);
+      const cacheKey =
+        selectedIds.length === 1 && selectedDetail
+          ? `${selectedDetail.id}:${selectedDetail.modified_at}`
+          : null;
+      if (cacheKey) {
+        useVaultStore.getState().setAiFolderSuggestionsCache(cacheKey, res);
+      }
     } finally {
       setAiSuggestBusy(false);
     }
@@ -711,6 +743,15 @@ export const ManageFoldersModal: React.FC = () => {
                     ariaLabel="Search folders"
                   />
                 </div>
+                <PraxisSegmented<'with_children' | 'direct'>
+                  ariaLabel="Folder counter mode"
+                  value={countMode}
+                  onChange={setCountMode}
+                  options={[
+                    { value: 'direct', label: 'Folders only' },
+                    { value: 'with_children', label: 'Assets' },
+                  ]}
+                />
               </div>
               <div {...stylex.props(styles.treeScroll)}>
                 {folders.length === 0 ? (
@@ -725,6 +766,7 @@ export const ManageFoldersModal: React.FC = () => {
                     selectedSet={selectedFolderSet}
                     activeId=""
                     expanded={expandedManage}
+                    countWithChildren={countMode === 'with_children'}
                     onToggleExpand={(id) => toggleExpand('manage', id)}
                     onToggleCheck={toggleFolderCheck}
                   />
@@ -814,23 +856,26 @@ export const ManageFoldersModal: React.FC = () => {
                       Run Suggest for AI folder recommendations.
                     </PraxisText>
                   ) : (
-                    aiSuggestions
-                      .filter((s) => s.folder_id)
-                      .map((s) => (
-                        <button
-                          key={s.folder_id}
-                          type="button"
-                          onClick={() => {
-                            if (s.folder_id) {
-                              setSelectedFolderSet((prev) => new Set(prev).add(s.folder_id!));
-                            }
-                          }}
-                          {...stylex.props(styles.chip)}
-                        >
-                          <Folder size={10} />
-                          <span>{s.name}</span>
-                        </button>
-                      ))
+                    aiSuggestions.map((s, idx) => (
+                      <button
+                        key={s.folder_id ?? `new-${s.name}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          if (s.folder_id) {
+                            setSelectedFolderSet((prev) => new Set(prev).add(s.folder_id!));
+                          } else {
+                            setExpr((prev) => (prev.trim() ? `${prev.trim()}+${s.name}` : s.name));
+                            setTab('create');
+                            setAssignOnCreate(true);
+                          }
+                        }}
+                        {...stylex.props(styles.chip)}
+                        title={s.folder_id ? 'Existing folder' : 'New folder (opens Create tab)'}
+                      >
+                        <Folder size={10} />
+                        <span>{s.folder_id ? s.name : `+ ${s.name}`}</span>
+                      </button>
+                    ))
                   )}
                 </div>
               </div>
@@ -957,6 +1002,7 @@ export const ManageFoldersModal: React.FC = () => {
                   selectedSet={new Set()}
                   activeId={parentId}
                   expanded={expandedCreate}
+                  countWithChildren={countMode === 'with_children'}
                   onToggleExpand={(id) => toggleExpand('create', id)}
                   onSelectSingle={(id) => setParentId(id)}
                 />

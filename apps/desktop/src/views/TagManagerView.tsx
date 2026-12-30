@@ -427,43 +427,13 @@ export const TagManagerView: React.FC = () => {
 
     return [
       {
-        id: 'filter',
-        label: `Filter Gallery by "${tagCtxMenu.tag.name}"`,
-        icon: <Search size={13} />,
-        onClick: () => {
-          void updateFilters({ tags: [tagCtxMenu.tag.name] });
-          void setView('all');
-        },
-      },
-      {
-        id: 'edit',
-        label: 'Edit Tag & Aliases...',
-        icon: <Pencil size={13} />,
-        onClick: () => {
-          setEditingTag(tagCtxMenu.tag);
-          setEditName(tagCtxMenu.tag.name);
-          setEditAliases(tagCtxMenu.tag.aliases.join(', '));
-        },
-      },
-      {
         id: 'move-grp',
         label: `Move ${targetIds.length} to Collection`,
         icon: <FolderKanban size={13} />,
         subitems: moveSubitems,
       },
-      { kind: 'separator', id: 'sep-tag' },
-      {
-        id: 'del',
-        label: `Delete ${targetIds.length > 1 ? `${targetIds.length} Tags` : 'Tag'}`,
-        icon: <Trash2 size={13} />,
-        danger: true,
-        onClick: () => {
-          if (targetIds.length > 1) void batchDeleteTags(targetIds);
-          else void deleteTag(tagCtxMenu.tag.id);
-        },
-      },
     ];
-  }, [tagCtxMenu, selectedSet, selectedTagIds, tagGroups, updateTag, updateFilters, setView, batchDeleteTags, deleteTag]);
+  }, [tagCtxMenu, selectedSet, selectedTagIds, tagGroups, updateTag]);
 
   const groupMenuItems = useMemo<VaultMenuItem[]>(() => {
     if (!grpCtxMenu) return [];

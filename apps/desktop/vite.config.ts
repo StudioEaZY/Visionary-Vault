@@ -26,8 +26,11 @@ const praxisVite = getPraxisViteResolve([
   { find: '@', replacement: path.resolve(appRoot, 'src') },
 ]);
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   clearScreen: false,
+  define: {
+    __VVAULT_NIGHTLY__: JSON.stringify(mode === 'nightly'),
+  },
   server: {
     port: 1420,
     strictPort: true,
@@ -96,4 +99,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

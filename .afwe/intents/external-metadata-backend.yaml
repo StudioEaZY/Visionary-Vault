@@ -1,0 +1,23 @@
+id: external-metadata-backend
+title: Add bounded EXIF/XMP extraction, background jobs, refresh action, detail exposure, and Properties UI
+statement: 'Batch 4D: add bounded EXIF/XMP extraction, background metadata jobs during scan, on-demand entry refresh, normalized storage, and entry-detail exposure.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+from_turns:
+- t0047
+history:
+- turn: t0047
+  ts: 2026-12-29T22:53:31Z
+  statement: 'Batch 4D: add bounded EXIF/XMP extraction, background metadata jobs during scan, on-demand entry refresh, normalized storage, and entry-detail exposure.'
+created: 2026-12-29T22:53:31Z
+updated: 2026-12-29T23:01:09Z
+task: task-t0047

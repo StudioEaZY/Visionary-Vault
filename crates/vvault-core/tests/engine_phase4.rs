@@ -20,6 +20,7 @@ fn clipboard_smart_ingest_and_all_ai_ops_work() {
             .unwrap()
             .as_nanos()
     ));
+    std::env::set_var("VVAULT_APP_DATA_DIR", tmp.join("appdata"));
     let mut d = Dispatcher::new();
     call_op(
         &mut d,

@@ -1,0 +1,17 @@
+id: cloud-hydration-module
+title: Add cloud provider detection and hydration helpers
+statement: 'Batch 4I / B7: add explicit cloud-placeholder hydration with provider detection, timeout/offline handling, cached preview and retry UI; replace the 204 asset response with hydration+s serve when online; mark cloud-offline entries ok after hydration and teach scans to refresh status without hydrating during scan.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/cloud_hydration.rs
+from_turns:
+- t0052
+history:
+- turn: t0052
+  ts: 2026-12-29T23:53:28Z
+  statement: 'Batch 4I / B7: add explicit cloud-placeholder hydration with provider detection, timeout/offline handling, cached preview and retry UI; replace the 204 asset response with hydration+s serve when online; mark cloud-offline entries ok after hydration and teach scans to refresh status without hydrating during scan.'
+created: 2026-12-29T23:53:28Z
+updated: 2026-12-29T23:53:28Z
+task: task-t0052

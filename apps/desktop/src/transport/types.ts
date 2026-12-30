@@ -118,6 +118,8 @@ export interface RootDto {
   status: string;
   created_at: string;
   entry_count: number;
+  cloud_provider?: string | null;
+  cloud_provider_label?: string | null;
 }
 
 export interface SmartFolderDto {
@@ -212,6 +214,46 @@ export interface EntryCommentDto {
   created_at: string;
 }
 
+export interface EntryAnnotationStyleDto {
+  color?: string;
+  strokeWidth?: number;
+  opacity?: number;
+  fontSize?: number;
+}
+
+export interface EntryAnnotationDto {
+  id: string;
+  entry_id: number;
+  kind:
+    | 'pin'
+    | 'note'
+    | 'rectangle'
+    | 'ellipse'
+    | 'arrow'
+    | 'freehand'
+    | 'text'
+    | 'region_note';
+  text: string;
+  geometry: Record<string, unknown>;
+  style: EntryAnnotationStyleDto;
+  time_start_ms?: number | null;
+  time_end_ms?: number | null;
+  frame_index?: number | null;
+  frame_end?: number | null;
+  fps?: number | null;
+  page_index?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EntryExternalMetadataDto {
+  exif: Record<string, unknown>;
+  xmp: Record<string, unknown>;
+  source_hash?: string | null;
+  extracted_at?: string | null;
+  error?: string | null;
+}
+
 export interface EntryDetailDto {
   id: number;
   root_id: number | null;
@@ -223,6 +265,8 @@ export interface EntryDetailDto {
   last_known_abs_path?: string | null;
   ai_description?: string | null;
   ocr_text?: string | null;
+  cloud_provider?: string | null;
+  cloud_provider_id?: string | null;
   ai_knowledge?: {
     summary: string;
     keywords: string[];
@@ -258,6 +302,8 @@ export interface EntryDetailDto {
   hidden_field_ids?: number[];
   relations: RelationDto[];
   comments: EntryCommentDto[];
+  annotations: EntryAnnotationDto[];
+  external_metadata?: EntryExternalMetadataDto | null;
 }
 
 export type SearchMode = 'auto' | 'hybrid' | 'exact' | 'fuzzy' | 'semantic';
@@ -288,6 +334,7 @@ export interface SearchWindowParams {
   has_note?: string | null;
   has_links?: string | null;
   has_comments?: string | null;
+  has_relations?: string | null;
   custom_fields?: CustomFieldFilterDto[] | null;
   special_view?: string | null;
   sort_field?: string | null;
@@ -341,6 +388,7 @@ export interface GalleryVaultInfoDto {
   label: string;
   vault_dir: string;
   exists: boolean;
+  needs_update?: boolean;
   roots: GalleryVaultRootDto[];
 }
 
@@ -352,6 +400,7 @@ export interface VaultDiscoverDto {
 }
 
 export interface ImportPathsResultDto {
+  policy?: string;
   imported_files: number;
   attached_roots: number[];
   roots_to_scan: number[];
@@ -409,6 +458,62 @@ export interface BootstrapDto {
   first_window?: SearchWindowResult;
 }
 
+export type PrivacyModeDto = 'off' | 'manual' | 'remind' | 'automatic';
+
+export interface PrivacyCategoriesDto {
+  app_info: boolean;
+  feature_usage: boolean;
+  reliability: boolean;
+}
+
+export interface PrivacyCountersDto {
+  launches: number;
+  searches: number;
+  ai_describes: number;
+  ai_organizes: number;
+  snapshot_exports: number;
+  clipboard_ingests: number;
+  eagle_ports: number;
+  crash_reports: number;
+  slow_operations: number;
+}
+
+export interface PrivacyStatusDto {
+  mode: PrivacyModeDto;
+  categories: PrivacyCategoriesDto;
+  collector_available: boolean;
+  queue_count: number;
+  invalid_queue_count: number;
+  reminder_due: boolean;
+  uncaptured: PrivacyCountersDto;
+}
+
+export interface PrivacyQueueItemDto {
+  id: string;
+  payload_json: string;
+  bytes: number;
+  created_at: string;
+}
+
+export interface PrivacyQueueDto {
+  count: number;
+  invalid_count: number;
+  items: PrivacyQueueItemDto[];
+}
+
+export interface PrivacyCaptureDto {
+  id: string;
+  payload_json: string;
+  bytes: number;
+}
+
+export interface PrivacySendResultDto {
+  sent: number;
+  failed: number;
+  remaining: number;
+  errors: string[];
+}
+
 export interface VaultTransport {
   readonly runtimeKind: 'tauri' | 'web';
   dispatch<T = unknown>(op: string, params?: Record<string, unknown>): Promise<DispatchOutcome<T>>;
@@ -434,6 +539,13 @@ export interface VaultTransport {
   getLastCrash(): Promise<CrashReportDto | null>;
   clearLastCrash(): Promise<void>;
   openCrashLog(): Promise<string | null>;
+  privacyStatus(): Promise<PrivacyStatusDto>;
+  privacySet(mode: PrivacyModeDto, categories: PrivacyCategoriesDto): Promise<PrivacyStatusDto>;
+  privacyCapture(): Promise<PrivacyCaptureDto>;
+  privacyQueue(): Promise<PrivacyQueueDto>;
+  privacySend(ids?: string[] | null): Promise<PrivacySendResultDto>;
+  privacyClearQueue(): Promise<{ removed: number }>;
+  privacyDismissReminder(): Promise<PrivacyStatusDto>;
   checkUpdate(includePrerelease?: boolean): Promise<UpdateCheckResultDto>;
   downloadInstallUpdate(
     downloadUrl: string,
@@ -553,6 +665,126 @@ export interface SnapshotDiffDto {
   added: number;
   removed: number;
   unchanged: number;
+}
+
+export interface SnapshotImportResult {
+  dry_run: boolean;
+  imported?: boolean;
+  mode: 'merge' | 'replace' | string;
+  format?: 'jsonl' | 'turtle' | string;
+  added: number;
+  removed: number;
+  unchanged: number;
+  records: number;
+  record_count?: number;
+  entries_imported?: number;
+  by_kind?: Record<string, number>;
+}
+
+export interface VaultLeaveResult {
+  left: boolean;
+  verified: boolean;
+  goodbye_dir: string;
+  manifest_path: string;
+  db_backup: string;
+  jsonl_export: string;
+  turtle_export: string;
+  files: Array<{ path: string; size_bytes: number; sha256: string }>;
+  total_bytes: number;
+  removed_vault_dir: boolean;
+  purged_app_data: boolean;
+  deleted_credentials: number;
+  purge_errors: string[];
+}
+
+export interface GitSyncResult {
+  synced: boolean;
+  repo_dir: string;
+  initialized: boolean;
+  branch: string;
+  remote?: string | null;
+  committed: boolean;
+  pushed: boolean;
+  up_to_date: boolean;
+  commit_sha?: string;
+  message?: string;
+  files: Array<{ path: string; bytes: number }>;
+  credentials?: string;
+  force_push?: boolean;
+}
+
+export interface CloudHydrationResult {
+  entry_id: number;
+  provider: string;
+  provider_label: string;
+  hydrated: boolean;
+  already_local: boolean;
+  offline: boolean;
+  timed_out: boolean;
+  link_status_before: string;
+  link_status: string;
+  cached_thumb: boolean;
+  timeout_secs: number;
+  message: string;
+}
+
+export interface CloudTransferStatus {
+  written: boolean;
+  upload_confirmed: boolean;
+  provider: string;
+  provider_label: string;
+  message: string;
+}
+
+export interface CloudSnapshotFileDto {
+  path: string;
+  size_bytes: number;
+  sha256: string;
+}
+
+export interface CloudSnapshotBundleDto {
+  bundle_dir: string;
+  manifest_path?: string;
+  restore_path: string;
+  created_at: string;
+  vault_name: string;
+  provider: string;
+  provider_label: string;
+  files: CloudSnapshotFileDto[];
+  total_bytes: number;
+  transfer: CloudTransferStatus;
+}
+
+export interface CloudSnapshotBackupDto extends CloudSnapshotBundleDto {
+  manifest_path: string;
+  backup_root: string;
+}
+
+export interface CloudSnapshotListDto {
+  folder: string;
+  backup_root: string;
+  count: number;
+  bundles: CloudSnapshotBundleDto[];
+}
+
+export interface DeletionReviewEntryDto {
+  entry_id: number;
+  title: string;
+  filename: string;
+  rel_path: string;
+  original_path?: string | null;
+  size_bytes: number;
+  link_status: string;
+  ext: string;
+}
+
+export interface DeletionReviewDto {
+  id: number;
+  root_id: number | null;
+  reason: string;
+  status: string;
+  created_at: string;
+  entries: DeletionReviewEntryDto[];
 }
 
 export interface ScanJobStatusDto {

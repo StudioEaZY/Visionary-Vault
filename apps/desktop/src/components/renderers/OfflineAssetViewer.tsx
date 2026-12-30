@@ -1,6 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { ChevronLeft, ChevronRight, ExternalLink, Layers, Pause, Play } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  CloudDownload,
+  ExternalLink,
+  Layers,
+  Pause,
+  Play,
+  RefreshCw,
+} from 'lucide-react';
 import {
   ColorPicker,
   PraxisBadge,
@@ -17,6 +26,8 @@ import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type EntryDetailDto } from '../../transport';
 import { formatBytes, sharedStyles } from '../../styles/shared';
 import { usePaletteSwatchMenu } from '../../hooks/usePaletteSwatchMenu';
+import { useManagedMediaRef } from '../../media/playbackCoordinator';
+import { useVaultStore } from '../../store/vaultStore';
 import { OdtViewer, RtfViewer } from './RichTextViewer';
 
 const styles = stylex.create({
@@ -223,10 +234,97 @@ interface PsdLayerInfo {
   canvas?: HTMLCanvasElement;
 }
 
+const CloudOfflineCard: React.FC<{ detail: EntryDetailDto }> = ({ detail }) => {
+  const hydrateCloudEntry = useVaultStore((s) => s.hydrateCloudEntry);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [previewOk, setPreviewOk] = useState(true);
+  const provider = detail.cloud_provider ?? 'Cloud storage';
+  const thumbUrl = vaultTransport.resolveThumbUrl(detail.id);
+
+  useEffect(() => {
+    setMessage(null);
+    setPreviewOk(true);
+  }, [detail.id]);
+
+  const hydrate = async () => {
+    setBusy(true);
+    setMessage(null);
+    const result = await hydrateCloudEntry(detail.id);
+    if (result && !result.hydrated) {
+      setMessage(result.message);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <PraxisSurface variant="panel" padding="lg">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', maxWidth: 620 }}>
+          <PraxisBadge label={`CLOUD ONLY · ${provider.toUpperCase()}`} variant="warning" />
+          {previewOk && (
+            <img
+              src={thumbUrl}
+              alt={`Cached preview of ${detail.filename}`}
+              draggable={false}
+              onError={() => setPreviewOk(false)}
+              style={{
+                maxWidth: '100%',
+                maxHeight: 280,
+                objectFit: 'contain',
+                borderRadius: 8,
+                border: `1px solid ${praxisVars.borderSubtle}`,
+              }}
+            />
+          )}
+          <PraxisText size="md" weight="semibold">
+            {detail.filename}
+          </PraxisText>
+          <div style={{ textAlign: 'center' }}>
+            <PraxisText size="sm" color="secondary">
+              {detail.link_status === 'cloud_offline'
+                ? `This file is stored online only in ${provider}. Scanning never downloads cloud files automatically.`
+                : `${provider} is preparing this file.`}
+            </PraxisText>
+          </div>
+          <div style={{ textAlign: 'center' }}>
+            <PraxisText size="xs" color="secondary">
+              {previewOk
+                ? 'A cached preview stays available offline. Download the original to preview full quality and refresh metadata.'
+                : 'No cached preview is available yet. Download the original to preview full quality.'}
+            </PraxisText>
+          </div>
+          {message && (
+            <div style={{ textAlign: 'center' }}>
+              <PraxisText size="xs" color="secondary">
+                {message}
+              </PraxisText>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <PraxisButton
+              label={busy ? `Downloading from ${provider}...` : message ? 'Try again' : `Download from ${provider}`}
+              variant="primary"
+              icon={busy ? <RefreshCw size={14} /> : <CloudDownload size={14} />}
+              isDisabled={busy}
+              onClick={() => void hydrate()}
+            />
+            <PraxisButton
+              label="Open in OS"
+              variant="secondary"
+              onClick={() => void vaultTransport.openInOs(detail.id)}
+            />
+          </div>
+        </div>
+      </PraxisSurface>
+    </div>
+  );
+};
+
 export const OfflineAssetViewer: React.FC<{
   detail: EntryDetailDto;
   onToast?: (msg: string) => void;
-}> = ({ detail, onToast }) => {
+}> = React.memo(({ detail, onToast }) => {
   const ext = detail.ext.toLowerCase();
   const assetUrl = vaultTransport.resolveAssetUrl(detail.id);
   const isVirtual = detail.root_id === null;
@@ -295,26 +393,7 @@ export const OfflineAssetViewer: React.FC<{
   }
 
   if (detail.link_status === 'cloud_offline') {
-    return (
-      <div {...stylex.props(styles.stage)}>
-        <PraxisSurface variant="panel" padding="lg">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
-            <PraxisBadge label="CLOUD OFFLINE" variant="warning" />
-            <PraxisText size="md" weight="semibold">
-              {detail.filename}
-            </PraxisText>
-            <PraxisText size="sm" color="secondary">
-              This file is stored online only (placeholder). Open it in your OS to download and preview.
-            </PraxisText>
-            <PraxisButton
-              label="Open in OS"
-              variant="primary"
-              onClick={() => void vaultTransport.openInOs(detail.id)}
-            />
-          </div>
-        </PraxisSurface>
-      </div>
-    );
+    return <CloudOfflineCard detail={detail} />;
   }
 
   if (VIDEO_EXTS.has(ext)) {
@@ -382,7 +461,7 @@ export const OfflineAssetViewer: React.FC<{
       </PraxisSurface>
     </div>
   );
-};
+});
 
 const ColourViewer: React.FC<{
   detail: EntryDetailDto;
@@ -418,7 +497,7 @@ const ColourViewer: React.FC<{
             padding: 12,
             borderRadius: 12,
             border: `1px solid ${praxisVars.borderSubtle}`,
-            backgroundColor: 'rgba(255, 255, 255, 0.03)',
+            backgroundColor: 'var(--vvault-lightbox-panel, #1d212a)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -1147,11 +1226,11 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
   const [tab, setTab] = useState<'preview' | 'glyphs' | 'info'>('preview');
   const [glyphs, setGlyphs] = useState<number[]>([]);
   const [meta, setMeta] = useState({
-    family: '—',
-    style: '—',
-    designer: '—',
-    license: '—',
-    version: '—',
+    family: '-',
+    style: '-',
+    designer: '-',
+    license: '-',
+    version: '-',
   });
 
   useEffect(() => {
@@ -1177,7 +1256,7 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
             names?: Record<string, Record<string, string> | undefined>;
           }
         ).names;
-        const name = (key: string) => names?.[key]?.en ?? names?.[key]?.['en-US'] ?? '—';
+        const name = (key: string) => names?.[key]?.en ?? names?.[key]?.['en-US'] ?? '-';
         setMeta({
           family: name('fontFamily'),
           style: name('fontSubfamily'),
@@ -1319,7 +1398,7 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
                   ['Designer', meta.designer],
                   ['License', meta.license],
                   ['Version', meta.version],
-                  ['Glyphs', glyphCount !== null ? String(glyphCount) : '—'],
+                  ['Glyphs', glyphCount !== null ? String(glyphCount) : '-'],
                 ].map(([label, value]) => (
                   <React.Fragment key={label}>
                     <span style={{ color: praxisVars.textMuted }}>{label}</span>
@@ -1603,7 +1682,7 @@ const Mesh3DViewer: React.FC<{ assetUrl: string; ext: string; title: string }> =
               bottom: 12,
               padding: '6px 10px',
               borderRadius: 8,
-              backgroundColor: 'rgba(10, 12, 18, 0.72)',
+              backgroundColor: 'var(--vvault-lightbox-panel, #1d212a)',
               border: `1px solid ${praxisVars.borderSubtle}`,
               fontFamily: praxisVars.fontUi,
               fontSize: 10,
@@ -1626,12 +1705,14 @@ const VideoAssetViewer: React.FC<{
   filename: string;
 }> = ({ entryId, assetUrl, ext, filename }) => {
   const [failed, setFailed] = useState(false);
+  const managedVideoRef = useManagedMediaRef('lightbox', entryId);
+  const unsupportedTheora = ext === 'ogv';
 
   useEffect(() => {
     setFailed(false);
   }, [assetUrl]);
 
-  if (failed) {
+  if (unsupportedTheora || failed) {
     return (
       <div {...stylex.props(styles.stage)}>
         <PraxisSurface variant="panel" padding="lg">
@@ -1642,7 +1723,7 @@ const VideoAssetViewer: React.FC<{
             </PraxisText>
             <PraxisText size="sm" color="secondary">
               {ext === 'ogv'
-                ? 'OGV (Theora) playback is not supported in this WebView codec set.'
+                ? 'OGV (Theora) is not decoded by this WebView. The offline fallback hands the original file to your system player.'
                 : 'This video codec could not be decoded inside the built-in player.'}
             </PraxisText>
             <PraxisButton
@@ -1660,6 +1741,7 @@ const VideoAssetViewer: React.FC<{
     <div {...stylex.props(styles.stage)}>
       <video
         key={assetUrl}
+        ref={managedVideoRef}
         src={assetUrl}
         controls
         autoPlay

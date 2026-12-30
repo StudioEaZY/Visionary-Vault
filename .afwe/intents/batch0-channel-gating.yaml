@@ -1,0 +1,23 @@
+id: batch0-channel-gating
+title: Gate Dev tuning and GitHub update prereleases to the nightly channel
+statement: 'Implement Batch 0 of the approved Visionary Vault 0.5.0 Beta + Dev Nightly plan: reconcile backlog/docs, bump versions to 0.5.0/0.5.0-dev, and wire channel-aware nightly staging.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/vite.config.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - crates/vvault-core/src/handlers/settings.rs
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/Cargo.toml
+  - crates/vvault-core/Cargo.toml
+from_turns:
+- t0026
+history:
+- turn: t0026
+  ts: 2026-12-29T17:18:54Z
+  statement: 'Implement Batch 0 of the approved Visionary Vault 0.5.0 Beta + Dev Nightly plan: reconcile backlog/docs, bump versions to 0.5.0/0.5.0-dev, and wire channel-aware nightly staging.'
+created: 2026-12-29T17:18:54Z
+updated: 2026-12-29T17:18:54Z
+task: task-t0026

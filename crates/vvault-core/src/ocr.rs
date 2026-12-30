@@ -47,7 +47,7 @@ impl OcrEngine for WinRtOcrEngine {
                 _ => return Ok(String::new()),
             }
         } else {
-            match image::open(path) {
+            match crate::media::open_image_sniffed(path) {
                 Ok(img) => {
                     let target = max_edge_px.clamp(640, 3200);
                     let scaled = if img.width().max(img.height()) > target {

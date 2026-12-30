@@ -3,16 +3,22 @@ import type { DomVisualizerId } from '@awe/core';
 import { notifyAweDocumentChange } from '../awe/controllerBridge';
 import { useAppPreferences } from './preferencesStore';
 import { useConfirmStore } from './confirmStore';
+import { isOnboardingComplete, loadOnboarding } from '../onboarding/onboardingState';
 import {
   vaultTransport,
+  type CloudSnapshotBackupDto,
+  type CloudSnapshotListDto,
+  type CloudHydrationResult,
   type CustomFieldDefDto,
   type CustomFieldType,
+  type DeletionReviewDto,
   type EagleCleanupAuditDto,
   type EagleInspectionReportDto,
   type EaglePortResultDto,
   type EntryCardDto,
   type EntryDetailDto,
   type FolderTreeNodeDto,
+  type GitSyncResult,
   type GalleryVaultInfoDto,
   type GroupHeaderDto,
   type ImportPathsResultDto,
@@ -30,6 +36,8 @@ import {
   type ShadowReconcileItemDto,
   type SmartFolderDto,
   type SnapshotDiffDto,
+  type SnapshotImportResult,
+  type VaultLeaveResult,
   type StateDelta,
   type TagDetailDto,
   type TagGroupDto,
@@ -51,6 +59,15 @@ export type GroupByMode =
   | 'size'
   | 'name';
 export type TreeLineStyle = 'classic' | 'clean' | 'none';
+export type SettingsTargetTab =
+  | 'general'
+  | 'appearance'
+  | 'ai'
+  | 'language'
+  | 'shortcuts'
+  | 'workspace'
+  | 'about'
+  | 'privacy';
 
 export interface KnownVaultEntry {
   vault_dir: string;
@@ -173,7 +190,8 @@ function hasActiveFilters(f: ActiveFiltersState): boolean {
       f.maxSizeBytes !== null ||
       f.hasNote !== 'any' ||
       f.hasLinks !== 'any' ||
-      f.hasComments !== 'any',
+      f.hasComments !== 'any' ||
+      f.hasRelations !== 'any',
   );
 }
 
@@ -388,13 +406,89 @@ export interface ActiveFiltersState {
   hasNote: TriFlag;
   hasLinks: TriFlag;
   hasComments: TriFlag;
+  hasRelations: TriFlag;
   customFields: Array<{ key: string; value: string; op?: 'contains' | 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'exists' }>;
+}
+
+interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+interface ToastOptions {
+  actions?: ToastAction[];
+  durationMs?: number;
+  persistent?: boolean;
 }
 
 export interface ToastItem {
   id: string;
   message: string;
   variant: 'info' | 'success' | 'error';
+  actions?: ToastAction[];
+  durationMs?: number;
+  persistent?: boolean;
+}
+
+export interface AiBatchDescriptionItem {
+  entry_id: number;
+  title: string;
+  description: string;
+  cached?: boolean;
+  cache_source?: 'description' | 'knowledge' | string;
+  sheet?: number | null;
+  tile?: number | null;
+}
+
+export interface AiBatchDescriptionSkippedItem {
+  entry_id: number;
+  title: string;
+  reason: string;
+}
+
+export interface AiBatchDescriptionOutcome {
+  items: AiBatchDescriptionItem[];
+  skipped_items: AiBatchDescriptionSkippedItem[];
+  requested_count: number;
+  described_count: number;
+  cached_count: number;
+  sheets_sent: number;
+  estimated_tokens_used: number;
+  detail_tier: string;
+}
+
+export interface AiOrganizeTagSuggestion {
+  name: string;
+  is_new: boolean;
+}
+
+export interface AiOrganizeFolderSuggestion {
+  folder_id: string | null;
+  name: string;
+  path?: string;
+  score?: number;
+  is_new?: boolean;
+  reason?: string | null;
+}
+
+export interface AiOrganizeItem {
+  entry_id: number;
+  title: string;
+  suggested_tags: AiOrganizeTagSuggestion[];
+  suggested_folders: AiOrganizeFolderSuggestion[];
+  used_text_context?: boolean;
+  engine?: string;
+  provider_id?: string;
+  model?: string;
+}
+
+export interface AiOrganizeOutcome {
+  items: AiOrganizeItem[];
+  skipped_items: Array<{ entry_id: number; title: string; reason: string }>;
+  requested_count: number;
+  engine?: string;
+  provider_id?: string;
+  model?: string;
 }
 
 export const DEFAULT_FILTERS: ActiveFiltersState = {
@@ -412,8 +506,19 @@ export const DEFAULT_FILTERS: ActiveFiltersState = {
   hasNote: 'any',
   hasLinks: 'any',
   hasComments: 'any',
+  hasRelations: 'any',
   customFields: [],
 };
+
+function hasActiveSearchOrFilters(state: {
+  searchText: string;
+  filters: ActiveFiltersState;
+}): boolean {
+  return (
+    state.searchText.trim().length > 0 ||
+    JSON.stringify(state.filters) !== JSON.stringify(DEFAULT_FILTERS)
+  );
+}
 
 const PAGE_SIZE = 100;
 
@@ -426,6 +531,7 @@ export interface VaultStoreState {
   roots: RootDto[];
   smartFolders: SmartFolderDto[];
   relinkQueue: RelinkItemDto[];
+  deletionReviews: DeletionReviewDto[];
   folders: FolderTreeNodeDto[];
   tags: TagDetailDto[];
   tagGroups: TagGroupDto[];
@@ -483,10 +589,12 @@ export interface VaultStoreState {
   detailLoading: boolean;
 
   vaultModalOpen: boolean;
+  onboardingOpen: boolean;
   commandPaletteOpen: boolean;
   emmetModalOpen: boolean;
   emmetParentId: string | null;
   settingsModalOpen: boolean;
+  settingsRequestedTab: SettingsTargetTab | null;
   filtersModalOpen: boolean;
   manageTagsModalOpen: boolean;
   manageFoldersModalOpen: boolean;
@@ -505,17 +613,28 @@ export interface VaultStoreState {
   trashData: TrashListByPolicyDto;
   salvageData: SalvageWindowDto;
   createFolderModal: { open: boolean; parentId: string | null };
+  aiFolderSuggestionsCache: Record<string, Array<{ folder_id: string | null; name: string; is_new?: boolean }>>;
+  aiTagSuggestionsCache: Record<string, string[]>;
   toasts: ToastItem[];
 
-  addToast: (message: string, variant?: ToastItem['variant']) => void;
+  addToast: (
+    message: string,
+    variant?: ToastItem['variant'],
+    options?: ToastOptions,
+  ) => void;
   dismissToast: (id: string) => void;
   setVaultModalOpen: (open: boolean) => void;
+  setOnboardingOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setEmmetModalOpen: (open: boolean, parentId?: string | null) => void;
   setSettingsModalOpen: (open: boolean) => void;
+  openSettingsAt: (tab: SettingsTargetTab) => void;
+  setSettingsRequestedTab: (tab: SettingsTargetTab | null) => void;
   setFiltersModalOpen: (open: boolean) => void;
   setManageTagsModalOpen: (open: boolean) => void;
   setManageFoldersModalOpen: (open: boolean) => void;
+  setAiFolderSuggestionsCache: (key: string, items: Array<{ folder_id: string | null; name: string; is_new?: boolean }>) => void;
+  setAiTagSuggestionsCache: (key: string, items: string[]) => void;
   setCustomizerFolder: (folder: FolderTreeNodeDto | null) => void;
   setFolderDeleteModal: (state: {
     open: boolean;
@@ -541,6 +660,7 @@ export interface VaultStoreState {
   updateTagGroup: (groupId: string, patch: { name?: string; color?: string }) => Promise<void>;
   switchVault: (vaultDir: string) => Promise<void>;
   deleteVault: (vaultDir: string) => Promise<void>;
+  leaveVault: (options?: { purgeAppData?: boolean }) => Promise<VaultLeaveResult | null>;
   removeKnownVault: (vaultDir: string) => void;
   refreshKnownVaults: () => Promise<void>;
   renameVault: (vaultDir: string, newName: string) => Promise<void>;
@@ -560,6 +680,12 @@ export interface VaultStoreState {
   setShadowGuardOpen: (open: boolean) => void;
   setEagleModalOpen: (open: boolean, presetPath?: string) => void;
   reconcileShadows: (autoOpenModal?: boolean) => Promise<void>;
+  refreshDeletionReviews: () => Promise<void>;
+  resolveDeletionReview: (
+    reviewId: number,
+    resolution: 'restore' | 'remove',
+    confirm?: string,
+  ) => Promise<boolean>;
   resolveShadowBatch: (
     entryIds: number[],
     resolution: 'restore' | 'keep_managed' | 'trash',
@@ -625,11 +751,13 @@ export interface VaultStoreState {
   unassignAllFolders: (entryIds: number[]) => Promise<void>;
   clearTagsFromEntries: (entryIds: number[]) => Promise<void>;
   createVirtualEntry: (title: string, fileType: string, note?: string) => Promise<void>;
-  createFolder: (name: string, parentId?: string | null) => Promise<void>;
+  createFolder: (name: string, parentId?: string | null) => Promise<string | null>;
   renameFolder: (folderId: string, name: string) => Promise<void>;
   assignEntriesToFolder: (folderId: string, entryIds: number[]) => Promise<void>;
+  ensureFolderPathAndAssign: (entryIds: number[], path: string) => Promise<string | null>;
   unassignEntriesFromFolder: (folderId: string, entryIds: number[]) => Promise<void>;
   updateEntryMeta: (entryId: number, title?: string, note?: string) => Promise<void>;
+  appendNoteTexts: (updates: Array<{ entry_id: number; text: string }>) => Promise<void>;
   renameEntryOnDisk: (entryId: number, newFilename: string) => Promise<void>;
   setEntryLinks: (entryId: number, links: string[]) => Promise<void>;
   setEntryPalette: (entryId: number, colors: string[]) => Promise<void>;
@@ -691,6 +819,41 @@ export interface VaultStoreState {
     },
   ) => Promise<void>;
   deleteComment: (entryId: number, commentId: string) => Promise<void>;
+  addAnnotation: (
+    entryId: number,
+    annotation: {
+      kind: string;
+      text?: string;
+      geometry: Record<string, unknown>;
+      style?: Record<string, unknown>;
+      time_start_ms?: number | null;
+      time_end_ms?: number | null;
+      frame_index?: number | null;
+      frame_end?: number | null;
+      fps?: number | null;
+      page_index?: number | null;
+    },
+  ) => Promise<string | null>;
+  updateAnnotation: (
+    entryId: number,
+    annotationId: string,
+    patch: {
+      kind?: string;
+      text?: string;
+      geometry?: Record<string, unknown>;
+      style?: Record<string, unknown>;
+      time_start_ms?: number | null;
+      time_end_ms?: number | null;
+      clear_time_end?: boolean;
+      frame_index?: number | null;
+      frame_end?: number | null;
+      fps?: number | null;
+      page_index?: number | null;
+    },
+  ) => Promise<boolean>;
+  deleteAnnotation: (entryId: number, annotationId: string) => Promise<void>;
+  extractExternalMetadata: (entryId: number) => Promise<boolean>;
+  hydrateCloudEntry: (entryId: number) => Promise<CloudHydrationResult | null>;
   createTag: (name: string, groupId?: string | null, color?: string | null) => Promise<void>;
   updateTag: (
     tagId: number,
@@ -713,6 +876,14 @@ export interface VaultStoreState {
     imageExt?: string | null,
   ) => Promise<void>;
   aiDescribeEntry: (entryId: number, force?: boolean) => Promise<string | null>;
+  aiBatchDescribe: (
+    entryIds: number[],
+    options?: {
+      detailTier?: 'fast_4x4' | 'detailed_2x2' | 'deep_1x1';
+      force?: boolean;
+    },
+  ) => Promise<AiBatchDescriptionOutcome>;
+  aiOrganizeEntries: (entryIds: number[]) => Promise<AiOrganizeOutcome>;
   aiSuggestTags: (entryId: number) => Promise<string[]>;
   aiSuggestFolders: (entryId: number) => Promise<Array<{
     folder_id: string | null;
@@ -735,8 +906,19 @@ export interface VaultStoreState {
   ) => Promise<void>;
   reorderFolders: (parentId: string | null, orderedIds: string[]) => Promise<void>;
   exportSnapshot: (format: 'jsonl' | 'turtle') => Promise<string | null>;
-  importSnapshot: (format: 'jsonl' | 'turtle', inPath: string) => Promise<void>;
+  importSnapshot: (
+    format: 'jsonl' | 'turtle',
+    inPath: string,
+    options?: { mode?: 'merge' | 'replace'; dryRun?: boolean },
+  ) => Promise<SnapshotImportResult | null>;
   checkSnapshotDiff: () => Promise<SnapshotDiffDto | null>;
+  gitSyncSnapshot: (options: {
+    repoDir: string;
+    remoteUrl?: string;
+    message?: string;
+  }) => Promise<GitSyncResult | null>;
+  backupSnapshotToCloud: (folder: string) => Promise<CloudSnapshotBackupDto | null>;
+  listCloudSnapshots: (folder: string) => Promise<CloudSnapshotListDto | null>;
   runDotOp: (op: string, params?: Record<string, unknown>) => Promise<unknown>;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
@@ -784,6 +966,7 @@ function buildSearchParams(
     has_note: filters.hasNote === 'any' ? null : filters.hasNote,
     has_links: filters.hasLinks === 'any' ? null : filters.hasLinks,
     has_comments: filters.hasComments === 'any' ? null : filters.hasComments,
+    has_relations: filters.hasRelations === 'any' ? null : filters.hasRelations,
     custom_fields: filters.customFields.length > 0 ? filters.customFields : null,
     special_view:
       activeView === 'uncategorized' || activeView === 'untagged' ? activeView : null,
@@ -861,6 +1044,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   roots: [],
   smartFolders: [],
   relinkQueue: [],
+  deletionReviews: [],
   folders: [],
   tags: [],
   tagGroups: [],
@@ -945,10 +1129,12 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   detailLoading: false,
 
   vaultModalOpen: false,
+  onboardingOpen: !isOnboardingComplete(loadOnboarding()),
   commandPaletteOpen: false,
   emmetModalOpen: false,
   emmetParentId: null,
   settingsModalOpen: false,
+  settingsRequestedTab: null,
   filtersModalOpen: false,
   manageTagsModalOpen: false,
   manageFoldersModalOpen: false,
@@ -980,14 +1166,15 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   trashData: { entries: [], folders: [] },
   salvageData: { total_count: 0, window: [] },
   createFolderModal: { open: false, parentId: null },
+  aiFolderSuggestionsCache: {},
+  aiTagSuggestionsCache: {},
   toasts: [],
 
-  addToast: (message, variant = 'info') => {
+  addToast: (message, variant = 'info', options = {}) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, message, variant }] }));
-    setTimeout(() => {
-      get().dismissToast(id);
-    }, 3600);
+    set((s) => ({
+      toasts: [...s.toasts.slice(-4), { id, message, variant, ...options }],
+    }));
   },
 
   dismissToast: (id) => {
@@ -995,13 +1182,20 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   },
 
   setVaultModalOpen: (open) => set({ vaultModalOpen: open }),
+  setOnboardingOpen: (open) => set({ onboardingOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setEmmetModalOpen: (open, parentId = null) =>
     set({ emmetModalOpen: open, emmetParentId: open ? parentId : null }),
   setSettingsModalOpen: (open) => set({ settingsModalOpen: open }),
+  openSettingsAt: (tab) => set({ settingsRequestedTab: tab, settingsModalOpen: true }),
+  setSettingsRequestedTab: (tab) => set({ settingsRequestedTab: tab }),
   setFiltersModalOpen: (open) => set({ filtersModalOpen: open }),
   setManageTagsModalOpen: (open) => set({ manageTagsModalOpen: open }),
   setManageFoldersModalOpen: (open) => set({ manageFoldersModalOpen: open }),
+  setAiFolderSuggestionsCache: (key, items) =>
+    set((s) => ({ aiFolderSuggestionsCache: { ...s.aiFolderSuggestionsCache, [key]: items } })),
+  setAiTagSuggestionsCache: (key, items) =>
+    set((s) => ({ aiTagSuggestionsCache: { ...s.aiTagSuggestionsCache, [key]: items } })),
   setCustomizerFolder: (customizerFolder) => set({ customizerFolder }),
   setFolderDeleteModal: (folderDeleteModal) =>
     set({
@@ -1133,6 +1327,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       let gallery: GalleryVaultInfoDto | undefined;
       let autoGalleryCreated = false;
       let missingLastVault: string | null = null;
+      const onboarding = loadOnboarding();
+      const allowGallerySeed =
+        (onboarding.galleryComplete && !onboarding.gallerySkipped) ||
+        hasSeededGalleryVault();
 
       // Auto-reopen the last vault, then fall back to the default Gallery Vault.
       if (!stats.vault_open) {
@@ -1166,7 +1364,11 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           gallery = discovered?.gallery_vault;
         }
 
-        if (!openedLast && gallery && (gallery.exists || gallery.roots.length > 0)) {
+        if (
+          !openedLast &&
+          gallery &&
+          (gallery.exists || (allowGallerySeed && gallery.roots.length > 0))
+        ) {
           try {
             if (gallery.exists) {
               await vaultTransport.dispatch('vault.open', { vault_dir: gallery.vault_dir });
@@ -1301,7 +1503,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         if (missingLastVault) {
           set({ vaultModalOpen: true });
           get().addToast(
-            `Last vault not found at ${missingLastVault} — relocate or select a vault.`,
+            `Last vault not found at ${missingLastVault}. Relocate or select a vault.`,
             'error',
           );
         }
@@ -1318,7 +1520,12 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         }
         const backgroundGallery = backgroundDiscover?.gallery_vault;
 
-        if (!hasSeededGalleryVault() && backgroundGallery && backgroundGallery.roots.length > 0) {
+        if (
+          !hasSeededGalleryVault() &&
+          allowGallerySeed &&
+          backgroundGallery &&
+          backgroundGallery.roots.length > 0
+        ) {
           try {
             await vaultTransport.dispatch('vault.provision_gallery', {
               vault_dir: backgroundGallery.vault_dir,
@@ -1390,6 +1597,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         }));
         if (curStats?.vault_open) {
           void get().reconcileShadows(true);
+          void get().refreshDeletionReviews();
         }
 
         const activeGallery = backgroundDiscover?.gallery_vault;
@@ -1547,6 +1755,36 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           searchRefining: shouldProgressiveSemantic,
         };
       });
+
+      if (reset && alignedOffset === 0) {
+        const after = get();
+        if (after.selectedIds.length > 0 && after.totalCount > 0) {
+          const cards = Object.values(after.cardsByIndex);
+          const visibleIds = new Set(cards.map((card) => card.id));
+          const anySelectionVisible = after.selectedIds.some((id) => visibleIds.has(id));
+          const allResultsLoaded = cards.length >= after.totalCount;
+          if (!anySelectionVisible && allResultsLoaded && hasActiveSearchOrFilters(after)) {
+            const anchor = Math.max(
+              0,
+              Math.min(after.totalCount - 1, after.lastClickedIndex ?? 0),
+            );
+            let nearest: { index: number; id: number } | null = null;
+            for (const [indexKey, card] of Object.entries(after.cardsByIndex)) {
+              const index = Number(indexKey);
+              if (
+                !nearest ||
+                Math.abs(index - anchor) < Math.abs(nearest.index - anchor)
+              ) {
+                nearest = { index, id: card.id };
+              }
+            }
+            if (nearest) {
+              set({ selectedIds: [nearest.id], lastClickedIndex: nearest.index });
+              void get().loadEntryDetail(nearest.id);
+            }
+          }
+        }
+      }
 
       if (shouldProgressiveSemantic) {
         const semParams = buildSearchParams(get(), 0, nextSeq);
@@ -1858,6 +2096,44 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
+  leaveVault: async (options = {}) => {
+    const currentDir = get().vaultInfo?.vault_dir ?? null;
+    set({ busy: true });
+    try {
+      const outcome = await vaultTransport.dispatch<VaultLeaveResult>('vault.leave', {
+        ...(currentDir ? { vault_dir: currentDir } : {}),
+        purge_app_data: options.purgeAppData ?? true,
+        confirm: 'LEAVE',
+      });
+      if (currentDir) get().removeKnownVault(currentDir);
+      set({
+        stats: null,
+        vaultInfo: null,
+        roots: [],
+        folders: [],
+        tags: [],
+        tagGroups: [],
+        cardsByIndex: {},
+        loadedPages: {},
+        loadingPages: {},
+        totalCount: 0,
+        selectedIds: [],
+        selectedDetail: null,
+        lightboxEntryId: null,
+        lightboxDetail: null,
+        settingsModalOpen: false,
+        busy: false,
+      });
+      await get().bootstrap();
+      get().addToast(`Goodbye bundle saved to ${outcome.payload.goodbye_dir}`, 'success');
+      return outcome.payload;
+    } catch (err) {
+      set({ busy: false });
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
   removeKnownVault: (vaultDir) => {
     const key = normalizePathKey(vaultDir);
     const next = get().knownVaults.filter((v) => normalizePathKey(v.vault_dir) !== key);
@@ -2026,7 +2302,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       });
       await get().bootstrap();
       get().addToast(
-        `Ghost Preview active for "${report.library_name}" (${report.total_assets} assets — read-only)`,
+        `Ghost Preview active for "${report.library_name}" (${report.total_assets} assets, read-only)`,
         'info',
       );
     } catch (err) {
@@ -2160,6 +2436,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       });
       await get().refreshSidebarData();
       await get().fetchWindow(0, true);
+      await get().refreshDeletionReviews();
       set({ scanProgress: { ...finalStatus, running: false } });
 
       const added = (finalStatus.inserted ?? 0) + (finalStatus.updated ?? 0);
@@ -2192,6 +2469,50 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       }
     } catch {
       // ignore if unsupported or vault closed
+    }
+  },
+
+  refreshDeletionReviews: async () => {
+    if (!get().stats?.vault_open) {
+      if (get().deletionReviews.length > 0) set({ deletionReviews: [] });
+      return;
+    }
+    try {
+      const reviews = await vaultTransport.query<DeletionReviewDto[]>(
+        'entry.pending_deletion_reviews',
+      );
+      set({ deletionReviews: reviews ?? [] });
+    } catch {
+      // Review queries should never block normal browsing.
+    }
+  },
+
+  resolveDeletionReview: async (reviewId, resolution, confirm) => {
+    try {
+      const outcome = await vaultTransport.dispatch<{
+        resolution: string;
+        entries_kept?: number;
+        moved_to_trash?: number;
+      }>('entry.resolve_deletion_review', {
+        review_id: reviewId,
+        resolution,
+        ...(confirm ? { confirm } : {}),
+      });
+      await get().applyDelta(outcome.delta);
+      await get().refreshDeletionReviews();
+      await get().fetchWindow(0, true);
+      await get().refreshSidebarData(true);
+      const payload = outcome.payload;
+      get().addToast(
+        resolution === 'restore'
+          ? `Kept ${payload.entries_kept ?? 0} missing record(s) for relinking`
+          : `Moved ${payload.moved_to_trash ?? 0} missing record(s) to Trash`,
+        'success',
+      );
+      return true;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return false;
     }
   },
 
@@ -2364,14 +2685,18 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
 
   createFolder: async (name, parentId = null) => {
     try {
-      const outcome = await vaultTransport.dispatch('folder.create', {
+      const outcome = await vaultTransport.dispatch<{ folder_id?: string }>('folder.create', {
         name,
         parent_id: parentId,
       });
       await get().applyDelta(outcome.delta);
-      get().addToast(`Created folder "${name}"`, 'success');
+      get().addToast(`Created folder "${name}"`, 'success', {
+        actions: [{ label: 'Undo', onClick: () => void get().undo() }],
+      });
+      return typeof outcome.payload.folder_id === 'string' ? outcome.payload.folder_id : null;
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
     }
   },
 
@@ -2429,6 +2754,31 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
+  ensureFolderPathAndAssign: async (entryIds, path) => {
+    const clean = path.trim();
+    if (!clean) return null;
+    try {
+      const outcome = await vaultTransport.dispatch<{ folder_id?: string }>(
+        'folder.ensure_path',
+        {
+          path: clean,
+          entry_ids: entryIds,
+        },
+      );
+      get().notifyDocumentEdit();
+      await get().applyDelta(outcome.delta);
+      if (get().activeView === 'folder') await get().fetchWindow(0, true);
+      get().addToast(
+        `Assigned ${entryIds.length} item(s) to ${clean}`,
+        'success',
+      );
+      return typeof outcome.payload.folder_id === 'string' ? outcome.payload.folder_id : null;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
   unassignEntriesFromFolder: async (folderId, entryIds) => {
     try {
       const outcome = await vaultTransport.dispatch('folder.unassign_entries', {
@@ -2480,8 +2830,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     if (paths.length === 0) return null;
     try {
       set({ busy: true });
+      const policy = useAppPreferences.getState().preferences.dropPolicy;
       const outcome = await vaultTransport.dispatch<ImportPathsResultDto>('vault.import_paths', {
         paths,
+        policy,
       });
       const payload = outcome.payload;
       const scanErrors: string[] = [];
@@ -2561,6 +2913,36 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       get().notifyDocumentEdit();
       await get().applyDelta(outcome.delta);
       get().addToast('Saved metadata', 'success');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  appendNoteTexts: async (updates) => {
+    if (updates.length === 0) return;
+    try {
+      const res = await vaultTransport.query<{ details?: EntryDetailDto[] }>(
+        'entry.get_details_batch',
+        { entry_ids: updates.map((update) => update.entry_id) },
+      );
+      const notes = new Map<number, string>();
+      for (const detail of res.details ?? []) notes.set(detail.id, detail.note ?? '');
+      let applied = 0;
+      for (const update of updates) {
+        const text = update.text.trim();
+        const current = notes.get(update.entry_id);
+        if (!text || current === undefined) continue;
+        const next = current.trim() ? `${current}\n\n${text}` : text;
+        const outcome = await vaultTransport.dispatch('entry.update_meta', {
+          entry_id: update.entry_id,
+          title: null,
+          note: next,
+        });
+        get().notifyDocumentEdit();
+        await get().applyDelta(outcome.delta);
+        applied += 1;
+      }
+      get().addToast(`Appended ${applied} description(s) to notes`, 'success');
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -3047,6 +3429,106 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
+  addAnnotation: async (entryId, annotation) => {
+    try {
+      const outcome = await vaultTransport.dispatch<{ annotation_id?: string }>(
+        'entry.add_annotation',
+        {
+          entry_id: entryId,
+          ...annotation,
+        },
+      );
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+      return typeof outcome.payload.annotation_id === 'string'
+        ? outcome.payload.annotation_id
+        : null;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  updateAnnotation: async (entryId, annotationId, patch) => {
+    try {
+      const outcome = await vaultTransport.dispatch('entry.update_annotation', {
+        entry_id: entryId,
+        annotation_id: annotationId,
+        ...patch,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+      return true;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return false;
+    }
+  },
+
+  deleteAnnotation: async (entryId, annotationId) => {
+    try {
+      const outcome = await vaultTransport.dispatch('entry.delete_annotation', {
+        entry_id: entryId,
+        annotation_id: annotationId,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  },
+
+  extractExternalMetadata: async (entryId) => {
+    try {
+      const outcome = await vaultTransport.dispatch('entry.extract_external_metadata', {
+        entry_id: entryId,
+      });
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+      get().addToast('Refreshed EXIF/XMP metadata', 'success');
+      return true;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return false;
+    }
+  },
+
+  hydrateCloudEntry: async (entryId) => {
+    try {
+      const outcome = await vaultTransport.dispatch<CloudHydrationResult>(
+        'entry.hydrate_cloud',
+        { entry_id: entryId },
+      );
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+      if (outcome.payload.hydrated) {
+        set((state) => {
+          const cardsByIndex = { ...state.cardsByIndex };
+          for (const key of Object.keys(cardsByIndex)) {
+            const index = Number(key);
+            const card = cardsByIndex[index];
+            if (card && card.id === entryId) {
+              cardsByIndex[index] = { ...card, link_status: 'ok' };
+            }
+          }
+          return { cardsByIndex };
+        });
+        get().addToast(
+          outcome.payload.already_local
+            ? `${outcome.payload.provider_label} file is already available locally`
+            : `Downloaded from ${outcome.payload.provider_label}`,
+          'success',
+        );
+      } else {
+        get().addToast(outcome.payload.message, outcome.payload.timed_out ? 'info' : 'error');
+      }
+      return outcome.payload;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
   createTag: async (name, groupId = null, color = null) => {
     try {
       await vaultTransport.dispatch('tag.create', {
@@ -3312,6 +3794,68 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
+  aiBatchDescribe: async (entryIds, options = {}) => {
+    const empty: AiBatchDescriptionOutcome = {
+      items: [],
+      skipped_items: [],
+      requested_count: entryIds.length,
+      described_count: 0,
+      cached_count: 0,
+      sheets_sent: 0,
+      estimated_tokens_used: 0,
+      detail_tier: options.detailTier ?? 'detailed_2x2',
+    };
+    if (entryIds.length === 0) return empty;
+    try {
+      const res = await vaultTransport.query<AiBatchDescriptionOutcome>('ai.describe_batch', {
+        entry_ids: entryIds,
+        detail_tier: options.detailTier ?? 'detailed_2x2',
+        ...(options.force ? { force: true } : {}),
+      });
+      const items = res.items ?? [];
+      const matched = items.find((item) => get().selectedDetail?.id === item.entry_id);
+      if (matched) {
+        set((s) => ({
+          selectedDetail: s.selectedDetail
+            ? { ...s.selectedDetail, ai_description: matched.description }
+            : null,
+        }));
+      }
+      return {
+        ...empty,
+        ...res,
+        items,
+        skipped_items: res.skipped_items ?? [],
+      };
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return empty;
+    }
+  },
+
+  aiOrganizeEntries: async (entryIds) => {
+    const empty: AiOrganizeOutcome = {
+      items: [],
+      skipped_items: [],
+      requested_count: entryIds.length,
+    };
+    if (entryIds.length === 0) return empty;
+    try {
+      const res = await vaultTransport.query<AiOrganizeOutcome>('ai.organize_batch', {
+        entry_ids: entryIds,
+      });
+      return {
+        ...empty,
+        ...res,
+        items: res.items ?? [],
+        skipped_items: res.skipped_items ?? [],
+      };
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return empty;
+    }
+  },
+
   aiSuggestTags: async (entryId) => {
     try {
       const res = await vaultTransport.query<{ suggested_tags: string[] }>('ai.suggest_tags', {
@@ -3357,20 +3901,81 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  importSnapshot: async (format, inPath) => {
+  importSnapshot: async (format, inPath, options = {}) => {
     try {
-      const outcome = await vaultTransport.dispatch('snapshot.import', { format, in_path: inPath });
-      await get().applyDelta(outcome.delta);
-      await get().fetchWindow(0, true);
-      get().addToast(`Imported ${format.toUpperCase()} snapshot`, 'success');
+      const dryRun = Boolean(options.dryRun);
+      const outcome = await vaultTransport.dispatch<SnapshotImportResult>('snapshot.import', {
+        format,
+        in_path: inPath,
+        mode: options.mode ?? 'merge',
+        ...(dryRun ? { dry_run: true } : {}),
+      });
+      if (!dryRun) {
+        await get().applyDelta(outcome.delta);
+        await Promise.all([get().fetchWindow(0, true), get().refreshSidebarData(true)]);
+        get().addToast(
+          `Imported ${format.toUpperCase()} snapshot (${options.mode ?? 'merge'})`,
+          'success',
+        );
+      }
+      return outcome.payload ?? null;
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
     }
   },
 
   checkSnapshotDiff: async () => {
     try {
       return await vaultTransport.query<SnapshotDiffDto>('snapshot.diff');
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  gitSyncSnapshot: async (options) => {
+    try {
+      const outcome = await vaultTransport.dispatch<GitSyncResult>('snapshot.git_sync', {
+        repo_dir: options.repoDir,
+        ...(options.remoteUrl ? { remote_url: options.remoteUrl } : {}),
+        ...(options.message ? { message: options.message } : {}),
+      });
+      get().addToast(
+        outcome.payload.committed
+          ? `Git snapshot committed${outcome.payload.pushed ? ' and pushed' : ''} on ${outcome.payload.branch}`
+          : 'Git snapshot is up to date',
+        'success',
+      );
+      return outcome.payload;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  backupSnapshotToCloud: async (folder) => {
+    try {
+      const outcome = await vaultTransport.dispatch<CloudSnapshotBackupDto>(
+        'snapshot.cloud_backup',
+        { folder },
+      );
+      get().addToast(
+        `Snapshot written to ${outcome.payload.provider_label}; upload timing is controlled by the sync client`,
+        'success',
+      );
+      return outcome.payload;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  listCloudSnapshots: async (folder) => {
+    try {
+      return await vaultTransport.query<CloudSnapshotListDto>('snapshot.cloud_bundles', {
+        folder,
+      });
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       return null;

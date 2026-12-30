@@ -1,16 +1,17 @@
 {
   "name": "@vvault/desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.5.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite --port=1420",
     "build": "vite build",
+    "build:nightly-web": "vite build --mode nightly",
     "preview": "vite preview --port=4173",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
-    "build:nightly": "tauri build --config src-tauri/tauri.dev.conf.json -- --profile nightly"
+    "build:nightly": "tauri build --config src-tauri/tauri.dev.conf.json --features nightly -- --profile nightly"
   },
   "dependencies": {
     "@astryxdesign/core": "^0.7.17",

@@ -5,7 +5,6 @@ import {
   ClipboardPaste,
   Copy,
   CopyPlus,
-  Download,
   ExternalLink,
   FolderInput,
   FolderOpen,
@@ -68,8 +67,8 @@ import {
   revealSelected,
 } from '../clipboard/clipboardActions';
 import { useClipboardStore } from '../clipboard/clipboardStore';
-import { exportEntries } from '../actions/exportEntries';
 import { useVaultStore } from '../store/vaultStore';
+import { useI18n } from '../i18n/i18nStore';
 import { sharedStyles } from '../styles/shared';
 
 const styles = stylex.create({
@@ -138,12 +137,16 @@ const styles = stylex.create({
 });
 
 export const GalleryPanel: React.FC = () => {
+  const { t } = useI18n();
   const connected = useVaultStore((s) => s.connected);
   const connectionError = useVaultStore((s) => s.connectionError);
   const stats = useVaultStore((s) => s.stats);
   const activeView = useVaultStore((s) => s.activeView);
   const scanProgress = useVaultStore((s) => s.scanProgress);
   const displayMode = useVaultStore((s) => s.displayMode);
+  const sortField = useVaultStore((s) => s.sortField);
+  const sortOrder = useVaultStore((s) => s.sortOrder);
+  const selectedDetail = useVaultStore((s) => s.selectedDetail);
   const groupBy = useVaultStore((s) => s.groupBy);
   const groupHeaders = useVaultStore((s) => s.groupHeaders);
   const reverseImageFilter = useVaultStore((s) => s.reverseImageFilter);
@@ -362,27 +365,37 @@ export const GalleryPanel: React.FC = () => {
     const card = Object.values(cardsByIndex).find((c) => c.id === ctxMenu.entryId);
     const out: VaultQuickAction[] = [
       {
-        id: 'lightbox',
-        label: 'Inspect in Lightbox',
-        icon: <Maximize2 size={14} />,
-        onClick: () => openLightbox(ctxMenu.entryId),
-      },
-      {
         id: 'copy',
-        label: 'Copy Filename',
+        label: t('menu.copy'),
         icon: <Copy size={14} />,
         onClick: () => {
-          if (card) {
-            void navigator.clipboard.writeText(`${card.title}.${card.ext}`);
-            addToast(`Copied "${card.title}.${card.ext}"`, 'info');
-          }
+          useClipboardStore.getState().setPayload({
+            kind: 'entries',
+            mode: 'copy',
+            entryIds: targetEntryIds,
+            sourceFolderId: null,
+          });
+          addToast(`Copied ${targetEntryIds.length} item(s)`, 'info');
+        },
+      },
+      {
+        id: 'rename',
+        label: t('menu.rename'),
+        icon: <Pencil size={14} />,
+        disabled: targetEntryIds.length > 1,
+        onClick: () => {
+          setRenameDialog({
+            open: true,
+            entryId: ctxMenu.entryId,
+            filename: card ? `${card.title}.${card.ext}` : '',
+          });
         },
       },
     ];
     if (vaultTransport.runtimeKind === 'tauri') {
       out.push({
         id: 'reveal',
-        label: 'Reveal in Explorer',
+        label: t('menu.revealInExplorer'),
         icon: <FolderOpen size={14} />,
         onClick: () =>
           void smartRevealEntry(ctxMenu.entryId, setRevealEntryId, (msg) =>
@@ -392,7 +405,7 @@ export const GalleryPanel: React.FC = () => {
     }
     out.push({
       id: 'trash',
-      label: 'Move to Trash',
+      label: t('menu.moveToTrash'),
       icon: <Trash2 size={14} />,
       danger: true,
       onClick: () => {
@@ -400,20 +413,135 @@ export const GalleryPanel: React.FC = () => {
       },
     });
     return out;
-  }, [ctxMenu, cardsByIndex, openLightbox, addToast, softDeleteEntries, targetEntryIds]);
+  }, [ctxMenu, cardsByIndex, addToast, targetEntryIds]);
 
   const ctxMenuItems = useMemo<VaultMenuItem[]>(() => {
     if (!ctxMenu) return [];
     const card = Object.values(cardsByIndex).find((c) => c.id === ctxMenu.entryId);
+    const detail = selectedDetail?.id === ctxMenu.entryId ? selectedDetail : null;
+    const hasTags = detail ? detail.tags.length > 0 : true;
+    const hasFolders = detail ? detail.folders.length > 0 : Boolean(card?.primary_folder_id);
+    const hasSourceUrl = detail ? detail.links.some((l) => /^https?:\/\//i.test(l)) : true;
+    const hasClipboard = Boolean(useClipboardStore.getState().payload);
 
     return [
       {
-        id: 'open-lightbox',
-        label: 'Open in Lightbox',
+        id: 'lightbox',
+        label: 'Inspect in Lightbox',
         icon: <Maximize2 size={13} />,
         shortcut: 'Space',
         onClick: () => openLightbox(ctxMenu.entryId),
       },
+      { kind: 'separator', id: 'sep-org' },
+      {
+        id: 'manage-tags',
+        label: `${t('menu.manageTags')} (${targetEntryIds.length})`,
+        icon: <Tag size={13} />,
+        shortcut: 'Shift+T',
+        onClick: () => setManageTagsModalOpen(true),
+      },
+      {
+        id: 'manage-folders',
+        label: `${t('menu.manageFolders')} (${targetEntryIds.length})`,
+        icon: <FolderTree size={13} />,
+        shortcut: 'Ctrl+Shift+K',
+        onClick: () => {
+          useVaultStore.getState().setSelectionIds(targetEntryIds);
+          setManageFoldersModalOpen(true);
+        },
+      },
+      {
+        id: 'reveal-sidebar',
+        label: 'Reveal in Sidebar',
+        icon: <FolderOpen size={13} />,
+        disabled: !hasFolders,
+        onClick: () => void revealSelected(),
+      },
+      { kind: 'separator', id: 'sep-edit' },
+      {
+        id: 'cut-items',
+        label: targetEntryIds.length > 1 ? `Cut ${targetEntryIds.length} Items` : 'Cut Item',
+        icon: <Scissors size={13} />,
+        shortcut: 'Ctrl+X',
+        onClick: () => {
+          useClipboardStore.getState().setPayload({
+            kind: 'entries',
+            mode: 'cut',
+            entryIds: targetEntryIds,
+            sourceFolderId: activeView === 'folder' ? activeFolderId : null,
+          });
+          addToast(`Cut ${targetEntryIds.length} item(s)`, 'info');
+        },
+      },
+      {
+        id: 'paste-items',
+        label: 'Paste',
+        icon: <ClipboardPaste size={13} />,
+        shortcut: 'Ctrl+V',
+        disabled: !hasClipboard,
+        onClick: () => {
+          void pasteClipboard();
+        },
+      },
+      {
+        id: 'duplicate',
+        label: targetEntryIds.length > 1 ? `Duplicate ${targetEntryIds.length} Items` : 'Duplicate',
+        icon: <CopyPlus size={13} />,
+        onClick: () => {
+          void useVaultStore.getState().duplicateEntries(targetEntryIds);
+        },
+      },
+      { kind: 'separator', id: 'sep-copy' },
+      {
+        id: 'copy-filename',
+        label: 'Copy Filename',
+        icon: <Copy size={13} />,
+        onClick: () => {
+          if (card) {
+            void copyText(`${card.title}.${card.ext}`, 'Filename');
+          }
+        },
+      },
+      {
+        id: 'copy-id',
+        label: 'Copy ID',
+        icon: <Copy size={13} />,
+        onClick: () => void copyText(String(ctxMenu.entryId), 'Entry ID'),
+      },
+      {
+        id: 'copy-tags',
+        label: 'Copy Tags',
+        icon: <Tag size={13} />,
+        disabled: !hasTags,
+        onClick: () => void copySelectedTags(),
+      },
+      {
+        id: 'copy-folder-memberships',
+        label: 'Copy Folder Assignments',
+        icon: <FolderInput size={13} />,
+        disabled: !hasFolders,
+        onClick: () => void copySelectedFolders(),
+      },
+      {
+        id: 'copy-source-url',
+        label: 'Copy Source URL',
+        icon: <ExternalLink size={13} />,
+        disabled: !hasSourceUrl,
+        onClick: () => {
+          void vaultTransport
+            .query<EntryDetailDto>('entry.get_detail', { entry_id: ctxMenu.entryId })
+            .then((det) => {
+              const url = det.links.find((link) => /^https?:\/\//i.test(link));
+              if (!url) {
+                addToast('This item has no source URL', 'info');
+                return;
+              }
+              return copyText(url, 'Source URL');
+            })
+            .catch((err: unknown) => addToast(String(err), 'error'));
+        },
+      },
+      { kind: 'separator', id: 'sep-maintenance' },
       {
         id: 'find-similar',
         label: 'Find Visually Similar / Duplicates',
@@ -486,149 +614,6 @@ export const GalleryPanel: React.FC = () => {
             .catch((err) => addToast(String(err), 'error'));
         },
       },
-      {
-        id: 'manage-tags',
-        label: `Manage Tags (${targetEntryIds.length})`,
-        icon: <Tag size={13} />,
-        shortcut: 'Shift+T',
-        onClick: () => setManageTagsModalOpen(true),
-      },
-      {
-        id: 'manage-folders',
-        label: `Add / Manage Folders (${targetEntryIds.length})`,
-        icon: <FolderTree size={13} />,
-        shortcut: 'Ctrl+Shift+K',
-        onClick: () => {
-          useVaultStore.getState().setSelectionIds(targetEntryIds);
-          setManageFoldersModalOpen(true);
-        },
-      },
-      {
-        id: 'duplicate',
-        label: targetEntryIds.length > 1 ? `Duplicate ${targetEntryIds.length} Items` : 'Duplicate',
-        icon: <CopyPlus size={13} />,
-        onClick: () => {
-          void useVaultStore.getState().duplicateEntries(targetEntryIds);
-        },
-      },
-      {
-        id: 'copy-items',
-        label: targetEntryIds.length > 1 ? `Copy ${targetEntryIds.length} Items` : 'Copy Item',
-        icon: <Copy size={13} />,
-        shortcut: 'Ctrl+C',
-        onClick: () => {
-          useClipboardStore.getState().setPayload({
-            kind: 'entries',
-            mode: 'copy',
-            entryIds: targetEntryIds,
-            sourceFolderId: null,
-          });
-          addToast(`Copied ${targetEntryIds.length} item(s)`, 'info');
-        },
-      },
-      {
-        id: 'cut-items',
-        label: targetEntryIds.length > 1 ? `Cut ${targetEntryIds.length} Items` : 'Cut Item',
-        icon: <Scissors size={13} />,
-        shortcut: 'Ctrl+X',
-        onClick: () => {
-          useClipboardStore.getState().setPayload({
-            kind: 'entries',
-            mode: 'cut',
-            entryIds: targetEntryIds,
-            sourceFolderId: activeView === 'folder' ? activeFolderId : null,
-          });
-          addToast(`Cut ${targetEntryIds.length} item(s)`, 'info');
-        },
-      },
-      {
-        id: 'paste-items',
-        label: 'Paste',
-        icon: <ClipboardPaste size={13} />,
-        shortcut: 'Ctrl+V',
-        disabled: !useClipboardStore.getState().payload,
-        onClick: () => {
-          void pasteClipboard();
-        },
-      },
-      {
-        id: 'download',
-        label: targetEntryIds.length > 1 ? `Download ${targetEntryIds.length} Items` : 'Download...',
-        icon: <Download size={13} />,
-        disabled: vaultTransport.runtimeKind !== 'tauri',
-        onClick: () => {
-          const name = card ? `${card.title}.${card.ext}` : undefined;
-          void exportEntries(targetEntryIds, name);
-        },
-      },
-      {
-        id: 'copy-id',
-        label: 'Copy ID',
-        icon: <Copy size={13} />,
-        onClick: () => void copyText(String(ctxMenu.entryId), 'Entry ID'),
-      },
-      {
-        id: 'copy-tags',
-        label: 'Copy Tags',
-        icon: <Tag size={13} />,
-        onClick: () => void copySelectedTags(),
-      },
-      {
-        id: 'copy-folder-memberships',
-        label: 'Copy Folder Assignments',
-        icon: <FolderInput size={13} />,
-        onClick: () => void copySelectedFolders(),
-      },
-      {
-        id: 'reveal-sidebar',
-        label: 'Reveal in Sidebar',
-        icon: <FolderOpen size={13} />,
-        onClick: () => void revealSelected(),
-      },
-      {
-        id: 'copy-source-url',
-        label: 'Copy Source URL',
-        icon: <ExternalLink size={13} />,
-        onClick: () => {
-          void vaultTransport
-            .query<EntryDetailDto>('entry.get_detail', { entry_id: ctxMenu.entryId })
-            .then((detail) => {
-              const url = detail.links.find((link) => /^https?:\/\//i.test(link));
-              if (!url) {
-                addToast('This item has no source URL', 'info');
-                return;
-              }
-              return copyText(url, 'Source URL');
-            })
-            .catch((err: unknown) => addToast(String(err), 'error'));
-        },
-      },
-      {
-        id: 'rename',
-        label: 'Rename File on Disk...',
-        icon: <Pencil size={13} />,
-        disabled: targetEntryIds.length > 1,
-        onClick: () => {
-          setRenameDialog({
-            open: true,
-            entryId: ctxMenu.entryId,
-            filename: card ? `${card.title}.${card.ext}` : '',
-          });
-        },
-      },
-      ...(vaultTransport.runtimeKind === 'tauri'
-        ? [
-            {
-              id: 'reveal-os',
-              label: 'Reveal in Explorer',
-              icon: <ExternalLink size={13} />,
-              onClick: () =>
-                void smartRevealEntry(ctxMenu.entryId, setRevealEntryId, (msg) =>
-                  addToast(msg, 'error'),
-                ),
-            } as VaultMenuItem,
-          ]
-        : []),
       { kind: 'separator', id: 'sep-trash' },
       {
         id: 'move-trash',
@@ -896,6 +881,7 @@ export const GalleryPanel: React.FC = () => {
           return;
         }
         e.preventDefault();
+        e.stopPropagation();
         setBackgroundMenu({ x: e.clientX, y: e.clientY });
       }}
     >
@@ -1232,33 +1218,157 @@ export const GalleryPanel: React.FC = () => {
         x={backgroundMenu?.x ?? 0}
         y={backgroundMenu?.y ?? 0}
         onClose={() => setBackgroundMenu(null)}
+        quickActions={
+          useClipboardStore.getState().payload
+            ? [
+                {
+                  id: 'bg-paste-quick',
+                  label: 'Paste',
+                  icon: <ClipboardPaste size={14} />,
+                  onClick: () => void pasteClipboard(),
+                },
+              ]
+            : []
+        }
         items={[
           {
-            id: 'background-new-folder',
-            label: 'New Folder...',
-            icon: <FolderPlus size={13} />,
-            onClick: () => setEmmetModalOpen(true),
+            id: 'background-display',
+            label: `Display (${displayMode})`,
+            icon: <Maximize2 size={13} />,
+            subitems: (
+              [
+                { value: 'grid', label: 'Grid', shortcut: 'Alt+1' },
+                { value: 'landscape', label: 'Landscape', shortcut: 'Alt+4' },
+                { value: 'waterfall', label: 'Waterfall', shortcut: 'Alt+3' },
+                { value: 'river', label: 'River', shortcut: 'Alt+6' },
+                { value: 'list', label: 'List', shortcut: 'Alt+2' },
+                { value: 'justified', label: 'Justified', shortcut: 'Alt+5' },
+              ] as const
+            ).map((opt) => ({
+              id: `bg-display-${opt.value}`,
+              label: opt.label,
+              shortcut: opt.shortcut,
+              checked: displayMode === opt.value,
+              onClick: () => useVaultStore.getState().setDisplayMode(opt.value),
+            })),
           },
           {
-            id: 'background-paste',
-            label: 'Paste',
-            icon: <ClipboardPaste size={13} />,
-            disabled: !useClipboardStore.getState().payload,
-            onClick: () => void pasteClipboard(),
+            id: 'background-sort',
+            label: `Sort by (${sortField})`,
+            icon: <RefreshCw size={13} />,
+            subitems: [
+              ...(
+                [
+                  { value: 'title', label: 'Name' },
+                  { value: 'modified_at', label: 'Modified' },
+                  { value: 'created_at', label: 'Created' },
+                  { value: 'size_bytes', label: 'Size' },
+                  { value: 'random', label: 'Random' },
+                  { value: 'ext', label: 'Type' },
+                  { value: 'width', label: 'Width' },
+                ] as const
+              ).map((opt) => ({
+                id: `bg-sort-${opt.value}`,
+                label: opt.label,
+                checked: sortField === opt.value,
+                onClick: () => {
+                  const st = useVaultStore.getState();
+                  void st.setSort(opt.value, st.sortOrder);
+                },
+              })),
+              { kind: 'separator' as const, id: 'bg-sort-dir-sep' },
+              {
+                id: 'bg-sort-asc',
+                label: 'Ascending',
+                checked: sortOrder === 'asc',
+                onClick: () => {
+                  const st = useVaultStore.getState();
+                  void st.setSort(st.sortField, 'asc');
+                },
+              },
+              {
+                id: 'bg-sort-desc',
+                label: 'Descending',
+                checked: sortOrder === 'desc',
+                onClick: () => {
+                  const st = useVaultStore.getState();
+                  void st.setSort(st.sortField, 'desc');
+                },
+              },
+            ],
           },
-          { kind: 'separator', id: 'background-sep' },
+          {
+            id: 'background-group',
+            label: `Group by (${groupBy})`,
+            icon: <FolderTree size={13} />,
+            subitems: (
+              [
+                { value: 'none', label: 'None' },
+                { value: 'folder', label: 'Folder' },
+                { value: 'fileType', label: 'Type' },
+                { value: 'dateModified', label: 'Modified' },
+                { value: 'dateCreated', label: 'Created' },
+                { value: 'size', label: 'Size' },
+                { value: 'name', label: 'Name' },
+              ] as const
+            ).map((opt) => ({
+              id: `bg-group-${opt.value}`,
+              label: opt.label,
+              checked: groupBy === opt.value,
+              onClick: () => useVaultStore.getState().setGroupBy(opt.value),
+            })),
+          },
+          { kind: 'separator', id: 'background-sep-1' },
+          {
+            id: 'background-undo',
+            label: 'Undo',
+            icon: <RefreshCw size={13} />,
+            shortcut: 'Ctrl+Z',
+            onClick: () => void useVaultStore.getState().undo(),
+          },
+          {
+            id: 'background-redo',
+            label: 'Redo',
+            icon: <RefreshCw size={13} />,
+            shortcut: 'Ctrl+Y',
+            onClick: () => void useVaultStore.getState().redo(),
+          },
+          { kind: 'separator', id: 'background-sep-2' },
+          {
+            id: 'background-new-folder',
+            label: `${t('menu.newFolder')}...`,
+            icon: <FolderPlus size={13} />,
+            onClick: () => setEmmetModalOpen(true, activeFolderId),
+          },
           {
             id: 'background-select-all',
-            label: 'Select All',
+            label: t('menu.selectAll'),
             icon: <Copy size={13} />,
             shortcut: 'Ctrl+A',
             onClick: () => selectAllInGallery(),
           },
           {
-            id: 'background-refresh',
-            label: 'Refresh',
-            icon: <RefreshCw size={13} />,
-            onClick: () => void fetchWindow(0, true),
+            id: 'background-global-reindex',
+            label: `${t('menu.globalReindex')} (Shift = full rebuild)`,
+            icon: <ScanSearch size={13} />,
+            onClick: (event) => {
+              const force = Boolean(event?.shiftKey);
+              void vaultTransport
+                .dispatch<{ enqueued_count?: number }>('semantic.global_reindex', {
+                  force,
+                  include_visual_hashes: force,
+                })
+                .then((res) => {
+                  addToast(
+                    force
+                      ? `Force rebuild started in background (${res.payload.enqueued_count ?? 0} assets queued)`
+                      : `Global incremental reindexing started (${res.payload.enqueued_count ?? 0} queued)`,
+                    'success',
+                  );
+                  return fetchWindow(0, true);
+                })
+                .catch((err: unknown) => addToast(String(err), 'error'));
+            },
           },
         ]}
       />

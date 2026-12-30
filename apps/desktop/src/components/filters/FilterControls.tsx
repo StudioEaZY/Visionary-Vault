@@ -614,7 +614,7 @@ export const DimensionsFilterControl: React.FC<{
           onChange={(e) => onChange({ minWidth: e.target.value ? Number(e.target.value) : null })}
           {...stylex.props(styles.numInput)}
         />
-        <span>–</span>
+        <span>-</span>
         <input
           type="number"
           placeholder="Max"
@@ -636,7 +636,7 @@ export const DimensionsFilterControl: React.FC<{
           onChange={(e) => onChange({ minHeight: e.target.value ? Number(e.target.value) : null })}
           {...stylex.props(styles.numInput)}
         />
-        <span>–</span>
+        <span>-</span>
         <input
           type="number"
           placeholder="Max"
@@ -693,7 +693,7 @@ export const SizeFilterControl: React.FC<{
           }
           {...stylex.props(styles.numInput)}
         />
-        <span>–</span>
+        <span>-</span>
         <input
           type="number"
           placeholder={`Max (${unit})`}
@@ -717,14 +717,14 @@ export const SizeFilterControl: React.FC<{
           onClick={() => onChange({ minSizeBytes: 100 * 1024, maxSizeBytes: 1024 * 1024 })}
           {...stylex.props(styles.pillBtn)}
         >
-          Small (100K–1MB)
+          Small (100K-1MB)
         </button>
         <button
           type="button"
           onClick={() => onChange({ minSizeBytes: 1024 * 1024, maxSizeBytes: 25 * 1024 * 1024 })}
           {...stylex.props(styles.pillBtn)}
         >
-          Medium (1–25MB)
+          Medium (1-25MB)
         </button>
         <button
           type="button"
@@ -779,6 +779,17 @@ export const ContentFilterControl: React.FC<{
         ariaLabel="Has comments"
         value={filters.hasComments}
         onChange={(hasComments) => onChange({ hasComments })}
+        options={[...TRI_OPTIONS]}
+      />
+    </div>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <PraxisText size="xs" color="secondary">
+        Has Relations
+      </PraxisText>
+      <PraxisSegmented<TriFlag>
+        ariaLabel="Has relations"
+        value={filters.hasRelations}
+        onChange={(hasRelations) => onChange({ hasRelations })}
         options={[...TRI_OPTIONS]}
       />
     </div>

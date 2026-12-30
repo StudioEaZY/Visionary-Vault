@@ -1,0 +1,21 @@
+id: mass-deletion-scheduler
+title: Add optional daily Windows Task Scheduler sweep with enable/disable, Settings UI, and offboarding cleanup
+statement: 'Batch 4F: add optional off-by-default Windows Task Scheduler daily sweep for mass-deletion review, never auto-deleting, with explicit enable/disable and cleanup on vault delete or permanent leave.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/offboarding.rs
+  - crates/vvault-core/src/lib.rs
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+from_turns:
+- t0049
+history:
+- turn: t0049
+  ts: 2026-12-29T23:29:10Z
+  statement: 'Batch 4F: add optional off-by-default Windows Task Scheduler daily sweep for mass-deletion review, never auto-deleting, with explicit enable/disable and cleanup on vault delete or permanent leave.'
+created: 2026-12-29T23:29:10Z
+updated: 2026-12-29T23:35:32Z
+task: task-t0049

@@ -1,0 +1,375 @@
+id: t0047
+turn_hash: turn-174c9321c153
+alias: t0047
+epoch_id: epoch-e1a83d
+token_hash: 2fca0de5df2b95fcf0d1a925f54db8f3def8022fd5c29b355580cf7c1cdbc486
+claims:
+- path: crates/vvault-core/src/external_metadata.rs
+  claimed_at: 2026-12-29T22:53:15Z
+- path: docs/BACKLOG.md
+  base_blob: 7d41488bf315796187cc91552d566ad028b6d5f6
+  node: visionary-vault
+  claimed_at: 2026-12-29T22:53:15Z
+- path: CHANGELOG.md
+  base_blob: e152f8ea7ed4eef68cc9d44313c7f02b6a046390
+  node: visionary-vault
+  claimed_at: 2026-12-29T22:53:15Z
+- path: docs/releases/nightly-0.5.0-dev.md
+  base_blob: 3945bb938b433f70ffb18078087b0402e851ba5f
+  node: visionary-vault
+  claimed_at: 2026-12-29T22:53:15Z
+base_head: 6ce982b79d62f036ab215503268f98d66de8c430
+last_activity: 2026-12-29T23:01:13Z
+ts: 2026-12-29T22:53:14Z
+origin: human
+prompt: 'Batch 4D: add bounded EXIF/XMP extraction, background metadata jobs during scan, on-demand entry refresh, normalized storage, and entry-detail exposure.'
+prompt_hash: 68b1327d217f9566
+task: task-t0047
+targets:
+- crates/vvault-core/src/lib.rs
+- crates/vvault-core/src/messages.rs
+- crates/vvault-core/src/handlers/entries.rs
+- crates/vvault-core/src/fs_engine.rs
+scope:
+  files:
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/fs_engine.rs
+intents:
+- id: external-metadata-backend
+  action: create
+  targets:
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  title: Add bounded EXIF/XMP extraction, background jobs, refresh action, detail exposure, and Properties UI
+- id: exif-xmp-parsers
+  action: create
+  targets:
+  - crates/vvault-core/src/external_metadata.rs
+  title: Expose tested EXIF/XMP parser helpers used by the extraction pipeline
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/exif-xmp-parsers.yaml
+  - .afwe/intents/external-metadata-backend.yaml
+  - .gitattributes
+  - .github/workflows/release-matrix.yml
+  - .gitignore
+  - CHANGELOG.md
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+  - crates/vvault-core/src/external_metadata.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/messages.rs
+  - docs/BACKLOG.md
+  - docs/releases/nightly-0.5.0-dev.md
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src/panels/InspectorPanelView.tsx::InspectorPanelView
+  - apps/desktop/src/panels/InspectorPanelView.tsx::formatMetadataValue
+  - apps/desktop/src/store/vaultStore.ts::VaultStoreState
+  - apps/desktop/src/store/vaultStore.ts::useVaultStore
+  - apps/desktop/src/transport/types.ts::EntryDetailDto
+  - apps/desktop/src/transport/types.ts::EntryExternalMetadataDto
+  - crates/vvault-core/src/external_metadata.rs::MAX_BACKGROUND_JOBS
+  - crates/vvault-core/src/external_metadata.rs::MAX_EXIF_CHUNK_BYTES
+  - crates/vvault-core/src/external_metadata.rs::MAX_METADATA_FILE_BYTES
+  - crates/vvault-core/src/external_metadata.rs::MAX_XMP_CHUNK_BYTES
+  - crates/vvault-core/src/external_metadata.rs::TiffReader
+  - crates/vvault-core/src/external_metadata.rs::TiffReader.read_ifd
+  - crates/vvault-core/src/external_metadata.rs::TiffReader.read_u16
+  - crates/vvault-core/src/external_metadata.rs::TiffReader.read_u32
+  - crates/vvault-core/src/external_metadata.rs::TiffReader.read_value
+  - crates/vvault-core/src/external_metadata.rs::background_extract
+  - crates/vvault-core/src/external_metadata.rs::decode_xml_entities
+  - crates/vvault-core/src/external_metadata.rs::entry_file
+  - crates/vvault-core/src/external_metadata.rs::exif_key
+  - crates/vvault-core/src/external_metadata.rs::extract_entry_metadata
+  - crates/vvault-core/src/external_metadata.rs::extract_from_path
+  - crates/vvault-core/src/external_metadata.rs::normalize_exif_value
+  - crates/vvault-core/src/external_metadata.rs::parse_exif_chunk
+  - crates/vvault-core/src/external_metadata.rs::parse_xmp_chunk
+  - crates/vvault-core/src/external_metadata.rs::persist_metadata
+  - crates/vvault-core/src/external_metadata.rs::spawn_background_metadata_worker
+  - crates/vvault-core/src/external_metadata.rs::strip_xml_tags
+  - crates/vvault-core/src/external_metadata.rs::tests
+  - crates/vvault-core/src/external_metadata.rs::tests.exif_parser_reads_common_camera_fields_and_nested_exif_ifd
+  - crates/vvault-core/src/external_metadata.rs::tests.tiff_with_exif
+  - crates/vvault-core/src/external_metadata.rs::tests.write_u16
+  - crates/vvault-core/src/external_metadata.rs::tests.write_u32
+  - crates/vvault-core/src/external_metadata.rs::tests.xmp_parser_normalizes_rdf_alt_and_bag_fields
+  - crates/vvault-core/src/external_metadata.rs::type_size
+  - crates/vvault-core/src/external_metadata.rs::xmp_tag_values
+  - crates/vvault-core/src/fs_engine.rs::scan_roots_with_progress
+  - crates/vvault-core/src/handlers/entries.rs::fetch_single_detail
+  - crates/vvault-core/src/handlers/entries.rs::handle_entry_action
+  - crates/vvault-core/src/lib.rs::external_metadata
+  - crates/vvault-core/src/messages.rs::EntryAction
+  - crates/vvault-core/src/messages.rs::op_catalog
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .github/workflows/release-matrix.yml
+  - .gitignore
+  - AGENTS.md
+  - CHANGELOG.md
+  - CONTRIBUTING.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/msix/AppxManifest.template.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src-tauri/tauri.msix.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/ai/providerPresets.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AtmosphereCanvas.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/BrainTuningLab.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/ContextualConsentModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FieldsManagerModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/FolderGridPicker.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/LocalBrainPanel.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/PaletteEyedropperModal.tsx
+  - apps/desktop/src/components/RevealTargetsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/ShortcutSettings.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/ThemeEditorPanel.tsx
+  - apps/desktop/src/components/TimelineAnnotationBar.tsx
+  - apps/desktop/src/components/ToastHost.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/WorkspaceConfirmDialogs.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/GroupedVirtualLayout.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - apps/desktop/src/components/trash/SoulReleaseEffect.tsx
+  - apps/desktop/src/components/trash/TrashOverlay.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/hooks/usePaletteSwatchMenu.tsx
+  - apps/desktop/src/keyboard/shortcuts.ts
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/media/playbackCoordinator.ts
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/confirmStore.ts
+  - apps/desktop/src/store/hoverPreviewStore.ts
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/materialExpressiveShapes.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/RelinkWorkbenchView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - apps/web-site/_headers
+  - apps/web-site/_redirects
+  - apps/web-site/app.js
+  - apps/web-site/index.html
+  - apps/web-site/privacy/index.html
+  - apps/web-site/scripts/generate-nano-assets.ps1
+  - apps/web-site/styles.css
+  - apps/web-site/terms/index.html
+  - apps/web-site/wrangler.toml
+  - crates/vvault-brain/Cargo.toml
+  - crates/vvault-brain/src/fuzzy.rs
+  - crates/vvault-brain/src/lib.rs
+  - crates/vvault-brain/src/rabitq.rs
+  - crates/vvault-brain/src/rrf.rs
+  - crates/vvault-brain/src/tuning.rs
+  - crates/vvault-brain/src/visual_hash.rs
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/embed_worker.rs
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/app_config.rs
+  - crates/vvault-core/src/app_paths.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/external_metadata.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/semantic.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/idle_scheduler.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/ocr.rs
+  - crates/vvault-core/src/offboarding.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/src/storage.rs
+  - crates/vvault-core/src/updater.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/app_config.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - crates/vvault-core/tests/offboarding.rs
+  - crates/vvault-core/tests/oklab_warmup.rs
+  - crates/vvault-core/tests/shadow_policy.rs
+  - crates/vvault-core/tests/snapshot_roundtrip.rs
+  - docs/BACKLOG.md
+  - docs/PARITY_OVERHAUL.md
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/marketing/MS_STORE_AND_PARALLAX_SITE.md
+  - docs/releases/nightly-0.5.0-dev.md
+  - docs/roadmap/better-3d-support.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - docs/roadmap/infinite-canvas-mode.md
+  - docs/roadmap/mass-deletion-and-uninstall-export.md
+  - docs/roadmap/semantic-search-small-brain.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: 'Batch 4D: EXIF/XMP extraction, background metadata jobs, and Properties UI'
+committed_at: 2026-12-29T23:01:19Z
+turn_token: afwe_tok_0ad122e9b2ad198e2d322d419a59e0b7
+post_hashes:
+  .afwe/intents/exif-xmp-parsers.yaml: 1c1b27f9909b0583
+  .afwe/intents/external-metadata-backend.yaml: f80d6f5f4658b47d
+  .gitattributes: 21316a75c1ce7711
+  .github/workflows/release-matrix.yml: 666159bea2e105f8
+  .gitignore: d46da7e80eaae6b5
+  CHANGELOG.md: 638592788c9fbf16
+  apps/desktop/src/panels/InspectorPanelView.tsx: a8c4027c8af5d476
+  apps/desktop/src/store/vaultStore.ts: 8ecf87e4917f98ec
+  apps/desktop/src/transport/types.ts: 69246c6b7b5428b9
+  crates/vvault-core/src/external_metadata.rs: 828d8fee40df6853
+  crates/vvault-core/src/fs_engine.rs: faaee149acb968d7
+  crates/vvault-core/src/handlers/entries.rs: 3f4c63a773a4587d
+  crates/vvault-core/src/lib.rs: a1cda82a2f34a8eb
+  crates/vvault-core/src/messages.rs: 707087e031957e1d
+  docs/BACKLOG.md: 32733e6d293b69e7
+  docs/releases/nightly-0.5.0-dev.md: a577db12fc707375
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

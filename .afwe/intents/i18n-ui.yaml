@@ -1,0 +1,19 @@
+id: i18n-ui
+title: Add typed locale store, validation/import-export, language settings, and localized onboarding/settings
+statement: 'Batch 5B / F7: typed i18n catalog with English fallback, persisted locale plus custom locales and overrides, locale validation/import-export, opt-in AI locale generation through the configured provider, and localization of onboarding and Settings.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/OnboardingModal.tsx
+from_turns:
+- t0055
+history:
+- turn: t0055
+  ts: 2026-12-30T07:29:31Z
+  statement: 'Batch 5B / F7: typed i18n catalog with English fallback, persisted locale plus custom locales and overrides, locale validation/import-export, opt-in AI locale generation through the configured provider, and localization of onboarding and Settings.'
+created: 2026-12-30T07:29:31Z
+updated: 2026-12-30T07:29:31Z
+task: task-t0055

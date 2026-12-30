@@ -37,12 +37,12 @@ const FRAGMENT_SHADER = `
     float radius = length(uv - center);
     float spiral = angle + (1.0 / (radius + 0.1)) * (uTime * 0.1);
     float n = noise(vec2(radius * 5.0 - uTime * 0.2, spiral * 3.0));
-    float vignette = smoothstep(0.28, 0.88, dist);
-    vec3 voidColor = vec3(0.02, 0.0, 0.04);
-    vec3 glowColor = vec3(0.16, 0.05, 0.22) * n;
-    vec3 finalColor = mix(voidColor, glowColor, 0.45);
-    float alpha = vignette * 0.72;
-    float grain = hash(uv * max(uTime, 1.0)) * 0.03;
+    float vignette = smoothstep(0.3, 0.85, dist);
+    vec3 voidColor = vec3(0.01, 0.0, 0.03);
+    vec3 glowColor = vec3(0.12, 0.04, 0.2) * n;
+    vec3 finalColor = mix(voidColor, glowColor, 0.4);
+    float alpha = vignette * 0.85;
+    float grain = hash(uv * uTime) * 0.04;
     gl_FragColor = vec4(finalColor + grain, alpha);
   }
 `;
@@ -125,18 +125,56 @@ export const TrashOverlay: React.FC = () => {
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
 
-    const render = (now: number) => {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let windowFocused = document.hasFocus();
+    const isActive = () =>
+      document.visibilityState === 'visible' && windowFocused && !reducedMotion.matches;
+
+    const draw = (now: number) => {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(uTime, (now - start) * 0.001);
       gl.uniform2f(uResolution, canvas.width, canvas.height);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+    };
+
+    const render = (now: number) => {
+      raf = 0;
+      if (!isActive()) return;
+      draw(now);
       raf = requestAnimationFrame(render);
     };
-    raf = requestAnimationFrame(render);
+
+    const syncLoop = () => {
+      if (isActive()) {
+        if (!raf) raf = requestAnimationFrame(render);
+      } else if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    const onFocus = () => {
+      windowFocused = true;
+      syncLoop();
+    };
+    const onBlur = () => {
+      windowFocused = false;
+      syncLoop();
+    };
+
+    document.addEventListener('visibilitychange', syncLoop);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    reducedMotion.addEventListener?.('change', syncLoop);
+    draw(start);
+    if (isActive()) raf = requestAnimationFrame(render);
 
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', syncLoop);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+      reducedMotion.removeEventListener?.('change', syncLoop);
       observer.disconnect();
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { ActiveViewKind } from '../store/vaultStore';
 import { vaultTransport } from '../transport';
 import { applyDrop } from './dropActions';
+import { useTrashFxStore } from '../components/trash/trashFxStore';
 
 export type DropPayload =
   | { kind: 'entries'; ids: number[]; thumbUrl?: string; title?: string }
@@ -36,10 +37,24 @@ interface ExternalDragState {
 }
 
 interface DndState {
-  drag: { payload: DropPayload; x: number; y: number; target: DropTarget | null } | null;
+  drag: {
+    payload: DropPayload;
+    x: number;
+    y: number;
+    target: DropTarget | null;
+    startX: number;
+    startY: number;
+  } | null;
   external: ExternalDragState | null;
   outboundEntries: number[] | null;
-  beginDrag: (payload: DropPayload, x: number, y: number, target: DropTarget | null) => void;
+  beginDrag: (
+    payload: DropPayload,
+    x: number,
+    y: number,
+    target: DropTarget | null,
+    startX?: number,
+    startY?: number,
+  ) => void;
   moveDrag: (x: number, y: number, target: DropTarget | null) => void;
   endDrag: () => void;
   beginExternal: (paths: string[], x: number, y: number, target: DropTarget | null) => void;
@@ -52,7 +67,17 @@ export const useDndStore = create<DndState>((set) => ({
   drag: null,
   external: null,
   outboundEntries: null,
-  beginDrag: (payload, x, y, target) => set({ drag: { payload, x, y, target } }),
+  beginDrag: (payload, x, y, target, startX, startY) =>
+    set({
+      drag: {
+        payload,
+        x,
+        y,
+        target,
+        startX: startX ?? x,
+        startY: startY ?? y,
+      },
+    }),
   moveDrag: (x, y, target) =>
     set((state) => (state.drag ? { drag: { ...state.drag, x, y, target } } : state)),
   endDrag: () => set({ drag: null }),
@@ -200,6 +225,8 @@ export function startPointerDrag(
         ev.clientX,
         ev.clientY,
         resolveDropTargetAt(ev.clientX, ev.clientY, payload),
+        startX,
+        startY,
       );
       return;
     }
@@ -232,9 +259,25 @@ export function startPointerDrag(
     const target = cancelled
       ? null
       : resolveDropTargetAt(ev.clientX, ev.clientY, payload);
+    const dragSnapshot = useDndStore.getState().drag;
     useDndStore.getState().endDrag();
     lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (target) {
+      if (
+        target.kind === 'library' &&
+        target.id === 'trash' &&
+        dragSnapshot?.payload.kind === 'entries' &&
+        dragSnapshot.payload.ids.length > 0
+      ) {
+        useTrashFxStore.getState().triggerSuck({
+          items: dragSnapshot.payload.ids.slice(0, 5).map((id) => ({
+            id: String(id),
+            src: vaultTransport.resolveThumbUrl(id),
+          })),
+          startPos: { x: dragSnapshot.startX, y: dragSnapshot.startY },
+          targetPos: { x: ev.clientX, y: ev.clientY },
+        });
+      }
       applyDrop(payload, target);
     }
   };

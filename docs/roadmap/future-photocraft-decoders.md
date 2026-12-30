@@ -1,5 +1,7 @@
 # Future Roadmap: PhotoCraft Read-Only Format Decoders & Standalone MIT Packages
 
+> **Status: Deferred beyond 0.5.0.** Tracked under Deferred in [`../BACKLOG.md`](../BACKLOG.md).
+
 **Source Upstream:** [`storytold/photocraft`](https://github.com/storytold/photocraft) — *PhotoCraft: An open-source photo editor written from scratch in pure Rust* (MIT License).
 
 ---

@@ -1,0 +1,18 @@
+id: folders-and-awe-polish
+title: Clarify folder counts and monitored-folder wording
+statement: 'Batch 3J: clarify folder counts and monitored-folder wording, move backups under Maintenance, and polish AWE stacked panel, seam, and popout bridge styles.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+from_turns:
+- t0043
+history:
+- turn: t0043
+  ts: 2026-12-29T22:21:28Z
+  statement: 'Batch 3J: clarify folder counts and monitored-folder wording, move backups under Maintenance, and polish AWE stacked panel, seam, and popout bridge styles.'
+created: 2026-12-29T22:21:28Z
+updated: 2026-12-29T22:21:28Z
+task: task-t0043

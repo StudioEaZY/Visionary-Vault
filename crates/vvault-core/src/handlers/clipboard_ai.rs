@@ -69,6 +69,66 @@ fn assign_folder_in_tx(
     Ok(())
 }
 
+/// Writes pasted URL, color, contact, HTML, Markdown, or text snippets as real files under
+/// the vault's managed `library/clipboard/<YYYY-MM>/` root so OS Reveal and drag-out work.
+fn persist_clipboard_text_file(
+    vault: &VaultDb,
+    title: &str,
+    ext: &str,
+    bytes: &[u8],
+) -> Result<(i64, String, String, String), CoreError> {
+    let clipboard_root = crate::storage::clipboard_dir(&vault.vault_dir);
+    std::fs::create_dir_all(&clipboard_root)?;
+    let canon_root = std::fs::canonicalize(&clipboard_root).unwrap_or_else(|_| clipboard_root.clone());
+    let canon_str = canon_root.to_string_lossy().to_string();
+
+    let month = crate::storage::current_month_bucket();
+    let month_dir = canon_root.join(&month);
+    std::fs::create_dir_all(&month_dir)?;
+
+    let safe_stem: String = title
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\r' | '\n' => '_',
+            c if c.is_control() => '_',
+            other => other,
+        })
+        .collect::<String>()
+        .trim()
+        .trim_matches('.')
+        .chars()
+        .take(48)
+        .collect();
+    let stem = if safe_stem.is_empty() { "pasted" } else { &safe_stem };
+    let stamp = chrono::Utc::now().format("%Y%m%d_%H%M%S_%3f").to_string();
+    let filename = format!("{stem}_{stamp}.{ext}");
+    let rel_path = format!("{month}/{filename}");
+    let file_path = month_dir.join(&filename);
+    std::fs::write(&file_path, bytes)?;
+
+    let quick_hash = compute_quick_hash_blake3(&file_path)
+        .map(|(h, _)| h)
+        .unwrap_or_else(|_| format!("clip_{stamp}"));
+
+    let now = now_iso();
+    let root_id: i64 = match vault.reader.query_row(
+        "SELECT id FROM roots WHERE abs_path = ?1",
+        params![canon_str],
+        |r| r.get(0),
+    ) {
+        Ok(id) => id,
+        Err(_) => {
+            vault.writer.execute(
+                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, mirror_folders, created_at)
+                 VALUES ('Clipboard', ?1, 0, 0, 0, ?2)",
+                params![canon_str, now],
+            )?;
+            vault.writer.last_insert_rowid()
+        }
+    };
+    Ok((root_id, rel_path, filename, quick_hash))
+}
+
 fn html_to_markdown_basic(html: &str) -> String {
     let mut s = html.to_string();
     let link_re = Regex::new(r#"(?is)<a[^>]*href=["']([^"']+)["'][^>]*>(.*?)</a>"#).unwrap();
@@ -353,12 +413,14 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                     .chars()
                     .take(60)
                     .collect::<String>();
-                let filename = "bookmark.url";
+                let url_file_body = format!("[InternetShortcut]\r\nURL={clean_text}\r\n");
+                let (root_id, rel_path, filename, quick_hash) =
+                    persist_clipboard_text_file(vault, &title, "url", url_file_body.as_bytes())?;
                 let tx = vault.writer.transaction()?;
                 tx.execute(
-                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
-                     VALUES (NULL, NULL, ?1, 'url', ?2, ?3, ?4, ?5, ?5, ?5)",
-                    params![filename, title, clean_text, clean_text.len() as i64, now],
+                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, quick_hash_blake3, created_at, modified_at, indexed_at)
+                     VALUES (?1, ?2, ?3, 'url', ?4, ?5, ?6, ?7, ?8, ?8, ?8)",
+                    params![root_id, rel_path, filename, title, clean_text, url_file_body.len() as i64, quick_hash, now],
                 )?;
                 let entry_id = tx.last_insert_rowid();
                 tx.execute(
@@ -450,12 +512,13 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                 } else {
                     format!("Palette ({} colors)", palette_colors.len())
                 };
-                let filename = format!("{title}.colour");
+                let (root_id, rel_path, filename, quick_hash) =
+                    persist_clipboard_text_file(vault, &title, "colour", clean_text.as_bytes())?;
                 let tx = vault.writer.transaction()?;
                 tx.execute(
-                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
-                     VALUES (NULL, NULL, ?1, 'colour', ?2, ?3, ?4, ?5, ?5, ?5)",
-                    params![filename, title, clean_text, clean_text.len() as i64, now],
+                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, quick_hash_blake3, created_at, modified_at, indexed_at)
+                     VALUES (?1, ?2, ?3, 'colour', ?4, ?5, ?6, ?7, ?8, ?8, ?8)",
+                    params![root_id, rel_path, filename, title, clean_text, clean_text.len() as i64, quick_hash, now],
                 )?;
                 let entry_id = tx.last_insert_rowid();
                 for (rank, hex) in palette_colors.iter().enumerate() {
@@ -489,12 +552,13 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
             // 4. Email / phone snippets become portable contact virtual entries.
             if clean_html.is_empty() && looks_like_email(&clean_text) {
                 let title = clean_text.clone();
-                let filename = format!("{title}.eml");
+                let (root_id, rel_path, filename, quick_hash) =
+                    persist_clipboard_text_file(vault, &title, "eml", clean_text.as_bytes())?;
                 let tx = vault.writer.transaction()?;
                 tx.execute(
-                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
-                     VALUES (NULL, NULL, ?1, 'eml', ?2, ?3, ?4, ?5, ?5, ?5)",
-                    params![filename, title, clean_text, clean_text.len() as i64, now],
+                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, quick_hash_blake3, created_at, modified_at, indexed_at)
+                     VALUES (?1, ?2, ?3, 'eml', ?4, ?5, ?6, ?7, ?8, ?8, ?8)",
+                    params![root_id, rel_path, filename, title, clean_text, clean_text.len() as i64, quick_hash, now],
                 )?;
                 let entry_id = tx.last_insert_rowid();
                 assign_folder_in_tx(&tx, entry_id, folder_id.as_deref())?;
@@ -524,12 +588,13 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                     clean_text.trim(),
                     clean_text.trim()
                 );
-                let filename = format!("{title}.vcf");
+                let (root_id, rel_path, filename, quick_hash) =
+                    persist_clipboard_text_file(vault, &title, "vcf", vcard.as_bytes())?;
                 let tx = vault.writer.transaction()?;
                 tx.execute(
-                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
-                     VALUES (NULL, NULL, ?1, 'vcf', ?2, ?3, ?4, ?5, ?5, ?5)",
-                    params![filename, title, vcard, vcard.len() as i64, now],
+                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, quick_hash_blake3, created_at, modified_at, indexed_at)
+                     VALUES (?1, ?2, ?3, 'vcf', ?4, ?5, ?6, ?7, ?8, ?8, ?8)",
+                    params![root_id, rel_path, filename, title, vcard, vcard.len() as i64, quick_hash, now],
                 )?;
                 let entry_id = tx.last_insert_rowid();
                 assign_folder_in_tx(&tx, entry_id, folder_id.as_deref())?;
@@ -559,13 +624,14 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
             } else {
                 "md"
             };
-            let filename = format!("{title}.{ext}");
+            let (root_id, rel_path, filename, quick_hash) =
+                persist_clipboard_text_file(vault, &title, ext, body_md.as_bytes())?;
 
             let tx = vault.writer.transaction()?;
             tx.execute(
-                "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
-                 VALUES (NULL, NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
-                params![filename, ext, title, body_md, body_md.len() as i64, now],
+                "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, quick_hash_blake3, created_at, modified_at, indexed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?9)",
+                params![root_id, rel_path, filename, ext, title, body_md, body_md.len() as i64, quick_hash, now],
             )?;
             let entry_id = tx.last_insert_rowid();
             assign_folder_in_tx(&tx, entry_id, folder_id.as_deref())?;

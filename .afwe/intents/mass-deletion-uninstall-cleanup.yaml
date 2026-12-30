@@ -1,0 +1,18 @@
+id: mass-deletion-uninstall-cleanup
+title: Add NSIS POSTUNINSTALL hook that removes mass-deletion scheduled tasks without touching vault or app data
+statement: 'Batch 4H: add Tauri NSIS POSTUNINSTALL hook to remove mass-deletion scheduled tasks while preserving all vault and app data on normal uninstall.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+from_turns:
+- t0051
+history:
+- turn: t0051
+  ts: 2026-12-29T23:47:27Z
+  statement: 'Batch 4H: add Tauri NSIS POSTUNINSTALL hook to remove mass-deletion scheduled tasks while preserving all vault and app data on normal uninstall.'
+created: 2026-12-29T23:47:27Z
+updated: 2026-12-29T23:47:27Z
+task: task-t0051

@@ -8,7 +8,6 @@ import {
   PraxisBadge,
   PraxisButton,
   PraxisProvider,
-  PraxisSurface,
   PraxisText,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
@@ -22,6 +21,10 @@ import { registerVaultCommands } from './commands/registerCommands';
 import { DragOverlay } from './components/DragOverlay';
 import { GalleryHoverPreviewHost } from './components/GalleryHoverPreview';
 import { WorkspaceConfirmDialogs } from './components/WorkspaceConfirmDialogs';
+import { MassDeletionReviewModal } from './components/MassDeletionReviewModal';
+import { PrivacyReminderBar } from './components/PrivacyReminderBar';
+import { BlackHoleSuckEffect } from './components/trash/BlackHoleSuckEffect';
+import { useTrashFxStore } from './components/trash/trashFxStore';
 import { useConfirmStore } from './store/confirmStore';
 import { applyDrop } from './dnd/dropActions';
 import {
@@ -43,6 +46,8 @@ import { useVaultStore } from './store/vaultStore';
 import { BUILT_IN_THEMES, useAppPreferences } from './store/preferencesStore';
 import { resolveShortcut, type ShortcutCommandId } from './keyboard/shortcuts';
 import { AtmosphereCanvas } from './components/AtmosphereCanvas';
+import { ToastHost } from './components/ToastHost';
+import { installPlaybackCoordinator } from './media/playbackCoordinator';
 import { copySelection, duplicateSelection, pasteClipboard } from './clipboard/clipboardActions';
 import { useClipboardStore, type FocusZone } from './clipboard/clipboardStore';
 import { vaultTransport, type CrashReportDto } from './transport';
@@ -55,9 +60,6 @@ const EagleGhostHelper = lazy(() =>
 );
 const EaglePortModal = lazy(() =>
   import('./components/EaglePortModal').then((m) => ({ default: m.EaglePortModal })),
-);
-const EmmetFolderModal = lazy(() =>
-  import('./components/EmmetFolderModal').then((m) => ({ default: m.EmmetFolderModal })),
 );
 const FiltersModal = lazy(() =>
   import('./components/FiltersModal').then((m) => ({ default: m.FiltersModal })),
@@ -84,6 +86,9 @@ const ShadowGuardModal = lazy(() =>
 );
 const VaultManagerModal = lazy(() =>
   import('./components/VaultManagerModal').then((m) => ({ default: m.VaultManagerModal })),
+);
+const OnboardingModal = lazy(() =>
+  import('./components/OnboardingModal').then((m) => ({ default: m.OnboardingModal })),
 );
 
 const AWE_PRAXIS_THEME_VARS: React.CSSProperties = {
@@ -264,13 +269,14 @@ function contrastTextForHex(hex: string): string {
 export default function App() {
   const bootstrap = useVaultStore((s) => s.bootstrap);
   const preferences = useAppPreferences((s) => s.preferences);
-  const toasts = useVaultStore((s) => s.toasts);
-  const dismissToast = useVaultStore((s) => s.dismissToast);
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
   const colorMode = useVaultStore((s) => s.colorMode);
   const aweVisualizer = useVaultStore((s) => s.aweVisualizer);
   const ghostActive = useVaultStore((s) => s.ghostMode.active);
   const vaultModalOpen = useVaultStore((s) => s.vaultModalOpen);
+  const onboardingOpen = useVaultStore((s) => s.onboardingOpen);
+  const suckEffect = useTrashFxStore((s) => s.suck);
+  const clearSuckEffect = useTrashFxStore((s) => s.clearSuck);
   const shadowGuardOpen = useVaultStore((s) => s.shadowGuardOpen);
   const eagleModalOpen = useVaultStore((s) => s.eagleModalOpen);
   const filtersModalOpen = useVaultStore((s) => s.filtersModalOpen);
@@ -288,6 +294,10 @@ export default function App() {
     y: number;
   } | null>(null);
   const [lastCrash, setLastCrash] = useState<CrashReportDto | null>(null);
+
+  useEffect(() => {
+    installPlaybackCoordinator();
+  }, []);
   const externalPathsRef = useRef<string[]>([]);
 
   const handleExternalDrop = async (paths: string[], target: DropTarget | null) => {
@@ -671,6 +681,7 @@ export default function App() {
       const confirmSt = useConfirmStore.getState();
       const modalOpen =
         st.vaultModalOpen ||
+        st.onboardingOpen ||
         st.commandPaletteOpen ||
         st.emmetModalOpen ||
         st.settingsModalOpen ||
@@ -792,6 +803,27 @@ export default function App() {
       if (typeof t.contextMenuSurface === 'string') {
         style['--vvault-context-menu-surface'] = t.contextMenuSurface;
       }
+      const isLightTheme = activeTheme.colorMode === 'light';
+      style['--vvault-lightbox-matte'] =
+        typeof t.lightboxMatte === 'string' ? t.lightboxMatte : isLightTheme ? '#e6eaf0' : '#0c0e13';
+      style['--vvault-lightbox-chrome'] =
+        typeof t.lightboxChrome === 'string' ? t.lightboxChrome : isLightTheme ? '#ffffff' : '#171a21';
+      style['--vvault-lightbox-panel'] =
+        typeof t.lightboxPanel === 'string' ? t.lightboxPanel : isLightTheme ? '#f8fafc' : '#1d212a';
+      style['--vvault-lightbox-border'] =
+        typeof t.lightboxBorder === 'string' ? t.lightboxBorder : isLightTheme ? '#b7c1cf' : '#343a47';
+      style['--vvault-lightbox-overlay-text'] =
+        typeof t.lightboxOverlayText === 'string'
+          ? t.lightboxOverlayText
+          : isLightTheme
+            ? '#17202b'
+            : '#f5f7fb';
+      style['--vvault-lightbox-annotation'] =
+        typeof t.lightboxAnnotation === 'string'
+          ? t.lightboxAnnotation
+          : isLightTheme
+            ? '#9a4d00'
+            : '#ffb347';
       if (typeof t.accentPrimary === 'string' && /^#[0-9a-fA-F]{6}$/.test(t.accentPrimary)) {
         const contrast = contrastTextForHex(t.accentPrimary);
         setVar(praxisVars.accentPrimary, t.accentPrimary);
@@ -909,21 +941,32 @@ export default function App() {
         </div>
         <Suspense fallback={null}>
           {ghostActive && <EagleGhostHelper />}
+          {onboardingOpen && <OnboardingModal />}
           {vaultModalOpen && <VaultManagerModal />}
           {shadowGuardOpen && <ShadowGuardModal />}
           {eagleModalOpen && <EaglePortModal />}
           {filtersModalOpen && <FiltersModal />}
           {manageTagsModalOpen && <ManageTagsModal />}
-          {manageFoldersModalOpen && <ManageFoldersModal />}
+          {(manageFoldersModalOpen || emmetModalOpen) && <ManageFoldersModal />}
           {commandPaletteOpen && <CommandPaletteModal />}
-          {emmetModalOpen && <EmmetFolderModal />}
           {folderDeleteOpen && <FolderDeleteModal />}
           {settingsModalOpen && <SettingsSnapshotsModal />}
           {lightboxOpen && <LightboxModal />}
         </Suspense>
+        <PrivacyReminderBar />
+        {suckEffect && (
+          <BlackHoleSuckEffect
+            key={suckEffect.token}
+            items={suckEffect.items}
+            startPos={suckEffect.startPos}
+            targetPos={suckEffect.targetPos}
+            onComplete={clearSuckEffect}
+          />
+        )}
         <DragOverlay />
         <GalleryHoverPreviewHost />
         <WorkspaceConfirmDialogs />
+        <MassDeletionReviewModal />
         <AwePanelContextMenu target={aweCtxTarget} onClose={() => setAweCtxTarget(null)} />
         {lastCrash && (
           <div {...stylex.props(styles.crashBar)}>
@@ -959,33 +1002,7 @@ export default function App() {
             />
           </div>
         )}
-        {toasts.length > 0 && (
-          <div {...stylex.props(styles.toastStack)}>
-            {toasts.map((t) => (
-              <div
-                key={t.id}
-                onClick={() => dismissToast(t.id)}
-                {...stylex.props(styles.toastHit)}
-              >
-                <PraxisSurface variant="elevated" padding="sm">
-                  <div {...stylex.props(styles.toastRow)}>
-                    <PraxisBadge
-                      label={t.variant.toUpperCase()}
-                      variant={
-                        t.variant === 'error'
-                          ? 'error'
-                          : t.variant === 'success'
-                            ? 'success'
-                            : 'info'
-                      }
-                    />
-                    <PraxisText size="sm">{t.message}</PraxisText>
-                  </div>
-                </PraxisSurface>
-              </div>
-            ))}
-          </div>
-        )}
+        <ToastHost />
       </div>
     </PraxisProvider>
   );

@@ -1,0 +1,18 @@
+id: batch0-backlog-docs
+title: Create canonical categorized backlog and release-note scaffolding
+statement: Add docs/BACKLOG.md, CHANGELOG.md, and docs/releases scaffolding; categorize all open work and record delivered items.
+status: active
+origin: human
+attaches:
+  files:
+  - README.md
+  - FEATURE_TRACKER.md
+from_turns:
+- t0026
+history:
+- turn: t0026
+  ts: 2026-12-29T17:18:54Z
+  statement: Add docs/BACKLOG.md, CHANGELOG.md, and docs/releases scaffolding; categorize all open work and record delivered items.
+created: 2026-12-29T17:18:54Z
+updated: 2026-12-29T17:18:54Z
+task: task-t0026

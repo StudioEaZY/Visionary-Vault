@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use ignore::WalkBuilder;
@@ -40,6 +40,13 @@ pub struct VaultWatcher {
 
 impl VaultWatcher {
     pub fn start(roots: &[(i64, PathBuf)]) -> Result<Self, CoreError> {
+        Self::start_with_wake(roots, None)
+    }
+
+    pub fn start_with_wake(
+        roots: &[(i64, PathBuf)],
+        wake: Option<Arc<(Mutex<u64>, Condvar)>>,
+    ) -> Result<Self, CoreError> {
         let events: Arc<Mutex<Vec<FsWatchEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_cb = Arc::clone(&events);
         let root_map: Vec<(i64, PathBuf)> = roots.to_vec();
@@ -47,6 +54,7 @@ impl VaultWatcher {
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
             if let Ok(ev) = res {
                 let kind = format!("{:?}", ev.kind);
+                let mut pushed = false;
                 if let Ok(mut guard) = events_cb.lock() {
                     for p in ev.paths {
                         let matched_root = root_map
@@ -59,6 +67,15 @@ impl VaultWatcher {
                             path: p,
                             kind: kind.clone(),
                         });
+                        pushed = true;
+                    }
+                }
+                if pushed {
+                    if let Some(ref w) = wake {
+                        if let Ok(mut seq) = w.0.lock() {
+                            *seq = seq.wrapping_add(1);
+                            w.1.notify_all();
+                        }
                     }
                 }
             }
@@ -384,10 +401,12 @@ pub fn scan_roots_with_progress(
     let mut total_relinked = 0usize;
     let mut total_missing = 0usize;
     let mut total_ignored_junk = 0usize;
+    let mut deletion_reviews_created = 0usize;
     let mut folders_dirty = false;
     let mut eagle_libs_found: Vec<String> = Vec::new();
     let mut updated_ids = Vec::new();
     let mut thumb_jobs: Vec<(i64, PathBuf, String, String)> = Vec::new();
+    let mut metadata_jobs: Vec<(i64, PathBuf, String, String)> = Vec::new();
     let mut last_emit = Instant::now()
         .checked_sub(Duration::from_millis(200))
         .unwrap_or_else(Instant::now);
@@ -405,9 +424,11 @@ pub fn scan_roots_with_progress(
             )?;
             continue;
         }
+        let cloud_provider = crate::cloud_hydration::detect_cloud_folder(&root_path)
+            .map(|provider| provider.id());
         vault.writer.execute(
-            "UPDATE roots SET status = 'ok' WHERE id = ?1",
-            params![root_id],
+            "UPDATE roots SET status = 'ok', cloud_provider = ?1 WHERE id = ?2",
+            params![cloud_provider, root_id],
         )?;
 
         let root_eagle_libs = detect_eagle_libraries_in_root(&root_path);
@@ -506,9 +527,17 @@ pub fn scan_roots_with_progress(
                     .map(system_time_to_iso)
                     .unwrap_or_else(|| modified_iso.clone());
 
-                // Skip heavy hashing if unchanged
-                if let Some((_, prev_sz, Some(prev_mt), Some(_))) = existing_by_rel.get(&rel_path) {
-                    if *prev_sz == size_bytes as i64 && *prev_mt == mtime_ms {
+                let placeholder = is_cloud_placeholder(&meta);
+
+                // Skip heavy hashing if unchanged, but recompute when a file moved between
+                // local and cloud-placeholder state so link_status and dedupe keys stay honest.
+                if let Some((_, prev_sz, Some(prev_mt), Some(prev_qh))) =
+                    existing_by_rel.get(&rel_path)
+                {
+                    if *prev_sz == size_bytes as i64
+                        && *prev_mt == mtime_ms
+                        && placeholder == prev_qh.starts_with("cloud_")
+                    {
                         return Some(ScannedFile {
                             rel_path,
                             filename,
@@ -530,7 +559,7 @@ pub fn scan_roots_with_progress(
 
                 // Skip byte-reading on unhydrated cloud placeholders (OneDrive/iCloud/Google Drive)
                 // so Gallery Vault scanning never stalls triggering network downloads.
-                if is_cloud_placeholder(&meta) {
+                if placeholder {
                     return Some(ScannedFile {
                         rel_path,
                         filename,
@@ -605,19 +634,24 @@ pub fn scan_roots_with_progress(
             scanned_files.iter().map(|s| s.rel_path.clone()).collect();
         let now = now_iso();
 
+        let mut newly_missing_ids: Vec<(i64, String)> = Vec::new();
+
         // Mark vanished entries + load missing pool for 1:1 BLAKE3 relink
         let mut missing_by_hash_size: HashMap<(String, i64), Vec<i64>> = HashMap::new();
         {
             let tx = vault.writer.transaction()?;
             for (rel, (eid, _, _, _)) in &existing_by_rel {
                 if !seen_rels.contains(rel) {
-                    tx.execute(
+                    let changed = tx.execute(
                         "UPDATE entries
                          SET link_status = 'missing',
                              original_missing_since = COALESCE(original_missing_since, ?1)
-                         WHERE id = ?2",
+                         WHERE id = ?2 AND link_status != 'missing'",
                         params![now, eid],
                     )?;
+                    if changed > 0 {
+                        newly_missing_ids.push((*eid, rel.clone()));
+                    }
                     total_missing += 1;
                 } else {
                     tx.execute(
@@ -752,7 +786,20 @@ pub fn scan_roots_with_progress(
                             );
                         }
                     }
-                    if needs_thumb_queue(&sf.ext, &vault.vault_dir, &sf.quick_hash) {
+                    let has_palette = tx
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM entry_palettes WHERE entry_id = ?1)",
+                            params![*eid],
+                            |r| r.get::<_, i64>(0),
+                        )
+                        .unwrap_or(0)
+                        != 0;
+                    if needs_media_warmup_queue(
+                        &sf.ext,
+                        &vault.vault_dir,
+                        &sf.quick_hash,
+                        has_palette,
+                    ) {
                         thumb_jobs.push((*eid, abs_file, sf.ext.clone(), sf.quick_hash.clone()));
                     }
                     updated_ids.push(*eid);
@@ -794,6 +841,12 @@ pub fn scan_roots_with_progress(
                     )?;
                     refresh_entry_fts(&tx, relink_eid)?;
                     updated_ids.push(relink_eid);
+                    metadata_jobs.push((
+                        relink_eid,
+                        abs_file.clone(),
+                        sf.ext.clone(),
+                        sf.quick_hash.clone(),
+                    ));
                     total_relinked += 1;
                     missing_by_hash_size.remove(&key);
                     total_missing = total_missing.saturating_sub(1);
@@ -849,9 +902,20 @@ pub fn scan_roots_with_progress(
                         );
                     }
                 }
-                if needs_thumb_queue(&sf.ext, &vault.vault_dir, &sf.quick_hash) {
+                if needs_media_warmup_queue(
+                    &sf.ext,
+                    &vault.vault_dir,
+                    &sf.quick_hash,
+                    !sf.palette.is_empty(),
+                ) {
                     thumb_jobs.push((new_eid, abs_file, sf.ext.clone(), sf.quick_hash.clone()));
                 }
+                metadata_jobs.push((
+                    new_eid,
+                    root_path.join(&sf.rel_path),
+                    sf.ext.clone(),
+                    sf.quick_hash.clone(),
+                ));
                 if mirror_folders
                     && ensure_and_assign_mirrored_folder(
                         &tx,
@@ -887,6 +951,24 @@ pub fn scan_roots_with_progress(
                 }
             }
         }
+
+        if !newly_missing_ids.is_empty()
+            && crate::mass_deletion::maybe_create_review(
+                vault,
+                root_id,
+                &root_path,
+                &newly_missing_ids,
+            )?
+        {
+            deletion_reviews_created += 1;
+        }
+    }
+
+    if !metadata_jobs.is_empty() {
+        let _ = crate::external_metadata::spawn_background_metadata_worker(
+            vault.vault_dir.clone(),
+            metadata_jobs,
+        );
     }
 
     // Stage 2: Decoupled low-priority background thumbnail & OKLab palette warm-up (zero lock contention!)
@@ -902,6 +984,13 @@ pub fn scan_roots_with_progress(
         }
     }
 
+    // Reconcile centralized Asset Brain so newly added (N+1) or modified entries are
+    // marked pending across all stages while leaving ready and failed rows intact.
+    if total_inserted > 0 || total_updated > 0 || total_relinked > 0 {
+        let _ = crate::pipeline_brain::reconcile_vault_pipeline(vault, None, false, false);
+        crate::idle_scheduler::mark_enrichment_dirty();
+    }
+
     Ok((
         json!({
             "scanned": total_scanned,
@@ -910,6 +999,7 @@ pub fn scan_roots_with_progress(
             "relinked": total_relinked,
             "missing": total_missing,
             "ignored_junk": total_ignored_junk,
+            "deletion_reviews_created": deletion_reviews_created,
             "eagle_libraries_detected": eagle_libs_found,
         }),
         StateDelta {
@@ -999,7 +1089,12 @@ pub fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
     }
 }
 
-fn needs_thumb_queue(ext: &str, vault_dir: &Path, quick_hash: &str) -> bool {
+fn needs_media_warmup_queue(
+    ext: &str,
+    vault_dir: &Path,
+    quick_hash: &str,
+    has_palette: bool,
+) -> bool {
     if quick_hash.is_empty() || quick_hash.starts_with("cloud_") {
         return false;
     }
@@ -1008,7 +1103,7 @@ fn needs_thumb_queue(ext: &str, vault_dir: &Path, quick_hash: &str) -> bool {
         "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif"
             | "psd" | "psb" | "af" | "afphoto" | "afdesign" | "afpub" | "ai" | "fig" | "pdf"
     );
-    supported && resolve_existing_thumb(vault_dir, quick_hash).is_none()
+    supported && (resolve_existing_thumb(vault_dir, quick_hash).is_none() || !has_palette)
 }
 
 static BG_THUMB_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
@@ -2177,16 +2272,44 @@ fn load_gallery_whitelist(conn: &rusqlite::Connection) -> HashSet<i64> {
 /// finds active entries matching `is_smart_auto_ignored`.
 /// - Unmodified entries are automatically pruned so Gallery self-heals to new standards.
 /// - User-modified entries are left 100% intact and returned as conflicts for one-click resolution.
+pub const GALLERY_STANDARDS_VERSION: &str = "2";
+
 pub fn reconcile_gallery_standards(vault: &mut VaultDb) -> Result<(usize, Vec<Value>), CoreError> {
+    reconcile_gallery_standards_for_root(vault, None)
+}
+
+/// Reconciles Gallery hygiene rules for one root (or all roots when `root_id` is None).
+/// Watcher and per-root scans pass a root id so a 10-root library does not pay for a
+/// full-library reconcile after every root.
+pub fn reconcile_gallery_standards_for_root(
+    vault: &mut VaultDb,
+    root_id: Option<i64>,
+) -> Result<(usize, Vec<Value>), CoreError> {
     if !is_gallery_vault(&vault.reader) {
         return Ok((0, vec![]));
     }
     let whitelist = load_gallery_whitelist(&vault.reader);
     let extra_globs = load_vault_ignore_globs(&vault.reader);
-    let mut root_stmt = vault.reader.prepare("SELECT id, abs_path FROM roots")?;
-    let roots: Vec<(i64, PathBuf)> = root_stmt
-        .query_map([], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?))))?
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut root_stmt = if root_id.is_some() {
+        vault
+            .reader
+            .prepare("SELECT id, abs_path FROM roots WHERE id = ?1")?
+    } else {
+        vault.reader.prepare("SELECT id, abs_path FROM roots")?
+    };
+    let roots: Vec<(i64, PathBuf)> = if root_id.is_some() {
+        root_stmt
+            .query_map(params![root_id], |r| {
+                Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?)))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        root_stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?)))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
     drop(root_stmt);
 
     let mut root_eagle: std::collections::HashMap<i64, Vec<PathBuf>> =
@@ -2197,19 +2320,29 @@ pub fn reconcile_gallery_standards(vault: &mut VaultDb) -> Result<(usize, Vec<Va
     let root_map: std::collections::HashMap<i64, PathBuf> = roots.into_iter().collect();
 
     let mut ent_stmt = vault.reader.prepare(
-        "SELECT id, root_id, rel_path, filename, title
+        "SELECT id, root_id, rel_path, filename, title, COALESCE(link_status, 'ok')
          FROM entries
-         WHERE deletion_date IS NULL AND root_id IS NOT NULL AND rel_path IS NOT NULL",
+         WHERE deletion_date IS NULL AND root_id IS NOT NULL AND rel_path IS NOT NULL
+           AND root_id = COALESCE(?1, root_id)",
     )?;
-    let rows: Vec<(i64, i64, String, String, String)> = ent_stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+    let rows: Vec<(i64, i64, String, String, String, String)> = ent_stmt
+        .query_map(params![root_id], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(ent_stmt);
 
     let mut pruned_ids: Vec<i64> = Vec::new();
     let mut conflicts: Vec<Value> = Vec::new();
 
-    for (eid, rid, rel_path, filename, title) in rows {
+    for (eid, rid, rel_path, filename, title, link_status) in rows {
         if whitelist.contains(&eid) {
             continue;
         }
@@ -2218,15 +2351,21 @@ pub fn reconcile_gallery_standards(vault: &mut VaultDb) -> Result<(usize, Vec<Va
         };
         let abs = root_path.join(&rel_path);
         let eagle_libs = root_eagle.get(&rid).map(Vec::as_slice).unwrap_or(&[]);
-        if is_smart_auto_ignored(&abs, root_path, eagle_libs, &extra_globs) {
+        // Prune unmodified missing entries in Gallery Vaults when their root folder is mounted.
+        let is_missing_and_root_mounted = link_status == "missing" && root_path.is_dir();
+        if is_smart_auto_ignored(&abs, root_path, eagle_libs, &extra_globs)
+            || is_missing_and_root_mounted
+        {
             if entry_has_user_modifications(&vault.reader, eid) {
-                conflicts.push(json!({
-                    "entry_id": eid,
-                    "title": title,
-                    "filename": filename,
-                    "rel_path": rel_path,
-                    "reason": "Matches auto-ignore rule but has user edits/tags/folders",
-                }));
+                if !is_missing_and_root_mounted {
+                    conflicts.push(json!({
+                        "entry_id": eid,
+                        "title": title,
+                        "filename": filename,
+                        "rel_path": rel_path,
+                        "reason": "Matches auto-ignore rule but has user edits/tags/folders",
+                    }));
+                }
             } else {
                 pruned_ids.push(eid);
             }
@@ -2241,6 +2380,13 @@ pub fn reconcile_gallery_standards(vault: &mut VaultDb) -> Result<(usize, Vec<Va
             let _ = tx.execute("DELETE FROM entries WHERE id = ?1", params![eid]);
         }
         tx.commit()?;
+    }
+
+    if root_id.is_none() {
+        let _ = vault.writer.execute(
+            "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('gallery_standards_version', ?1)",
+            params![GALLERY_STANDARDS_VERSION],
+        );
     }
 
     Ok((pruned_ids.len(), conflicts))

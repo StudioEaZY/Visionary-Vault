@@ -1,0 +1,19 @@
+id: global-ai-config
+title: Move AI provider config from vault settings to user-level config and namespace keyring
+statement: 'Batch 1: add canonical AppData paths, migrate AI provider config and keyring channel, and initialize schema v8 metadata.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/vault.rs
+from_turns:
+- t0028
+history:
+- turn: t0028
+  ts: 2026-12-29T17:34:31Z
+  statement: 'Batch 1: add canonical AppData paths, migrate AI provider config and keyring channel, and initialize schema v8 metadata.'
+created: 2026-12-29T17:34:31Z
+updated: 2026-12-29T17:34:31Z
+task: task-t0028

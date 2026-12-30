@@ -1,0 +1,19 @@
+id: snapshot-import-ui
+title: Add snapshot import preview, merge/replace modes, and safe confirmation UI
+statement: 'Batch 4B: expose snapshot import preview, merge/replace modes, and explicit replace confirmation in Settings, and refresh vault sidebar after imports.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+from_turns:
+- t0045
+history:
+- turn: t0045
+  ts: 2026-12-29T22:36:51Z
+  statement: 'Batch 4B: expose snapshot import preview, merge/replace modes, and explicit replace confirmation in Settings, and refresh vault sidebar after imports.'
+created: 2026-12-29T22:36:51Z
+updated: 2026-12-29T22:36:51Z
+task: task-t0045

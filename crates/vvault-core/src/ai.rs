@@ -1,19 +1,19 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::app_paths;
 use crate::db::VaultDb;
 use crate::handlers::clipboard_ai::handle_ai_action;
 use crate::media::mime_type_for_ext;
 use crate::messages::{AiAction, AiQuery};
 use crate::CoreError;
 
-const AI_CONFIG_KEY: &str = "ai.config";
-const KEYRING_SERVICE: &str = "vvault.ai";
 const DEFAULT_CHAT_PATH: &str = "chat/completions";
 const DEFAULT_MODELS_PATH: &str = "models";
 
@@ -101,6 +101,84 @@ impl Default for AiConfig {
     }
 }
 
+#[cfg(test)]
+mod locale_tests {
+    use super::normalize_locale_translations;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    fn source() -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("hello".to_string(), "Hello {name}".to_string()),
+            ("open".to_string(), "Open".to_string()),
+            ("count".to_string(), "{count} assets".to_string()),
+        ])
+    }
+
+    #[test]
+    fn locale_validation_keeps_known_keys_and_valid_placeholders() {
+        let parsed = json!({
+            "messages": {
+                "hello": "Hola {name}",
+                "open": "Abrir",
+                "count": "{count} recursos",
+                "unknown": "ignored"
+            }
+        });
+        let got = normalize_locale_translations(&parsed, &source());
+        assert_eq!(got.len(), 3);
+        assert_eq!(got["hello"], "Hola {name}");
+        assert!(!got.contains_key("unknown"));
+    }
+
+    #[test]
+    fn locale_validation_rejects_empty_or_placeholder_drift() {
+        let parsed = json!({
+            "hello": "Hola",
+            "open": "  ",
+            "count": "{totally_wrong} assets"
+        });
+        let got = normalize_locale_translations(&parsed, &source());
+        assert!(got.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod vision_tier_tests {
+    use super::*;
+
+    #[test]
+    fn vision_tiers_produce_1024_square_sheets_and_default_to_detailed_2x2() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vvault_vision_tier_{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut items = Vec::new();
+        for idx in 0..3 {
+            let path = dir.join(format!("tile-{idx}.png"));
+            image::RgbImage::from_pixel(32, 32, image::Rgb([40 + idx as u8 * 30, 90, 160]))
+                .save(&path)
+                .unwrap();
+            items.push((idx as i64, format!("Tile {idx}"), path));
+        }
+        assert_eq!(parse_vision_tier(None).key, "detailed_2x2");
+        assert_eq!(parse_vision_tier(Some("fast_4x4")).grid, 4);
+        assert_eq!(parse_vision_tier(Some("deep_1x1")).cell, 1024);
+        assert!(vision_tier_rank("deep_1x1") > vision_tier_rank("detailed_2x2"));
+        assert!(vision_tier_rank("detailed_2x2") > vision_tier_rank("fast_4x4"));
+        for tier in [FAST_4X4, DETAILED_2X2, DEEP_1X1] {
+            let jpeg = build_contact_sheet_jpeg(&items, tier).unwrap();
+            let decoded = image::load_from_memory(&jpeg).unwrap();
+            assert_eq!(decoded.width(), 1024, "tier {}", tier.key);
+            assert_eq!(decoded.height(), 1024, "tier {}", tier.key);
+            assert_eq!(tier.grid * tier.cell, 1024, "tier {}", tier.key);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 fn default_protocol() -> String {
     "openai_compatible".to_string()
 }
@@ -151,20 +229,9 @@ struct EntryContext {
 }
 
 fn load_config(vault: &VaultDb) -> Result<AiConfig, CoreError> {
-    let raw: Option<String> = vault
-        .reader
-        .query_row(
-            "SELECT value_json FROM settings WHERE key = ?1",
-            rusqlite::params![AI_CONFIG_KEY],
-            |r| r.get(0),
-        )
-        .ok();
-    match raw {
-        Some(raw) if !raw.trim().is_empty() => {
-            serde_json::from_str(&raw).map_err(|err| CoreError::Validation(format!("invalid ai.config: {err}")))
-        }
-        _ => Ok(AiConfig::default()),
-    }
+    let value = crate::app_config::load_or_migrate_ai_config(vault)?;
+    serde_json::from_value(value)
+        .map_err(|err| CoreError::Validation(format!("invalid AI configuration: {err}")))
 }
 
 fn secret_ref_label(api_key_ref: Option<&str>) -> Option<String> {
@@ -193,12 +260,28 @@ fn resolve_api_key(provider: &AiProviderConfig) -> Result<Option<String>, CoreEr
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         {
             let account = key_ref.strip_prefix("keyring:").unwrap_or(&provider.id);
-            let entry = keyring::Entry::new(KEYRING_SERVICE, account)
-                .map_err(|err| CoreError::Validation(format!("OS keychain unavailable: {err}")))?;
-            return entry
-                .get_password()
-                .map(Some)
-                .map_err(|_| CoreError::Validation("API key is not present in the OS keychain".into()));
+            if let Ok(entry) = keyring::Entry::new(app_paths::keyring_service(), account) {
+                if let Ok(secret) = entry.get_password() {
+                    return Ok(Some(secret));
+                }
+            }
+            if app_paths::keyring_service() != app_paths::legacy_keyring_service() {
+                if let Ok(legacy) =
+                    keyring::Entry::new(app_paths::legacy_keyring_service(), account)
+                {
+                    if let Ok(secret) = legacy.get_password() {
+                        if let Ok(current) =
+                            keyring::Entry::new(app_paths::keyring_service(), account)
+                        {
+                            let _ = current.set_password(&secret);
+                        }
+                        return Ok(Some(secret));
+                    }
+                }
+            }
+            return Err(CoreError::Validation(
+                "API key is not present in the OS keychain".into(),
+            ));
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
         {
@@ -219,7 +302,7 @@ pub fn set_ai_secret(provider_id: &str, secret: &str) -> Result<(), CoreError> {
     }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, provider_id)
+        let entry = keyring::Entry::new(app_paths::keyring_service(), provider_id)
             .map_err(|err| CoreError::Validation(format!("OS keychain unavailable: {err}")))?;
         entry
             .set_password(secret)
@@ -238,11 +321,14 @@ pub fn set_ai_secret(provider_id: &str, secret: &str) -> Result<(), CoreError> {
 pub fn delete_ai_secret(provider_id: &str) -> Result<(), CoreError> {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        let entry = keyring::Entry::new(KEYRING_SERVICE, provider_id)
+        let entry = keyring::Entry::new(app_paths::keyring_service(), provider_id)
             .map_err(|err| CoreError::Validation(format!("OS keychain unavailable: {err}")))?;
-        entry
-            .delete_credential()
-            .map_err(|err| CoreError::Validation(format!("could not delete API key: {err}")))?;
+        entry.delete_credential().map_err(|err| {
+            CoreError::Validation(format!("could not delete API key: {err}"))
+        })?;
+        if let Ok(legacy) = keyring::Entry::new(app_paths::legacy_keyring_service(), provider_id) {
+            let _ = legacy.delete_credential();
+        }
         Ok(())
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
@@ -257,10 +343,15 @@ pub fn delete_ai_secret(provider_id: &str) -> Result<(), CoreError> {
 pub fn ai_secret_status(provider_id: &str) -> bool {
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     {
-        keyring::Entry::new(KEYRING_SERVICE, provider_id)
+        let current_present = keyring::Entry::new(app_paths::keyring_service(), provider_id)
             .ok()
             .and_then(|entry| entry.get_password().ok())
-            .is_some()
+            .is_some();
+        current_present
+            || keyring::Entry::new(app_paths::legacy_keyring_service(), provider_id)
+                .ok()
+                .and_then(|entry| entry.get_password().ok())
+                .is_some()
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
     {
@@ -1014,6 +1105,78 @@ fn suggest_folders_from_ai(
     out
 }
 
+fn normalize_tag_suggestions(
+    data: &Value,
+    catalog: &[String],
+    current_tags: &[String],
+) -> Vec<Value> {
+    let existing: HashMap<String, String> = catalog
+        .iter()
+        .map(|name| (name.to_lowercase(), name.clone()))
+        .collect();
+    let assigned: HashSet<String> = current_tags
+        .iter()
+        .map(|name| name.to_lowercase())
+        .collect();
+    let items = data
+        .get("tags")
+        .or_else(|| data.get("suggested_tags"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        let raw = item
+            .as_str()
+            .map(ToString::to_string)
+            .or_else(|| item.get("name").and_then(Value::as_str).map(ToString::to_string));
+        let Some(raw) = raw else {
+            continue;
+        };
+        let clean = raw.trim().trim_start_matches('#').trim().to_lowercase();
+        if clean.is_empty()
+            || clean.chars().count() > 40
+            || assigned.contains(&clean)
+            || !seen.insert(clean.clone())
+        {
+            continue;
+        }
+        let matched = existing.get(&clean).cloned();
+        out.push(json!({
+            "name": matched.clone().unwrap_or(clean),
+            "is_new": matched.is_none()
+        }));
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out
+}
+
+fn organize_task_prompt(
+    context: &EntryContext,
+    knowledge: &str,
+    config: &AiConfig,
+    folders: &[FolderInfo],
+    vault: &VaultDb,
+) -> Result<String, CoreError> {
+    let base = entry_context_prompt(context, config.personalization);
+    let mut prompt = format!(
+        "{base}\n\nOrganize this asset by suggesting reusable tags and matching folders together. Return JSON: {{\"tags\":[\"tag\"],\"folders\":[{{\"path\":\"Parent/Child\",\"reason\":\"why\"}}]}}.\n\
+         Prefer exact existing vault tag names and exact existing folder paths. Only propose a new tag or folder when nothing existing fits. Normalize new tags to lowercase, skip tags and folders already assigned, avoid duplicates, and return at most 8 tags and 4 folders."
+    );
+    if !knowledge.trim().is_empty() {
+        prompt.push_str(&format!(
+            "\nStored AI knowledge for this asset (reuse it; do not restate blindly): {}",
+            trim_for_prompt(knowledge.trim(), 1400)
+        ));
+    }
+    prompt.push_str(&tag_task_prompt(config, vault)?);
+    prompt.push_str(&folder_task_prompt(config, folders));
+    Ok(prompt)
+}
+
 fn normalize_theme_tokens(data: &Value) -> Result<Value, CoreError> {
     let tokens = data
         .get("tokens")
@@ -1043,6 +1206,12 @@ fn normalize_theme_tokens(data: &Value) -> Result<Value, CoreError> {
         "statusWarning",
         "statusDanger",
         "statusInfo",
+        "lightboxMatte",
+        "lightboxChrome",
+        "lightboxPanel",
+        "lightboxBorder",
+        "lightboxOverlayText",
+        "lightboxAnnotation",
     ];
     let mut safe = serde_json::Map::new();
     for key in allowed {
@@ -1172,17 +1341,76 @@ fn draw_cell_badge(canvas: &mut image::RgbImage, ox: u32, oy: u32, num: usize) {
     }
 }
 
-fn build_contact_sheet_jpeg(items: &[(i64, String, std::path::PathBuf)]) -> Result<Vec<u8>, CoreError> {
+#[derive(Clone, Copy)]
+struct VisionTier {
+    key: &'static str,
+    grid: u32,
+    cell: u32,
+    tokens_per_image: usize,
+    overhead: usize,
+    rank: u8,
+}
+
+const FAST_4X4: VisionTier = VisionTier {
+    key: "fast_4x4",
+    grid: 4,
+    cell: 256,
+    tokens_per_image: 70,
+    overhead: 180,
+    rank: 1,
+};
+const DETAILED_2X2: VisionTier = VisionTier {
+    key: "detailed_2x2",
+    grid: 2,
+    cell: 512,
+    tokens_per_image: 260,
+    overhead: 240,
+    rank: 2,
+};
+const DEEP_1X1: VisionTier = VisionTier {
+    key: "deep_1x1",
+    grid: 1,
+    cell: 1024,
+    tokens_per_image: 700,
+    overhead: 220,
+    rank: 3,
+};
+
+fn parse_vision_tier(raw: Option<&str>) -> VisionTier {
+    match raw.unwrap_or("").trim().to_ascii_lowercase().as_str() {
+        "fast_4x4" | "4x4" | "fast" => FAST_4X4,
+        "deep_1x1" | "1x1" | "deep" => DEEP_1X1,
+        _ => DETAILED_2X2,
+    }
+}
+
+fn vision_tier_rank(raw: &str) -> u8 {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "fast_4x4" | "4x4" | "fast" => 1,
+        "detailed_2x2" | "2x2" | "detailed" => 2,
+        "deep_1x1" | "1x1" | "deep" => 3,
+        _ => 0,
+    }
+}
+
+fn build_contact_sheet_jpeg(
+    items: &[(i64, String, std::path::PathBuf)],
+    tier: VisionTier,
+) -> Result<Vec<u8>, CoreError> {
     use image::imageops::FilterType;
-    let cell = 256u32;
-    let mut sheet = image::RgbImage::from_pixel(cell * 4, cell * 4, image::Rgb([20, 22, 28]));
-    for (idx, (_eid, _title, path)) in items.iter().take(16).enumerate() {
-        let col = (idx % 4) as u32;
-        let row = (idx / 4) as u32;
+    let cell = tier.cell;
+    let grid = tier.grid;
+    let mut sheet =
+        image::RgbImage::from_pixel(cell * grid, cell * grid, image::Rgb([20, 22, 28]));
+    let filter = if grid == 4 { FilterType::Triangle } else { FilterType::Lanczos3 };
+    for (idx, (_eid, _title, path)) in items.iter().take((grid * grid) as usize).enumerate() {
+        let col = (idx as u32) % grid;
+        let row = (idx as u32) / grid;
         let ox = col * cell;
         let oy = row * cell;
-        if let Ok(img) = image::open(path) {
-            let resized = img.resize(cell - 8, cell - 8, FilterType::Triangle).to_rgb8();
+        if let Ok(img) = crate::media::open_image_sniffed(path) {
+            let inset = if grid == 1 { 0 } else { 8 };
+            let resized = img.resize(cell - inset, cell - inset, filter).to_rgb8();
             let dx = ox + (cell - resized.width()) / 2;
             let dy = oy + (cell - resized.height()) / 2;
             for y in 0..resized.height() {
@@ -1191,7 +1419,9 @@ fn build_contact_sheet_jpeg(items: &[(i64, String, std::path::PathBuf)]) -> Resu
                 }
             }
         }
-        draw_cell_badge(&mut sheet, ox, oy, idx + 1);
+        if grid > 1 {
+            draw_cell_badge(&mut sheet, ox, oy, idx + 1);
+        }
     }
     let mut out = Vec::new();
     let mut cursor = std::io::Cursor::new(&mut out);
@@ -1206,12 +1436,15 @@ fn select_cloud_enrich_candidates(
     entry_ids: &[i64],
     only_sparse: bool,
     max_images: usize,
+    tier: VisionTier,
+    upgrade_lower_tier: bool,
 ) -> Result<Vec<(i64, String, String, std::path::PathBuf)>, CoreError> {
     let filter_set: HashSet<i64> = entry_ids.iter().copied().collect();
     let mut stmt = vault.reader.prepare(
         "SELECT e.id, e.title, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
                 COALESCE(ak.summary, ''), COALESCE(ak.source_hash, ''), COALESCE(e.note, ''),
-                (SELECT COUNT(*) FROM entry_tags et WHERE et.entry_id = e.id)
+                (SELECT COUNT(*) FROM entry_tags et WHERE et.entry_id = e.id),
+                COALESCE(NULLIF(ak.detail_tier, ''), 'fast_4x4')
          FROM entries e
          LEFT JOIN entry_ai_knowledge ak ON ak.entry_id = e.id
          WHERE e.deletion_date IS NULL
@@ -1227,17 +1460,24 @@ fn select_cloud_enrich_candidates(
             r.get::<_, String>(4)?,
             r.get::<_, String>(5)?,
             r.get::<_, i64>(6)?,
+            r.get::<_, String>(7)?,
         ))
     })? {
-        let (eid, title, thumb_key, ai_summary, source_hash, note, tag_count) = row?;
+        let (eid, title, thumb_key, ai_summary, source_hash, note, tag_count, existing_tier) = row?;
         if !filter_set.is_empty() && !filter_set.contains(&eid) {
             continue;
         }
-        // Strict idempotency: skip assets already enriched for this exact content hash.
-        if !ai_summary.trim().is_empty() && !source_hash.is_empty() && source_hash == thumb_key {
+        let same_content =
+            !ai_summary.trim().is_empty() && !source_hash.is_empty() && source_hash == thumb_key;
+        let lower_tier_upgrade = upgrade_lower_tier && vision_tier_rank(&existing_tier) < tier.rank;
+        // Strict idempotency unless the caller explicitly upgrades rows from a lower tier.
+        if same_content && !lower_tier_upgrade {
             continue;
         }
-        if only_sparse && (!ai_summary.trim().is_empty() || (note.trim().len() >= 40 && tag_count >= 2)) {
+        if only_sparse
+            && !lower_tier_upgrade
+            && (!ai_summary.trim().is_empty() || (note.trim().len() >= 40 && tag_count >= 2))
+        {
             continue;
         }
         if let Some(p) = crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key) {
@@ -1248,6 +1488,97 @@ fn select_cloud_enrich_candidates(
         }
     }
     Ok(out)
+}
+
+fn entry_ai_knowledge_prompt(vault: &VaultDb, entry_id: i64) -> String {
+    let description: String = vault
+        .reader
+        .query_row(
+            "SELECT COALESCE(ai_description, '') FROM entries WHERE id = ?1",
+            rusqlite::params![entry_id],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+    let row: Option<(String, String, String, String, String, String)> = vault
+        .reader
+        .query_row(
+            "SELECT COALESCE(summary, ''), COALESCE(keywords_json, '[]'),
+                    COALESCE(objects_json, '[]'), COALESCE(style_mood, ''),
+                    COALESCE(asset_type, ''), COALESCE(visible_text, '')
+             FROM entry_ai_knowledge WHERE entry_id = ?1",
+            rusqlite::params![entry_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .ok();
+    let Some((summary, keywords, objects, style, asset_type, visible_text)) = row else {
+        return if description.trim().is_empty() {
+            String::new()
+        } else {
+            format!("description: {}", trim_for_prompt(description.trim(), 900))
+        };
+    };
+    let mut parts = Vec::new();
+    if !description.trim().is_empty() {
+        parts.push(format!("description: {}", trim_for_prompt(description.trim(), 900)));
+    }
+    if !summary.trim().is_empty() {
+        parts.push(format!("summary: {}", trim_for_prompt(summary.trim(), 900)));
+    }
+    if !asset_type.trim().is_empty() {
+        parts.push(format!("asset_type: {}", trim_for_prompt(asset_type.trim(), 80)));
+    }
+    if !visible_text.trim().is_empty() {
+        parts.push(format!(
+            "visible_text: {}",
+            trim_for_prompt(visible_text.trim(), 500)
+        ));
+    }
+    if !style.trim().is_empty() {
+        parts.push(format!("style_mood: {}", trim_for_prompt(style.trim(), 240)));
+    }
+    for (label, raw) in [("keywords", keywords), ("objects", objects)] {
+        let cleaned = raw.trim();
+        if !cleaned.is_empty() && cleaned != "[]" {
+            parts.push(format!("{label}: {}", trim_for_prompt(cleaned, 320)));
+        }
+    }
+    parts.join("; ")
+}
+
+fn resolve_entry_vision_path(
+    vault: &VaultDb,
+    thumb_key: &str,
+    ext: &str,
+    rel_path: Option<&str>,
+    root_abs: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    if let Some(path) = crate::storage::resolve_existing_thumb(&vault.vault_dir, thumb_key) {
+        if image::image_dimensions(&path).is_ok() {
+            return Some(path);
+        }
+    }
+    let lower_ext = ext.to_ascii_lowercase();
+    if !matches!(
+        lower_ext.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "avif"
+    ) {
+        return None;
+    }
+    let abs_path = root_abs.and_then(|root| rel_path.map(|rel| std::path::Path::new(root).join(rel)))?;
+    let meta = fs::metadata(&abs_path).ok()?;
+    if meta.len() > 6 * 1024 * 1024 || image::image_dimensions(&abs_path).is_err() {
+        return None;
+    }
+    Some(abs_path)
 }
 
 fn persist_salvage_lore(vault_dir: &std::path::Path, salvage_id: i64, lore: &str) {
@@ -1261,6 +1592,63 @@ fn persist_salvage_lore(vault_dir: &std::path::Path, salvage_id: i64, lore: &str
         }
     }
 }
+
+fn locale_placeholder_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"\{[A-Za-z0-9_]+\}").expect("locale placeholder regex is valid")
+    })
+}
+
+fn locale_placeholders(value: &str) -> Vec<String> {
+    let mut found: Vec<String> = locale_placeholder_re()
+        .find_iter(value)
+        .map(|m| m.as_str().to_string())
+        .collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+fn normalize_locale_translations(
+    payload: &Value,
+    source: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let map = payload
+        .get("messages")
+        .and_then(Value::as_object)
+        .or_else(|| payload.get("translations").and_then(Value::as_object))
+        .or_else(|| payload.as_object());
+    let Some(map) = map else {
+        return BTreeMap::new();
+    };
+    let mut translations = BTreeMap::new();
+    for (key, english) in source {
+        let Some(value) = map.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        if locale_placeholders(english) != locale_placeholders(value) {
+            continue;
+        }
+        translations.insert(key.clone(), value.to_string());
+    }
+    translations
+}
+
+type DescribeBatchEntryRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+);
 
 pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value, CoreError> {
     let vault = db.ok_or(CoreError::VaultNotOpen)?;
@@ -1324,12 +1712,75 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             };
             let started = Instant::now();
             let models = list_provider_models(provider)?;
+            let probe_model = saved_provider
+                .and_then(|p| p.models.first().map(|m| m.id.clone()))
+                .or_else(|| models.first().cloned())
+                .ok_or_else(|| {
+                    CoreError::Validation(format!(
+                        "AI provider {} returned no models to verify the API key",
+                        provider.id
+                    ))
+                })?;
+
+            // Real authenticated chat completion probe so unauthenticated `/models`
+            // endpoints (like DeepSeek) cannot pass with a wrong or invalid API key.
+            let client = build_client(provider)?;
+            let url = join_url(&provider.base_url, &provider.chat_path);
+            let chat_body = json!({
+                "model": probe_model,
+                "messages": [{ "role": "user", "content": "ping" }],
+                "max_tokens": 1,
+                "temperature": 0
+            });
+            let chat_resp = apply_auth_and_headers(client.post(&url).json(&chat_body), provider)?
+                .send()
+                .map_err(|err| {
+                    CoreError::Validation(format!(
+                        "AI provider {} auth probe failed: {err}",
+                        provider.id
+                    ))
+                })?;
+            let chat_status = chat_resp.status();
+            let chat_text = chat_resp.text().unwrap_or_default();
+            if !chat_status.is_success() {
+                return Err(CoreError::Validation(redact_error(
+                    chat_status.as_u16(),
+                    &chat_text,
+                    provider,
+                )));
+            }
+
+            let mut detected_caps: Vec<AiCapability> = vec![AiCapability::Chat];
+            // Minimal 1x1 transparent PNG vision probe to auto-detect vision capability.
+            const TINY_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+            let vision_body = json!({
+                "model": probe_model,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": "ok" },
+                        { "type": "image_url", "image_url": { "url": TINY_PNG_DATA_URL } }
+                    ]
+                }],
+                "max_tokens": 1,
+                "temperature": 0
+            });
+            if let Ok(req) = apply_auth_and_headers(client.post(&url).json(&vision_body), provider) {
+                if let Ok(resp) = req.send() {
+                    if resp.status().is_success() {
+                        detected_caps.push(AiCapability::Vision);
+                    }
+                }
+            }
+
             let latency_ms = started.elapsed().as_millis() as u64;
             Ok(json!({
                 "ok": true,
                 "provider_id": provider.id,
                 "latency_ms": latency_ms,
-                "models": models
+                "models": models,
+                "probe_model": probe_model,
+                "detected_capabilities": detected_caps
             }))
         }
         AiQuery::ListModels { provider_id } => {
@@ -1403,6 +1854,474 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 }),
                 &target,
             ))
+        }
+        AiQuery::DescribeBatch {
+            entry_ids,
+            detail_tier,
+            force,
+            provider_id,
+            model,
+        } => {
+            let tier = parse_vision_tier(detail_tier.as_deref());
+            let per_sheet = (tier.grid * tier.grid) as usize;
+            let mut seen_ids = HashSet::new();
+            let mut ordered_ids = Vec::new();
+            for id in entry_ids {
+                if seen_ids.insert(id) {
+                    ordered_ids.push(id);
+                }
+            }
+            if ordered_ids.is_empty() {
+                return Err(CoreError::Validation(
+                    "select at least one entry to describe".into(),
+                ));
+            }
+
+            struct PendingDescription {
+                entry_id: i64,
+                title: String,
+                ext: String,
+                note: String,
+                knowledge: String,
+                path: std::path::PathBuf,
+            }
+
+            let mut pending: Vec<PendingDescription> = Vec::new();
+            let mut by_id: HashMap<i64, Value> = HashMap::new();
+            let mut skipped_items: Vec<Value> = Vec::new();
+            let mut accounted: HashSet<i64> = HashSet::new();
+            let mut cached_count = 0usize;
+            let mut described_count = 0usize;
+            let mut sheets_sent = 0usize;
+            let mut estimated_tokens_used = 0usize;
+
+            for entry_id in &ordered_ids {
+                let row: Option<DescribeBatchEntryRow> = vault
+                    .reader
+                    .query_row(
+                        "SELECT e.title, e.ext, COALESCE(e.note, ''),
+                                COALESCE(e.ai_description, ''), COALESCE(ak.summary, ''),
+                                COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
+                                e.rel_path, r.abs_path
+                         FROM entries e
+                         LEFT JOIN entry_ai_knowledge ak ON ak.entry_id = e.id
+                         LEFT JOIN roots r ON r.id = e.root_id
+                         WHERE e.id = ?1 AND e.deletion_date IS NULL",
+                        rusqlite::params![entry_id],
+                        |r| {
+                            Ok((
+                                r.get(0)?,
+                                r.get(1)?,
+                                r.get(2)?,
+                                r.get(3)?,
+                                r.get(4)?,
+                                r.get(5)?,
+                                r.get(6)?,
+                                r.get(7)?,
+                            ))
+                        },
+                    )
+                    .ok();
+                let Some((title, ext, note, ai_description, ai_summary, thumb_key, rel_path, root_abs)) =
+                    row
+                else {
+                    accounted.insert(*entry_id);
+                    skipped_items.push(json!({
+                        "entry_id": entry_id,
+                        "title": "",
+                        "reason": "entry not found or deleted"
+                    }));
+                    continue;
+                };
+                if !force && (!ai_description.trim().is_empty() || !ai_summary.trim().is_empty()) {
+                    let (description, cache_source) = if !ai_description.trim().is_empty() {
+                        (ai_description, "description")
+                    } else {
+                        (ai_summary, "knowledge")
+                    };
+                    by_id.insert(
+                        *entry_id,
+                        json!({
+                            "entry_id": entry_id,
+                            "title": title,
+                            "description": description,
+                            "cached": true,
+                            "cache_source": cache_source
+                        }),
+                    );
+                    accounted.insert(*entry_id);
+                    cached_count += 1;
+                    continue;
+                }
+                let Some(path) = resolve_entry_vision_path(
+                    vault,
+                    &thumb_key,
+                    &ext,
+                    rel_path.as_deref(),
+                    root_abs.as_deref(),
+                ) else {
+                    accounted.insert(*entry_id);
+                    skipped_items.push(json!({
+                        "entry_id": entry_id,
+                        "title": title,
+                        "reason": "no readable cached thumbnail or source image"
+                    }));
+                    continue;
+                };
+                let knowledge = entry_ai_knowledge_prompt(vault, *entry_id);
+                pending.push(PendingDescription {
+                    entry_id: *entry_id,
+                    title,
+                    ext,
+                    note,
+                    knowledge,
+                    path,
+                });
+                accounted.insert(*entry_id);
+            }
+
+            let mut result_target: Option<ResolvedTarget> = None;
+            if !pending.is_empty() {
+                let target = resolve_target(&config, true, provider_id.as_deref(), model.as_deref())?;
+                if target.local {
+                    for item in &pending {
+                        let payload = run_local_fallback(
+                            vault,
+                            AiAction::DescribeEntry {
+                                entry_id: item.entry_id,
+                            },
+                        )?;
+                        let mut description = payload
+                            .get("description")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        if description.is_empty() {
+                            skipped_items.push(json!({
+                                "entry_id": item.entry_id,
+                                "title": item.title,
+                                "reason": "local heuristics returned no description"
+                            }));
+                            continue;
+                        }
+                        if description.chars().count() > 5000 {
+                            description = description.chars().take(5000).collect();
+                        }
+                        persist_ai_description(
+                            &vault.vault_dir,
+                            item.entry_id,
+                            &description,
+                            "local",
+                            &target.model,
+                        );
+                        by_id.insert(
+                            item.entry_id,
+                            json!({
+                                "entry_id": item.entry_id,
+                                "title": item.title,
+                                "description": description,
+                                "cached": false,
+                                "sheet": null,
+                                "tile": null
+                            }),
+                        );
+                        described_count += 1;
+                    }
+                } else {
+                    let provider = target
+                        .provider
+                        .clone()
+                        .ok_or_else(|| CoreError::Validation("resolved AI provider is missing".into()))?;
+                    for (sheet_index, chunk) in pending.chunks(per_sheet).enumerate() {
+                        let sheet_inputs: Vec<(i64, String, std::path::PathBuf)> = chunk
+                            .iter()
+                            .map(|item| {
+                                (item.entry_id, item.title.clone(), item.path.clone())
+                            })
+                            .collect();
+                        let jpeg_bytes = build_contact_sheet_jpeg(&sheet_inputs, tier)?;
+                        let data_uri =
+                            format!("data:image/jpeg;base64,{}", base64_encode(&jpeg_bytes));
+                        let manifest = chunk
+                            .iter()
+                            .enumerate()
+                            .map(|(index, item)| {
+                                let mut line = format!(
+                                    "#{}: {} (.{})",
+                                    index + 1,
+                                    trim_for_prompt(&item.title, 56),
+                                    item.ext
+                                );
+                                if !item.note.trim().is_empty() {
+                                    line.push_str(&format!(
+                                        " | note: {}",
+                                        trim_for_prompt(item.note.trim(), 160)
+                                    ));
+                                }
+                                if !item.knowledge.trim().is_empty() {
+                                    line.push_str(&format!(
+                                        " | knowledge: {}",
+                                        trim_for_prompt(item.knowledge.trim(), 240)
+                                    ));
+                                }
+                                line
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        let user_prompt = format!(
+                            "Analyze exactly {} numbered tile(s) (#1 to #{}) in this {}x{} contact sheet. Only these {} tiles exist; never describe blank or nonexistent tiles.\n\
+                             Manifest (exact tile order):\n{}\n\
+                             Return ONLY valid JSON: {{\"items\":[{{\"index\":1,\"description\":\"concise markdown note for a searchable creative library\"}}]}}.\n\
+                             Describe only what is visible. Use the supplied notes/knowledge as supporting context to avoid repetition, not as a substitute for the image. Do not invent unreadable details. Use 1-3 focused sentences per tile.",
+                            chunk.len(),
+                            chunk.len(),
+                            tier.grid,
+                            tier.grid,
+                            chunk.len(),
+                            manifest
+                        );
+                        let messages = vec![
+                            json!({
+                                "role": "system",
+                                "content": "You describe visual library assets in concise, searchable markdown. Follow the exact tile manifest and never describe nonexistent tiles."
+                            }),
+                            json!({
+                                "role": "user",
+                                "content": [
+                                    { "type": "text", "text": user_prompt },
+                                    { "type": "image_url", "image_url": { "url": data_uri } }
+                                ]
+                            }),
+                        ];
+                        let text = complete_text(&provider, &target.model, &messages)?;
+                        let parsed = extract_json(&text)?;
+                        let items = parsed
+                            .get("items")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .ok_or_else(|| {
+                                CoreError::Validation(
+                                    "vision response did not contain an items array".into(),
+                                )
+                            })?;
+                        sheets_sent += 1;
+                        estimated_tokens_used +=
+                            chunk.len() * tier.tokens_per_image + tier.overhead;
+                        let mut seen_tiles = HashSet::new();
+                        for item in items {
+                            let Some(tile_number) =
+                                item.get("index").and_then(Value::as_u64)
+                            else {
+                                continue;
+                            };
+                            let Some(tile_index) = tile_number.checked_sub(1) else {
+                                continue;
+                            };
+                            let Some(tile) = chunk.get(tile_index as usize) else {
+                                continue;
+                            };
+                            if !seen_tiles.insert(tile_index) {
+                                continue;
+                            }
+                            let mut description = item
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            if description.is_empty() {
+                                continue;
+                            }
+                            if description.chars().count() > 5000 {
+                                description = description.chars().take(5000).collect();
+                            }
+                            persist_ai_description(
+                                &vault.vault_dir,
+                                tile.entry_id,
+                                &description,
+                                "cloud",
+                                &target.model,
+                            );
+                            by_id.insert(
+                                tile.entry_id,
+                                json!({
+                                    "entry_id": tile.entry_id,
+                                    "title": tile.title,
+                                    "description": description,
+                                    "cached": false,
+                                    "sheet": sheet_index + 1,
+                                    "tile": tile_index + 1
+                                }),
+                            );
+                            described_count += 1;
+                        }
+                    }
+                }
+                result_target = Some(target);
+            }
+
+            let items: Vec<Value> = ordered_ids
+                .iter()
+                .filter_map(|entry_id| by_id.get(entry_id).cloned())
+                .collect();
+            let skipped_ids: HashSet<i64> = skipped_items
+                .iter()
+                .filter_map(|item| item.get("entry_id").and_then(Value::as_i64))
+                .collect();
+            for entry_id in &ordered_ids {
+                if by_id.contains_key(entry_id) || skipped_ids.contains(entry_id) {
+                    continue;
+                }
+                skipped_items.push(json!({
+                    "entry_id": entry_id,
+                    "title": "",
+                    "reason": "provider did not return a description for this manifest tile"
+                }));
+            }
+            let payload = json!({
+                "items": items,
+                "requested_count": ordered_ids.len(),
+                "described_count": described_count,
+                "cached_count": cached_count,
+                "skipped_items": skipped_items,
+                "sheets_sent": sheets_sent,
+                "estimated_tokens_used": estimated_tokens_used,
+                "detail_tier": tier.key,
+                "engine": if result_target.is_some() { "openai-compatible" } else { "cached" },
+                "provider_id": "",
+                "model": ""
+            });
+            match result_target {
+                Some(target) => Ok(with_engine(payload, &target)),
+                None => Ok(payload),
+            }
+        }
+        AiQuery::OrganizeBatch {
+            entry_ids,
+            provider_id,
+            model,
+        } => {
+            let mut seen_ids = HashSet::new();
+            let mut ordered_ids = Vec::new();
+            for id in entry_ids {
+                if seen_ids.insert(id) {
+                    ordered_ids.push(id);
+                }
+            }
+            if ordered_ids.is_empty() {
+                return Err(CoreError::Validation(
+                    "select at least one entry to organize".into(),
+                ));
+            }
+            let folders = folder_catalog(vault)?;
+            let tag_catalog: Vec<String> = {
+                let mut stmt = vault
+                    .reader
+                    .prepare("SELECT name FROM tags WHERE name IS NOT NULL ORDER BY name")?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                rows
+            };
+            let mut items = Vec::new();
+            let mut skipped_items = Vec::new();
+            let mut last_target: Option<ResolvedTarget> = None;
+            for entry_id in &ordered_ids {
+                let Ok(mut context) = load_entry_context(vault, *entry_id) else {
+                    skipped_items.push(json!({
+                        "entry_id": entry_id,
+                        "title": "",
+                        "reason": "entry not found or deleted"
+                    }));
+                    continue;
+                };
+                let knowledge = entry_ai_knowledge_prompt(vault, *entry_id);
+                let needs_visual = knowledge.trim().is_empty()
+                    && context.note.trim().is_empty()
+                    && context.thumbnail.is_some();
+                if !needs_visual {
+                    context.thumbnail = None;
+                }
+                let target = resolve_target(
+                    &config,
+                    needs_visual,
+                    provider_id.as_deref(),
+                    model.as_deref(),
+                )?;
+                let payload = if target.local {
+                    let tags_payload =
+                        run_local_fallback(vault, AiAction::SuggestTags { entry_id: *entry_id })?;
+                    let folders_payload =
+                        run_local_fallback(vault, AiAction::SuggestFolders { entry_id: *entry_id })?;
+                    json!({
+                        "tags": tags_payload.get("suggested_tags").cloned().unwrap_or_else(|| json!([])),
+                        "suggested_folders": folders_payload.get("suggested_folders").cloned().unwrap_or_else(|| json!([]))
+                    })
+                } else {
+                    let provider = target.provider.clone().ok_or_else(|| {
+                        CoreError::Validation("resolved AI provider is missing".into())
+                    })?;
+                    let prompt =
+                        organize_task_prompt(&context, &knowledge, &config, &folders, vault)?;
+                    let system = "You organize a local digital asset library. Return only valid JSON matching the requested schema. Prefer existing vault tags and folder paths and never invent unrelated facts.";
+                    let user = user_message_with_image(prompt, &context, &target);
+                    let messages = vec![
+                        json!({ "role": "system", "content": system }),
+                        user,
+                    ];
+                    let text = complete_text(&provider, &target.model, &messages)?;
+                    extract_json(&text)?
+                };
+                let suggested_tags =
+                    normalize_tag_suggestions(&payload, &tag_catalog, &context.tags);
+                let assigned_folders: HashSet<String> = context
+                    .folders
+                    .iter()
+                    .map(|path| normalize_folder_key(path))
+                    .collect();
+                let mut suggested_folders = suggest_folders_from_ai(&payload, &folders);
+                suggested_folders.retain(|folder| {
+                    folder
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .map(|path| !assigned_folders.contains(&normalize_folder_key(path)))
+                        .unwrap_or(true)
+                });
+                suggested_folders.truncate(4);
+                let target_label = if target.local {
+                    "local-heuristics".to_string()
+                } else {
+                    "openai-compatible".to_string()
+                };
+                items.push(json!({
+                    "entry_id": entry_id,
+                    "title": context.title,
+                    "suggested_tags": suggested_tags,
+                    "suggested_folders": suggested_folders,
+                    "used_text_context": !needs_visual,
+                    "engine": target_label,
+                    "provider_id": if target.local {
+                        "local".to_string()
+                    } else {
+                        target.provider.as_ref().map(|p| p.id.clone()).unwrap_or_default()
+                    },
+                    "model": target.model.clone()
+                }));
+                last_target = Some(target);
+            }
+            let payload = json!({
+                "items": items,
+                "skipped_items": skipped_items,
+                "requested_count": ordered_ids.len(),
+                "engine": if last_target.is_some() { "openai-compatible" } else { "none" },
+                "provider_id": "",
+                "model": ""
+            });
+            match last_target {
+                Some(target) => Ok(with_engine(payload, &target)),
+                None => Ok(payload),
+            }
         }
         AiQuery::SuggestTags {
             entry_id,
@@ -1571,7 +2490,7 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
         } => {
             let original_prompt = prompt.clone();
             let prompt = format!(
-                "Create a coherent {original_prompt} visual theme for a dark or light desktop asset manager. Return JSON: {{\"name\":\"...\",\"color_mode\":\"dark\",\"tokens\":{{\"accentPrimary\":\"#RRGGBB\",\"accentSecondary\":\"#RRGGBB\",\"accentHover\":\"#RRGGBB\",\"accentSoft\":\"rgba(...)\",\"accentContrast\":\"#RRGGBB\",\"surfaceCanvas\":\"#RRGGBB\",\"surfacePanel\":\"#RRGGBB\",\"surfaceStage\":\"#RRGGBB\",\"surfaceElevated\":\"#RRGGBB\",\"surfaceInset\":\"#RRGGBB\",\"surfaceOverlay\":\"rgba(...)\",\"borderSubtle\":\"rgba(...)\",\"borderStrong\":\"rgba(...)\",\"borderFocus\":\"#RRGGBB\",\"textPrimary\":\"#RRGGBB\",\"textSecondary\":\"#RRGGBB\",\"textMuted\":\"#RRGGBB\",\"statusSuccess\":\"#RRGGBB\",\"statusWarning\":\"#RRGGBB\",\"statusDanger\":\"#RRGGBB\",\"statusInfo\":\"#RRGGBB\"}},\"visual_options\":{{\"colorMode\":\"dark\",\"density\":\"comfortable\",\"treeLineStyle\":\"classic\",\"atmosphere\":true,\"paletteShapeMode\":\"pill\"}}}}. Use valid hex/rgba colors and ensure strong readable contrast."
+                "Create a coherent {original_prompt} visual theme for a dark or light desktop asset manager. Return JSON: {{\"name\":\"...\",\"color_mode\":\"dark\",\"tokens\":{{\"accentPrimary\":\"#RRGGBB\",\"accentSecondary\":\"#RRGGBB\",\"accentHover\":\"#RRGGBB\",\"accentSoft\":\"rgba(...)\",\"accentContrast\":\"#RRGGBB\",\"surfaceCanvas\":\"#RRGGBB\",\"surfacePanel\":\"#RRGGBB\",\"surfaceStage\":\"#RRGGBB\",\"surfaceElevated\":\"#RRGGBB\",\"surfaceInset\":\"#RRGGBB\",\"surfaceOverlay\":\"rgba(...)\",\"borderSubtle\":\"rgba(...)\",\"borderStrong\":\"rgba(...)\",\"borderFocus\":\"#RRGGBB\",\"textPrimary\":\"#RRGGBB\",\"textSecondary\":\"#RRGGBB\",\"textMuted\":\"#RRGGBB\",\"statusSuccess\":\"#RRGGBB\",\"statusWarning\":\"#RRGGBB\",\"statusDanger\":\"#RRGGBB\",\"statusInfo\":\"#RRGGBB\",\"lightboxMatte\":\"#RRGGBB\",\"lightboxChrome\":\"#RRGGBB\",\"lightboxPanel\":\"#RRGGBB\",\"lightboxBorder\":\"#RRGGBB\",\"lightboxOverlayText\":\"#RRGGBB\",\"lightboxAnnotation\":\"#RRGGBB\"}},\"visual_options\":{{\"colorMode\":\"dark\",\"density\":\"comfortable\",\"treeLineStyle\":\"classic\",\"atmosphere\":true,\"paletteShapeMode\":\"pill\"}}}}. Use valid hex/rgba colors and ensure strong readable contrast. lightboxMatte must be opaque and distinct from lightboxChrome/lightboxPanel; lightboxOverlayText and lightboxAnnotation must remain readable on all lightbox surfaces."
             );
             let (payload, target) = run_remote_or_local(
                 vault,
@@ -1650,18 +2569,88 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 &target,
             ))
         }
+        AiQuery::TranslateLocale {
+            locale,
+            locale_label,
+            messages: source_messages,
+            provider_id,
+            model,
+        } => {
+            let locale = locale.trim().to_string();
+            let locale_label = locale_label.trim().to_string();
+            if locale.is_empty() || locale_label.is_empty() {
+                return Err(CoreError::Validation(
+                    "locale id and label are required for AI translation".into(),
+                ));
+            }
+            if source_messages.is_empty() {
+                return Err(CoreError::Validation(
+                    "no UI strings were supplied for AI translation".into(),
+                ));
+            }
+            if source_messages.len() > 800 {
+                return Err(CoreError::Validation(
+                    "AI locale translation is limited to 800 strings per request".into(),
+                ));
+            }
+            let target = resolve_target(&config, false, provider_id.as_deref(), model.as_deref())?;
+            if target.local {
+                return Err(CoreError::Validation(
+                    "AI locale generation needs a configured remote chat provider".into(),
+                ));
+            }
+            let provider = target
+                .provider
+                .clone()
+                .ok_or_else(|| CoreError::Validation("resolved AI provider is missing".into()))?;
+            let source_json = serde_json::to_string(&source_messages)?;
+            let system = "You are a UI localization engine for Visionary Vault, a desktop media library. Return only valid JSON. Preserve every key exactly. Preserve placeholders such as {name} and {count} exactly. Keep product names, provider names, file paths, code identifiers, and keyboard shortcuts unchanged. Use concise, natural UI language with no added commentary.";
+            let user = format!(
+                "Translate the following English UI catalog into {locale_label} (locale code: {locale}). Return a JSON object mapping each exact English key to its translated string. Every key supplied must appear exactly once. Source catalog: {source_json}"
+            );
+            let chat_messages = vec![
+                json!({ "role": "system", "content": system }),
+                json!({ "role": "user", "content": user }),
+            ];
+            let text = complete_text(&provider, &target.model, &chat_messages)?;
+            let parsed = extract_json(&text)?;
+            let translations = normalize_locale_translations(&parsed, &source_messages);
+            if translations.is_empty() {
+                return Err(CoreError::Validation(
+                    "AI provider returned no valid locale translations".into(),
+                ));
+            }
+            let missing_count = source_messages.len().saturating_sub(translations.len());
+            Ok(with_engine(
+                json!({
+                    "locale": locale,
+                    "locale_label": locale_label,
+                    "translations": translations,
+                    "translated_count": translations.len(),
+                    "requested_count": source_messages.len(),
+                    "missing_count": missing_count,
+                }),
+                &target,
+            ))
+        }
         AiQuery::CloudEnrichEstimate {
             entry_ids,
             max_images,
             only_sparse,
+            detail_tier,
+            upgrade_lower_tier,
         } => {
             let cap = max_images.unwrap_or(10_000).clamp(1, 50_000) as usize;
             let sparse = only_sparse.unwrap_or(false);
-            let candidates = select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap)?;
+            let tier = parse_vision_tier(detail_tier.as_deref());
+            let upgrade = upgrade_lower_tier.unwrap_or(false);
+            let candidates =
+                select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap, tier, upgrade)?;
             let image_count = candidates.len();
-            let sheet_count = image_count.div_ceil(16);
-            // ~70 tokens per thumbnail tile inside a 1024x1024 4x4 contact sheet + prompt overhead
-            let estimated_tokens = image_count * 70 + sheet_count * 180;
+            let per_sheet = (tier.grid * tier.grid) as usize;
+            let sheet_count = image_count.div_ceil(per_sheet);
+            let estimated_tokens =
+                image_count * tier.tokens_per_image + sheet_count * tier.overhead;
             let route_info = resolve_target(&config, true, None, None).ok().map(|t| {
                 json!({
                     "local": t.local,
@@ -1673,9 +2662,11 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             Ok(json!({
                 "candidate_count": image_count,
                 "sheet_count": sheet_count,
-                "grid": "4x4 (1024x1024 JPEG)",
+                "grid": format!("{0}x{0} (1024x1024 JPEG)", tier.grid),
                 "estimated_tokens": estimated_tokens,
-                "tokens_per_image_est": 70,
+                "tokens_per_image_est": tier.tokens_per_image,
+                "detail_tier": tier.key,
+                "upgrade_lower_tier": upgrade,
                 "only_sparse": sparse,
                 "max_images": cap,
                 "route": route_info,
@@ -1688,10 +2679,17 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             only_sparse,
             provider_id,
             model,
+            detail_tier,
+            upgrade_lower_tier,
+            max_sheets,
         } => {
             let cap = max_images.unwrap_or(10_000).clamp(1, 50_000) as usize;
             let token_budget = max_tokens.unwrap_or(50_000_000).clamp(500, 50_000_000) as usize;
             let sparse = only_sparse.unwrap_or(false);
+            let tier = parse_vision_tier(detail_tier.as_deref());
+            let upgrade = upgrade_lower_tier.unwrap_or(false);
+            let per_sheet = (tier.grid * tier.grid) as usize;
+            let max_sheets = max_sheets.map(|n| n.max(1) as usize);
             let target = resolve_target(&config, true, provider_id.as_deref(), model.as_deref())?;
             let provider = target
                 .provider
@@ -1701,21 +2699,30 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                         "Batch Vision Handoff requires a configured cloud or local OpenAI-compatible vision provider in Settings -> AI Providers".into(),
                     )
                 })?;
-            let candidates = select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap)?;
+            let candidates =
+                select_cloud_enrich_candidates(vault, &entry_ids, sparse, cap, tier, upgrade)?;
             if candidates.is_empty() {
                 return Ok(json!({
                     "enriched_count": 0,
+                    "enriched_entry_ids": [],
+                    "enriched_items": [],
                     "sheets_sent": 0,
                     "estimated_tokens_used": 0,
+                    "remaining_candidates": 0,
+                    "detail_tier": tier.key,
                     "message": "All eligible assets with cached thumbnails are already enriched for their current content hash."
                 }));
             }
 
             let mut enriched_ids: Vec<i64> = Vec::new();
+            let mut enriched_items: Vec<Value> = Vec::new();
             let mut sheets_sent = 0usize;
             let mut est_tokens_used = 0usize;
-            for chunk in candidates.chunks(16) {
-                let sheet_cost = chunk.len() * 70 + 180;
+            for chunk in candidates.chunks(per_sheet) {
+                if max_sheets.is_some_and(|limit| sheets_sent >= limit) {
+                    break;
+                }
+                let sheet_cost = chunk.len() * tier.tokens_per_image + tier.overhead;
                 if est_tokens_used + sheet_cost > token_budget && sheets_sent > 0 {
                     break;
                 }
@@ -1723,7 +2730,7 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                     .iter()
                     .map(|(eid, title, _, p)| (*eid, title.clone(), p.clone()))
                     .collect();
-                let jpeg_bytes = build_contact_sheet_jpeg(&sheet_inputs)?;
+                let jpeg_bytes = build_contact_sheet_jpeg(&sheet_inputs, tier)?;
                 let data_uri = format!("data:image/jpeg;base64,{}", base64_encode(&jpeg_bytes));
                 let legend = chunk
                     .iter()
@@ -1731,16 +2738,27 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                     .map(|(i, (_eid, title, _, _))| format!("#{}: {}", i + 1, trim_for_prompt(title, 48)))
                     .collect::<Vec<_>>()
                     .join("; ");
+                let summary_guidance = if tier.rank >= 2 {
+                    "2-3 crisp sentences for detailed/deep tiers covering subject, action, composition, dominant palette, and visual hierarchy"
+                } else {
+                    "1 concise sentence covering subject and key visual content"
+                };
                 let user_prompt = format!(
-                    "Analyze each numbered tile (#1 to #{}) in this 4x4 contact sheet. Legend: {legend}.\n\
-                     Return ONLY valid JSON: {{\"items\":[{{\"index\":1,\"summary\":\"concise visual description\",\"keywords\":[\"word\"],\"objects\":[\"obj\"],\"style_mood\":\"mood\"}}]}}.\n\
-                     Do not invent unreadable details.",
-                    chunk.len()
+                    "Analyze exactly {} numbered tile(s) (#1 to #{}) in this {}x{} contact sheet. Only these {} tiles exist; never describe blank or nonexistent tiles. Legend: {}.\n\
+                     Return ONLY valid JSON: {{\"items\":[{{\"index\":1,\"asset_type\":\"normalized 1-3 word medium/format\",\"summary\":\"rich visual description\",\"visible_text\":\"exact readable words, titles, brands, and multilingual text verbatim, or empty string\",\"style_mood\":\"concrete technique, lighting, era, emotional tone\",\"keywords\":[\"extra searchable concepts not already in summary/asset_type/visible_text\"],\"objects\":[\"distinct secondary props not already in summary\"]}}]}}.\n\
+                     asset_type must be normalized (for example youtube_thumbnail, book_cover, product_photo, illustration, logo, ui_mockup, poster). summary must be {}. visible_text must be empty when no readable text exists. Forbid filler nouns such as text, dark background, image, graphic, promo. Do not repeat the same nouns across summary, keywords, and objects. Do not invent unreadable details.",
+                    chunk.len(),
+                    chunk.len(),
+                    tier.grid,
+                    tier.grid,
+                    chunk.len(),
+                    legend,
+                    summary_guidance
                 );
                 let messages = vec![
                     json!({
                         "role": "system",
-                        "content": "You enrich visual library assets with concise, searchable structured metadata. Return strictly valid JSON."
+                        "content": "You enrich visual library assets with non-redundant, high-signal searchable metadata. Follow the requested JSON schema exactly and never describe nonexistent tiles."
                     }),
                     json!({
                         "role": "user",
@@ -1756,7 +2774,7 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                     .get("items")
                     .and_then(Value::as_array)
                     .cloned()
-                    .unwrap_or_default();
+                    .ok_or_else(|| CoreError::Validation("vision response did not contain an items array".into()))?;
                 sheets_sent += 1;
                 est_tokens_used += sheet_cost;
 
@@ -1792,26 +2810,66 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                                 .and_then(Value::as_str)
                                 .unwrap_or("")
                                 .trim();
+                            let asset_type = item
+                                .get("asset_type")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .chars()
+                                .take(80)
+                                .collect::<String>();
+                            let visible_text = item
+                                .get("visible_text")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .chars()
+                                .take(4000)
+                                .collect::<String>();
                             let _ = tx.execute(
-                                "INSERT INTO entry_ai_knowledge (entry_id, summary, keywords_json, objects_json, style_mood, source, model_id, confidence, source_hash, updated_at)
-                                 VALUES (?1, ?2, ?3, ?4, ?5, 'cloud_sheet', ?6, 0.9, ?7, ?8)
+                                "INSERT INTO entry_ai_knowledge (entry_id, summary, keywords_json, objects_json, style_mood, asset_type, visible_text, detail_tier, source, model_id, confidence, source_hash, updated_at)
+                                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'cloud_sheet', ?9, 0.9, ?10, ?11)
                                  ON CONFLICT(entry_id) DO UPDATE SET
                                    summary = excluded.summary,
                                    keywords_json = excluded.keywords_json,
                                    objects_json = excluded.objects_json,
                                    style_mood = excluded.style_mood,
+                                   asset_type = excluded.asset_type,
+                                   visible_text = excluded.visible_text,
+                                   detail_tier = excluded.detail_tier,
                                    source = excluded.source,
                                    model_id = excluded.model_id,
                                    confidence = excluded.confidence,
                                    source_hash = excluded.source_hash,
                                    updated_at = excluded.updated_at",
-                                rusqlite::params![eid, summary, keywords_json, objects_json, style_mood, target.model, src_hash, now],
+                                rusqlite::params![eid, summary, keywords_json, objects_json, style_mood, asset_type, visible_text, tier.key, target.model, src_hash, now],
                             );
                             let _ = tx.execute(
                                 "UPDATE entries SET ai_description = ?1 WHERE id = ?2",
                                 rusqlite::params![summary, eid],
                             );
+                            if let Some(sig) = crate::pipeline_brain::entry_source_sig(&tx, *eid) {
+                                let _ = crate::pipeline_brain::mark_stage(
+                                    &tx,
+                                    *eid,
+                                    crate::pipeline_brain::STAGE_CLOUD_VISION,
+                                    "ready",
+                                    &sig,
+                                    None,
+                                );
+                            }
                             enriched_ids.push(*eid);
+                            let title = chunk
+                                .get(idx_1.saturating_sub(1) as usize)
+                                .map(|(_, title, _, _)| title.clone())
+                                .unwrap_or_default();
+                            enriched_items.push(json!({
+                                "entry_id": eid,
+                                "title": title,
+                                "asset_type": asset_type,
+                                "summary": summary,
+                                "visible_text": visible_text,
+                            }));
                         }
                         let _ = tx.commit();
                     }
@@ -1824,9 +2882,12 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 json!({
                     "enriched_count": enriched_ids.len(),
                     "enriched_entry_ids": enriched_ids,
+                    "enriched_items": enriched_items,
                     "sheets_sent": sheets_sent,
                     "estimated_tokens_used": est_tokens_used,
                     "token_budget": token_budget,
+                    "remaining_candidates": candidates.len().saturating_sub(sheets_sent * per_sheet),
+                    "detail_tier": tier.key,
                 }),
                 &target,
             ))

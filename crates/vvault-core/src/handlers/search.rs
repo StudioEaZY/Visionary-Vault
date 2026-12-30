@@ -194,6 +194,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 has_note,
                 has_links,
                 has_comments,
+                has_relations,
                 special_view,
                 sort_field,
                 sort_order,
@@ -220,7 +221,10 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
 
             let mut ctes: Vec<String> = Vec::new();
             let mut joins: Vec<String> = Vec::new();
-            let mut wheres: Vec<String> = vec!["e.deletion_date IS NULL".to_string()];
+            let mut wheres: Vec<String> = vec![
+                "e.deletion_date IS NULL".to_string(),
+                "COALESCE(e.link_status, 'ok') != 'missing'".to_string(),
+            ];
             let mut bind_params: Vec<SqlValue> = Vec::new();
 
             if let Some(ref fts_expr) = parsed.fts_expr {
@@ -548,8 +552,23 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             }
             if let Some(ref hc) = has_comments {
                 match hc.to_ascii_lowercase().as_str() {
-                    "yes" => wheres.push("EXISTS (SELECT 1 FROM entry_comments ec WHERE ec.entry_id = e.id)".into()),
-                    "no" => wheres.push("NOT EXISTS (SELECT 1 FROM entry_comments ec WHERE ec.entry_id = e.id)".into()),
+                    "yes" => wheres.push(
+                        "(EXISTS (SELECT 1 FROM entry_comments ec WHERE ec.entry_id = e.id) OR EXISTS (SELECT 1 FROM entry_annotations ea WHERE ea.entry_id = e.id))".into(),
+                    ),
+                    "no" => wheres.push(
+                        "(NOT EXISTS (SELECT 1 FROM entry_comments ec WHERE ec.entry_id = e.id) AND NOT EXISTS (SELECT 1 FROM entry_annotations ea WHERE ea.entry_id = e.id))".into(),
+                    ),
+                    _ => {}
+                }
+            }
+            if let Some(ref hr) = has_relations {
+                match hr.to_ascii_lowercase().as_str() {
+                    "yes" => wheres.push(
+                        "(EXISTS (SELECT 1 FROM relations r WHERE r.subject_kind = 'entry' AND r.subject_id = CAST(e.id AS TEXT)) OR EXISTS (SELECT 1 FROM relations r WHERE r.object_kind = 'entry' AND r.object_id = CAST(e.id AS TEXT)))".into(),
+                    ),
+                    "no" => wheres.push(
+                        "(NOT EXISTS (SELECT 1 FROM relations r WHERE r.subject_kind = 'entry' AND r.subject_id = CAST(e.id AS TEXT)) AND NOT EXISTS (SELECT 1 FROM relations r WHERE r.object_kind = 'entry' AND r.object_id = CAST(e.id AS TEXT)))".into(),
+                    ),
                     _ => {}
                 }
             }
@@ -1124,14 +1143,14 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                     .map_err(|_| CoreError::NotFound(format!("entry {eid} not found")))?;
                 if let Some(thumb) = crate::storage::resolve_existing_thumb(&vault.vault_dir, &tkey)
                 {
-                    image::open(&thumb).map_err(|e| CoreError::Validation(e.to_string()))?
+                    crate::media::open_image_sniffed(&thumb).map_err(|e| CoreError::Validation(e.to_string()))?
                 } else if let Some((src, _)) = crate::dispatcher::resolve_asset_file_for_db(vault, eid)? {
-                    image::open(&src).map_err(|e| CoreError::Validation(e.to_string()))?
+                    crate::media::open_image_sniffed(&src).map_err(|e| CoreError::Validation(e.to_string()))?
                 } else {
                     return Err(CoreError::NotFound("no readable image found for entry".into()));
                 }
             } else if let Some(ref p) = image_path {
-                image::open(p).map_err(|e| CoreError::Validation(e.to_string()))?
+                crate::media::open_image_sniffed(std::path::Path::new(p)).map_err(|e| CoreError::Validation(e.to_string()))?
             } else if let Some(ref b64) = image_base64 {
                 let raw = b64.split_once(',').map(|(_, d)| d).unwrap_or(b64);
                 let bytes = decode_base64_simple(raw)
@@ -1185,9 +1204,9 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             let pdq_ids: Vec<i64> = pdq_hits.iter().map(|x| x.0).collect();
             let tile_ids: Vec<i64> = tile_hits.iter().map(|x| x.0).collect();
 
-            // Fuse RaBitQ semantic neighbors when the query entry already has a stored embedding.
-            let semantic_ids: Vec<i64> = if let Some(eid) = entry_id {
-                if search_mode == "all" {
+            // Fuse RaBitQ semantic neighbors for both stored entries and cropped image regions.
+            let semantic_ids: Vec<i64> = if search_mode == "all" {
+                if let Some(eid) = entry_id {
                     let stored: Option<(String, Vec<u8>, f64)> = vault
                         .reader
                         .query_row(
@@ -1214,7 +1233,30 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                         vec![]
                     }
                 } else {
-                    vec![]
+                    let tmp_crop = std::env::temp_dir().join(format!(
+                        "vvault_crop_search_{}_{}.png",
+                        std::process::id(),
+                        chrono::Utc::now().timestamp_millis()
+                    ));
+                    let embedded = if query_img.save_with_format(&tmp_crop, image::ImageFormat::Png).is_ok() {
+                        crate::handlers::semantic::embed_image_path_ephemeral(&tmp_crop)
+                    } else {
+                        None
+                    };
+                    let _ = std::fs::remove_file(&tmp_crop);
+                    if let Some((model_id, q_vec)) = embedded {
+                        run_rabitq_search(
+                            &vault.reader,
+                            &q_vec,
+                            &model_id,
+                            None,
+                            &tuning,
+                            max_results,
+                        )
+                        .unwrap_or_default()
+                    } else {
+                        vec![]
+                    }
                 }
             } else {
                 vec![]
@@ -1256,7 +1298,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
         }
         SearchQuery::Facets => {
             let total_active: i64 = vault.reader.query_row(
-                "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL",
+                "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing'",
                 [],
                 |r| r.get(0),
             )?;
@@ -1278,6 +1320,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             let uncategorized_count: i64 = vault.reader.query_row(
                 "SELECT COUNT(*) FROM entries e
                  WHERE e.deletion_date IS NULL
+                   AND COALESCE(e.link_status, 'ok') != 'missing'
                    AND NOT EXISTS (SELECT 1 FROM entry_folders ef WHERE ef.entry_id = e.id)",
                 [],
                 |r| r.get(0),
@@ -1285,13 +1328,14 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             let untagged_count: i64 = vault.reader.query_row(
                 "SELECT COUNT(*) FROM entries e
                  WHERE e.deletion_date IS NULL
+                   AND COALESCE(e.link_status, 'ok') != 'missing'
                    AND NOT EXISTS (SELECT 1 FROM entry_tags et WHERE et.entry_id = e.id)",
                 [],
                 |r| r.get(0),
             )?;
 
             let mut ext_stmt = vault.reader.prepare(
-                "SELECT UPPER(ext), COUNT(*) FROM entries WHERE deletion_date IS NULL GROUP BY UPPER(ext) ORDER BY COUNT(*) DESC",
+                "SELECT UPPER(ext), COUNT(*) FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing' GROUP BY UPPER(ext) ORDER BY COUNT(*) DESC",
             )?;
             let file_types: Vec<Value> = ext_stmt
                 .query_map([], |r| {
@@ -1303,7 +1347,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 "SELECT t.id, t.name, COUNT(et.entry_id) AS cnt
                  FROM tags t
                  LEFT JOIN entry_tags et ON et.tag_id = t.id
-                 LEFT JOIN entries e ON e.id = et.entry_id AND e.deletion_date IS NULL
+                 LEFT JOIN entries e ON e.id = et.entry_id AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'
                  GROUP BY t.id
                  ORDER BY cnt DESC, t.name",
             )?;
@@ -1320,7 +1364,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
             let mut color_stmt = vault.reader.prepare(
                 "SELECT ep.hex, ep.l, ep.a, ep.b_ok, COUNT(*) AS cnt
                  FROM entry_palettes ep
-                 JOIN entries e ON e.id = ep.entry_id AND e.deletion_date IS NULL
+                 JOIN entries e ON e.id = ep.entry_id AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'
                  GROUP BY LOWER(ep.hex)
                  ORDER BY cnt DESC
                  LIMIT 240",
@@ -1354,15 +1398,24 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
 }
 
 fn load_brain_tuning(conn: &rusqlite::Connection) -> vvault_brain::BrainTuningConfig {
-    conn.query_row(
-        "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
-        [],
-        |r| r.get::<_, String>(0),
-    )
-    .ok()
-    .and_then(|raw| serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok())
-    .map(vvault_brain::BrainTuningConfig::sanitized)
-    .unwrap_or_default()
+    #[cfg(feature = "nightly")]
+    {
+        return conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|raw| serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok())
+            .map(vvault_brain::BrainTuningConfig::sanitized)
+            .unwrap_or_default();
+    }
+    #[cfg(not(feature = "nightly"))]
+    {
+        let _ = conn;
+        vvault_brain::BrainTuningConfig::default()
+    }
 }
 
 struct CachedFuzzyVocab {
@@ -1412,6 +1465,7 @@ fn build_or_get_fuzzy_vocab(
          FROM entries e
          LEFT JOIN entry_ai_knowledge ak ON ak.entry_id = e.id
          WHERE e.deletion_date IS NULL
+           AND COALESCE(e.link_status, 'ok') != 'missing'
          LIMIT 20000",
     ) {
         if let Ok(rows) = stmt.query_map([], |r| {
@@ -1589,6 +1643,7 @@ fn run_fuzzy_and_trigram_search(
                 "SELECT DISTINCT e.id FROM entries e
                  JOIN entry_palettes ep ON ep.entry_id = e.id
                  WHERE e.deletion_date IS NULL
+                   AND COALESCE(e.link_status, 'ok') != 'missing'
                    AND ((ep.l - ?1)*(ep.l - ?1)
                       + (ep.a - ?2)*(ep.a - ?2)
                       + (ep.b_ok - ?3)*(ep.b_ok - ?3)) <= ?4
@@ -1610,7 +1665,7 @@ fn run_fuzzy_and_trigram_search(
             .join(" OR ");
         if let Ok(mut stmt) = conn.prepare(
             "SELECT e.id FROM entries_fts fts JOIN entries e ON e.id = fts.entry_id
-             WHERE entries_fts MATCH ?1 AND e.deletion_date IS NULL LIMIT ?2",
+             WHERE entries_fts MATCH ?1 AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing' LIMIT ?2",
         ) {
             if let Ok(rows) = stmt.query_map(rusqlite::params![fts_q, limit as i64], |r| r.get::<_, i64>(0)) {
                 fuzzy_ids.extend(rows.flatten());
@@ -1624,7 +1679,7 @@ fn run_fuzzy_and_trigram_search(
         let tri_q = format!("\"{clean_tri}\"");
         if let Ok(mut stmt) = conn.prepare(
             "SELECT e.id FROM entries_trigram t JOIN entries e ON e.id = t.entry_id
-             WHERE entries_trigram MATCH ?1 AND e.deletion_date IS NULL LIMIT ?2",
+             WHERE entries_trigram MATCH ?1 AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing' LIMIT ?2",
         ) {
             if let Ok(rows) = stmt.query_map(rusqlite::params![tri_q, limit as i64], |r| r.get::<_, i64>(0)) {
                 trigram_ids.extend(rows.flatten());
@@ -1676,7 +1731,7 @@ fn fetch_cards_ordered(
                  WHERE ef.entry_id = e.id AND f.deletion_date IS NULL
                  ORDER BY f.sort_order, f.name LIMIT 1)
          FROM entries e
-         WHERE e.id = ?1 AND e.deletion_date IS NULL",
+         WHERE e.id = ?1 AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
     )?;
     let mut out = Vec::with_capacity(ids.len());
     for &id in ids {
@@ -1727,7 +1782,7 @@ fn run_rabitq_search(
         "SELECT emb.entry_id, emb.rabitq_bits, emb.rabitq_corr
          FROM entry_embeddings emb
          JOIN entries e ON e.id = emb.entry_id
-         WHERE emb.model_id = ?1 AND emb.dim = ?2 AND e.deletion_date IS NULL",
+         WHERE emb.model_id = ?1 AND emb.dim = ?2 AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
     )?;
     let mut ram_entries = Vec::new();
     for row in stmt.query_map(rusqlite::params![model_id, dim as i64], |r| {
@@ -1879,5 +1934,164 @@ mod tests {
         assert!((normalize_color_tolerance(22.0) - 0.099).abs() < 1e-6);
         assert!((normalize_color_tolerance(0.0) - 0.02).abs() < 1e-6);
         assert!((normalize_color_tolerance(200.0) - 0.45).abs() < 1e-6);
+    }
+
+    #[test]
+    fn has_relations_filter_uses_real_schema_columns() {
+        let dir = std::env::temp_dir().join(format!(
+            "vvault_has_relations_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = crate::db::VaultDb::create(&dir, "RelTest").unwrap();
+        let now = crate::db::now_iso();
+        db.writer
+            .execute(
+                "INSERT INTO entries (filename, ext, title, created_at, modified_at, indexed_at)
+                 VALUES ('a.png', 'png', 'Alpha', ?1, ?1, ?1)",
+                rusqlite::params![now],
+            )
+            .unwrap();
+        let e1 = db.writer.last_insert_rowid();
+        db.writer
+            .execute(
+                "INSERT INTO entries (filename, ext, title, created_at, modified_at, indexed_at)
+                 VALUES ('b.png', 'png', 'Beta', ?1, ?1, ?1)",
+                rusqlite::params![now],
+            )
+            .unwrap();
+        let e2 = db.writer.last_insert_rowid();
+        db.writer
+            .execute(
+                "INSERT INTO entries (filename, ext, title, created_at, modified_at, indexed_at)
+                 VALUES ('c.png', 'png', 'Gamma', ?1, ?1, ?1)",
+                rusqlite::params![now],
+            )
+            .unwrap();
+        let _e3 = db.writer.last_insert_rowid();
+        db.writer
+            .execute(
+                "INSERT INTO relations (subject_kind, subject_id, predicate, object_kind, object_id, created_at)
+                 VALUES ('entry', ?1, 'inspired_by', 'entry', ?2, ?3)",
+                rusqlite::params![e1.to_string(), e2.to_string(), now],
+            )
+            .unwrap();
+
+        let query_ids = |flag: &str| -> Vec<i64> {
+            let mut params = crate::messages::SearchWindowParams {
+                text: None,
+                folder_id: None,
+                folder_ids: vec![],
+                include_subfolders: false,
+                tags: vec![],
+                file_types: vec![],
+                color_hex: None,
+                color_tolerance: None,
+                shape: None,
+                min_width: None,
+                max_width: None,
+                min_height: None,
+                max_height: None,
+                min_size_bytes: None,
+                max_size_bytes: None,
+                has_note: None,
+                has_links: None,
+                has_comments: None,
+                has_relations: Some(flag.to_string()),
+                special_view: None,
+                sort_field: Some("id".to_string()),
+                sort_order: Some("asc".to_string()),
+                sort_seed: None,
+                offset: 0,
+                limit: 50,
+                query_seq: 1,
+                group_by: None,
+                search_mode: None,
+                skip_semantic: Some(true),
+                custom_fields: None,
+            };
+            let _ = &mut params;
+            let val = super::query_search(Some(&db), crate::messages::SearchQuery::Window(Box::new(params))).unwrap();
+            val["window"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v["id"].as_i64().unwrap())
+                .collect()
+        };
+
+        assert_eq!(query_ids("yes"), vec![e1, e2]);
+        assert_eq!(query_ids("no").len(), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_window_excludes_missing_entries() {
+        let dir = std::env::temp_dir().join(format!(
+            "vvault_exclude_missing_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let db = crate::db::VaultDb::create(&dir, "MissingFilterTest").unwrap();
+        let now = crate::db::now_iso();
+        db.writer
+            .execute(
+                "INSERT INTO entries (filename, ext, title, link_status, created_at, modified_at, indexed_at)
+                 VALUES ('ok.png', 'png', 'Present', 'ok', ?1, ?1, ?1)",
+                rusqlite::params![now],
+            )
+            .unwrap();
+        let ok_id = db.writer.last_insert_rowid();
+        db.writer
+            .execute(
+                "INSERT INTO entries (filename, ext, title, link_status, created_at, modified_at, indexed_at)
+                 VALUES ('gone.png', 'png', 'Missing', 'missing', ?1, ?1, ?1)",
+                rusqlite::params![now],
+            )
+            .unwrap();
+
+        let params = crate::messages::SearchWindowParams {
+            text: None,
+            folder_id: None,
+            folder_ids: vec![],
+            include_subfolders: false,
+            tags: vec![],
+            file_types: vec![],
+            color_hex: None,
+            color_tolerance: None,
+            shape: None,
+            min_width: None,
+            max_width: None,
+            min_height: None,
+            max_height: None,
+            min_size_bytes: None,
+            max_size_bytes: None,
+            has_note: None,
+            has_links: None,
+            has_comments: None,
+            has_relations: None,
+            special_view: None,
+            sort_field: Some("id".to_string()),
+            sort_order: Some("asc".to_string()),
+            sort_seed: None,
+            offset: 0,
+            limit: 50,
+            query_seq: 1,
+            group_by: None,
+            search_mode: None,
+            skip_semantic: Some(true),
+            custom_fields: None,
+        };
+        let val = super::query_search(Some(&db), crate::messages::SearchQuery::Window(Box::new(params))).unwrap();
+        let ids: Vec<i64> = val["window"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["id"].as_i64().unwrap())
+            .collect();
+        assert_eq!(ids, vec![ok_id]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

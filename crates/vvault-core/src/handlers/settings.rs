@@ -97,14 +97,29 @@ pub fn handle_settings_action(db: &mut Option<VaultDb>, action: SettingsAction) 
             if key.trim().is_empty() {
                 return Err(CoreError::Validation("setting key cannot be empty".into()));
             }
+            let clean_key = key.trim();
+            if clean_key == crate::app_config::AI_CONFIG_KEY {
+                crate::app_config::save_ai_config_value(&value)?;
+                return Ok((
+                    json!({ "key": clean_key, "value": value, "scope": "user" }),
+                    StateDelta::default(),
+                    vec![],
+                    None,
+                ));
+            }
+            if clean_key.starts_with("brain_tuning") && !cfg!(feature = "nightly") {
+                return Err(CoreError::Validation(
+                    "search tuning is only available in Visionary Vault Dev nightly builds".into(),
+                ));
+            }
             let raw = serde_json::to_string(&value)?;
             vault.writer.execute(
                 "INSERT INTO settings (key, value_json) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
-                params![key.trim(), raw],
+                params![clean_key, raw],
             )?;
             Ok((
-                json!({ "key": key.trim(), "value": value }),
+                json!({ "key": clean_key, "value": value }),
                 StateDelta::default(),
                 vec![],
                 None,

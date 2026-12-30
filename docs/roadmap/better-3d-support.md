@@ -1,6 +1,7 @@
 # Better 3D Support
 
-> Status: Planned roadmap item (not yet implemented).
+> **Status: Deferred beyond 0.5.0.** Viewer parity is tracked by R9 in
+> [`../BACKLOG.md`](../BACKLOG.md); automatic companion texture/material linking remains deferred.
 
 ## Goals
 

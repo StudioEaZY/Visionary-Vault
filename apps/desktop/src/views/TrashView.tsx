@@ -386,7 +386,13 @@ export const TrashView: React.FC = () => {
       r: 1.2 + (i % 3) * 0.7,
       vy: 0.4 + (i % 4) * 0.25,
     }));
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let windowFocused = document.hasFocus();
+    const isActive = () =>
+      document.visibilityState === 'visible' && windowFocused && !reducedMotion.matches;
     const tick = () => {
+      raf = 0;
+      if (!isActive()) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       const boost = 1;
       for (const p of particles) {
@@ -399,8 +405,34 @@ export const TrashView: React.FC = () => {
       }
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const syncLoop = () => {
+      if (isActive()) {
+        if (!raf) raf = requestAnimationFrame(tick);
+      } else if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    const onFocus = () => {
+      windowFocused = true;
+      syncLoop();
+    };
+    const onBlur = () => {
+      windowFocused = false;
+      syncLoop();
+    };
+    document.addEventListener('visibilitychange', syncLoop);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    reducedMotion.addEventListener?.('change', syncLoop);
+    if (isActive()) raf = requestAnimationFrame(tick);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', syncLoop);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+      reducedMotion.removeEventListener?.('change', syncLoop);
+    };
   }, []);
 
   const trashDefaultPolicy = useAppPreferences((s) => s.preferences.trashDefaultPolicy);
@@ -676,12 +708,6 @@ export const TrashView: React.FC = () => {
     const fIds = ctxMenu.target.kind === 'folder' ? [ctxMenu.target.item.id] : [];
     return [
       {
-        id: 'restore',
-        label: 'Restore to Library',
-        icon: <RotateCcw size={13} />,
-        onClick: () => beginRestore(eIds, fIds),
-      },
-      {
         id: 'policy',
         label: 'Retention Policy',
         icon: <Clock size={13} />,
@@ -691,16 +717,8 @@ export const TrashView: React.FC = () => {
           onClick: () => void setTrashPolicy(eIds, fIds, opt.value),
         })),
       },
-      { kind: 'separator', id: 'sep-t' },
-      {
-        id: 'purge',
-        label: 'Purge Metadata Permanently',
-        icon: <Flame size={13} />,
-        danger: true,
-        onClick: () => void purgeFromTrash(eIds, fIds),
-      },
     ];
-  }, [ctxMenu, restoreFromTrash, setTrashPolicy, purgeFromTrash]);
+  }, [ctxMenu, setTrashPolicy]);
 
   return (
     <div {...stylex.props(styles.root)}>

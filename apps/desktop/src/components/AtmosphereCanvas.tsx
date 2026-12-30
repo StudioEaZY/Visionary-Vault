@@ -136,7 +136,9 @@ export const AtmosphereCanvas: React.FC<{ intensity: number }> = ({ intensity })
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let animationFrame = 0;
     let startedAt = performance.now();
-    let active = document.visibilityState === 'visible' && !reducedMotion.matches;
+    let lastRender = 0;
+    let windowFocused = document.hasFocus();
+    let active = document.visibilityState === 'visible' && windowFocused && !reducedMotion.matches;
 
     const draw = (elapsedMs: number) => {
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -162,23 +164,38 @@ export const AtmosphereCanvas: React.FC<{ intensity: number }> = ({ intensity })
 
     const tick = (now: number) => {
       if (!active) return;
-      draw(now - startedAt);
+      if (now - lastRender >= 33) {
+        lastRender = now;
+        draw(now - startedAt);
+      }
       animationFrame = window.requestAnimationFrame(tick);
     };
 
     const resume = () => {
       if (animationFrame) window.cancelAnimationFrame(animationFrame);
       animationFrame = 0;
-      active = document.visibilityState === 'visible' && !reducedMotion.matches;
+      active = document.visibilityState === 'visible' && windowFocused && !reducedMotion.matches;
       if (active) {
         startedAt = performance.now();
+        lastRender = 0;
         animationFrame = window.requestAnimationFrame(tick);
       } else {
         draw(0);
       }
     };
 
+    const onFocus = () => {
+      windowFocused = true;
+      resume();
+    };
+    const onBlur = () => {
+      windowFocused = false;
+      resume();
+    };
+
     window.addEventListener('resize', resize);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', resume);
     reducedMotion.addEventListener?.('change', resume);
     resize();
@@ -188,6 +205,8 @@ export const AtmosphereCanvas: React.FC<{ intensity: number }> = ({ intensity })
     return () => {
       window.cancelAnimationFrame(animationFrame);
       window.removeEventListener('resize', resize);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', resume);
       reducedMotion.removeEventListener?.('change', resume);
       gl.deleteBuffer(buffer);

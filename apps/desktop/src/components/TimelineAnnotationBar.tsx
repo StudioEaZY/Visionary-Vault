@@ -10,7 +10,7 @@ import {
   PraxisTextInput,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
-import type { EntryCommentDto } from '../transport';
+import type { EntryAnnotationDto } from '../transport';
 
 function formatMs(ms: number): string {
   const safe = Math.max(0, Math.floor(ms));
@@ -30,8 +30,9 @@ const styles = stylex.create({
     padding: '10px 14px',
     borderTopWidth: '1px',
     borderTopStyle: 'solid',
-    borderTopColor: praxisVars.borderSubtle,
-    backgroundColor: 'rgba(12, 14, 20, 0.92)',
+    borderTopColor: 'var(--vvault-lightbox-border, #343a47)',
+    backgroundColor: 'var(--vvault-lightbox-chrome, #171a21)',
+    color: 'var(--vvault-lightbox-overlay-text, #f5f7fb)',
     fontFamily: praxisVars.fontUi,
   },
   row: {
@@ -44,10 +45,10 @@ const styles = stylex.create({
     position: 'relative',
     height: '28px',
     borderRadius: '6px',
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: 'var(--vvault-lightbox-panel, #1d212a)',
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: praxisVars.borderSubtle,
+    borderColor: 'var(--vvault-lightbox-border, #343a47)',
     cursor: 'pointer',
     overflow: 'hidden',
   },
@@ -56,7 +57,7 @@ const styles = stylex.create({
     top: 0,
     bottom: 0,
     width: '2px',
-    backgroundColor: praxisVars.accentPrimary,
+    backgroundColor: 'var(--vvault-lightbox-annotation, #ffb347)',
     pointerEvents: 'none',
     zIndex: 5,
   },
@@ -65,12 +66,26 @@ const styles = stylex.create({
     top: '6px',
     height: '16px',
     borderRadius: '4px',
-    backgroundColor: 'rgba(245, 158, 11, 0.34)',
+    backgroundColor: 'color-mix(in srgb, var(--vvault-lightbox-annotation, #ffb347) 34%, transparent)',
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: '#f59e0b',
+    borderColor: 'var(--vvault-lightbox-annotation, #ffb347)',
     zIndex: 2,
     cursor: 'pointer',
+  },
+  rangeHandle: {
+    position: 'absolute',
+    top: '-6px',
+    bottom: '-6px',
+    width: '8px',
+    marginLeft: '-4px',
+    borderRadius: '3px',
+    backgroundColor: 'var(--vvault-lightbox-annotation, #ffb347)',
+    borderWidth: '1px',
+    borderStyle: 'solid',
+    borderColor: 'var(--vvault-lightbox-matte, #0c0e13)',
+    cursor: 'ew-resize',
+    zIndex: 6,
   },
   pointPin: {
     position: 'absolute',
@@ -79,7 +94,7 @@ const styles = stylex.create({
     width: '5px',
     marginLeft: '-2px',
     borderRadius: '2px',
-    backgroundColor: '#38bdf8',
+    backgroundColor: 'var(--vvault-lightbox-annotation, #ffb347)',
     zIndex: 3,
     cursor: 'pointer',
   },
@@ -87,13 +102,13 @@ const styles = stylex.create({
     position: 'absolute',
     top: 0,
     bottom: 0,
-    backgroundColor: 'rgba(56, 189, 248, 0.16)',
+    backgroundColor: 'color-mix(in srgb, var(--vvault-lightbox-annotation, #ffb347) 16%, transparent)',
     borderLeftWidth: '1px',
     borderLeftStyle: 'dashed',
-    borderLeftColor: '#38bdf8',
+    borderLeftColor: 'var(--vvault-lightbox-annotation, #ffb347)',
     borderRightWidth: '1px',
     borderRightStyle: 'dashed',
-    borderRightColor: '#38bdf8',
+    borderRightColor: 'var(--vvault-lightbox-annotation, #ffb347)',
     pointerEvents: 'none',
     zIndex: 1,
   },
@@ -111,8 +126,8 @@ const styles = stylex.create({
     borderRadius: '6px',
     borderWidth: '1px',
     borderStyle: 'solid',
-    borderColor: praxisVars.borderSubtle,
-    backgroundColor: praxisVars.surfaceInset,
+    borderColor: 'var(--vvault-lightbox-border, #343a47)',
+    backgroundColor: 'var(--vvault-lightbox-panel, #1d212a)',
     flexShrink: 0,
     maxWidth: '280px',
     cursor: 'pointer',
@@ -122,7 +137,7 @@ const styles = stylex.create({
 export interface TimelineAnnotationBarProps {
   durationMs: number;
   liveCurrentMs?: number;
-  comments: EntryCommentDto[];
+  annotations: EntryAnnotationDto[];
   onAdd: (payload: {
     text: string;
     time_start_ms: number;
@@ -130,7 +145,8 @@ export interface TimelineAnnotationBarProps {
     frame_index?: number | null;
     fps?: number | null;
   }) => Promise<void>;
-  onDelete: (commentId: string) => Promise<void>;
+  onUpdateRange: (annotationId: string, startMs: number, endMs: number | null) => Promise<void>;
+  onDelete: (annotationId: string) => Promise<void>;
   onJumpToMs?: (ms: number) => void;
   onTogglePlay?: () => void;
 }
@@ -138,8 +154,9 @@ export interface TimelineAnnotationBarProps {
 export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
   durationMs,
   liveCurrentMs,
-  comments,
+  annotations,
   onAdd,
+  onUpdateRange,
   onDelete,
   onJumpToMs,
   onTogglePlay,
@@ -151,6 +168,11 @@ export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
   const [outMs, setOutMs] = useState<number | null>(null);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  const [dragRange, setDragRange] = useState<{
+    id: string;
+    start: number;
+    end: number | null;
+  } | null>(null);
 
   React.useEffect(() => {
     if (typeof liveCurrentMs === 'number' && Number.isFinite(liveCurrentMs)) {
@@ -205,9 +227,9 @@ export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [currentMs, effectiveDuration, fps, onJumpToMs, onTogglePlay]);
 
-  const timelineComments = useMemo(
-    () => comments.filter((c) => typeof c.time_start_ms === 'number'),
-    [comments],
+  const timelineAnnotations = useMemo(
+    () => annotations.filter((c) => typeof c.time_start_ms === 'number'),
+    [annotations],
   );
 
   const currentFrame = Math.floor((currentMs / 1000) * fps);
@@ -246,6 +268,51 @@ export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
     }
   };
 
+  const beginRangeDrag = (
+    event: React.PointerEvent<HTMLDivElement>,
+    annotation: EntryAnnotationDto,
+    edge: 'start' | 'end',
+  ) => {
+    event.stopPropagation();
+    event.preventDefault();
+    const track = (event.currentTarget.closest('[data-timeline-track]') ??
+      event.currentTarget.parentElement?.parentElement) as HTMLDivElement | null;
+    const rect = track?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const originalStart = annotation.time_start_ms ?? 0;
+    const originalEnd = annotation.time_end_ms ?? null;
+    let nextStart = originalStart;
+    let nextEnd = originalEnd;
+    const updateFromPointer = (clientX: number) => {
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const ms = Math.round(ratio * effectiveDuration);
+      if (edge === 'start') {
+        nextStart = nextEnd !== null ? Math.min(ms, nextEnd) : ms;
+      } else {
+        nextEnd = Math.max(ms, nextStart);
+      }
+      setDragRange({ id: annotation.id, start: nextStart, end: nextEnd });
+      setCurrentMs(edge === 'start' ? nextStart : nextEnd ?? nextStart);
+    };
+    updateFromPointer(event.clientX);
+    const onMove = (moveEvent: PointerEvent) => updateFromPointer(moveEvent.clientX);
+    const onUp = async () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      setDragRange(null);
+      if (nextStart === originalStart && nextEnd === originalEnd) return;
+      await onUpdateRange(
+        annotation.id,
+        Math.round(nextStart),
+        nextEnd === null ? null : Math.round(nextEnd),
+      );
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   const spanLeft =
     inMs !== null
       ? `${(Math.min(inMs, outMs ?? currentMs) / effectiveDuration) * 100}%`
@@ -261,7 +328,7 @@ export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
         <div {...stylex.props(styles.row)}>
           <Clock size={13} color={praxisVars.accentPrimary} />
           <PraxisText size="xs" weight="semibold">
-            Timeline Notes ({timelineComments.length})
+            Timeline Markup ({timelineAnnotations.length})
           </PraxisText>
           <PraxisBadge label={`${formatMs(currentMs)} / ${formatMs(effectiveDuration)}`} variant="neutral" />
           <PraxisBadge label={`Frame ${currentFrame}`} variant="info" />
@@ -311,13 +378,14 @@ export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
       </div>
 
       {/* Scrubber track */}
-      <div {...stylex.props(styles.trackWrap)} onClick={handleScrub}>
+      <div {...stylex.props(styles.trackWrap)} data-timeline-track onClick={handleScrub}>
         {inMs !== null && (
           <div {...stylex.props(styles.pendingSpan)} style={{ left: spanLeft, width: spanWidth }} />
         )}
-        {timelineComments.map((c) => {
-          const start = c.time_start_ms ?? 0;
-          const end = c.time_end_ms ?? null;
+        {timelineAnnotations.map((c) => {
+          const dragging = dragRange?.id === c.id;
+          const start = dragging ? dragRange.start : (c.time_start_ms ?? 0);
+          const end = dragging ? dragRange.end : (c.time_end_ms ?? null);
           const leftPct = `${Math.max(0, Math.min(100, (start / effectiveDuration) * 100))}%`;
           if (end !== null && end > start) {
             const wPct = `${Math.max(0.8, Math.min(100, ((end - start) / effectiveDuration) * 100))}%`;
@@ -332,7 +400,22 @@ export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
                   setCurrentMs(start);
                   onJumpToMs?.(start);
                 }}
-              />
+              >
+                <div
+                  {...stylex.props(styles.rangeHandle)}
+                  style={{ left: '0%' }}
+                  aria-label="Drag annotation start"
+                  onPointerDown={(ev) => beginRangeDrag(ev, c, 'start')}
+                  onClick={(ev) => ev.stopPropagation()}
+                />
+                <div
+                  {...stylex.props(styles.rangeHandle)}
+                  style={{ left: '100%' }}
+                  aria-label="Drag annotation end"
+                  onPointerDown={(ev) => beginRangeDrag(ev, c, 'end')}
+                  onClick={(ev) => ev.stopPropagation()}
+                />
+              </div>
             );
           }
           return (
@@ -346,6 +429,7 @@ export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
                 setCurrentMs(start);
                 onJumpToMs?.(start);
               }}
+              onPointerDown={(ev) => beginRangeDrag(ev, c, 'start')}
             />
           );
         })}
@@ -377,9 +461,9 @@ export const TimelineAnnotationBar: React.FC<TimelineAnnotationBarProps> = ({
         />
       </div>
 
-      {timelineComments.length > 0 && (
+      {timelineAnnotations.length > 0 && (
         <div {...stylex.props(styles.listScroll)}>
-          {timelineComments.map((c) => {
+          {timelineAnnotations.map((c) => {
             const start = c.time_start_ms ?? 0;
             const end = c.time_end_ms ?? null;
             const stamp =

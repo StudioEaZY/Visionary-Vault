@@ -1,6 +1,8 @@
 # Compact Semantic Search & Image Understanding
 
-> Status: Planned roadmap item (not yet implemented).
+> **Status: Implemented and signed off for 0.5.0.** The local semantic engine ships in both
+> channels; the Pre-RC1 tuning lab is retained only in Visionary Vault Dev nightly builds.
+> Active follow-up work is tracked in [`../BACKLOG.md`](../BACKLOG.md).
 
 ## Goals
 

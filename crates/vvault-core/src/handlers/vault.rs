@@ -46,6 +46,14 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
             let dir_str = opened.vault_dir.to_string_lossy().to_string();
             let (pruned_count, hygiene_conflicts) =
                 crate::fs_engine::reconcile_gallery_standards(&mut opened).unwrap_or((0, vec![]));
+            // Backfill centralized Asset Brain once on open if empty so Overview and Local Brain stay in sync.
+            let has_brain_rows: i64 = opened
+                .reader
+                .query_row("SELECT COUNT(*) FROM asset_pipeline_state", [], |r| r.get(0))
+                .unwrap_or(0);
+            if has_brain_rows == 0 {
+                let _ = crate::pipeline_brain::reconcile_vault_pipeline(&mut opened, None, false, false);
+            }
             let is_gallery = crate::fs_engine::is_gallery_vault(&opened.reader);
             *db = Some(opened);
             Ok((
@@ -149,6 +157,7 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
             if closed_active {
                 *db = None;
             }
+            let _ = crate::mass_deletion_scheduler::remove_for_vault(&target_canon);
             fs::remove_dir_all(&target_canon)?;
             Ok((
                 json!({
@@ -165,9 +174,70 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
                 None,
             ))
         }
-        VaultAction::ImportPaths { paths } => {
+        VaultAction::Leave {
+            vault_dir,
+            purge_app_data,
+            confirm,
+        } => {
+            if confirm.trim() != "LEAVE" {
+                return Err(CoreError::Validation(
+                    "permanent leave requires confirm = LEAVE".into(),
+                ));
+            }
+            let target_path = if let Some(dir) = vault_dir {
+                PathBuf::from(dir)
+            } else if let Some(current) = db.as_ref() {
+                current.vault_dir.clone()
+            } else {
+                return Err(CoreError::VaultNotOpen);
+            };
+            if !target_path.join("vault.sqlite").is_file() {
+                return Err(CoreError::NotFound(format!(
+                    "vault.sqlite not found in {}",
+                    target_path.to_string_lossy()
+                )));
+            }
+            let target_canon =
+                fs::canonicalize(&target_path).unwrap_or_else(|_| target_path.clone());
+            let is_active = db
+                .as_ref()
+                .map(|current| {
+                    let current_canon = fs::canonicalize(&current.vault_dir)
+                        .unwrap_or_else(|_| current.vault_dir.clone());
+                    current_canon == target_canon
+                })
+                .unwrap_or(false);
+            let bundle = if is_active {
+                let vault = db.as_ref().ok_or(CoreError::VaultNotOpen)?;
+                crate::offboarding::prepare_goodbye(vault)?
+            } else {
+                let opened = VaultDb::open(&target_path)?;
+                crate::offboarding::prepare_goodbye(&opened)?
+            };
+            if is_active {
+                *db = None;
+            }
+            let payload =
+                crate::offboarding::finalize_leave(&target_path, &bundle, purge_app_data)?;
+            Ok((
+                payload,
+                StateDelta {
+                    facets_dirty: true,
+                    folders_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        VaultAction::SetMassDeletionScheduler { enabled } => {
             let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
-            let (payload, delta) = import_external_paths(vault, &paths)?;
+            let payload = crate::mass_deletion_scheduler::set_enabled(vault, enabled)?;
+            Ok((payload, StateDelta::default(), vec![], None))
+        }
+        VaultAction::ImportPaths { paths, policy } => {
+            let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
+            let (payload, delta) = import_external_paths(vault, &paths, policy.as_deref())?;
             Ok((payload, delta, vec![], None))
         }
         VaultAction::ProvisionGallery {
@@ -375,13 +445,92 @@ fn copy_file_into_unique(dir: &Path, source: &Path) -> Result<PathBuf, CoreError
     Ok(destination)
 }
 
+fn ensure_import_library_month(
+    vault: &mut VaultDb,
+    roots: &mut Vec<(i64, PathBuf)>,
+    new_roots: &mut Vec<i64>,
+    cache: &mut Option<(i64, PathBuf)>,
+    now: &str,
+) -> Result<(i64, PathBuf), CoreError> {
+    if let Some(found) = cache.clone() {
+        return Ok(found);
+    }
+    let (root_id, library_dir, created) = ensure_managed_library_root(vault, now)?;
+    if created {
+        new_roots.push(root_id);
+    }
+    if !roots.iter().any(|(existing, _)| *existing == root_id) {
+        roots.push((root_id, library_dir.clone()));
+    }
+    let month_dir = library_dir.join(crate::storage::current_month_bucket());
+    fs::create_dir_all(&month_dir)?;
+    let found = (root_id, month_dir);
+    *cache = Some(found.clone());
+    Ok(found)
+}
+
+fn copy_directory_into_unique(
+    parent: &Path,
+    source: &Path,
+) -> Result<(PathBuf, usize), CoreError> {
+    let name = source
+        .file_name()
+        .ok_or_else(|| CoreError::Validation(format!("dropped folder has no name: {}", source.display())))?
+        .to_string_lossy()
+        .to_string();
+    let destination = unique_destination(parent, &name);
+    fs::create_dir_all(&destination)?;
+    let copy_result = (|| -> Result<usize, std::io::Error> {
+        let mut files = 0usize;
+        let mut stack = vec![(source.to_path_buf(), destination.clone())];
+        while let Some((src, dst)) = stack.pop() {
+            for entry in fs::read_dir(&src)? {
+                let entry = entry?;
+                let file_type = entry.file_type()?;
+                if file_type.is_symlink() {
+                    continue;
+                }
+                let target = dst.join(entry.file_name());
+                if file_type.is_dir() {
+                    fs::create_dir_all(&target)?;
+                    stack.push((entry.path(), target));
+                } else if file_type.is_file() {
+                    fs::copy(entry.path(), &target)?;
+                    files += 1;
+                }
+            }
+        }
+        Ok(files)
+    })();
+    match copy_result {
+        Ok(files) => Ok((destination, files)),
+        Err(err) => {
+            let _ = fs::remove_dir_all(&destination);
+            Err(err.into())
+        }
+    }
+}
+
 fn import_external_paths(
     vault: &mut VaultDb,
     paths: &[String],
+    policy: Option<&str>,
 ) -> Result<(Value, StateDelta), CoreError> {
     if paths.is_empty() {
         return Err(CoreError::Validation("no dropped paths supplied".into()));
     }
+    let effective_policy = match policy.unwrap_or("smart").trim().to_ascii_lowercase().as_str() {
+        "" | "smart" | "auto" | "ask" => "smart",
+        "copy" => "copy",
+        "track" => "track",
+        other => {
+            return Err(CoreError::Validation(format!(
+                "drop policy must be smart, copy, or track, got {other}"
+            )))
+        }
+    };
+    let copy_policy = effective_policy == "copy";
+    let track_policy = effective_policy == "track";
 
     let now = now_iso();
     let mut roots = list_roots(vault)?;
@@ -402,36 +551,21 @@ fn import_external_paths(
         };
 
         if canonical.is_file() {
-            if let Some((root_id, root_abs)) = find_containing_root(&roots, &canonical) {
-                let rel = normalized_rel(&root_abs, &canonical);
-                if !active_entry_exists_for_file(vault, root_id, &rel)?
-                    && !roots_to_scan.contains(&root_id)
-                {
-                    roots_to_scan.push(root_id);
-                }
-                if !vault_paths.contains(&canonical) {
-                    vault_paths.push(canonical);
-                }
-            } else {
-                let (root_id, library_dir) = match library_root.clone() {
-                    Some(found) => found,
-                    None => {
-                        let (id, dir, created) = ensure_managed_library_root(vault, &now)?;
-                        if created {
-                            new_roots.push(id);
-                        }
-                        if !roots.iter().any(|(existing, _)| *existing == id) {
-                            roots.push((id, dir.clone()));
-                        }
-                        library_root = Some((id, dir.clone()));
-                        (id, dir)
+            let containing = find_containing_root(&roots, &canonical);
+            if copy_policy || (containing.is_none() && !track_policy) {
+                let (root_id, month_dir) = match ensure_import_library_month(
+                    vault,
+                    &mut roots,
+                    &mut new_roots,
+                    &mut library_root,
+                    &now,
+                ) {
+                    Ok(found) => found,
+                    Err(err) => {
+                        skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                        continue;
                     }
                 };
-                let month_dir = library_dir.join(crate::storage::current_month_bucket());
-                if let Err(err) = fs::create_dir_all(&month_dir) {
-                    skipped.push(json!({ "path": raw, "reason": err.to_string() }));
-                    continue;
-                }
                 match copy_file_into_unique(&month_dir, &canonical) {
                     Ok(destination) => {
                         imported_files += 1;
@@ -446,9 +580,66 @@ fn import_external_paths(
                         skipped.push(json!({ "path": raw, "reason": err.to_string() }));
                     }
                 }
+            } else if let Some((root_id, root_abs)) = containing {
+                let rel = normalized_rel(&root_abs, &canonical);
+                if !active_entry_exists_for_file(vault, root_id, &rel)?
+                    && !roots_to_scan.contains(&root_id)
+                {
+                    roots_to_scan.push(root_id);
+                }
+                if !vault_paths.contains(&canonical) {
+                    vault_paths.push(canonical);
+                }
+            } else {
+                let Some(parent) = canonical.parent() else {
+                    skipped.push(json!({ "path": raw, "reason": "dropped file has no parent folder" }));
+                    continue;
+                };
+                match attach_directory_root(vault, &mut roots, parent, &now) {
+                    Ok(root_id) => {
+                        new_roots.push(root_id);
+                        if !roots_to_scan.contains(&root_id) {
+                            roots_to_scan.push(root_id);
+                        }
+                        if !vault_paths.contains(&canonical) {
+                            vault_paths.push(canonical);
+                        }
+                    }
+                    Err(err) => {
+                        skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                    }
+                }
             }
         } else if canonical.is_dir() {
-            if let Some((root_id, root_abs)) = find_containing_root(&roots, &canonical) {
+            if copy_policy {
+                let (root_id, month_dir) = match ensure_import_library_month(
+                    vault,
+                    &mut roots,
+                    &mut new_roots,
+                    &mut library_root,
+                    &now,
+                ) {
+                    Ok(found) => found,
+                    Err(err) => {
+                        skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                        continue;
+                    }
+                };
+                match copy_directory_into_unique(&month_dir, &canonical) {
+                    Ok((destination, copied_files)) => {
+                        imported_files += copied_files;
+                        if !roots_to_scan.contains(&root_id) {
+                            roots_to_scan.push(root_id);
+                        }
+                        if !vault_paths.contains(&destination) {
+                            vault_paths.push(destination);
+                        }
+                    }
+                    Err(err) => {
+                        skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                    }
+                }
+            } else if let Some((root_id, root_abs)) = find_containing_root(&roots, &canonical) {
                 if dir_has_unindexed_file(vault, root_id, &root_abs, &canonical)?
                     && !roots_to_scan.contains(&root_id)
                 {
@@ -483,6 +674,7 @@ fn import_external_paths(
 
     Ok((
         json!({
+            "policy": effective_policy,
             "imported_files": imported_files,
             "attached_roots": new_roots,
             "roots_to_scan": roots_to_scan,
@@ -614,9 +806,11 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                 return Err(CoreError::Validation(vol.reason));
             }
             let now = now_iso();
+            let cloud_provider =
+                crate::cloud_hydration::detect_cloud_folder(Path::new(&canonical));
             vault.writer.execute(
-                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, mirror_folders, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                rusqlite::params![label.trim(), canonical, i64::from(watch_enabled), i64::from(shadow_enabled), i64::from(mirror_folders), now],
+                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, mirror_folders, cloud_provider, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![label.trim(), canonical, i64::from(watch_enabled), i64::from(shadow_enabled), i64::from(mirror_folders), cloud_provider.map(|provider| provider.id()), now],
             )?;
             let root_id = vault.writer.last_insert_rowid();
             Ok((
@@ -627,7 +821,9 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                     "watch_enabled": watch_enabled,
                     "shadow_enabled": shadow_enabled,
                     "mirror_folders": mirror_folders,
-                    "same_volume_shadow": vol.hardlink_supported
+                    "same_volume_shadow": vol.hardlink_supported,
+                    "cloud_provider": cloud_provider.map(|provider| provider.id()),
+                    "cloud_provider_label": cloud_provider.map(|provider| provider.label()),
                 }),
                 StateDelta {
                     facets_dirty: true,
@@ -723,7 +919,9 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
         }
         RootAction::Scan { root_id } => {
             let (mut payload, mut delta) = scan_roots(vault, root_id)?;
-            if let Ok((pruned, conflicts)) = crate::fs_engine::reconcile_gallery_standards(vault) {
+            if let Ok((pruned, conflicts)) =
+                crate::fs_engine::reconcile_gallery_standards_for_root(vault, root_id)
+            {
                 if pruned > 0 {
                     delta.facets_dirty = true;
                     delta.folders_dirty = true;
@@ -869,6 +1067,8 @@ pub fn query_vault(
                 let parsed = serde_json::from_str(&raw).unwrap_or(Value::String(raw));
                 map.insert(k, parsed);
             }
+            let ai_config = crate::app_config::load_or_migrate_ai_config(vault)?;
+            map.insert(crate::app_config::AI_CONFIG_KEY.to_string(), ai_config);
             Ok(Value::Object(map))
         }
         VaultQueryOp::Themes => {
@@ -1013,10 +1213,6 @@ fn discover_vaults_and_presets() -> Value {
     let appdata = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config"));
-    let local_appdata = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".vvault"));
-
     let presets = vec![
         json!({
             "id": "documents",
@@ -1038,7 +1234,7 @@ fn discover_vaults_and_presets() -> Value {
         }),
     ];
 
-    let ghost_vault_dir = local_appdata.join("vVault").join("ghost_eagle_preview");
+    let ghost_vault_dir = crate::app_paths::ghost_vault_dir();
     let ghost_canon =
         fs::canonicalize(&ghost_vault_dir).unwrap_or_else(|_| ghost_vault_dir.clone());
 
@@ -1264,10 +1460,30 @@ fn gallery_vault_info() -> Value {
             })
         })
         .collect();
+    let db_exists = vault_dir.join("vault.sqlite").is_file();
+    let needs_update = if db_exists {
+        VaultDb::open_readonly(&vault_dir)
+            .ok()
+            .map(|db| {
+                let cur: String = db
+                    .reader
+                    .query_row(
+                        "SELECT value FROM vault_meta WHERE key = 'gallery_standards_version'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or_default();
+                cur != crate::fs_engine::GALLERY_STANDARDS_VERSION
+            })
+            .unwrap_or(true)
+    } else {
+        true
+    };
     json!({
         "label": "Gallery Vault",
         "vault_dir": vault_dir.to_string_lossy(),
-        "exists": vault_dir.join("vault.sqlite").is_file(),
+        "exists": db_exists,
+        "needs_update": needs_update,
         "roots": roots,
     })
 }
@@ -1279,6 +1495,7 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
             let shadow_dir = vault.vault_dir.join("shadow");
             let mut stmt = vault.reader.prepare(
                 "SELECT r.id, r.label, r.abs_path, r.watch_enabled, r.shadow_enabled, r.mirror_folders, r.status, r.created_at,
+                        r.cloud_provider,
                         (SELECT COUNT(*) FROM entries e WHERE e.root_id = r.id AND e.deletion_date IS NULL)
                  FROM roots r
                  ORDER BY r.id",
@@ -1287,6 +1504,13 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
                 .query_map([], |r| {
                     let abs_path: String = r.get(2)?;
                     let vol = shadow::check_same_volume(Path::new(&abs_path), &shadow_dir);
+                    let stored_provider: Option<String> = r.get(8)?;
+                    let cloud_provider = stored_provider
+                        .as_deref()
+                        .and_then(crate::cloud_hydration::CloudProvider::from_id)
+                        .or_else(|| {
+                            crate::cloud_hydration::detect_cloud_folder(Path::new(&abs_path))
+                        });
                     Ok(json!({
                         "id": r.get::<_, i64>(0)?,
                         "label": r.get::<_, String>(1)?,
@@ -1298,7 +1522,9 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
                         "volume_reason": vol.reason,
                         "status": r.get::<_, String>(6)?,
                         "created_at": r.get::<_, String>(7)?,
-                        "entry_count": r.get::<_, i64>(8)?,
+                        "entry_count": r.get::<_, i64>(9)?,
+                        "cloud_provider": cloud_provider.map(|provider| provider.id()),
+                        "cloud_provider_label": cloud_provider.map(|provider| provider.label()),
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;

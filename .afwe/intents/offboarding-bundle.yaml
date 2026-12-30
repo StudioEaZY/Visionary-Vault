@@ -1,0 +1,17 @@
+id: offboarding-bundle
+title: Expose the verified GoodbyeBundle contract used by vault.leave
+statement: 'Batch 4C: implement two-tier offboarding with a verified Desktop vvault_goodbye bundle, SQLite backup, JSONL/Turtle exports, checksum manifest, then explicit vault/app-data/credential removal.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/offboarding.rs
+from_turns:
+- t0046
+history:
+- turn: t0046
+  ts: 2026-12-29T22:50:59Z
+  statement: 'Batch 4C: implement two-tier offboarding with a verified Desktop vvault_goodbye bundle, SQLite backup, JSONL/Turtle exports, checksum manifest, then explicit vault/app-data/credential removal.'
+created: 2026-12-29T22:50:59Z
+updated: 2026-12-29T22:50:59Z
+task: task-t0046

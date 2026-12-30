@@ -1,0 +1,17 @@
+id: batch0-lockfile
+title: Record 0.5.0 package versions in Cargo.lock
+statement: Include the regenerated Cargo.lock for the 0.5.0 version bump in Batch 0.
+status: active
+origin: human
+attaches:
+  files:
+  - Cargo.toml
+from_turns:
+- t0027
+history:
+- turn: t0027
+  ts: 2026-12-29T17:31:22Z
+  statement: Include the regenerated Cargo.lock for the 0.5.0 version bump in Batch 0.
+created: 2026-12-29T17:31:22Z
+updated: 2026-12-29T17:31:22Z
+task: task-t0027

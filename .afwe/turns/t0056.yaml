@@ -1,0 +1,497 @@
+id: t0056
+turn_hash: turn-843560e04229
+alias: t0056
+epoch_id: epoch-e136b4
+token_hash: 2f71549fece411f2dd696c2d73d38334f03bd22462f66ea15663be306f871c28
+claims:
+- path: crates/vvault-core/src/privacy.rs
+  claimed_at: 2026-12-30T07:48:32Z
+- path: crates/vvault-core/tests/privacy.rs
+  claimed_at: 2026-12-30T07:48:32Z
+- path: apps/desktop/src/components/PrivacySettingsPanel.tsx
+  claimed_at: 2026-12-30T07:48:32Z
+- path: apps/desktop/src/components/PrivacyReminderBar.tsx
+  claimed_at: 2026-12-30T07:48:33Z
+- path: docs/BACKLOG.md
+  base_blob: 382f2b4e3cabe4c145356a3b788d5558425b606a
+  node: visionary-vault
+  claimed_at: 2026-12-30T07:48:33Z
+- path: CHANGELOG.md
+  base_blob: b273637c74740bc2ff4cc95580760cebb5dc1fbd
+  node: visionary-vault
+  claimed_at: 2026-12-30T07:48:33Z
+- path: docs/releases/nightly-0.5.0-dev.md
+  base_blob: 8b988b40ed5128eaa4c728eba2b15d7d96190f8c
+  node: visionary-vault
+  claimed_at: 2026-12-30T07:48:33Z
+base_head: ed46c7677cfe0bcf5b9a5f306dc4b51437d2f6de
+last_activity: 2026-12-30T08:03:18Z
+ts: 2026-12-30T07:48:31Z
+origin: human
+prompt: 'Batch 5C / F8: add off-by-default desktop-only privacy and analytics settings with Manual/Automatic/Remind modes, exact payload preview, category toggles, bounded local queue, weekly reminder, collector gating only for release-configured HTTPS endpoint, and no personal or content data.'
+prompt_hash: 68af3fce56a6f5d1
+task: task-t0056
+targets:
+- crates/vvault-core/src/lib.rs
+- apps/desktop/src-tauri/src/lib.rs
+- apps/desktop/src/store/vaultStore.ts
+- apps/desktop/src/components/SettingsSnapshotsModal.tsx
+- apps/desktop/src/App.tsx
+- apps/desktop/src/transport/index.ts
+- apps/desktop/src/transport/types.ts
+scope:
+  files:
+  - crates/vvault-core/src/lib.rs
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+intents:
+- id: privacy-core
+  action: create
+  targets:
+  - crates/vvault-core/src/lib.rs
+  title: Add user-scoped privacy config, counters, local queue, reminder, collector gating, and exact payload validation
+- id: privacy-desktop
+  action: create
+  targets:
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/i18n/catalog.ts
+  title: Expose privacy Tauri commands, settings panel, payload preview, reminder bar, navigation label, and instrumentation
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/privacy-core.yaml
+  - .afwe/intents/privacy-desktop.yaml
+  - .gitattributes
+  - .github/workflows/release-matrix.yml
+  - .gitignore
+  - CHANGELOG.md
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/components/PrivacyReminderBar.tsx
+  - apps/desktop/src/components/PrivacySettingsPanel.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/i18n/catalog.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/privacy.rs
+  - crates/vvault-core/tests/privacy.rs
+  - docs/BACKLOG.md
+  - docs/releases/nightly-0.5.0-dev.md
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src-tauri/src/lib.rs::PrivacyRuntime
+  - apps/desktop/src-tauri/src/lib.rs::parse_privacy_mode
+  - apps/desktop/src-tauri/src/lib.rs::privacy_now
+  - apps/desktop/src-tauri/src/lib.rs::record_privacy_operation
+  - apps/desktop/src-tauri/src/lib.rs::run
+  - apps/desktop/src-tauri/src/lib.rs::vvault_dispatch
+  - apps/desktop/src-tauri/src/lib.rs::vvault_log_crash
+  - apps/desktop/src-tauri/src/lib.rs::vvault_privacy_capture
+  - apps/desktop/src-tauri/src/lib.rs::vvault_privacy_clear_queue
+  - apps/desktop/src-tauri/src/lib.rs::vvault_privacy_dismiss_reminder
+  - apps/desktop/src-tauri/src/lib.rs::vvault_privacy_queue
+  - apps/desktop/src-tauri/src/lib.rs::vvault_privacy_send
+  - apps/desktop/src-tauri/src/lib.rs::vvault_privacy_set
+  - apps/desktop/src-tauri/src/lib.rs::vvault_privacy_status
+  - apps/desktop/src-tauri/src/lib.rs::vvault_query
+  - apps/desktop/src/App.tsx::App
+  - apps/desktop/src/components/PrivacyReminderBar.tsx::PrivacyReminderBar
+  - apps/desktop/src/components/PrivacyReminderBar.tsx::styles
+  - apps/desktop/src/components/PrivacySettingsPanel.tsx::CATEGORY_INFO
+  - apps/desktop/src/components/PrivacySettingsPanel.tsx::EMPTY_CATEGORIES
+  - apps/desktop/src/components/PrivacySettingsPanel.tsx::PrivacySettingsPanel
+  - apps/desktop/src/components/PrivacySettingsPanel.tsx::counterActivity
+  - apps/desktop/src/components/PrivacySettingsPanel.tsx::styles
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx::NAV_ITEMS
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx::SettingsSnapshotsModal
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx::SettingsTab
+  - apps/desktop/src/i18n/catalog.ts::EN_MESSAGES
+  - apps/desktop/src/i18n/catalog.ts::ES_MESSAGES
+  - apps/desktop/src/store/vaultStore.ts::SettingsTargetTab
+  - apps/desktop/src/store/vaultStore.ts::VaultStoreState
+  - apps/desktop/src/store/vaultStore.ts::useVaultStore
+  - apps/desktop/src/transport/index.ts::HttpVaultTransport
+  - apps/desktop/src/transport/index.ts::HttpVaultTransport.privacyCapture
+  - apps/desktop/src/transport/index.ts::HttpVaultTransport.privacyClearQueue
+  - apps/desktop/src/transport/index.ts::HttpVaultTransport.privacyDismissReminder
+  - apps/desktop/src/transport/index.ts::HttpVaultTransport.privacyQueue
+  - apps/desktop/src/transport/index.ts::HttpVaultTransport.privacySend
+  - apps/desktop/src/transport/index.ts::HttpVaultTransport.privacySet
+  - apps/desktop/src/transport/index.ts::HttpVaultTransport.privacyStatus
+  - apps/desktop/src/transport/index.ts::TauriTransport
+  - apps/desktop/src/transport/index.ts::TauriTransport.privacyCapture
+  - apps/desktop/src/transport/index.ts::TauriTransport.privacyClearQueue
+  - apps/desktop/src/transport/index.ts::TauriTransport.privacyDismissReminder
+  - apps/desktop/src/transport/index.ts::TauriTransport.privacyQueue
+  - apps/desktop/src/transport/index.ts::TauriTransport.privacySend
+  - apps/desktop/src/transport/index.ts::TauriTransport.privacySet
+  - apps/desktop/src/transport/index.ts::TauriTransport.privacyStatus
+  - apps/desktop/src/transport/types.ts::PrivacyCaptureDto
+  - apps/desktop/src/transport/types.ts::PrivacyCategoriesDto
+  - apps/desktop/src/transport/types.ts::PrivacyCountersDto
+  - apps/desktop/src/transport/types.ts::PrivacyModeDto
+  - apps/desktop/src/transport/types.ts::PrivacyQueueDto
+  - apps/desktop/src/transport/types.ts::PrivacyQueueItemDto
+  - apps/desktop/src/transport/types.ts::PrivacySendResultDto
+  - apps/desktop/src/transport/types.ts::PrivacyStatusDto
+  - apps/desktop/src/transport/types.ts::VaultTransport
+  - crates/vvault-core/src/lib.rs::privacy
+  - crates/vvault-core/src/privacy.rs::AppInfo
+  - crates/vvault-core/src/privacy.rs::MAX_PAYLOAD_BYTES
+  - crates/vvault-core/src/privacy.rs::MAX_QUEUE_ITEMS
+  - crates/vvault-core/src/privacy.rs::PayloadCategories
+  - crates/vvault-core/src/privacy.rs::PayloadCategories.any_enabled
+  - crates/vvault-core/src/privacy.rs::PrivacyCategories
+  - crates/vvault-core/src/privacy.rs::PrivacyCategories.any_enabled
+  - crates/vvault-core/src/privacy.rs::PrivacyConfig
+  - crates/vvault-core/src/privacy.rs::PrivacyConfig[Default].default
+  - crates/vvault-core/src/privacy.rs::PrivacyCounters
+  - crates/vvault-core/src/privacy.rs::PrivacyCounters.any_activity
+  - crates/vvault-core/src/privacy.rs::PrivacyCounters.feature_usage
+  - crates/vvault-core/src/privacy.rs::PrivacyCounters.reliability
+  - crates/vvault-core/src/privacy.rs::PrivacyMode
+  - crates/vvault-core/src/privacy.rs::PrivacyPaths
+  - crates/vvault-core/src/privacy.rs::PrivacyPaths.channel_default
+  - crates/vvault-core/src/privacy.rs::PrivacyPaths.for_root
+  - crates/vvault-core/src/privacy.rs::PrivacyPaths.queue_dir
+  - crates/vvault-core/src/privacy.rs::PrivacyPaths.state_file
+  - crates/vvault-core/src/privacy.rs::PrivacyPayload
+  - crates/vvault-core/src/privacy.rs::PrivacyState
+  - crates/vvault-core/src/privacy.rs::ReliabilityCounters
+  - crates/vvault-core/src/privacy.rs::UsageCounters
+  - crates/vvault-core/src/privacy.rs::automatic_tick
+  - crates/vvault-core/src/privacy.rs::build_payload
+  - crates/vvault-core/src/privacy.rs::capture
+  - crates/vvault-core/src/privacy.rs::clear_queue
+  - crates/vvault-core/src/privacy.rs::clear_queue_files
+  - crates/vvault-core/src/privacy.rs::collector_available
+  - crates/vvault-core/src/privacy.rs::collector_endpoint
+  - crates/vvault-core/src/privacy.rs::dismiss_reminder
+  - crates/vvault-core/src/privacy.rs::load_config
+  - crates/vvault-core/src/privacy.rs::load_state
+  - crates/vvault-core/src/privacy.rs::post_json
+  - crates/vvault-core/src/privacy.rs::queue
+  - crates/vvault-core/src/privacy.rs::queue_files
+  - crates/vvault-core/src/privacy.rs::queue_summary
+  - crates/vvault-core/src/privacy.rs::record_crash
+  - crates/vvault-core/src/privacy.rs::record_launch
+  - crates/vvault-core/src/privacy.rs::record_operation
+  - crates/vvault-core/src/privacy.rs::reminder_due
+  - crates/vvault-core/src/privacy.rs::save_config
+  - crates/vvault-core/src/privacy.rs::save_state
+  - crates/vvault-core/src/privacy.rs::send_pending
+  - crates/vvault-core/src/privacy.rs::send_pending_with
+  - crates/vvault-core/src/privacy.rs::set_config
+  - crates/vvault-core/src/privacy.rs::status
+  - crates/vvault-core/src/privacy.rs::tests
+  - crates/vvault-core/src/privacy.rs::tests.collector_requires_release_https_without_embedded_userinfo
+  - crates/vvault-core/src/privacy.rs::valid_queue_id
+  - crates/vvault-core/src/privacy.rs::validate_payload
+  - crates/vvault-core/src/privacy.rs::write_atomic
+  - crates/vvault-core/tests/privacy.rs::TempDir
+  - crates/vvault-core/tests/privacy.rs::TempDir.new
+  - crates/vvault-core/tests/privacy.rs::TempDir[Drop].drop
+  - crates/vvault-core/tests/privacy.rs::automatic_mode_does_nothing_without_a_release_configured_collector
+  - crates/vvault-core/tests/privacy.rs::capture_builds_only_enabled_fixed_counters_and_sends_exact_queued_bytes
+  - crates/vvault-core/tests/privacy.rs::enabled_all
+  - crates/vvault-core/tests/privacy.rs::failed_send_retains_item_and_changing_config_clears_queue_and_counters
+  - crates/vvault-core/tests/privacy.rs::now
+  - crates/vvault-core/tests/privacy.rs::off_blocks_capture_and_sending
+  - crates/vvault-core/tests/privacy.rs::privacy_defaults_off_and_corrupt_config_never_enables_sharing
+  - crates/vvault-core/tests/privacy.rs::reminder_waits_for_activity_and_snoozes_for_a_week
+  - crates/vvault-core/tests/privacy.rs::tampered_queue_items_are_never_listed_as_valid_or_sent
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .github/workflows/release-matrix.yml
+  - .gitignore
+  - AGENTS.md
+  - CHANGELOG.md
+  - CONTRIBUTING.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/msix/AppxManifest.template.xml
+  - apps/desktop/src-tauri/nsis-hooks.nsh
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src-tauri/tauri.msix.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/ai/providerPresets.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AtmosphereCanvas.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/BrainTuningLab.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/ContextualConsentModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FieldsManagerModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/FolderGridPicker.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/LanguageSettingsPanel.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/LocalBrainPanel.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/MassDeletionReviewModal.tsx
+  - apps/desktop/src/components/OnboardingModal.tsx
+  - apps/desktop/src/components/PaletteEyedropperModal.tsx
+  - apps/desktop/src/components/PrivacyReminderBar.tsx
+  - apps/desktop/src/components/PrivacySettingsPanel.tsx
+  - apps/desktop/src/components/RevealTargetsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/ShortcutSettings.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/ThemeEditorPanel.tsx
+  - apps/desktop/src/components/TimelineAnnotationBar.tsx
+  - apps/desktop/src/components/ToastHost.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/WorkspaceConfirmDialogs.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/GroupedVirtualLayout.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - apps/desktop/src/components/trash/SoulReleaseEffect.tsx
+  - apps/desktop/src/components/trash/TrashOverlay.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/hooks/usePaletteSwatchMenu.tsx
+  - apps/desktop/src/i18n/catalog.ts
+  - apps/desktop/src/i18n/i18nStore.ts
+  - apps/desktop/src/keyboard/shortcuts.ts
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/media/playbackCoordinator.ts
+  - apps/desktop/src/onboarding/onboardingState.ts
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/confirmStore.ts
+  - apps/desktop/src/store/hoverPreviewStore.ts
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/materialExpressiveShapes.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/RelinkWorkbenchView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - apps/web-site/_headers
+  - apps/web-site/_redirects
+  - apps/web-site/app.js
+  - apps/web-site/index.html
+  - apps/web-site/privacy/index.html
+  - apps/web-site/scripts/generate-nano-assets.ps1
+  - apps/web-site/styles.css
+  - apps/web-site/terms/index.html
+  - apps/web-site/wrangler.toml
+  - crates/vvault-brain/Cargo.toml
+  - crates/vvault-brain/src/fuzzy.rs
+  - crates/vvault-brain/src/lib.rs
+  - crates/vvault-brain/src/rabitq.rs
+  - crates/vvault-brain/src/rrf.rs
+  - crates/vvault-brain/src/tuning.rs
+  - crates/vvault-brain/src/visual_hash.rs
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/embed_worker.rs
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/app_config.rs
+  - crates/vvault-core/src/app_paths.rs
+  - crates/vvault-core/src/cloud_backup.rs
+  - crates/vvault-core/src/cloud_hydration.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/external_metadata.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/git_sync.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/semantic.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/idle_scheduler.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/mass_deletion.rs
+  - crates/vvault-core/src/mass_deletion_scheduler.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/ocr.rs
+  - crates/vvault-core/src/offboarding.rs
+  - crates/vvault-core/src/privacy.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/src/storage.rs
+  - crates/vvault-core/src/updater.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/app_config.rs
+  - crates/vvault-core/tests/cloud_backup.rs
+  - crates/vvault-core/tests/cloud_hydration.rs
+  - crates/vvault-core/tests/drop_policy.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - crates/vvault-core/tests/git_sync.rs
+  - crates/vvault-core/tests/mass_deletion.rs
+  - crates/vvault-core/tests/mass_deletion_scheduler.rs
+  - crates/vvault-core/tests/offboarding.rs
+  - crates/vvault-core/tests/oklab_warmup.rs
+  - crates/vvault-core/tests/privacy.rs
+  - crates/vvault-core/tests/shadow_policy.rs
+  - crates/vvault-core/tests/snapshot_roundtrip.rs
+  - docs/BACKLOG.md
+  - docs/PARITY_OVERHAUL.md
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/marketing/MS_STORE_AND_PARALLAX_SITE.md
+  - docs/releases/nightly-0.5.0-dev.md
+  - docs/roadmap/better-3d-support.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - docs/roadmap/infinite-canvas-mode.md
+  - docs/roadmap/mass-deletion-and-uninstall-export.md
+  - docs/roadmap/semantic-search-small-brain.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: 'Batch 5C / F8: off-by-default privacy settings, exact payload preview, local queue, reminders, and collector gating'
+committed_at: 2026-12-30T08:03:28Z
+turn_token: afwe_tok_b4822f4f03d5840a6eab1343efdabf7a
+post_hashes:
+  .afwe/intents/privacy-core.yaml: f1dceccace931a2a
+  .afwe/intents/privacy-desktop.yaml: 9c60729a346903b0
+  .gitattributes: 21316a75c1ce7711
+  .github/workflows/release-matrix.yml: 666159bea2e105f8
+  .gitignore: d46da7e80eaae6b5
+  CHANGELOG.md: 0ae2b5bc1485a44a
+  apps/desktop/src-tauri/src/lib.rs: e639a55fb118a4af
+  apps/desktop/src/App.tsx: f17dc050e93383a4
+  apps/desktop/src/components/PrivacyReminderBar.tsx: 166c48829889ac7a
+  apps/desktop/src/components/PrivacySettingsPanel.tsx: 8c90645e531e1156
+  apps/desktop/src/components/SettingsSnapshotsModal.tsx: efd8dd8b077db7e8
+  apps/desktop/src/i18n/catalog.ts: f2ddd55784adc50d
+  apps/desktop/src/store/vaultStore.ts: c406bfcdbc00a8b8
+  apps/desktop/src/transport/index.ts: 740f7631f65d53dd
+  apps/desktop/src/transport/types.ts: 2549ce6c60433680
+  crates/vvault-core/src/lib.rs: 8e5a67be965de671
+  crates/vvault-core/src/privacy.rs: 00432ee7555d9c5a
+  crates/vvault-core/tests/privacy.rs: 382d31032ef194eb
+  docs/BACKLOG.md: d653ec9f7b6a78c5
+  docs/releases/nightly-0.5.0-dev.md: 16043fd5d69b7e17
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

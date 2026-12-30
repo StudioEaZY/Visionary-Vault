@@ -1,0 +1,21 @@
+id: clippy-cleanup
+title: Clear clippy warnings in source and test targets
+statement: 'Batch 6A: clear clippy -D warnings failures in ai.rs, external_metadata.rs, and handlers/entries.rs without behavior changes.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/external_metadata.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/snapshot_roundtrip.rs
+from_turns:
+- t0059
+history:
+- turn: t0059
+  ts: 2026-12-30T08:31:21Z
+  statement: 'Batch 6A: clear clippy -D warnings failures in ai.rs, external_metadata.rs, and handlers/entries.rs without behavior changes.'
+created: 2026-12-30T08:31:21Z
+updated: 2026-12-30T08:33:09Z
+task: task-t0059

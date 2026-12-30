@@ -87,6 +87,23 @@ pub fn is_animated_file(path: &Path, ext: &str) -> bool {
     }
 }
 
+/// Opens an image by sniffing its magic-byte header rather than trusting the file extension.
+/// Fixes misnamed files such as JPEGs saved with a `.png` extension (e.g. `upscale_image_03.png`).
+pub fn open_image_sniffed(path: &Path) -> Result<DynamicImage, image::ImageError> {
+    let reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    reader.decode()
+}
+
+/// Fast header-only dimension probe using content-sniffed magic bytes.
+pub fn sniff_image_dimensions(path: &Path) -> Option<(u32, u32)> {
+    image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
 /// Fast header-only dimension probe (avoids decoding full multi-hundred-MB rasters/PSDs).
 pub fn probe_dimensions(path: &Path, ext: &str) -> Option<(u32, u32)> {
     match ext {
@@ -102,7 +119,7 @@ pub fn probe_dimensions(path: &Path, ext: &str) -> Option<(u32, u32)> {
             Some((w, h))
         }
         "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" => {
-            image::image_dimensions(path).ok()
+            sniff_image_dimensions(path)
         }
         _ => None,
     }
@@ -314,20 +331,40 @@ pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> 
 }
 
 /// Extracts a fast flattened PNG preview from a PSD/PSB file for OCR or fallback inspection.
+/// Prefers embedded 8BIM thumbnails and Windows shell previews before falling back to
+/// size-guarded, panic-safe `psd` crate decoding (avoiding known slice-OOB panics in psd 0.3.5).
 pub fn extract_psd_preview_png(path: &Path, dest_png: &Path, max_edge_px: u32) -> Result<bool, CoreError> {
-    let bytes = std::fs::read(path)?;
-    let psd = Psd::from_bytes(&bytes).map_err(|e| CoreError::Validation(format!("psd decode failed: {e}")))?;
-    let w = psd.width();
-    let h = psd.height();
+    let target = max_edge_px.clamp(640, 2400);
+    let dyn_img: Option<DynamicImage> = extract_psd_embedded_thumbnail(path)
+        .or_else(|| extract_windows_shell_thumbnail(path, target))
+        .or_else(|| {
+            let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            let dims_ok = probe_dimensions(path, "psd")
+                .is_some_and(|(w, h)| w <= 6000 && h <= 6000 && (w as u64 * h as u64) <= 36_000_000);
+            if file_size > 25 * 1024 * 1024 || !dims_ok {
+                return None;
+            }
+            let bytes = std::fs::read(path).ok()?;
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let psd = Psd::from_bytes(&bytes).ok()?;
+                let w = psd.width();
+                let h = psd.height();
+                if w == 0 || h == 0 {
+                    return None;
+                }
+                RgbaImage::from_raw(w, h, psd.rgba()).map(DynamicImage::ImageRgba8)
+            }))
+            .ok()
+            .flatten()
+        });
+    let Some(dyn_img) = dyn_img else {
+        return Ok(false);
+    };
+    let w = dyn_img.width();
+    let h = dyn_img.height();
     if w == 0 || h == 0 {
         return Ok(false);
     }
-    let rgba = psd.rgba();
-    let Some(img_buf) = RgbaImage::from_raw(w, h, rgba) else {
-        return Ok(false);
-    };
-    let target = max_edge_px.clamp(640, 2400);
-    let dyn_img = DynamicImage::ImageRgba8(img_buf);
     let scaled = if w.max(h) > target {
         dyn_img.resize(target, target, FilterType::Triangle)
     } else {
@@ -879,7 +916,7 @@ pub fn store_visual_hash_for_thumb(
     let Some(thumb_path) = crate::storage::resolve_existing_thumb(vault_dir, thumb_key) else {
         return Ok(());
     };
-    let Ok(img) = image::open(&thumb_path) else {
+    let Ok(img) = open_image_sniffed(&thumb_path) else {
         return Ok(());
     };
     store_visual_hash_for_image(conn, entry_id, &img)
@@ -895,11 +932,15 @@ pub fn generate_entry_thumbnail_and_palette(
 ) -> Result<MediaThumbResult, CoreError> {
     let target = crate::storage::entry_thumb_path(vault_dir, thumb_key);
     if target.is_file() {
+        // A cached thumbnail is still a valid image source for palette backfill.
+        let palette = open_image_sniffed(&target)
+            .map(|img| extract_palette_from_rgba(img.to_rgba8().as_raw(), 7))
+            .unwrap_or_default();
         return Ok(MediaThumbResult {
             width: 0,
             height: 0,
             thumb_written: true,
-            palette: vec![],
+            palette,
         });
     }
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1064,13 +1105,13 @@ fn generate_thumbnail_and_palette_inner(
                 // otherwise serialize strictly to 1 concurrent decode and downscale immediately.
                 extract_windows_shell_thumbnail(path, max_dim).or_else(|| {
                     let _guard = HUGE_RASTER_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                    let full = image::open(path).ok()?;
+                    let full = open_image_sniffed(path).ok()?;
                     let small = full.thumbnail(max_dim, max_dim);
                     drop(full);
                     Some(small)
                 })
             } else {
-                image::open(path).ok()
+                open_image_sniffed(path).ok()
             }
         }
         _ => None,
@@ -1120,7 +1161,7 @@ pub fn prepare_os_drag_preview_png(
     out_png: &Path,
 ) -> Result<std::path::PathBuf, CoreError> {
     let img = thumb_webp
-        .and_then(|p| image::open(p).ok())
+        .and_then(|p| open_image_sniffed(p).ok())
         .map(|im| {
             if im.width() > 128 || im.height() > 128 {
                 im.resize(128, 128, FilterType::Triangle)
@@ -1382,5 +1423,55 @@ mod tests {
             palette.iter().take(2).any(|h| h.starts_with("#f") || h.starts_with("#e")),
             "expected distinct warm hue in top 2, got {palette:?}"
         );
+    }
+
+    #[test]
+    fn extract_psd_preview_png_handles_malformed_psd_without_panic() {
+        let mut bad = Vec::new();
+        bad.extend_from_slice(b"8BPS");
+        bad.extend_from_slice(&1u16.to_be_bytes());
+        bad.extend_from_slice(&[0u8; 6]);
+        bad.extend_from_slice(&3u16.to_be_bytes());
+        bad.extend_from_slice(&32u32.to_be_bytes());
+        bad.extend_from_slice(&32u32.to_be_bytes());
+        bad.extend_from_slice(&8u16.to_be_bytes());
+        bad.extend_from_slice(&3u16.to_be_bytes());
+        bad.extend_from_slice(&0u32.to_be_bytes()); // color mode data len
+        bad.extend_from_slice(&0u32.to_be_bytes()); // image resources len
+        bad.extend_from_slice(&128u32.to_be_bytes()); // bogus layer/mask len
+        bad.extend_from_slice(&[0u8; 16]); // truncated payload
+
+        let src = std::env::temp_dir().join(format!("vvault_bad_psd_{}.psd", std::process::id()));
+        let dst = std::env::temp_dir().join(format!("vvault_bad_psd_out_{}.png", std::process::id()));
+        std::fs::write(&src, &bad).unwrap();
+        let res = extract_psd_preview_png(&src, &dst, 1024);
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&dst);
+
+        assert!(res.is_ok(), "expected safe non-panicking result, got {res:?}");
+    }
+
+    #[test]
+    fn jpeg_saved_as_png_sniffs_and_generates_thumb_and_palette() {
+        let dir = std::env::temp_dir().join(format!("vvault_sniff_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let misnamed = dir.join("fake_png.png");
+        let mut rgb = image::RgbImage::new(64, 48);
+        for px in rgb.pixels_mut() {
+            *px = image::Rgb([220, 80, 40]);
+        }
+        DynamicImage::ImageRgb8(rgb)
+            .save_with_format(&misnamed, ImageFormat::Jpeg)
+            .unwrap();
+
+        assert_eq!(probe_dimensions(&misnamed, "png"), Some((64, 48)));
+        let res = generate_entry_thumbnail_and_palette(&misnamed, "png", &dir, "sniffkey", 320).unwrap();
+        assert_eq!(res.width, 64);
+        assert_eq!(res.height, 48);
+        assert!(res.thumb_written);
+        assert!(!res.palette.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

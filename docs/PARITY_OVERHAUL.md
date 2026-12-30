@@ -33,7 +33,7 @@ verification evidence collected on the branch, and the remaining follow-ups.
   Preview/Glyphs/Info tabs, 3D, audio, video, animated GIF/APNG/WebP with timeline,
   and generic images.
 - Code viewer line numbers and lazy Prism language loading.
-- Font inspector, GIF/APNG/WebP timeline scrubbing, and OGV video support.
+- Font inspector, GIF/APNG/WebP timeline scrubbing, and an explicit system-player fallback for OGV (no in-app Theora decoder).
 - OBJ/FBX mesh viewer using a lazy Three.js chunk with auto-fit camera, orbit controls,
   lighting, and resource disposal.
 - Image marquee selection with PNG clipboard copy and in-memory cropped preview.
@@ -112,11 +112,10 @@ Additional verification collected during this pass:
 
 ## Known follow-ups
 
-- Full custom theme token editor beyond accent, color mode, density, and AI-generated
-  accent application.
-- Dedicated Trash black-hole/event-horizon shader icon and soul-release particle
-  variants beyond the shared WebGL atmosphere layer.
-- External texture recovery for FBX/OBJ assets that reference textures outside the vault
-  virtual file set; embedded textures and geometry load normally.
-- Codec support for OGV remains dependent on the WebView's bundled codec set.
-- Optional EXIF/XMP metadata inspector and further cross-platform packaging work.
+Delivered after this document: the full custom token theme editor with JSON import/export,
+AI Studio personalization, context-menu search, gallery background menu, app-logo settings
+access, and Shadow Guard grouped-batch triage.
+
+Remaining work is tracked by ID in [`BACKLOG.md`](BACKLOG.md): deferred cross-platform
+release execution and final verification. Automatic companion texture discovery and the
+optional Incinerator particle effect remain deferred.

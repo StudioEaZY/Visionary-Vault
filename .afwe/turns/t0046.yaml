@@ -1,0 +1,363 @@
+id: t0046
+turn_hash: turn-8ea07ac6c1a2
+alias: t0046
+epoch_id: epoch-0a54d2
+token_hash: cd5c58983b264b97c8d931e73c0f05120957c9cae93963b7ced6e8e05217e047
+claims:
+- path: crates/vvault-core/src/offboarding.rs
+  claimed_at: 2026-12-29T22:44:01Z
+- path: crates/vvault-core/tests/offboarding.rs
+  claimed_at: 2026-12-29T22:44:01Z
+- path: docs/BACKLOG.md
+  base_blob: fc572ca0aced502393c2fd87214ba7f71957cf9f
+  node: visionary-vault
+  claimed_at: 2026-12-29T22:44:01Z
+- path: CHANGELOG.md
+  base_blob: de33f6442cde04d713902a2a57ea8b2d2b7ff147
+  node: visionary-vault
+  claimed_at: 2026-12-29T22:44:01Z
+- path: docs/releases/nightly-0.5.0-dev.md
+  base_blob: e7d6ba0fd7c9c97dd938ef50b0bf68a9bd2873e0
+  node: visionary-vault
+  claimed_at: 2026-12-29T22:44:01Z
+base_head: 28df675cb7712dce43b2100c941511da2401d23f
+last_activity: 2026-12-29T22:51:03Z
+ts: 2026-12-29T22:44:00Z
+origin: human
+prompt: 'Batch 4C: implement two-tier offboarding with a verified Desktop vvault_goodbye bundle, SQLite backup, JSONL/Turtle exports, checksum manifest, then explicit vault/app-data/credential removal.'
+prompt_hash: f479bf746ca2f2ae
+task: task-t0046
+targets:
+- crates/vvault-core/src/messages.rs
+- crates/vvault-core/src/handlers/vault.rs
+- crates/vvault-core/src/lib.rs
+scope:
+  files:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+intents:
+- id: offboarding-backend
+  action: create
+  targets:
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+  title: Add verified goodbye bundle preparation, explicit leave finalization, and Settings flow
+- id: offboarding-bundle
+  action: create
+  targets:
+  - crates/vvault-core/src/offboarding.rs
+  title: Expose the verified GoodbyeBundle contract used by vault.leave
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/offboarding-backend.yaml
+  - .afwe/intents/offboarding-bundle.yaml
+  - .gitattributes
+  - .github/workflows/release-matrix.yml
+  - .gitignore
+  - CHANGELOG.md
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/transport/types.ts
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/offboarding.rs
+  - crates/vvault-core/tests/offboarding.rs
+  - docs/BACKLOG.md
+  - docs/releases/nightly-0.5.0-dev.md
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx::SettingsSnapshotsModal
+  - apps/desktop/src/store/vaultStore.ts::VaultStoreState
+  - apps/desktop/src/store/vaultStore.ts::useVaultStore
+  - apps/desktop/src/transport/types.ts::VaultLeaveResult
+  - crates/vvault-core/src/handlers/vault.rs::handle_vault_action
+  - crates/vvault-core/src/lib.rs::offboarding
+  - crates/vvault-core/src/messages.rs::VaultAction
+  - crates/vvault-core/src/messages.rs::op_catalog
+  - crates/vvault-core/src/offboarding.rs::GoodbyeBundle
+  - crates/vvault-core/src/offboarding.rs::collect_files
+  - crates/vvault-core/src/offboarding.rs::copy_managed_dir
+  - crates/vvault-core/src/offboarding.rs::delete_keyring_account
+  - crates/vvault-core/src/offboarding.rs::delete_keyring_account#2
+  - crates/vvault-core/src/offboarding.rs::finalize_leave
+  - crates/vvault-core/src/offboarding.rs::goodbye_root
+  - crates/vvault-core/src/offboarding.rs::keyring_accounts
+  - crates/vvault-core/src/offboarding.rs::prepare_goodbye
+  - crates/vvault-core/src/offboarding.rs::relative_path
+  - crates/vvault-core/src/offboarding.rs::safe_remove_dir
+  - crates/vvault-core/src/offboarding.rs::sha256_file
+  - crates/vvault-core/src/offboarding.rs::slug_vault_name
+  - crates/vvault-core/src/offboarding.rs::table_count
+  - crates/vvault-core/src/offboarding.rs::unique_goodbye_dir
+  - crates/vvault-core/src/offboarding.rs::verify_manifest_files
+  - crates/vvault-core/src/offboarding.rs::verify_sqlite_backup
+  - crates/vvault-core/tests/offboarding.rs::TempDir
+  - crates/vvault-core/tests/offboarding.rs::TempDir.new
+  - crates/vvault-core/tests/offboarding.rs::TempDir[Drop].drop
+  - crates/vvault-core/tests/offboarding.rs::call_op
+  - crates/vvault-core/tests/offboarding.rs::call_op_err
+  - crates/vvault-core/tests/offboarding.rs::permanent_leave_exports_verifies_and_then_removes_vault_and_app_data
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .github/workflows/release-matrix.yml
+  - .gitignore
+  - AGENTS.md
+  - CHANGELOG.md
+  - CONTRIBUTING.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/msix/AppxManifest.template.xml
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src-tauri/tauri.msix.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/ai/providerPresets.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AtmosphereCanvas.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/BrainTuningLab.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/ContextualConsentModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FieldsManagerModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/FolderGridPicker.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/LocalBrainPanel.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/PaletteEyedropperModal.tsx
+  - apps/desktop/src/components/RevealTargetsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/ShortcutSettings.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/ThemeEditorPanel.tsx
+  - apps/desktop/src/components/TimelineAnnotationBar.tsx
+  - apps/desktop/src/components/ToastHost.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/WorkspaceConfirmDialogs.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/GroupedVirtualLayout.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - apps/desktop/src/components/trash/SoulReleaseEffect.tsx
+  - apps/desktop/src/components/trash/TrashOverlay.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/hooks/usePaletteSwatchMenu.tsx
+  - apps/desktop/src/keyboard/shortcuts.ts
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/media/playbackCoordinator.ts
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/confirmStore.ts
+  - apps/desktop/src/store/hoverPreviewStore.ts
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/materialExpressiveShapes.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/RelinkWorkbenchView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - apps/web-site/_headers
+  - apps/web-site/_redirects
+  - apps/web-site/app.js
+  - apps/web-site/index.html
+  - apps/web-site/privacy/index.html
+  - apps/web-site/scripts/generate-nano-assets.ps1
+  - apps/web-site/styles.css
+  - apps/web-site/terms/index.html
+  - apps/web-site/wrangler.toml
+  - crates/vvault-brain/Cargo.toml
+  - crates/vvault-brain/src/fuzzy.rs
+  - crates/vvault-brain/src/lib.rs
+  - crates/vvault-brain/src/rabitq.rs
+  - crates/vvault-brain/src/rrf.rs
+  - crates/vvault-brain/src/tuning.rs
+  - crates/vvault-brain/src/visual_hash.rs
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/embed_worker.rs
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/app_config.rs
+  - crates/vvault-core/src/app_paths.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/semantic.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/idle_scheduler.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/ocr.rs
+  - crates/vvault-core/src/offboarding.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/src/storage.rs
+  - crates/vvault-core/src/updater.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/app_config.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - crates/vvault-core/tests/offboarding.rs
+  - crates/vvault-core/tests/oklab_warmup.rs
+  - crates/vvault-core/tests/shadow_policy.rs
+  - crates/vvault-core/tests/snapshot_roundtrip.rs
+  - docs/BACKLOG.md
+  - docs/PARITY_OVERHAUL.md
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/marketing/MS_STORE_AND_PARALLAX_SITE.md
+  - docs/releases/nightly-0.5.0-dev.md
+  - docs/roadmap/better-3d-support.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - docs/roadmap/infinite-canvas-mode.md
+  - docs/roadmap/mass-deletion-and-uninstall-export.md
+  - docs/roadmap/semantic-search-small-brain.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: 'Batch 4C: verified goodbye bundle and permanent leave flow'
+committed_at: 2026-12-29T22:51:09Z
+turn_token: afwe_tok_58d5b581078296fd423dc5042107a509
+post_hashes:
+  .afwe/intents/offboarding-backend.yaml: b84fac5e8e94fc04
+  .afwe/intents/offboarding-bundle.yaml: 4995f14a293dd251
+  .gitattributes: 21316a75c1ce7711
+  .github/workflows/release-matrix.yml: 666159bea2e105f8
+  .gitignore: d46da7e80eaae6b5
+  CHANGELOG.md: 6cef68d483c3a74e
+  apps/desktop/src/components/SettingsSnapshotsModal.tsx: d27da750b49d898d
+  apps/desktop/src/store/vaultStore.ts: b5ad852eb7b666c7
+  apps/desktop/src/transport/types.ts: 391da58f23e4a971
+  crates/vvault-core/src/handlers/vault.rs: 856a73015ce81532
+  crates/vvault-core/src/lib.rs: aa4cb944811d98f6
+  crates/vvault-core/src/messages.rs: 7808b09da89d0051
+  crates/vvault-core/src/offboarding.rs: c6316252cd497d3f
+  crates/vvault-core/tests/offboarding.rs: 7e49d39e5140e1e8
+  docs/BACKLOG.md: 661f9ada80d9a995
+  docs/releases/nightly-0.5.0-dev.md: bee9bb47e4aaa741
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

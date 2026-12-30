@@ -54,9 +54,11 @@ export function copySelection(mode: 'copy' | 'cut') {
   });
   void (async () => {
     try {
-      const details = await vaultTransport.query<EntryDetailDto[]>('entry.get_details_batch', {
-        entry_ids: entries,
-      });
+      const res = await vaultTransport.query<EntryDetailDto[] | { details?: EntryDetailDto[] }>(
+        'entry.get_details_batch',
+        { entry_ids: entries },
+      );
+      const details = Array.isArray(res) ? res : res.details ?? [];
       const resolvedPaths = details
         .map((d) => {
           if (d.root_abs_path && d.rel_path) {

@@ -8,6 +8,7 @@ import {
 } from '../styles/materialExpressiveShapes';
 
 export type PasteBehavior = 'default' | 'uncategorized' | 'ask';
+export type DropPolicy = 'smart' | 'copy' | 'track';
 export type DensityPreference = 'comfortable' | 'compact';
 export type TrashPreference = TrashPolicy;
 export type HoverPreviewMode = 'off' | 'near-card' | 'anchored';
@@ -48,6 +49,12 @@ export interface CustomThemeTokens {
   treeLine?: string;
   popupSurface?: string;
   contextMenuSurface?: string;
+  lightboxMatte?: string;
+  lightboxChrome?: string;
+  lightboxPanel?: string;
+  lightboxBorder?: string;
+  lightboxOverlayText?: string;
+  lightboxAnnotation?: string;
   popupAlpha?: number;
   popupBlur?: number;
   [key: string]: string | number | undefined;
@@ -78,6 +85,12 @@ export const BUILT_IN_THEMES: CustomThemeDef[] = [
       textPrimary: '#f0f3f8',
       textSecondary: '#9ea8b8',
       textMuted: '#6f7889',
+      lightboxMatte: '#0c0e13',
+      lightboxChrome: '#171a21',
+      lightboxPanel: '#1d212a',
+      lightboxBorder: '#343a47',
+      lightboxOverlayText: '#f5f7fb',
+      lightboxAnnotation: '#ffb347',
       popupAlpha: 0.96,
       popupBlur: 26,
     },
@@ -97,6 +110,12 @@ export const BUILT_IN_THEMES: CustomThemeDef[] = [
       textPrimary: '#e2e8f0',
       textSecondary: '#94a3b8',
       textMuted: '#64748b',
+      lightboxMatte: '#0d0f12',
+      lightboxChrome: '#18191d',
+      lightboxPanel: '#202228',
+      lightboxBorder: '#3b3e48',
+      lightboxOverlayText: '#f1f5f9',
+      lightboxAnnotation: '#f8d352',
       popupAlpha: 0.92,
       popupBlur: 24,
     },
@@ -116,6 +135,12 @@ export const BUILT_IN_THEMES: CustomThemeDef[] = [
       textPrimary: '#111827',
       textSecondary: '#4b5563',
       textMuted: '#6b7280',
+      lightboxMatte: '#e6eaf0',
+      lightboxChrome: '#ffffff',
+      lightboxPanel: '#f8fafc',
+      lightboxBorder: '#b7c1cf',
+      lightboxOverlayText: '#17202b',
+      lightboxAnnotation: '#9a4d00',
       popupAlpha: 0.98,
       popupBlur: 12,
     },
@@ -147,6 +172,7 @@ const HOVER_PREVIEW_ANCHORS: HoverPreviewAnchor[] = [
 
 interface AppPreferences {
   pasteBehavior: PasteBehavior;
+  dropPolicy: DropPolicy;
   confirmDeletions: boolean;
   trashDefaultPolicy: TrashPreference;
   density: DensityPreference;
@@ -174,7 +200,8 @@ const STORAGE_KEY = 'vvault.appPreferences.v1';
 
 const DEFAULT_APP_PREFERENCES: AppPreferences = {
   pasteBehavior: 'default',
-  confirmDeletions: false,
+  dropPolicy: 'smart',
+  confirmDeletions: true,
   trashDefaultPolicy: '14d',
   density: 'comfortable',
   popupAlpha: 0.96,
@@ -207,6 +234,10 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
       value.pasteBehavior === 'uncategorized' || value.pasteBehavior === 'ask'
         ? value.pasteBehavior
         : 'default',
+    dropPolicy:
+      value.dropPolicy === 'copy' || value.dropPolicy === 'track'
+        ? value.dropPolicy
+        : 'smart',
     confirmDeletions: value.confirmDeletions === true,
     trashDefaultPolicy: VALID_TRASH_POLICIES.includes(value.trashDefaultPolicy as TrashPreference)
       ? (value.trashDefaultPolicy as TrashPreference)

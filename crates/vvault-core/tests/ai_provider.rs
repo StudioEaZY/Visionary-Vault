@@ -8,6 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use vvault_core::{parse_dot_op, Dispatcher, ParsedOp};
 
+static APP_DATA_LOCK: Mutex<()> = Mutex::new(());
+
 struct TempDir(std::path::PathBuf);
 
 impl TempDir {
@@ -75,6 +77,7 @@ fn read_http_request(stream: &mut TcpStream) -> (String, String, String, String)
 
 #[test]
 fn openai_compatible_provider_routes_and_keeps_keys_out_of_status() {
+    let _app_data_guard = APP_DATA_LOCK.lock().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let observed = Arc::new(Mutex::new(Vec::new()));
@@ -119,6 +122,7 @@ fn openai_compatible_provider_routes_and_keeps_keys_out_of_status() {
     let env_name = format!("VVAULT_TEST_AI_KEY_{}", std::process::id());
     std::env::set_var(&env_name, "test-key");
     let vault_tmp = TempDir::new("vvault_ai_provider");
+    std::env::set_var("VVAULT_APP_DATA_DIR", vault_tmp.0.join("appdata"));
     let mut dispatcher = Dispatcher::new();
     call_op(
         &mut dispatcher,
@@ -194,6 +198,7 @@ fn openai_compatible_provider_routes_and_keeps_keys_out_of_status() {
 
 #[test]
 fn inline_provider_probe_lists_models_before_saving() {
+    let _app_data_guard = APP_DATA_LOCK.lock().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
@@ -213,6 +218,7 @@ fn inline_provider_probe_lists_models_before_saving() {
     let env_name = format!("VVAULT_TEST_AI_INLINE_KEY_{}", std::process::id());
     std::env::set_var(&env_name, "inline-test-key");
     let vault_tmp = TempDir::new("vvault_ai_inline_probe");
+    std::env::set_var("VVAULT_APP_DATA_DIR", vault_tmp.0.join("appdata"));
     let mut dispatcher = Dispatcher::new();
     call_op(
         &mut dispatcher,
@@ -238,6 +244,7 @@ fn inline_provider_probe_lists_models_before_saving() {
 
 #[test]
 fn ai_emmet_from_prompt_returns_validated_expression() {
+    let _app_data_guard = APP_DATA_LOCK.lock().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
@@ -265,6 +272,7 @@ fn ai_emmet_from_prompt_returns_validated_expression() {
     let env_name = format!("VVAULT_TEST_AI_EMMET_KEY_{}", std::process::id());
     std::env::set_var(&env_name, "emmet-test-key");
     let vault_tmp = TempDir::new("vvault_ai_emmet");
+    std::env::set_var("VVAULT_APP_DATA_DIR", vault_tmp.0.join("appdata"));
     let mut dispatcher = Dispatcher::new();
     call_op(
         &mut dispatcher,

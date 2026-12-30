@@ -1,0 +1,20 @@
+id: media-playback-coordinator
+title: Coordinate media playback and auto-PiP across gallery, Inspector, and Lightbox
+statement: 'Batch 2D: add shared media playback coordinator, stop leaked audio/video, and auto-PiP Lightbox/Inspector videos on backgrounding.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+from_turns:
+- t0032
+history:
+- turn: t0032
+  ts: 2026-12-29T21:12:14Z
+  statement: 'Batch 2D: add shared media playback coordinator, stop leaked audio/video, and auto-PiP Lightbox/Inspector videos on backgrounding.'
+created: 2026-12-29T21:12:14Z
+updated: 2026-12-29T21:12:14Z
+task: task-t0032

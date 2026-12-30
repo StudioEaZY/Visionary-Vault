@@ -216,9 +216,34 @@ impl Dispatcher {
                         let payload = export_snapshot(vault, format, out_path.as_deref())?;
                         Ok((payload, StateDelta::default(), vec![], None))
                     }
-                    SnapshotAction::Import { format, in_path } => {
-                        let (payload, delta) = import_snapshot(vault, format, &in_path)?;
+                    SnapshotAction::Import {
+                        format,
+                        in_path,
+                        mode,
+                        dry_run,
+                    } => {
+                        let (payload, delta) =
+                            import_snapshot(vault, format, &in_path, mode.as_deref(), dry_run)?;
                         Ok((payload, delta, vec![], None))
+                    }
+                    SnapshotAction::GitSync {
+                        repo_dir,
+                        remote_url,
+                        message,
+                    } => {
+                        let vault = self.db.as_ref().ok_or(CoreError::VaultNotOpen)?;
+                        let payload = crate::git_sync::git_sync(
+                            vault,
+                            &repo_dir,
+                            remote_url.as_deref(),
+                            message.as_deref(),
+                        )?;
+                        Ok((payload, StateDelta::default(), vec![], None))
+                    }
+                    SnapshotAction::CloudBackup { folder } => {
+                        let vault = self.db.as_ref().ok_or(CoreError::VaultNotOpen)?;
+                        let payload = crate::cloud_backup::create_cloud_snapshot(vault, &folder)?;
+                        Ok((payload, StateDelta::default(), vec![], None))
                     }
                 }
             }
@@ -376,10 +401,15 @@ pub fn query_with_db(
         VaultQuery::Trash(q) => query_trash(db, q),
         VaultQuery::Salvage(q) => query_salvage(db, q),
         VaultQuery::Ai(q) => crate::ai::handle_ai_query(db, q),
-        VaultQuery::Snapshot(SnapshotQuery::Diff) => {
-            let vault = db.ok_or(CoreError::VaultNotOpen)?;
-            diff_snapshot(vault)
-        }
+        VaultQuery::Snapshot(snapshot_query) => match snapshot_query {
+            SnapshotQuery::Diff => {
+                let vault = db.ok_or(CoreError::VaultNotOpen)?;
+                diff_snapshot(vault)
+            }
+            SnapshotQuery::CloudBundles { folder } => {
+                crate::cloud_backup::list_cloud_snapshots(&folder)
+            }
+        },
         VaultQuery::Shadow(sq) => {
             let vault = db.ok_or(CoreError::VaultNotOpen)?;
             match sq {

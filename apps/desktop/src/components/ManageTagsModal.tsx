@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronRight, Plus, Search } from 'lucide-react';
 import { PraxisButton, PraxisText } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { StudioDialog } from './StudioDialog';
+import { vaultTransport, type EntryDetailDto } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
 
 const styles = stylex.create({
@@ -158,12 +159,38 @@ export const ManageTagsModal: React.FC = () => {
   }, [selectedIds.length, selectedDetail]);
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-      setCheckedNames(new Set(initialNames));
-      setAiTags([]);
+    if (!isOpen) return;
+    setQuery('');
+    setCheckedNames(new Set(initialNames));
+    const cacheKey =
+      selectedIds.length === 1 && selectedDetail
+        ? `${selectedDetail.id}:${selectedDetail.modified_at}`
+        : null;
+    const cachedTags = cacheKey
+      ? useVaultStore.getState().aiTagSuggestionsCache[cacheKey]
+      : undefined;
+    setAiTags(cachedTags ?? []);
+    if (selectedIds.length > 1) {
+      let alive = true;
+      void vaultTransport
+        .query<EntryDetailDto[] | { details?: EntryDetailDto[] }>('entry.get_details_batch', {
+          entry_ids: selectedIds.slice(0, 200),
+        })
+        .then((res) => {
+          if (!alive) return;
+          const list = Array.isArray(res) ? res : res.details ?? [];
+          const union = new Set<string>();
+          for (const item of list) {
+            for (const tag of item.tags ?? []) union.add(tag.name);
+          }
+          setCheckedNames(union);
+        })
+        .catch(() => undefined);
+      return () => {
+        alive = false;
+      };
     }
-  }, [isOpen, initialNames]);
+  }, [isOpen, initialNames, selectedIds]);
 
   const tagByName = useMemo(() => {
     const map = new Map<string, (typeof tags)[number]>();
@@ -371,7 +398,16 @@ export const ManageTagsModal: React.FC = () => {
                     onClick={() => {
                       setAiBusy(true);
                       void aiSuggestTags(selectedIds[0])
-                        .then(setAiTags)
+                        .then((tags) => {
+                          setAiTags(tags);
+                          const cacheKey =
+                            selectedIds.length === 1 && selectedDetail
+                              ? `${selectedDetail.id}:${selectedDetail.modified_at}`
+                              : null;
+                          if (cacheKey) {
+                            useVaultStore.getState().setAiTagSuggestionsCache(cacheKey, tags);
+                          }
+                        })
                         .finally(() => setAiBusy(false));
                     }}
                   />

@@ -1,0 +1,18 @@
+id: inline-folder-create
+title: Create folders inline in the tree and return the created folder id
+statement: 'Batch 2E: create folders inline in the vault tree with NewFolder edit mode and remove the create-folder modal.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/vaultStore.ts
+from_turns:
+- t0033
+history:
+- turn: t0033
+  ts: 2026-12-29T21:16:55Z
+  statement: 'Batch 2E: create folders inline in the vault tree with NewFolder edit mode and remove the create-folder modal.'
+created: 2026-12-29T21:16:55Z
+updated: 2026-12-29T21:16:55Z
+task: task-t0033

@@ -22,6 +22,7 @@ import { formatBytes } from '../styles/shared';
 import { vaultTransport, type EntryCardDto } from '../transport';
 import { type HoverPreviewAnchor, useAppPreferences } from '../store/preferencesStore';
 import { useHoverPreviewStore } from '../store/hoverPreviewStore';
+import { registerManagedMedia } from '../media/playbackCoordinator';
 
 const styles = stylex.create({
   card: {
@@ -37,6 +38,7 @@ const styles = stylex.create({
     borderStyle: 'solid',
     borderColor: praxisVars.borderSubtle,
     overflow: 'hidden',
+    contain: 'layout style',
     cursor: 'pointer',
     userSelect: 'none',
     transitionProperty: 'border-color, box-shadow',
@@ -220,6 +222,11 @@ const styles = stylex.create({
     top: '6px',
     right: '6px',
   },
+  modelBadge: {
+    position: 'absolute',
+    top: '6px',
+    left: '6px',
+  },
   playPill: {
     position: 'absolute',
     bottom: '8px',
@@ -353,7 +360,8 @@ export const THUMBNAILABLE_EXTS = new Set([
 
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
-const THREE_D_EXTS = new Set(['glb', 'gltf']);
+const MODEL_VIEWER_EXTS = new Set(['glb', 'gltf']);
+const THREE_D_EXTS = new Set(['glb', 'gltf', 'obj', 'fbx']);
 const ANIMATED_IMAGE_EXTS = new Set(['gif', 'apng', 'webp', 'svg']);
 const HOVER_IMAGE_EXTS = new Set([
   'png',
@@ -470,6 +478,18 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const hoverAudioRef = useRef<HTMLAudioElement>(null);
     const modelViewerRef = useRef<HTMLElement | null>(null);
     const copyTimerRef = useRef<number | null>(null);
+
+    useEffect(() => {
+      const video = hoverVideoRef.current;
+      if (!video || !videoHover) return;
+      return registerManagedMedia(`gallery-video:${card.id}`, 'gallery-hover', card.id, video);
+    }, [card.id, videoHover]);
+
+    useEffect(() => {
+      const audio = hoverAudioRef.current;
+      if (!audio || !audioHover) return;
+      return registerManagedMedia(`gallery-audio:${card.id}`, 'gallery-hover', card.id, audio);
+    }, [card.id, audioHover]);
 
     useEffect(() => {
       setImgFailed(false);
@@ -600,6 +620,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const isVideo = VIDEO_EXTS.has(ext);
     const isAudio = AUDIO_EXTS.has(ext);
     const isModel = THREE_D_EXTS.has(ext);
+    const isModelViewer = MODEL_VIEWER_EXTS.has(ext);
     const isAnimatedRaster = ANIMATED_IMAGE_EXTS.has(ext) && card.is_animated;
     const isFont = FONT_EXTS.has(ext);
     const isDocCode = DOC_CODE_EXTS.has(ext);
@@ -660,7 +681,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
         return;
       }
       if (isModel && modelViewerRef.current) {
-        const angle = (pct - 0.5) * 240;
+        const angle = pct * 360;
         (modelViewerRef.current as HTMLElement & { cameraOrbit?: string }).cameraOrbit = `${angle}deg 75deg auto`;
       }
     };
@@ -829,7 +850,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             if (isVideo) setVideoHover(true);
             if (isAudio) setAudioHover(true);
             if (isAnimatedRaster) setAnimatedHover(true);
-            if (isModel) setModelHover(true);
+            if (isModelViewer) setModelHover(true);
             handlePreviewEnter(e);
           }}
           onMouseLeave={() => {
@@ -917,14 +938,15 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               }}
               {...imageSx}
             />
-          ) : isModel && modelHover ? (
+          ) : isModelViewer && modelHover ? (
             modelReady ? (
               <model-viewer
                 ref={modelViewerRef}
                 src={assetUrl}
+                poster={thumbUrl}
                 alt={card.title}
-                auto-rotate
                 shadow-intensity="0.8"
+                interaction-prompt="none"
                 {...stylex.props(styles.modelViewer)}
               />
             ) : (
@@ -938,6 +960,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               src={assetUrl}
               alt={card.title}
               decoding="async"
+              loading="lazy"
               draggable={false}
               {...imageSx}
             />
@@ -1117,6 +1140,11 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           {canHoverPreview && hoverPreviewMode !== 'off' && hoverActive && (
             <div {...stylex.props(styles.previewHint)} title="Hover preview">
               <Search size={13} />
+            </div>
+          )}
+          {isModel && (
+            <div {...stylex.props(styles.modelBadge)} title="3D model — open in Lightbox for the full viewer">
+              <PraxisBadge label="3D" variant="info" />
             </div>
           )}
           {card.link_status !== 'ok' && (

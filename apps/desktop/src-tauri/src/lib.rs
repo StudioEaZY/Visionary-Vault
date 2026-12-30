@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -22,6 +22,12 @@ use vvault_core::{
     VaultWatcher,
 };
 use vvault_core::idle_scheduler::IdleHeavyScheduler;
+use vvault_core::privacy::{
+    self, PrivacyCategories, PrivacyCounters, PrivacyMode, PrivacyPaths,
+};
+use vvault_core::cloud_hydration::{
+    detect_provider, hydrate_path_with_timeout, HydrateOutcome, DEFAULT_HYDRATION_TIMEOUT_SECS,
+};
 
 const MAX_OPEN_RANGE_CHUNK: u64 = 2 * 1024 * 1024;
 
@@ -30,26 +36,44 @@ static THUMB_GEN_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
 static THUMB_IN_FLIGHT: OnceLock<Mutex<std::collections::HashSet<i64>>> = OnceLock::new();
 static ASSET_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
 static ROOTS_REVISION: AtomicU64 = AtomicU64::new(0);
+static WATCHER_WAKE: OnceLock<Arc<(Mutex<u64>, Condvar)>> = OnceLock::new();
+static WATCHDOG_WAKE: OnceLock<Arc<(Mutex<bool>, Condvar)>> = OnceLock::new();
+
+fn watcher_wake() -> Arc<(Mutex<u64>, Condvar)> {
+    Arc::clone(WATCHER_WAKE.get_or_init(|| Arc::new((Mutex::new(0), Condvar::new()))))
+}
+
+fn notify_watcher_wake() {
+    let w = watcher_wake();
+    if let Ok(mut seq) = w.0.lock() {
+        *seq = seq.wrapping_add(1);
+        w.1.notify_all();
+    };
+}
+
+fn watchdog_wake() -> Arc<(Mutex<bool>, Condvar)> {
+    Arc::clone(WATCHDOG_WAKE.get_or_init(|| Arc::new((Mutex::new(false), Condvar::new()))))
+}
+
+fn notify_watchdog_active(active: bool) {
+    let w = watchdog_wake();
+    if let Ok(mut flag) = w.0.lock() {
+        *flag = active;
+        if active {
+            w.1.notify_all();
+        }
+    };
+}
+
+fn default_io_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 4))
+        .unwrap_or(4)
+}
 const MAX_BUFFERED_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 
 fn crash_logs_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("USERPROFILE")
-                .or_else(|| std::env::var_os("HOME"))
-                .map(|h| PathBuf::from(h).join(".vvault"))
-        })
-        .unwrap_or_else(|| PathBuf::from("."));
-    if base
-        .file_name()
-        .and_then(|s| s.to_str())
-        .is_some_and(|n| n == ".vvault")
-    {
-        base.join("logs")
-    } else {
-        base.join("vVault").join("logs")
-    }
+    vvault_core::app_paths::logs_dir()
 }
 
 fn write_crash_report(
@@ -154,7 +178,7 @@ fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
 fn thumb_serve_pool() -> &'static rayon::ThreadPool {
     THUMB_SERVE_POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
-            .num_threads(8)
+            .num_threads(default_io_threads())
             .thread_name(|i| format!("vvault-thumb-srv-{i}"))
             .build()
             .expect("thumb serve pool")
@@ -178,7 +202,7 @@ fn thumb_in_flight() -> &'static Mutex<std::collections::HashSet<i64>> {
 fn asset_pool() -> &'static rayon::ThreadPool {
     ASSET_POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
-            .num_threads(8)
+            .num_threads(default_io_threads())
             .thread_name(|i| format!("vvault-asset-{i}"))
             .build()
             .expect("asset pool")
@@ -216,7 +240,8 @@ impl ReadPool {
     }
 
     fn checkin(&mut self, vdir: &Path, db: VaultDb) {
-        if self.vault_dir.as_deref() == Some(vdir) && self.conns.len() < 8 {
+        if self.vault_dir.as_deref() == Some(vdir) && self.conns.len() < 2 {
+            let _ = db.reader.execute_batch("PRAGMA shrink_memory;");
             self.conns.push(db);
         }
     }
@@ -235,6 +260,137 @@ struct AppEngineState {
     processed_messages: Arc<AtomicU64>,
     scan_status: Arc<Mutex<ScanJobStatus>>,
     idle_scheduler: Arc<IdleHeavyScheduler>,
+}
+
+#[derive(Clone, Default)]
+struct PrivacyRuntime {
+    counters: Arc<Mutex<PrivacyCounters>>,
+    send_gate: Arc<Mutex<()>>,
+}
+
+fn privacy_now() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now()
+}
+
+fn parse_privacy_mode(value: &str) -> Result<PrivacyMode, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "off" => Ok(PrivacyMode::Off),
+        "manual" => Ok(PrivacyMode::Manual),
+        "remind" => Ok(PrivacyMode::Remind),
+        "automatic" => Ok(PrivacyMode::Automatic),
+        other => Err(format!("unknown privacy mode: {other}")),
+    }
+}
+
+fn record_privacy_operation(
+    counters: &Arc<Mutex<PrivacyCounters>>,
+    op: &str,
+    elapsed_ms: u128,
+    success: bool,
+) {
+    if let Ok(mut guard) = counters.lock() {
+        privacy::record_operation(
+            &PrivacyPaths::channel_default(),
+            &mut guard,
+            op,
+            elapsed_ms,
+            success,
+        );
+    }
+}
+
+#[tauri::command]
+fn vvault_privacy_status(state: State<'_, PrivacyRuntime>) -> Result<Value, String> {
+    let counters = state
+        .counters
+        .lock()
+        .map_err(|_| "privacy counters lock poisoned".to_string())?;
+    privacy::status(&PrivacyPaths::channel_default(), &counters, privacy_now())
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_privacy_set(
+    state: State<'_, PrivacyRuntime>,
+    mode: String,
+    categories: PrivacyCategories,
+) -> Result<Value, String> {
+    let mode = parse_privacy_mode(&mode)?;
+    let _send_guard = state
+        .send_gate
+        .lock()
+        .map_err(|_| "privacy send lock poisoned".to_string())?;
+    let mut counters = state
+        .counters
+        .lock()
+        .map_err(|_| "privacy counters lock poisoned".to_string())?;
+    privacy::set_config(
+        &PrivacyPaths::channel_default(),
+        &mut counters,
+        mode,
+        categories,
+        privacy_now(),
+    )
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_privacy_capture(state: State<'_, PrivacyRuntime>) -> Result<Value, String> {
+    let _send_guard = state
+        .send_gate
+        .lock()
+        .map_err(|_| "privacy send lock poisoned".to_string())?;
+    let mut counters = state
+        .counters
+        .lock()
+        .map_err(|_| "privacy counters lock poisoned".to_string())?;
+    privacy::capture(&PrivacyPaths::channel_default(), &mut counters, privacy_now())
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_privacy_queue() -> Result<Value, String> {
+    privacy::queue(&PrivacyPaths::channel_default()).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_privacy_clear_queue(state: State<'_, PrivacyRuntime>) -> Result<Value, String> {
+    let _send_guard = state
+        .send_gate
+        .lock()
+        .map_err(|_| "privacy send lock poisoned".to_string())?;
+    privacy::clear_queue(&PrivacyPaths::channel_default()).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_privacy_dismiss_reminder(state: State<'_, PrivacyRuntime>) -> Result<Value, String> {
+    let counters = state
+        .counters
+        .lock()
+        .map_err(|_| "privacy counters lock poisoned".to_string())?;
+    privacy::dismiss_reminder(
+        &PrivacyPaths::channel_default(),
+        &counters,
+        privacy_now(),
+    )
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn vvault_privacy_send(
+    state: State<'_, PrivacyRuntime>,
+    ids: Option<Vec<String>>,
+) -> Result<Value, String> {
+    let send_gate = Arc::clone(&state.send_gate);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _send_guard = send_gate
+            .lock()
+            .map_err(|_| "privacy send lock poisoned".to_string())?;
+        privacy::send_pending(&PrivacyPaths::channel_default(), ids.as_deref())
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| format!("task join error: {err}"))?
 }
 
 fn with_pooled_reader<T, F>(
@@ -268,6 +424,7 @@ where
 #[tauri::command]
 async fn vvault_dispatch(
     state: State<'_, AppEngineState>,
+    privacy: State<'_, PrivacyRuntime>,
     op: String,
     params: Option<Value>,
 ) -> Result<Value, String> {
@@ -277,6 +434,7 @@ async fn vvault_dispatch(
     let read_pool = Arc::clone(&state.read_pool);
     let lock_since = Arc::clone(&state.dispatcher_lock_since);
     let processed_messages = Arc::clone(&state.processed_messages);
+    let privacy_counters = Arc::clone(&privacy.counters);
 
     tauri::async_runtime::spawn_blocking(move || {
         let t0 = Instant::now();
@@ -307,6 +465,7 @@ async fn vvault_dispatch(
             if elapsed > 250 {
                 log_perf_event("slow_dispatch_bg", &op, elapsed);
             }
+            record_privacy_operation(&privacy_counters, &op, elapsed, res.is_ok());
             return res;
         }
 
@@ -314,6 +473,7 @@ async fn vvault_dispatch(
             .lock()
             .map_err(|_| "dispatcher mutex poisoned".to_string())?;
         lock_since.store(now_epoch_ms(), Ordering::Relaxed);
+        notify_watchdog_active(true);
         let parsed = parse_dot_op(&op, params.unwrap_or(Value::Null)).map_err(|e| e.to_string());
         let res = match parsed {
             Ok(ParsedOp::Message(msg)) => {
@@ -328,6 +488,8 @@ async fn vvault_dispatch(
                             if let Ok(mut rp) = read_pool.lock() {
                                 rp.clear(next_dir.clone());
                             }
+                            notify_watcher_wake();
+                            vvault_core::idle_scheduler::mark_heavy_queue_dirty();
                             if matches!(op.as_str(), "vault.open" | "vault.create" | "vvault.vault.open" | "vvault.vault.create") {
                                 save_last_vault_dir(next_dir.as_deref());
                             }
@@ -337,6 +499,8 @@ async fn vvault_dispatch(
                             "root.add" | "root.remove" | "vvault.root.add" | "vvault.root.remove"
                         ) {
                             ROOTS_REVISION.fetch_add(1, Ordering::Relaxed);
+                            notify_watcher_wake();
+                            vvault_core::idle_scheduler::mark_heavy_queue_dirty();
                         }
                         processed_messages.store(guard.processed_messages(), Ordering::Relaxed);
                         serde_json::to_value(outcome).map_err(|e| e.to_string())
@@ -348,10 +512,12 @@ async fn vvault_dispatch(
             Err(e) => Err(e),
         };
         lock_since.store(0, Ordering::Relaxed);
+        notify_watchdog_active(false);
         let elapsed = t0.elapsed().as_millis();
         if elapsed > 250 {
             log_perf_event("slow_dispatch", &op, elapsed);
         }
+        record_privacy_operation(&privacy_counters, &op, elapsed, res.is_ok());
         res
     })
     .await
@@ -467,6 +633,7 @@ async fn copy_files_to_os_clipboard(paths: Vec<String>) -> Result<usize, String>
 #[tauri::command]
 async fn vvault_query(
     state: State<'_, AppEngineState>,
+    privacy: State<'_, PrivacyRuntime>,
     op: String,
     params: Option<Value>,
 ) -> Result<Value, String> {
@@ -478,6 +645,7 @@ async fn vvault_query(
         .clone();
     let pool = Arc::clone(&state.read_pool);
     let seq = state.processed_messages.load(Ordering::Relaxed);
+    let privacy_counters = Arc::clone(&privacy.counters);
 
     tauri::async_runtime::spawn_blocking(move || {
         let t0 = Instant::now();
@@ -499,6 +667,7 @@ async fn vvault_query(
         if elapsed > 250 {
             log_perf_event("slow_query", &op, elapsed);
         }
+        record_privacy_operation(&privacy_counters, &op, elapsed, res.is_ok());
         res
     })
     .await
@@ -577,7 +746,8 @@ async fn vvault_bootstrap(state: State<'_, AppEngineState>) -> Result<Value, Str
 
 #[tauri::command]
 async fn vvault_check_update(include_prerelease: Option<bool>) -> Result<Value, String> {
-    let pre = include_prerelease.unwrap_or(true);
+    // Normal builds always track stable releases; only Visionary Vault Dev may opt into prereleases.
+    let pre = cfg!(feature = "nightly") && include_prerelease.unwrap_or(true);
     let ver = env!("CARGO_PKG_VERSION").to_string();
     tauri::async_runtime::spawn_blocking(move || {
         check_github_update(&ver, pre).map_err(|e| e.to_string())
@@ -1098,7 +1268,12 @@ fn vvault_scan_status(state: State<'_, AppEngineState>) -> ScanJobStatus {
 }
 
 #[tauri::command]
-fn vvault_log_crash(source: String, message: String, stack: Option<String>) -> Result<(), String> {
+fn vvault_log_crash(
+    state: State<'_, PrivacyRuntime>,
+    source: String,
+    message: String,
+    stack: Option<String>,
+) -> Result<(), String> {
     let thread = std::thread::current().name().map(str::to_string);
     write_crash_report(
         &source,
@@ -1107,6 +1282,9 @@ fn vvault_log_crash(source: String, message: String, stack: Option<String>) -> R
         thread.as_deref(),
         stack.as_deref().unwrap_or(""),
     );
+    if let Ok(mut counters) = state.counters.lock() {
+        privacy::record_crash(&PrivacyPaths::channel_default(), &mut counters);
+    }
     Ok(())
 }
 
@@ -1486,6 +1664,7 @@ fn build_empty_response(status: u16) -> Response<Vec<u8>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    vvault_core::app_paths::ensure_app_data_ready();
     // Clean up stale temporary Eagle ghost previews (>1h old) and leftover OCR temp PNGs.
     std::thread::spawn(|| {
         if let Some(app_root) = app_state_file().parent() {
@@ -1554,23 +1733,34 @@ pub fn run() {
         }
     }
 
-    // Lightweight watchdog: logs to perf.log if Dispatcher mutex stays held > 5s.
+    // Event-driven watchdog: parks indefinitely when idle (0 wakeups/sec),
+    // only polling every 2s while Mutex<Dispatcher> is actively held.
     {
         let watch_since = Arc::clone(&dispatcher_lock_since);
+        let wd_wake = watchdog_wake();
         std::thread::spawn(move || {
             let mut last_logged = 0u64;
             loop {
-                std::thread::sleep(Duration::from_secs(2));
                 let since = watch_since.load(Ordering::Relaxed);
-                if since > 0 && since != last_logged {
-                    let held = now_epoch_ms().saturating_sub(since);
+                if since == 0 {
+                    if let Ok(guard) = wd_wake.0.lock() {
+                        if !*guard && watch_since.load(Ordering::Relaxed) == 0 {
+                            drop(wd_wake.1.wait(guard));
+                        }
+                    }
+                    continue;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+                let cur = watch_since.load(Ordering::Relaxed);
+                if cur > 0 && cur != last_logged {
+                    let held = now_epoch_ms().saturating_sub(cur);
                     if held > 5000 {
                         log_perf_event(
                             "dispatcher_stall",
                             "Mutex<Dispatcher> held longer than 5s",
                             held as u128,
                         );
-                        last_logged = since;
+                        last_logged = cur;
                     }
                 }
             }
@@ -1598,13 +1788,34 @@ pub fn run() {
     ));
     let watcher_vdir = Arc::clone(&active_vault_dir);
     let watcher_scan = Arc::clone(&scan_status_shared);
+    let privacy_runtime = PrivacyRuntime::default();
+    {
+        let paths = PrivacyPaths::channel_default();
+        if let Ok(mut counters) = privacy_runtime.counters.lock() {
+            privacy::record_launch(&paths, &mut counters);
+        }
+    }
+    if privacy::collector_available() {
+        let worker_runtime = privacy_runtime.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(3600));
+            let paths = PrivacyPaths::channel_default();
+            if let Ok(_send_guard) = worker_runtime.send_gate.lock() {
+                if let Ok(mut counters) = worker_runtime.counters.lock() {
+                    let _ = privacy::automatic_tick(&paths, &mut counters, privacy_now());
+                }
+            }
+        });
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(privacy_runtime)
         .setup(move |app| {
             let app_handle = app.handle().clone();
             if let Ok(mut slot) = idle_handle_slot.lock() {
                 *slot = Some(app_handle.clone());
             }
+            let w_wake = watcher_wake();
             std::thread::spawn(move || {
                 let mut watched_dir: Option<PathBuf> = None;
                 let mut watched_roots_rev: u64 = ROOTS_REVISION.load(Ordering::Relaxed);
@@ -1613,9 +1824,9 @@ pub fn run() {
                     std::collections::HashSet::new();
                 let mut last_event_at: Option<Instant> = None;
                 let mut last_emit_at = Instant::now() - Duration::from_secs(2);
+                let mut last_wake_seq = w_wake.0.lock().map(|g| *g).unwrap_or(0);
 
                 loop {
-                    std::thread::sleep(Duration::from_millis(350));
                     let cur_dir = watcher_vdir.read().ok().and_then(|g| g.clone());
                     let cur_rev = ROOTS_REVISION.load(Ordering::Relaxed);
                     if cur_dir != watched_dir || cur_rev != watched_roots_rev {
@@ -1654,7 +1865,7 @@ pub fn run() {
                                     }
                                 }
                                 if !dedup.is_empty() {
-                                    watcher = VaultWatcher::start(&dedup).ok();
+                                    watcher = VaultWatcher::start_with_wake(&dedup, Some(Arc::clone(&w_wake))).ok();
                                 }
                             }
                         }
@@ -1674,48 +1885,66 @@ pub fn run() {
                         .unwrap_or(false);
                     if quiet && !dirty_roots.is_empty() {
                         let scan_busy = watcher_scan.lock().map(|g| g.running).unwrap_or(true);
-                        if scan_busy {
-                            continue;
-                        }
-                        if let Some(ref dir) = watched_dir {
-                            let batch: Vec<i64> = dirty_roots.drain().collect();
-                            last_event_at = None;
-                            if let Ok(mut bg_db) = VaultDb::open(dir) {
-                                let mut changed = false;
-                                for rid in batch {
-                                    if let Ok((out, _)) =
-                                        scan_roots_with_progress(&mut bg_db, Some(rid), None)
-                                    {
-                                        let ins = out
-                                            .get("inserted")
-                                            .and_then(Value::as_u64)
-                                            .unwrap_or(0);
-                                        let upd = out
-                                            .get("updated")
-                                            .and_then(Value::as_u64)
-                                            .unwrap_or(0);
-                                        let rel = out
-                                            .get("relinked")
-                                            .and_then(Value::as_u64)
-                                            .unwrap_or(0);
-                                        let mis = out
-                                            .get("missing")
-                                            .and_then(Value::as_u64)
-                                            .unwrap_or(0);
-                                        if ins + upd + rel + mis > 0 {
-                                            changed = true;
+                        if !scan_busy {
+                            if let Some(ref dir) = watched_dir {
+                                let batch: Vec<i64> = dirty_roots.drain().collect();
+                                last_event_at = None;
+                                if let Ok(mut bg_db) = VaultDb::open(dir) {
+                                    let mut changed = false;
+                                    for rid in batch {
+                                        if let Ok((out, _)) =
+                                            scan_roots_with_progress(&mut bg_db, Some(rid), None)
+                                        {
+                                            let ins = out
+                                                .get("inserted")
+                                                .and_then(Value::as_u64)
+                                                .unwrap_or(0);
+                                            let upd = out
+                                                .get("updated")
+                                                .and_then(Value::as_u64)
+                                                .unwrap_or(0);
+                                            let rel = out
+                                                .get("relinked")
+                                                .and_then(Value::as_u64)
+                                                .unwrap_or(0);
+                                            let mis = out
+                                                .get("missing")
+                                                .and_then(Value::as_u64)
+                                                .unwrap_or(0);
+                                            if ins + upd + rel + mis > 0 {
+                                                changed = true;
+                                            }
                                         }
                                     }
-                                }
-                                if changed && last_emit_at.elapsed() >= Duration::from_millis(500) {
-                                    last_emit_at = Instant::now();
-                                    let _ = app_handle.emit(
-                                        "vvault://fs-sync",
-                                        json!({ "changed": true }),
-                                    );
+                                    if changed && last_emit_at.elapsed() >= Duration::from_millis(500) {
+                                        last_emit_at = Instant::now();
+                                        vvault_core::idle_scheduler::mark_enrichment_dirty();
+                                        let _ = app_handle.emit(
+                                            "vvault://fs-sync",
+                                            json!({ "changed": true }),
+                                        );
+                                    }
                                 }
                             }
                         }
+                    }
+
+                    // Block with 0 idle CPU wakeups until notify, vault switch, or root change fires.
+                    if let Ok(mut guard) = w_wake.0.lock() {
+                        if *guard == last_wake_seq {
+                            guard = if dirty_roots.is_empty() {
+                                match w_wake.1.wait(guard) {
+                                    Ok(g) => g,
+                                    Err(e) => e.into_inner(),
+                                }
+                            } else {
+                                match w_wake.1.wait_timeout(guard, Duration::from_millis(350)) {
+                                    Ok((g, _)) => g,
+                                    Err(e) => e.into_inner().0,
+                                }
+                            };
+                        }
+                        last_wake_seq = *guard;
                     }
                 }
             });
@@ -1844,18 +2073,44 @@ pub fn run() {
                             responder.respond(build_empty_response(404));
                             return;
                         };
-                        let Ok(meta) = std::fs::metadata(&path) else {
+                        let Ok(mut meta) = std::fs::metadata(&path) else {
                             responder.respond(build_empty_response(404));
                             return;
                         };
                         if is_cloud_placeholder(&meta) {
-                            let resp = cors_response_builder(204)
-                                .header("Cache-Control", "no-store")
-                                .header("X-VVault-Cloud-Offline", "1")
-                                .body(Vec::new())
-                                .unwrap_or_else(|_| build_empty_response(204));
-                            responder.respond(resp);
-                            return;
+                            let provider = detect_provider(&path);
+                            let timeout =
+                                Duration::from_secs(DEFAULT_HYDRATION_TIMEOUT_SECS);
+                            match hydrate_path_with_timeout(&path, timeout) {
+                                Ok(outcome) if outcome.is_available() => {
+                                    match std::fs::metadata(&path) {
+                                        Ok(updated) => meta = updated,
+                                        Err(_) => {
+                                            responder.respond(build_empty_response(404));
+                                            return;
+                                        }
+                                    }
+                                }
+                                Ok(outcome) => {
+                                    let mut builder = cors_response_builder(204)
+                                        .header("Cache-Control", "no-store")
+                                        .header("X-VVault-Cloud-Offline", "1")
+                                        .header("X-VVault-Cloud-Provider", provider.id());
+                                    if outcome == HydrateOutcome::TimedOut {
+                                        builder =
+                                            builder.header("X-VVault-Cloud-Timed-Out", "1");
+                                    }
+                                    let resp = builder
+                                        .body(Vec::new())
+                                        .unwrap_or_else(|_| build_empty_response(204));
+                                    responder.respond(resp);
+                                    return;
+                                }
+                                Err(_) => {
+                                    responder.respond(build_empty_response(404));
+                                    return;
+                                }
+                            }
                         }
                         let total = meta.len();
                         let mime = mime_type_for_ext(&ext);
@@ -1960,6 +2215,13 @@ pub fn run() {
             vvault_get_last_crash,
             vvault_clear_last_crash,
             vvault_open_crash_log,
+            vvault_privacy_status,
+            vvault_privacy_set,
+            vvault_privacy_capture,
+            vvault_privacy_queue,
+            vvault_privacy_send,
+            vvault_privacy_clear_queue,
+            vvault_privacy_dismiss_reminder,
             vvault_ai_secret_set,
             vvault_ai_secret_delete,
             vvault_ai_secret_status,

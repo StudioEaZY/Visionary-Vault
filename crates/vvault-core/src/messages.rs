@@ -39,8 +39,18 @@ pub enum VaultAction {
     Rename { vault_dir: String, new_name: String },
     Backup { dest_dir: Option<String> },
     Delete { vault_dir: String },
+    Leave {
+        #[serde(default)]
+        vault_dir: Option<String>,
+        #[serde(default = "default_true")]
+        purge_app_data: bool,
+        confirm: String,
+    },
+    SetMassDeletionScheduler { enabled: bool },
     ImportPaths {
         paths: Vec<String>,
+        #[serde(default)]
+        policy: Option<String>,
     },
     ProvisionGallery {
         vault_dir: String,
@@ -140,6 +150,63 @@ pub enum EntryAction {
         fps: Option<f64>,
     },
     DeleteComment { entry_id: i64, comment_id: String },
+    AddAnnotation {
+        entry_id: i64,
+        kind: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        geometry: Value,
+        #[serde(default)]
+        style: Value,
+        #[serde(default)]
+        time_start_ms: Option<i64>,
+        #[serde(default)]
+        time_end_ms: Option<i64>,
+        #[serde(default)]
+        frame_index: Option<i64>,
+        #[serde(default)]
+        frame_end: Option<i64>,
+        #[serde(default)]
+        fps: Option<f64>,
+        #[serde(default)]
+        page_index: Option<i64>,
+    },
+    UpdateAnnotation {
+        entry_id: i64,
+        annotation_id: String,
+        #[serde(default)]
+        kind: Option<String>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        geometry: Option<Value>,
+        #[serde(default)]
+        style: Option<Value>,
+        #[serde(default)]
+        time_start_ms: Option<i64>,
+        #[serde(default)]
+        time_end_ms: Option<i64>,
+        #[serde(default)]
+        clear_time_end: bool,
+        #[serde(default)]
+        frame_index: Option<i64>,
+        #[serde(default)]
+        frame_end: Option<i64>,
+        #[serde(default)]
+        fps: Option<f64>,
+        #[serde(default)]
+        page_index: Option<i64>,
+    },
+    DeleteAnnotation { entry_id: i64, annotation_id: String },
+    ExtractExternalMetadata { entry_id: i64 },
+    HydrateCloud { entry_id: i64 },
+    ResolveDeletionReview {
+        review_id: i64,
+        resolution: String,
+        #[serde(default)]
+        confirm: Option<String>,
+    },
     Duplicate {
         entry_ids: Vec<i64>,
         #[serde(default)]
@@ -171,6 +238,11 @@ pub enum EntryAction {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum FolderAction {
     Create { name: String, parent_id: Option<String> },
+    EnsurePath {
+        path: String,
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+    },
     EmmetApply { expr: String, parent_id: Option<String>, #[serde(default)] assign_entry_ids: Vec<i64> },
     Rename { folder_id: String, name: String },
     Move { folder_id: String, new_parent_id: Option<String> },
@@ -308,7 +380,22 @@ pub enum SnapshotFormat {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum SnapshotAction {
     Export { format: SnapshotFormat, out_path: Option<String> },
-    Import { format: SnapshotFormat, in_path: String },
+    Import {
+        format: SnapshotFormat,
+        in_path: String,
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        dry_run: bool,
+    },
+    GitSync {
+        repo_dir: String,
+        #[serde(default)]
+        remote_url: Option<String>,
+        #[serde(default)]
+        message: Option<String>,
+    },
+    CloudBackup { folder: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -350,6 +437,26 @@ pub enum AiQuery {
         #[serde(default)]
         force: bool,
     },
+    DescribeBatch {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        detail_tier: Option<String>,
+        #[serde(default)]
+        force: bool,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    OrganizeBatch {
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
     SuggestTags {
         entry_id: i64,
         #[serde(default)]
@@ -387,6 +494,15 @@ pub enum AiQuery {
         #[serde(default)]
         model: Option<String>,
     },
+    TranslateLocale {
+        locale: String,
+        locale_label: String,
+        messages: std::collections::BTreeMap<String, String>,
+        #[serde(default)]
+        provider_id: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
     CloudEnrichEstimate {
         #[serde(default)]
         entry_ids: Vec<i64>,
@@ -394,6 +510,10 @@ pub enum AiQuery {
         max_images: Option<u32>,
         #[serde(default)]
         only_sparse: Option<bool>,
+        #[serde(default)]
+        detail_tier: Option<String>,
+        #[serde(default)]
+        upgrade_lower_tier: Option<bool>,
     },
     CloudEnrichBatch {
         #[serde(default)]
@@ -408,6 +528,12 @@ pub enum AiQuery {
         provider_id: Option<String>,
         #[serde(default)]
         model: Option<String>,
+        #[serde(default)]
+        detail_tier: Option<String>,
+        #[serde(default)]
+        upgrade_lower_tier: Option<bool>,
+        #[serde(default)]
+        max_sheets: Option<u32>,
     },
 }
 
@@ -530,6 +656,18 @@ pub enum SemanticAction {
         #[serde(default)]
         include_visual_hashes: Option<bool>,
     },
+    GlobalReindex {
+        #[serde(default)]
+        force: Option<bool>,
+        #[serde(default)]
+        include_visual_hashes: Option<bool>,
+        #[serde(default)]
+        clear_cloud_ai: Option<bool>,
+    },
+    RetryFailed {
+        #[serde(default)]
+        stage: Option<String>,
+    },
     ClearIndex {
         #[serde(default)]
         include_visual_hashes: Option<bool>,
@@ -607,6 +745,12 @@ pub enum SemanticQuery {
         #[serde(default)]
         limit: Option<u32>,
     },
+    StageFailedItems {
+        #[serde(default)]
+        stage: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
     NextBatch {
         #[serde(default)]
         batch_size: Option<u32>,
@@ -674,6 +818,8 @@ pub struct SearchWindowParams {
     #[serde(default)]
     pub has_comments: Option<String>,
     #[serde(default)]
+    pub has_relations: Option<String>,
+    #[serde(default)]
     pub special_view: Option<String>,
     #[serde(default)]
     pub sort_field: Option<String>,
@@ -731,6 +877,8 @@ pub enum EntryQuery {
     GetDetailsBatch { entry_ids: Vec<i64> },
     GetBatchCards { entry_ids: Vec<i64> },
     GetComments { entry_id: i64 },
+    ListAnnotation { entry_id: i64 },
+    PendingDeletionReviews,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -804,6 +952,7 @@ pub enum RootQuery {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum SnapshotQuery {
     Diff,
+    CloudBundles { folder: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -924,6 +1073,8 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.rename", OpKind::Message, "Rename a vault display name in vault_meta", serde_json::json!({"type":"object","required":["vault_dir","new_name"]})),
         spec("vault.backup", OpKind::Message, "Create a point-in-time SQLite vault backup", serde_json::json!({"type":"object"})),
         spec("vault.delete", OpKind::Message, "Delete a vVault database folder cleanly without touching external attached roots", serde_json::json!({"type":"object","required":["vault_dir"]})),
+        spec("vault.leave", OpKind::Message, "Export and verify a Desktop vvault_goodbye bundle, then permanently leave the vault after confirmation", serde_json::json!({"type":"object","properties":{"vault_dir":{"type":"string"},"purge_app_data":{"type":"boolean"},"confirm":{"type":"string"}},"required":["confirm"]})),
+        spec("vault.set_mass_deletion_scheduler", OpKind::Message, "Enable or disable the optional daily Windows Task Scheduler mass-deletion review sweep", serde_json::json!({"type":"object","required":["enabled"]})),
         spec("vault.stats", OpKind::Query, "Return engine & vault statistics", serde_json::json!({"type":"object"})),
         spec("vault.info", OpKind::Query, "Return open vault metadata", serde_json::json!({"type":"object"})),
         spec("vault.ops_catalog", OpKind::Query, "Return all projected ops with schemas", serde_json::json!({"type":"object"})),
@@ -931,7 +1082,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.themes", OpKind::Query, "Return installed and custom themes", serde_json::json!({"type":"object"})),
         spec("vault.discover", OpKind::Query, "Discover OS preset locations, existing vaults, and hidden ghost vault path", serde_json::json!({"type":"object"})),
         spec("vault.check_paths", OpKind::Query, "Verify which vault directories still exist on disk and read their live metadata", serde_json::json!({"type":"object","required":["paths"]})),
-        spec("vault.import_paths", OpKind::Message, "Stage external dropped files and folders: copy files into the Library root, attach new roots, and return vault paths plus roots for the async scanner", serde_json::json!({"type":"object","required":["paths"]})),
+        spec("vault.import_paths", OpKind::Message, "Stage external dropped files and folders using smart, copy, or track policy, returning vault paths plus roots for the async scanner", serde_json::json!({"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"policy":{"type":"string","enum":["smart","copy","track"]}},"required":["paths"]})),
         spec("vault.provision_gallery", OpKind::Message, "Create or attach roots to the Gallery Vault without changing the currently open vault", serde_json::json!({"type":"object","required":["vault_dir","name"]})),
         spec("vault.resolve_paths", OpKind::Query, "Resolve files or folders inside attached roots to active entry ids after an async scan", serde_json::json!({"type":"object","required":["paths"]})),
         spec("vault.gallery_hygiene_conflicts", OpKind::Query, "List user-modified Gallery Vault entries matching new auto-ignore rules", serde_json::json!({"type":"object"})),
@@ -955,18 +1106,27 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("entry.set_links", OpKind::Message, "Set external URLs associated with an entry", serde_json::json!({"type":"object","required":["entry_id","links"]})),
         spec("entry.add_comment", OpKind::Message, "Attach a region comment inside Lightbox", serde_json::json!({"type":"object","required":["entry_id","text","x","y","w","h"]})),
         spec("entry.delete_comment", OpKind::Message, "Remove a region comment", serde_json::json!({"type":"object","required":["entry_id","comment_id"]})),
+        spec("entry.add_annotation", OpKind::Message, "Add a Lightbox markup annotation with optional temporal range", serde_json::json!({"type":"object","required":["entry_id","kind"]})),
+        spec("entry.update_annotation", OpKind::Message, "Update a Lightbox markup annotation, style, or temporal range", serde_json::json!({"type":"object","required":["entry_id","annotation_id"]})),
+        spec("entry.delete_annotation", OpKind::Message, "Delete a Lightbox markup annotation", serde_json::json!({"type":"object","required":["entry_id","annotation_id"]})),
+        spec("entry.extract_external_metadata", OpKind::Message, "Extract bounded EXIF/XMP metadata for one available entry", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.hydrate_cloud", OpKind::Message, "Explicitly download one cloud-only placeholder through its provider and serve it locally", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.resolve_deletion_review", OpKind::Message, "Restore or move a mass-deletion review batch to Trash; removal requires confirm REMOVE", serde_json::json!({"type":"object","required":["review_id","resolution"]})),
         spec("entry.duplicate", OpKind::Message, "Duplicate entries with copied files and cloned metadata", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.regen_thumbs", OpKind::Message, "Regenerate missing or stale thumbnails (including Affinity Windows Shell previews)", serde_json::json!({"type":"object"})),
         spec("entry.run_ocr", OpKind::Message, "Extract sharp-resolution OCR text from source images into FTS5 and trigram indexes", serde_json::json!({"type":"object"})),
         spec("entry.get_detail", OpKind::Query, "Fetch full EntryDetailDto for inspector (lazy on selection)", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("entry.get_batch_cards", OpKind::Query, "Fetch compact EntryCardDto batch", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.get_comments", OpKind::Query, "Fetch region comments for an entry", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.list_annotation", OpKind::Query, "List Lightbox markup annotations for an entry in timeline order", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.pending_deletion_reviews", OpKind::Query, "List pending mass-deletion review batches and their entries", serde_json::json!({"type":"object"})),
         // Search
         spec("search.window", OpKind::Query, "Run hybrid FTS5 + fuzzy + semantic search returning a virtualized EntryCardDto window", serde_json::json!({"type":"object","required":["offset","limit","query_seq"]})),
         spec("search.facets", OpKind::Query, "Return available facet counts (extensions, tags, colors)", serde_json::json!({"type":"object"})),
         spec("search.reverse_image", OpKind::Query, "Find exact/rotated duplicates (PDQ), heavy crops (5-tile dHash), and similar style assets", serde_json::json!({"type":"object"})),
         // Folders
         spec("folder.create", OpKind::Message, "Create a virtual folder", serde_json::json!({"type":"object","required":["name"]})),
+        spec("folder.ensure_path", OpKind::Message, "Create or reuse a nested folder path and optionally assign selected entries", serde_json::json!({"type":"object","required":["path"]})),
         spec("folder.emmet_apply", OpKind::Message, "Batch-create nested folders using Emmet syntax", serde_json::json!({"type":"object","required":["expr"]})),
         spec("folder.rename", OpKind::Message, "Rename a virtual folder", serde_json::json!({"type":"object","required":["folder_id","name"]})),
         spec("folder.move", OpKind::Message, "Reparent a virtual folder", serde_json::json!({"type":"object","required":["folder_id"]})),
@@ -1021,18 +1181,24 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("salvage.delete", OpKind::Message, "Delete a Salvage Yard entry", serde_json::json!({"type":"object","required":["salvage_id"]})),
         spec("salvage.list_window", OpKind::Query, "List paginated Salvage Yard palettes", serde_json::json!({"type":"object","required":["offset","limit"]})),
         spec("snapshot.export", OpKind::Message, "Export Git-friendly JSONL or RDF Turtle (.ttl) snapshot", serde_json::json!({"type":"object","required":["format"]})),
-        spec("snapshot.import", OpKind::Message, "Import/rebuild vault metadata from JSONL or Turtle snapshot", serde_json::json!({"type":"object","required":["format","in_path"]})),
+        spec("snapshot.import", OpKind::Message, "Preview or import JSONL/Turtle snapshots with merge or replace content mode", serde_json::json!({"type":"object","properties":{"format":{"type":"string"},"in_path":{"type":"string"},"mode":{"type":"string","enum":["merge","replace"]},"dry_run":{"type":"boolean"}},"required":["format","in_path"]})),
         spec("snapshot.diff", OpKind::Query, "Compare current vault state against latest exported snapshot", serde_json::json!({"type":"object"})),
+        spec("snapshot.git_sync", OpKind::Message, "Commit redacted JSONL/Turtle snapshots to a local Git repo and push with system credentials, never force-pushing", serde_json::json!({"type":"object","required":["repo_dir"]})),
+        spec("snapshot.cloud_backup", OpKind::Message, "Write a checksummed JSONL/Turtle snapshot bundle into a cloud-synced folder and report honest transfer status", serde_json::json!({"type":"object","required":["folder"]})),
+        spec("snapshot.cloud_bundles", OpKind::Query, "List snapshot bundles found in a cloud-synced folder for explicit preview and restore", serde_json::json!({"type":"object","required":["folder"]})),
         spec("clipboard.ingest_smart", OpKind::Message, "Smart-ingest clipboard HTML/Markdown/URL/Email/Phone/Color", serde_json::json!({"type":"object"})),
         spec("ai.status", OpKind::Query, "Report configured AI providers, capabilities, and key-presence status without exposing secrets", serde_json::json!({"type":"object"})),
         spec("ai.test_provider", OpKind::Query, "Test an OpenAI-compatible provider and return latency/models", serde_json::json!({"type":"object","properties":{"provider_id":{"type":"string"},"base_url":{"type":"string"},"api_key_ref":{"type":"string"},"models_path":{"type":"string"}},"required":["provider_id"]})),
         spec("ai.list_models", OpKind::Query, "List models exposed by a configured OpenAI-compatible provider", serde_json::json!({"type":"object","required":["provider_id"]})),
         spec("ai.describe_entry", OpKind::Query, "Generate an entry description with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("ai.describe_batch", OpKind::Query, "Describe selected entries through exact-manifest contact sheets, reusing cached knowledge", serde_json::json!({"type":"object","properties":{"entry_ids":{"type":"array","items":{"type":"integer"}},"detail_tier":{"type":"string"},"force":{"type":"boolean"}},"required":["entry_ids"]})),
+        spec("ai.organize_batch", OpKind::Query, "Suggest existing-first tags and folders for selected entries with stored AI context reuse", serde_json::json!({"type":"object","properties":{"entry_ids":{"type":"array","items":{"type":"integer"}}},"required":["entry_ids"]})),
         spec("ai.suggest_tags", OpKind::Query, "Suggest tags with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("ai.suggest_folders", OpKind::Query, "Suggest folders with the routed AI provider", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("ai.salvage_lore", OpKind::Query, "Generate Salvage Yard lore with the routed AI provider", serde_json::json!({"type":"object","required":["salvage_id"]})),
         spec("ai.generate_theme", OpKind::Query, "Generate validated theme tokens with the routed AI provider", serde_json::json!({"type":"object","required":["prompt"]})),
         spec("ai.emmet_from_prompt", OpKind::Query, "Turn a plain-language folder description into a validated Emmet expression", serde_json::json!({"type":"object","required":["prompt"]})),
+        spec("ai.translate_locale", OpKind::Query, "Opt-in AI translation of the typed UI catalog into a locale, preserving keys and placeholders", serde_json::json!({"type":"object","required":["locale","locale_label","messages"]})),
         spec("settings.set", OpKind::Message, "Update a vault/app setting", serde_json::json!({"type":"object","required":["key","value"]})),
         spec("settings.save_theme", OpKind::Message, "Save custom theme tokens", serde_json::json!({"type":"object","required":["id","name","tokens"]})),
         spec("settings.import_theme", OpKind::Message, "Import theme JSON", serde_json::json!({"type":"object","required":["json"]})),
@@ -1059,6 +1225,8 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("semantic.model_status", OpKind::Query, "Return installed local ONNX model packs, disk size, and indexing state", serde_json::json!({"type":"object"})),
         spec("semantic.download_progress", OpKind::Query, "Return live download progress bytes and current file for local ONNX packs", serde_json::json!({"type":"object"})),
         spec("semantic.failed_items", OpKind::Query, "Return failed semantic index items with error details for logging", serde_json::json!({"type":"object"})),
+        spec("semantic.stage_failed_items", OpKind::Query, "Return failed items with exact error details for one or all asset brain stages", serde_json::json!({"type":"object"})),
+        spec("semantic.retry_failed", OpKind::Message, "Reset failed items for one or all asset brain stages back to pending and wake background workers", serde_json::json!({"type":"object"})),
         spec("semantic.enqueue_dirty", OpKind::Message, "Queue new or modified entries for batch semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.next_batch", OpKind::Query, "Fetch the next read-only batch (default 32) of pending entries for semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.ack_batch", OpKind::Message, "Acknowledge indexed or failed items in the semantic queue", serde_json::json!({"type":"object","required":["items"]})),
@@ -1067,6 +1235,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("semantic.index_start", OpKind::Message, "Enqueue dirty entries and start local semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.index_pause", OpKind::Message, "Pause active local semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.reindex_all", OpKind::Message, "Clear old semantic vectors and rebuild index from scratch without touching user vault data", serde_json::json!({"type":"object"})),
+        spec("semantic.global_reindex", OpKind::Message, "Run unified background reindex across thumbnails, OKLab palettes, OCR, visual hashes, and semantic vectors (force=true rebuilds from scratch)", serde_json::json!({"type":"object"})),
         spec("semantic.clear_index", OpKind::Message, "Delete semantic index data without touching tags, folders, notes, or files", serde_json::json!({"type":"object"})),
         spec("semantic.store_embeddings", OpKind::Message, "Encode float embeddings into RaBitQ 4-bit-plane codes + int8 vectors in SQLite", serde_json::json!({"type":"object","required":["model_id","items"]})),
         spec("entry.get_details_batch", OpKind::Query, "Fetch detailed metadata for multiple entries in one query", serde_json::json!({"type":"object","required":["entry_ids"]})),
@@ -1096,20 +1265,20 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
     let query_envelope = match (domain, action) {
         ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths" | "gallery_hygiene_conflicts")
         | ("search", "window" | "facets" | "reverse_image")
-        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments")
+        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments" | "list_annotation" | "pending_deletion_reviews")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
         | ("tag", "list_all" | "list_groups")
         | ("relation", "list_for_subject" | "graph_neighborhood" | "graph_overview" | "detect_portable")
         | ("field", "list_defs")
         | ("trash", "list_by_policy")
         | ("salvage", "list_window")
-        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt" | "cloud_enrich_estimate" | "cloud_enrich_batch")
+        | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "describe_batch" | "organize_batch" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt" | "translate_locale" | "cloud_enrich_estimate" | "cloud_enrich_batch")
         | ("root", "list" | "relink_queue")
-        | ("snapshot", "diff")
+        | ("snapshot", "diff" | "cloud_bundles")
         | ("shadow", "check_volume" | "reconcile_queue")
         | ("eagle", "inspect" | "cleanup_audit")
         | ("smart_folder", "list")
-        | ("semantic", "queue_status" | "model_status" | "download_progress" | "failed_items" | "next_batch") => Some(serde_json::json!({
+        | ("semantic", "queue_status" | "model_status" | "download_progress" | "failed_items" | "stage_failed_items" | "next_batch") => Some(serde_json::json!({
             "domain": domain,
             "query": { "op": action, "params": params_obj }
         })),
@@ -1125,6 +1294,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
             | ("semantic", "queue_status" | "model_status" | "download_progress")
             | ("tag", "list_all" | "list_groups")
             | ("field", "list_defs")
+            | ("entry", "pending_deletion_reviews")
             | ("trash", "list_by_policy")
             | ("ai", "status")
             | ("root", "list" | "relink_queue")

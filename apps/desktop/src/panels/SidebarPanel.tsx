@@ -37,13 +37,18 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import type { FolderTreeNodeDto } from '../transport';
 import { type ActiveViewKind, useVaultStore } from '../store/vaultStore';
+import { useI18n } from '../i18n/i18nStore';
 import { sharedStyles } from '../styles/shared';
 import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
 import { FOLDER_ICON_CHOICES, FolderIcon } from '../folders/folderIcons';
 import { pasteClipboard } from '../clipboard/clipboardActions';
 import { useClipboardStore } from '../clipboard/clipboardStore';
+import { useConfirmStore } from '../store/confirmStore';
 import { moveFolderRelative } from '../dnd/dropActions';
 import { StudioDialog } from '../components/StudioDialog';
+import { TrashBlackHole, type TrashHoleState } from '../components/trash/TrashBlackHole';
+import { SalvageEctoplasm } from '../components/trash/SalvageEctoplasm';
+import { SalvageRelease } from '../components/trash/SalvageRelease';
 import {
   VaultContextMenu,
   type VaultMenuItem,
@@ -171,7 +176,7 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: '7px',
     minWidth: 0,
-    overflow: 'hidden',
+    overflow: 'visible',
   },
   countText: {
     fontSize: '11px',
@@ -404,6 +409,7 @@ function folderAncestorIds(
 }
 
 export const SidebarPanel: React.FC = () => {
+  const { t } = useI18n();
   const stats = useVaultStore((s) => s.stats);
   const vaultInfo = useVaultStore((s) => s.vaultInfo);
   const knownVaults = useVaultStore((s) => s.knownVaults);
@@ -439,6 +445,71 @@ export const SidebarPanel: React.FC = () => {
   const salvageCount = useVaultStore(
     (s) => s.facets?.total_salvage ?? s.salvageData.total_count,
   );
+  const salvageWindow = useVaultStore((s) => s.salvageData.window);
+  const trashConfirmOpen = useConfirmStore((s) => s.trashConfirm !== null);
+  const trashCount = (facets?.total_trashed ?? 0) + (facets?.total_trashed_folders ?? 0);
+  const [trashVisualState, setTrashVisualState] = useState<TrashHoleState>('idle');
+  const prevTrashCountRef = useRef(trashCount);
+  const trashStateTimerRef = useRef<number | null>(null);
+  const [salvageFx, setSalvageFx] = useState<'idle' | 'ectoplasm' | 'release'>('idle');
+  const prevSalvageCountRef = useRef(salvageCount);
+  const salvageFxTimerRef = useRef<number | null>(null);
+  const salvageFxColors = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of salvageWindow) {
+      for (const color of item.colors) {
+        counts.set(color, (counts.get(color) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([color]) => color);
+  }, [salvageWindow]);
+
+  useEffect(() => {
+    if (trashConfirmOpen) {
+      setTrashVisualState('suspense');
+      return;
+    }
+    if (trashVisualState === 'suspense') {
+      if (trashCount > prevTrashCountRef.current) {
+        setTrashVisualState('consuming');
+        if (trashStateTimerRef.current !== null) window.clearTimeout(trashStateTimerRef.current);
+        trashStateTimerRef.current = window.setTimeout(() => setTrashVisualState('idle'), 1500);
+      } else {
+        setTrashVisualState('rejected');
+        if (trashStateTimerRef.current !== null) window.clearTimeout(trashStateTimerRef.current);
+        trashStateTimerRef.current = window.setTimeout(() => setTrashVisualState('idle'), 1200);
+      }
+    } else if (trashCount > prevTrashCountRef.current) {
+      setTrashVisualState('consuming');
+      if (trashStateTimerRef.current !== null) window.clearTimeout(trashStateTimerRef.current);
+      trashStateTimerRef.current = window.setTimeout(() => setTrashVisualState('idle'), 1500);
+    }
+    prevTrashCountRef.current = trashCount;
+  }, [trashConfirmOpen, trashCount, trashVisualState]);
+
+  useEffect(() => {
+    if (salvageCount > prevSalvageCountRef.current) {
+      setSalvageFx('ectoplasm');
+      if (salvageFxTimerRef.current !== null) window.clearTimeout(salvageFxTimerRef.current);
+      salvageFxTimerRef.current = window.setTimeout(() => setSalvageFx('idle'), 5000);
+    } else if (salvageCount < prevSalvageCountRef.current) {
+      setSalvageFx('release');
+      if (salvageFxTimerRef.current !== null) window.clearTimeout(salvageFxTimerRef.current);
+      salvageFxTimerRef.current = window.setTimeout(() => setSalvageFx('idle'), 3500);
+    }
+    prevSalvageCountRef.current = salvageCount;
+  }, [salvageCount]);
+
+  useEffect(
+    () => () => {
+      if (trashStateTimerRef.current !== null) window.clearTimeout(trashStateTimerRef.current);
+      if (salvageFxTimerRef.current !== null) window.clearTimeout(salvageFxTimerRef.current);
+    },
+    [],
+  );
   const smartFolders = useVaultStore((s) => s.smartFolders);
   const applySmartFolder = useVaultStore((s) => s.applySmartFolder);
   const deleteSmartFolder = useVaultStore((s) => s.deleteSmartFolder);
@@ -461,10 +532,16 @@ export const SidebarPanel: React.FC = () => {
   } | null>(null);
   const [folderDialog, setFolderDialog] = useState<{
     open: boolean;
-    mode: 'create' | 'rename';
     targetId: string | null;
     value: string;
-  }>({ open: false, mode: 'create', targetId: null, value: '' });
+  }>({ open: false, targetId: null, value: '' });
+  const [inlineCreate, setInlineCreate] = useState<{
+    parentId: string | null;
+    value: string;
+    busy: boolean;
+  } | null>(null);
+  const inlineCreateInputRef = useRef<HTMLInputElement>(null);
+  const inlineCreateCancelledRef = useRef(false);
   const [folderCtxMenu, setFolderCtxMenu] = useState<{
     open: boolean;
     x: number;
@@ -498,6 +575,15 @@ export const SidebarPanel: React.FC = () => {
       if (secondFrame) window.cancelAnimationFrame(secondFrame);
     };
   }, [revealFolderRequest, folders]);
+
+  useEffect(() => {
+    if (!inlineCreate) return;
+    const frame = requestAnimationFrame(() => {
+      inlineCreateInputRef.current?.focus();
+      inlineCreateInputRef.current?.select();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [inlineCreate?.parentId]);
 
   const [draftIcon, setDraftIcon] = useState('folder');
   const draggedViewRef = useRef<ActiveViewKind | null>(null);
@@ -533,7 +619,8 @@ export const SidebarPanel: React.FC = () => {
       filters.maxSizeBytes !== null ||
       filters.hasNote !== 'any' ||
       filters.hasLinks !== 'any' ||
-      filters.hasComments !== 'any'
+      filters.hasComments !== 'any' ||
+      filters.hasRelations !== 'any'
     );
   }, [filters]);
 
@@ -545,37 +632,37 @@ export const SidebarPanel: React.FC = () => {
   >(
     () => ({
       all: {
-        label: 'All Assets',
+        label: t('sidebar.allAssets'),
         count: facets?.total_active ?? stats?.total_entries ?? 0,
         icon: () => <Layers size={14} />,
       },
       uncategorized: {
-        label: 'Uncategorized',
+        label: t('sidebar.uncategorized'),
         count: facets?.uncategorized_count ?? 0,
         icon: () => <Folder size={14} />,
       },
       untagged: {
-        label: 'Untagged',
+        label: t('sidebar.untagged'),
         count: facets?.untagged_count ?? 0,
         icon: () => <Tag size={14} />,
       },
       tags: {
-        label: 'Tag Manager',
+        label: t('sidebar.tagManager'),
         count: tagsCount,
         icon: () => <Tag size={14} />,
       },
       relations: {
-        label: 'Relations Graph',
+        label: t('sidebar.relationsGraph'),
         count: 'Graph',
         icon: () => <GitFork size={14} />,
       },
       relink: {
-        label: 'Missing / Relink',
+        label: t('sidebar.missingRelink'),
         count: relinkQueue.length,
         icon: () => <AlertTriangle size={14} color={relinkQueue.length > 0 ? '#f59e0b' : undefined} />,
       },
       trash: {
-        label: 'Trash',
+        label: t('sidebar.trash'),
         count: (facets?.total_trashed ?? 0) + (facets?.total_trashed_folders ?? 0),
         icon: (hot?: boolean) => (
           <span {...stylex.props(styles.trashVortexIdle, hot && styles.trashVortexHot)}>
@@ -584,7 +671,7 @@ export const SidebarPanel: React.FC = () => {
         ),
       },
       salvage: {
-        label: 'Salvage Yard',
+        label: t('sidebar.salvageYard'),
         count: salvageCount,
         icon: () => <Palette size={14} />,
       },
@@ -657,12 +744,87 @@ export const SidebarPanel: React.FC = () => {
   const commitFolderDialog = () => {
     const val = folderDialog.value.trim();
     if (!val) return;
-    if (folderDialog.mode === 'create') {
-      void createFolder(val, folderDialog.targetId);
-    } else if (folderDialog.targetId) {
+    if (folderDialog.targetId) {
       void renameFolder(folderDialog.targetId, val);
     }
     setFolderDialog((s) => ({ ...s, open: false }));
+  };
+
+  const beginInlineCreate = (parentId: string | null) => {
+    if (parentId) {
+      setCollapsedIds((prev) => ({ ...prev, [parentId]: false }));
+    }
+    setFolderCtxMenu((prev) => ({ ...prev, open: false }));
+    inlineCreateCancelledRef.current = false;
+    setInlineCreate({ parentId, value: 'NewFolder', busy: false });
+  };
+
+  const commitInlineCreate = async () => {
+    const pending = inlineCreate;
+    if (!pending || pending.busy) return;
+    const name = pending.value.trim();
+    if (!name) {
+      setInlineCreate(null);
+      return;
+    }
+    setInlineCreate({ ...pending, busy: true });
+    const id = await createFolder(name, pending.parentId);
+    if (id) {
+      setInlineCreate(null);
+    } else {
+      setInlineCreate({ ...pending, busy: false });
+    }
+  };
+
+  const renderInlineCreateRow = (parentId: string | null, depth: number) => {
+    if (!inlineCreate || inlineCreate.parentId !== parentId) return null;
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: `3px 8px 3px ${10 + depth * 14}px`,
+          minHeight: 28,
+        }}
+      >
+        <Folder size={13} color={praxisVars.accentPrimary} />
+        <input
+          ref={inlineCreateInputRef}
+          value={inlineCreate.value}
+          disabled={inlineCreate.busy}
+          aria-label="New folder name"
+          onChange={(e) =>
+            setInlineCreate((prev) => (prev ? { ...prev, value: e.target.value } : prev))
+          }
+          onBlur={() => {
+            if (!inlineCreate.busy && !inlineCreateCancelledRef.current) void commitInlineCreate();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void commitInlineCreate();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              inlineCreateCancelledRef.current = true;
+              setInlineCreate(null);
+            }
+          }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            outline: 'none',
+            border: `1px solid ${praxisVars.accentPrimary}`,
+            borderRadius: 5,
+            backgroundColor: praxisVars.surfaceInset,
+            color: praxisVars.textPrimary,
+            fontFamily: praxisVars.fontUi,
+            fontSize: 12,
+            padding: '2px 6px',
+          }}
+        />
+      </div>
+    );
   };
 
   const handleFolderClick = (e: React.MouseEvent, node: FolderTreeNodeDto) => {
@@ -915,6 +1077,7 @@ export const SidebarPanel: React.FC = () => {
           )}
         </div>
 
+        {!isCollapsed && renderInlineCreateRow(node.id, depth + 1)}
         {!isCollapsed &&
           node.children.map((child, idx) =>
             renderFolderNode(
@@ -940,18 +1103,29 @@ export const SidebarPanel: React.FC = () => {
     ? [
         {
           id: 'copy-id',
-          label: isMultiFolderCtx ? `Copy ${activeFolderActionIds.length}` : 'Copy Name',
+          label: isMultiFolderCtx
+            ? `Copy ${activeFolderActionIds.length} Names`
+            : 'Copy Name',
           icon: <Copy size={13} />,
           onClick: () => {
             if (isMultiFolderCtx) {
-              useClipboardStore.getState().setPayload({
-                kind: 'folders',
-                mode: 'copy',
-                folderIds: activeFolderActionIds,
-              });
-              addToast(`Copied ${activeFolderActionIds.length} folders`, 'info');
+              const names = new Map<string, string>();
+              const walk = (nodes: FolderTreeNodeDto[]) => {
+                for (const node of nodes) {
+                  names.set(node.id, node.name);
+                  walk(node.children);
+                }
+              };
+              walk(folders);
+              const text = activeFolderActionIds
+                .map((id) => names.get(id))
+                .filter((name): name is string => Boolean(name))
+                .join('\n');
+              void navigator.clipboard?.writeText(text);
+              addToast(`Copied ${activeFolderActionIds.length} folder names`, 'info');
             } else if (folderCtxMenu.folder) {
               void navigator.clipboard?.writeText(folderCtxMenu.folder.name);
+              addToast('Copied folder name', 'info');
             }
           },
         },
@@ -964,7 +1138,6 @@ export const SidebarPanel: React.FC = () => {
             if (folderCtxMenu.folder && !isMultiFolderCtx) {
               setFolderDialog({
                 open: true,
-                mode: 'rename',
                 targetId: folderCtxMenu.folder.id,
                 value: folderCtxMenu.folder.name,
               });
@@ -998,26 +1171,14 @@ export const SidebarPanel: React.FC = () => {
           id: 'new-sibling',
           label: 'New Folder',
           icon: <FolderPlus size={13} />,
-          onClick: () =>
-            setFolderDialog({
-              open: true,
-              mode: 'create',
-              targetId: folderCtxMenu.folder?.parent_id ?? null,
-              value: '',
-            }),
+          onClick: () => beginInlineCreate(folderCtxMenu.folder?.parent_id ?? null),
         },
         {
           id: 'new-child',
           label: 'New Subfolder',
           icon: <Plus size={13} />,
           disabled: isMultiFolderCtx,
-          onClick: () =>
-            setFolderDialog({
-              open: true,
-              mode: 'create',
-              targetId: folderCtxMenu.folder?.id ?? null,
-              value: '',
-            }),
+          onClick: () => beginInlineCreate(folderCtxMenu.folder?.id ?? null),
         },
         {
           id: 'emmet-batch',
@@ -1051,6 +1212,7 @@ export const SidebarPanel: React.FC = () => {
             }
           },
         },
+        { kind: 'separator', id: 'sep-2' },
         {
           id: 'copy-folder',
           label: isMultiFolderCtx
@@ -1266,7 +1428,67 @@ export const SidebarPanel: React.FC = () => {
                 )}
               >
                 <span {...stylex.props(styles.navLabelLeft)}>
-                  {item.icon(isTrashHot)}
+                  {item.id === 'trash' ? (
+                    <span
+                      style={{
+                        position: 'relative',
+                        width: 18,
+                        height: 18,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <TrashBlackHole
+                        state={
+                          trashVisualState !== 'idle'
+                            ? trashVisualState
+                            : isTrashHot
+                              ? 'hover'
+                              : 'idle'
+                        }
+                      />
+                    </span>
+                  ) : item.id === 'salvage' ? (
+                    <span
+                      style={{
+                        position: 'relative',
+                        width: 18,
+                        height: 18,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          opacity: salvageFx === 'idle' ? 1 : 0,
+                          transition: 'opacity 500ms',
+                        }}
+                      >
+                        <Palette size={14} />
+                      </span>
+                      {salvageFx === 'ectoplasm' && (
+                        <span style={{ position: 'absolute', inset: -4 }}>
+                          <SalvageEctoplasm colors={salvageFxColors} />
+                        </span>
+                      )}
+                      {salvageFx === 'release' && (
+                        <span style={{ position: 'absolute', inset: -6, pointerEvents: 'none' }}>
+                          <SalvageRelease colors={salvageFxColors} />
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    item.icon(isTrashHot)
+                  )}
                   <span {...stylex.props(sharedStyles.truncate)}>{item.label}</span>
                 </span>
                 {item.id === 'relink' && Number(item.count) > 0 ? (
@@ -1338,7 +1560,7 @@ export const SidebarPanel: React.FC = () => {
           }}
         >
           <div {...stylex.props(sharedStyles.sectionHeader)}>
-            <span>Virtual Folders ({stats?.total_folders ?? folders.length})</span>
+            <span>{t('sidebar.virtualFolders')} ({stats?.total_folders ?? folders.length})</span>
             <div {...stylex.props(sharedStyles.rowCompact)}>
               <PraxisIconButton
                 size="sm"
@@ -1352,15 +1574,21 @@ export const SidebarPanel: React.FC = () => {
                 size="sm"
                 variant="ghost"
                 icon={<Plus size={12} />}
-                ariaLabel="Create root virtual folder"
+                ariaLabel="Create virtual folder"
                 isDisabled={!stats?.vault_open}
-                onClick={() =>
-                  setFolderDialog({ open: true, mode: 'create', targetId: null, value: '' })
-                }
+                onClick={() => {
+                  if (selectedFolderIds.length > 1) {
+                    addToast('Multiple folders selected: created at root. Use Emmet mode for batch nesting.', 'info');
+                    beginInlineCreate(null);
+                  } else {
+                    beginInlineCreate(activeFolderId ?? null);
+                  }
+                }}
               />
             </div>
           </div>
 
+          {renderInlineCreateRow(null, 0)}
           {folders.map((node, idx) =>
             renderFolderNode(node, 0, [], idx === folders.length - 1, null),
           )}
@@ -1420,7 +1648,7 @@ export const SidebarPanel: React.FC = () => {
       <StudioDialog
         isOpen={folderDialog.open}
         onOpenChange={(open) => setFolderDialog((s) => ({ ...s, open }))}
-        title={folderDialog.mode === 'create' ? 'New Virtual Folder' : 'Rename Folder'}
+        title="Rename Folder"
         width="min(420px, 92vw)"
         footer={
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -1430,7 +1658,7 @@ export const SidebarPanel: React.FC = () => {
               onClick={() => setFolderDialog((s) => ({ ...s, open: false }))}
             />
             <PraxisButton
-              label={folderDialog.mode === 'create' ? 'Create Folder' : 'Save Name'}
+               label="Save Name"
               variant="primary"
               onClick={commitFolderDialog}
             />

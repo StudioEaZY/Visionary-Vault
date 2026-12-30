@@ -1,0 +1,21 @@
+id: context-menu-audit
+title: Deduplicate and group remaining context menus and guard unique IDs
+statement: 'Batch 3H: deduue the remaining context menus, group maintenance actions, and add menu duplicate-ID sanitization with runtime coverage across vault tree, Trash, Salvage, and Tags.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+from_turns:
+- t0041
+history:
+- turn: t0041
+  ts: 2026-12-29T22:11:17Z
+  statement: 'Batch 3H: deduue the remaining context menus, group maintenance actions, and add menu duplicate-ID sanitization with runtime coverage across vault tree, Trash, Salvage, and Tags.'
+created: 2026-12-29T22:11:17Z
+updated: 2026-12-29T22:11:17Z
+task: task-t0041
