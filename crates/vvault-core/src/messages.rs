@@ -393,6 +393,7 @@ pub enum SnapshotAction {
         #[serde(default)]
         message: Option<String>,
     },
+    CloudBackup { folder: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -920,6 +921,7 @@ pub enum RootQuery {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum SnapshotQuery {
     Diff,
+    CloudBundles { folder: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1151,6 +1153,8 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("snapshot.import", OpKind::Message, "Preview or import JSONL/Turtle snapshots with merge or replace content mode", serde_json::json!({"type":"object","properties":{"format":{"type":"string"},"in_path":{"type":"string"},"mode":{"type":"string","enum":["merge","replace"]},"dry_run":{"type":"boolean"}},"required":["format","in_path"]})),
         spec("snapshot.diff", OpKind::Query, "Compare current vault state against latest exported snapshot", serde_json::json!({"type":"object"})),
         spec("snapshot.git_sync", OpKind::Message, "Commit redacted JSONL/Turtle snapshots to a local Git repo and push with system credentials, never force-pushing", serde_json::json!({"type":"object","required":["repo_dir"]})),
+        spec("snapshot.cloud_backup", OpKind::Message, "Write a checksummed JSONL/Turtle snapshot bundle into a cloud-synced folder and report honest transfer status", serde_json::json!({"type":"object","required":["folder"]})),
+        spec("snapshot.cloud_bundles", OpKind::Query, "List snapshot bundles found in a cloud-synced folder for explicit preview and restore", serde_json::json!({"type":"object","required":["folder"]})),
         spec("clipboard.ingest_smart", OpKind::Message, "Smart-ingest clipboard HTML/Markdown/URL/Email/Phone/Color", serde_json::json!({"type":"object"})),
         spec("ai.status", OpKind::Query, "Report configured AI providers, capabilities, and key-presence status without exposing secrets", serde_json::json!({"type":"object"})),
         spec("ai.test_provider", OpKind::Query, "Test an OpenAI-compatible provider and return latency/models", serde_json::json!({"type":"object","properties":{"provider_id":{"type":"string"},"base_url":{"type":"string"},"api_key_ref":{"type":"string"},"models_path":{"type":"string"}},"required":["provider_id"]})),
@@ -1235,7 +1239,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("salvage", "list_window")
         | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "describe_batch" | "organize_batch" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt" | "cloud_enrich_estimate" | "cloud_enrich_batch")
         | ("root", "list" | "relink_queue")
-        | ("snapshot", "diff")
+        | ("snapshot", "diff" | "cloud_bundles")
         | ("shadow", "check_volume" | "reconcile_queue")
         | ("eagle", "inspect" | "cleanup_audit")
         | ("smart_folder", "list")

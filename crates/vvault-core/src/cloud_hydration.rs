@@ -46,6 +46,18 @@ impl CloudProvider {
             Self::Generic => "Cloud storage",
         }
     }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "onedrive" => Some(Self::OneDrive),
+            "dropbox" => Some(Self::Dropbox),
+            "google_drive" => Some(Self::GoogleDrive),
+            "icloud" => Some(Self::ICloud),
+            "box" => Some(Self::Box),
+            "generic" => Some(Self::Generic),
+            _ => None,
+        }
+    }
 }
 
 pub fn detect_provider(path: &Path) -> CloudProvider {
@@ -75,6 +87,32 @@ pub fn detect_provider(path: &Path) -> CloudProvider {
     } else {
         CloudProvider::Generic
     }
+}
+
+/// Detects a cloud-synced root without marking ordinary local folders as cloud.
+/// Known providers are matched by path; generic providers need a recognizable sync/cloud
+/// component such as "Cloud", "MEGA", "pCloud" or "Nextcloud".
+pub fn detect_cloud_folder(path: &Path) -> Option<CloudProvider> {
+    let provider = detect_provider(path);
+    if provider != CloudProvider::Generic {
+        return Some(provider);
+    }
+    let normalized = path.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let markers = [
+        "cloud",
+        "sync",
+        "mega",
+        "pcloud",
+        "nextcloud",
+        "seafile",
+        "sharepoint",
+        "resilio",
+        "syncthing",
+    ];
+    normalized
+        .split('/')
+        .any(|part| markers.iter().any(|marker| part.contains(marker)))
+        .then_some(CloudProvider::Generic)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,6 +263,22 @@ mod tests {
         for (path, expected) in cases {
             assert_eq!(detect_provider(Path::new(path)), expected, "{path}");
         }
+    }
+
+    #[test]
+    fn cloud_folders_require_a_known_provider_or_sync_marker() {
+        assert_eq!(
+            detect_cloud_folder(Path::new(r"C:\Users\a\OneDrive\media")),
+            Some(CloudProvider::OneDrive)
+        );
+        assert_eq!(
+            detect_cloud_folder(Path::new(r"D:\pCloud\archive")),
+            Some(CloudProvider::Generic)
+        );
+        assert_eq!(
+            detect_cloud_folder(Path::new(r"D:\Photos\archive")),
+            None
+        );
     }
 
     #[test]

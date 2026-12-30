@@ -118,6 +118,8 @@ export interface RootDto {
   status: string;
   created_at: string;
   entry_count: number;
+  cloud_provider?: string | null;
+  cloud_provider_label?: string | null;
 }
 
 export interface SmartFolderDto {
@@ -658,6 +660,45 @@ export interface CloudHydrationResult {
   cached_thumb: boolean;
   timeout_secs: number;
   message: string;
+}
+
+export interface CloudTransferStatus {
+  written: boolean;
+  upload_confirmed: boolean;
+  provider: string;
+  provider_label: string;
+  message: string;
+}
+
+export interface CloudSnapshotFileDto {
+  path: string;
+  size_bytes: number;
+  sha256: string;
+}
+
+export interface CloudSnapshotBundleDto {
+  bundle_dir: string;
+  manifest_path?: string;
+  restore_path: string;
+  created_at: string;
+  vault_name: string;
+  provider: string;
+  provider_label: string;
+  files: CloudSnapshotFileDto[];
+  total_bytes: number;
+  transfer: CloudTransferStatus;
+}
+
+export interface CloudSnapshotBackupDto extends CloudSnapshotBundleDto {
+  manifest_path: string;
+  backup_root: string;
+}
+
+export interface CloudSnapshotListDto {
+  folder: string;
+  backup_root: string;
+  count: number;
+  bundles: CloudSnapshotBundleDto[];
 }
 
 export interface DeletionReviewEntryDto {

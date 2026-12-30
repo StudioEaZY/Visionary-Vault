@@ -30,6 +30,7 @@
 - Normal uninstall removes the scheduled review tasks without touching vault or app data.
 - Optional Git/GitHub snapshot sync using system Git credentials, no force-push.
 - Cloud-only files can be downloaded explicitly with timeout/retry and cached previews; scans stay network-free.
+- Cloud-synced folders are detected and labeled in Monitored Folders; snapshot bundles can be written to and restored from a cloud folder with checksum manifests and honest transfer status.
 - Reusable action toasts with Undo support and hover/focus pause.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,

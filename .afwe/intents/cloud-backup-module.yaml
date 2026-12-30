@@ -1,0 +1,17 @@
+id: cloud-backup-module
+title: Write and list checksummed cloud snapshot bundles with honest transfer status
+statement: 'Batch 4J / F4: persist detected cloud-folder providers on roots and show them in Monitored Folders; add snapshot cloud-folder backup bundles with manifest, checksums, honest transfer status, listing and explicit restore via the existing preview/import flow.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/cloud_backup.rs
+from_turns:
+- t0053
+history:
+- turn: t0053
+  ts: 2026-12-30T00:07:57Z
+  statement: 'Batch 4J / F4: persist detected cloud-folder providers on roots and show them in Monitored Folders; add snapshot cloud-folder backup bundles with manifest, checksums, honest transfer status, listing and explicit restore via the existing preview/import flow.'
+created: 2026-12-30T00:07:57Z
+updated: 2026-12-30T00:07:57Z
+task: task-t0053

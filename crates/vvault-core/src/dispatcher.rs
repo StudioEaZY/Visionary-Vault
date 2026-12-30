@@ -240,6 +240,11 @@ impl Dispatcher {
                         )?;
                         Ok((payload, StateDelta::default(), vec![], None))
                     }
+                    SnapshotAction::CloudBackup { folder } => {
+                        let vault = self.db.as_ref().ok_or(CoreError::VaultNotOpen)?;
+                        let payload = crate::cloud_backup::create_cloud_snapshot(vault, &folder)?;
+                        Ok((payload, StateDelta::default(), vec![], None))
+                    }
                 }
             }
             VaultMessage::Clipboard(action) => handle_clipboard_action(&mut self.db, action),
@@ -396,10 +401,15 @@ pub fn query_with_db(
         VaultQuery::Trash(q) => query_trash(db, q),
         VaultQuery::Salvage(q) => query_salvage(db, q),
         VaultQuery::Ai(q) => crate::ai::handle_ai_query(db, q),
-        VaultQuery::Snapshot(SnapshotQuery::Diff) => {
-            let vault = db.ok_or(CoreError::VaultNotOpen)?;
-            diff_snapshot(vault)
-        }
+        VaultQuery::Snapshot(snapshot_query) => match snapshot_query {
+            SnapshotQuery::Diff => {
+                let vault = db.ok_or(CoreError::VaultNotOpen)?;
+                diff_snapshot(vault)
+            }
+            SnapshotQuery::CloudBundles { folder } => {
+                crate::cloud_backup::list_cloud_snapshots(&folder)
+            }
+        },
         VaultQuery::Shadow(sq) => {
             let vault = db.ok_or(CoreError::VaultNotOpen)?;
             match sq {

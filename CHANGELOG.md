@@ -35,6 +35,7 @@ and later; pre-release builds use `-dev` and ship in the side-by-side Visionary 
 - NSIS uninstall hook that removes per-vault mass-deletion scheduled tasks on normal uninstall while preserving vaults, app data, snapshots, and backups.
 - Optional Git/GitHub snapshot sync: system Git/SSH credentials only, redacted vault.jsonl/vault.ttl, commit and non-force push, embedded HTTPS credential rejection, no stored PATs, Settings fields/status, and a local bare-repo roundtrip test.
 - Cloud-only placeholder handling: explicit provider-aware hydration for OneDrive/Dropbox/Google Drive/iCloud/Box and generic sync folders, cached previews, a 20-second timeout with retry, asset-route 204 replacement when online, and scan status refresh without hydrating during scans.
+- First-class cloud folders: persisted provider hints on monitored roots, Monitored Folders badges, checksummed JSONL/Turtle snapshot bundles under `VisionaryVault-Snapshots` in a cloud-synced folder, bundle listing, explicit preview/import restore, and honest "upload timing controlled by the sync client" status.
 - Reusable action-toast host with Undo actions, persistent error toasts, hover/focus pause, and ARIA status/alert semantics; folder creation exposes the first Undo action.
 
 ### Changed

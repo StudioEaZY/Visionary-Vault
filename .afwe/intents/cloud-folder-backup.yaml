@@ -1,0 +1,26 @@
+id: cloud-folder-backup
+title: Persist and display cloud provider hints, and add cloud snapshot backup bundles with explicit restore
+statement: 'Batch 4J / F4: persist detected cloud-folder providers on roots and show them in Monitored Folders; add snapshot cloud-folder backup bundles with manifest, checksums, honest transfer status, listing and explicit restore via the existing preview/import flow.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/cloud_hydration.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/lib.rs
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+from_turns:
+- t0053
+history:
+- turn: t0053
+  ts: 2026-12-30T00:07:57Z
+  statement: 'Batch 4J / F4: persist detected cloud-folder providers on roots and show them in Monitored Folders; add snapshot cloud-folder backup bundles with manifest, checksums, honest transfer status, listing and explicit restore via the existing preview/import flow.'
+created: 2026-12-30T00:07:57Z
+updated: 2026-12-30T00:07:57Z
+task: task-t0053

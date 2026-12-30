@@ -407,9 +407,11 @@ pub fn scan_roots_with_progress(
             )?;
             continue;
         }
+        let cloud_provider = crate::cloud_hydration::detect_cloud_folder(&root_path)
+            .map(|provider| provider.id());
         vault.writer.execute(
-            "UPDATE roots SET status = 'ok' WHERE id = ?1",
-            params![root_id],
+            "UPDATE roots SET status = 'ok', cloud_provider = ?1 WHERE id = ?2",
+            params![cloud_provider, root_id],
         )?;
 
         let root_eagle_libs = detect_eagle_libraries_in_root(&root_path);

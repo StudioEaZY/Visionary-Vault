@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
+  CloudUpload,
   Cpu,
   Download,
   FileWarning,
@@ -10,6 +11,7 @@ import {
   LayoutGrid,
   Palette,
   Pencil,
+  RefreshCw,
   RotateCcw,
   Save,
   Settings,
@@ -60,9 +62,11 @@ import {
   type TrashPreference,
   useAppPreferences,
 } from '../store/preferencesStore';
-import { sharedStyles } from '../styles/shared';
+import { formatBytes, sharedStyles } from '../styles/shared';
 import {
   vaultTransport,
+  type CloudSnapshotBackupDto,
+  type CloudSnapshotBundleDto,
   type SnapshotDiffDto,
   type SnapshotImportResult,
   type GitSyncResult,
@@ -221,6 +225,8 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const importSnapshot = useVaultStore((s) => s.importSnapshot);
   const checkSnapshotDiff = useVaultStore((s) => s.checkSnapshotDiff);
   const gitSyncSnapshot = useVaultStore((s) => s.gitSyncSnapshot);
+  const backupSnapshotToCloud = useVaultStore((s) => s.backupSnapshotToCloud);
+  const listCloudSnapshots = useVaultStore((s) => s.listCloudSnapshots);
   const leaveVault = useVaultStore((s) => s.leaveVault);
   const addToast = useVaultStore((s) => s.addToast);
   const preferences = useAppPreferences((s) => s.preferences);
@@ -257,6 +263,11 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const [gitSyncRemote, setGitSyncRemote] = useState('');
   const [gitSyncBusy, setGitSyncBusy] = useState(false);
   const [gitSyncResult, setGitSyncResult] = useState<GitSyncResult | null>(null);
+  const [cloudFolder, setCloudFolder] = useState('');
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudResult, setCloudResult] = useState<CloudSnapshotBackupDto | null>(null);
+  const [cloudBundles, setCloudBundles] = useState<CloudSnapshotBundleDto[]>([]);
+  const [cloudListing, setCloudListing] = useState(false);
   const themeFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -293,12 +304,32 @@ export const SettingsSnapshotsModal: React.FC = () => {
         setGitSyncRemote(
           typeof settings.snapshot_git_remote === 'string' ? settings.snapshot_git_remote : '',
         );
+        const folder =
+          typeof settings.snapshot_cloud_folder === 'string'
+            ? settings.snapshot_cloud_folder
+            : '';
+        setCloudFolder(folder);
+        if (folder.trim()) {
+          setCloudListing(true);
+          void listCloudSnapshots(folder)
+            .then((res) => {
+              if (!alive) return;
+              if (res) setCloudBundles(res.bundles);
+              setCloudListing(false);
+            })
+            .catch(() => {
+              if (alive) setCloudListing(false);
+            });
+        } else {
+          setCloudBundles([]);
+          setCloudListing(false);
+        }
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [open, stats?.vault_open]);
+  }, [open, stats?.vault_open, listCloudSnapshots]);
 
   const allThemes = [...BUILT_IN_THEMES, ...(preferences.customThemes ?? [])];
 
@@ -460,6 +491,64 @@ export const SettingsSnapshotsModal: React.FC = () => {
       addToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
       setGitSyncBusy(false);
+    }
+  };
+
+  const refreshCloudSnapshots = async () => {
+    const folder = cloudFolder.trim();
+    if (!folder) return;
+    setCloudListing(true);
+    try {
+      await vaultTransport.dispatch('settings.set', {
+        key: 'snapshot_cloud_folder',
+        value: folder,
+      });
+      const list = await listCloudSnapshots(folder);
+      if (list) setCloudBundles(list.bundles);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setCloudListing(false);
+    }
+  };
+
+  const handleCloudBackup = async () => {
+    const folder = cloudFolder.trim();
+    if (!folder) return;
+    setCloudBusy(true);
+    try {
+      await vaultTransport.dispatch('settings.set', {
+        key: 'snapshot_cloud_folder',
+        value: folder,
+      });
+      const result = await backupSnapshotToCloud(folder);
+      if (result) {
+        setCloudResult(result);
+        await refreshCloudSnapshots();
+      }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCloudBundlePreview = async (bundle: CloudSnapshotBundleDto) => {
+    setImportFormat('jsonl');
+    setImportPath(bundle.restore_path);
+    setImportMode('merge');
+    setImportPreview(null);
+    setReplaceAcknowledged(false);
+    const res = await importSnapshot('jsonl', bundle.restore_path, {
+      mode: 'merge',
+      dryRun: true,
+    });
+    if (res) {
+      setImportPreview(res);
+      addToast(
+        'Cloud snapshot loaded for preview. Review it above, choose Merge or Replace, then click Import.',
+        'info',
+      );
     }
   };
 
@@ -1694,6 +1783,157 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   and never force-pushes. Fresh folders get `git init`; existing clones keep their
                   history.
                 </PraxisText>
+              </div>
+
+              <div {...stylex.props(styles.card)}>
+                <PraxisText size="xs" weight="semibold">
+                  Cloud Folder Snapshot Backups
+                </PraxisText>
+                <div {...stylex.props(sharedStyles.rowWrap)}>
+                  <div
+                    style={{
+                      flex: 1,
+                      minWidth: 230,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <PraxisTextInput
+                        value={cloudFolder}
+                        onChange={(value) => {
+                          setCloudFolder(value);
+                          setCloudResult(null);
+                        }}
+                        placeholder="Path to a OneDrive, Dropbox, Google Drive, iCloud, Box or synced folder..."
+                        ariaLabel="Cloud snapshot backup folder"
+                      />
+                    </div>
+                    {vaultTransport.runtimeKind === 'tauri' && (
+                      <PraxisIconButton
+                        size="sm"
+                        icon={<FolderOpen size={14} />}
+                        ariaLabel="Browse for cloud snapshot backup folder"
+                        onClick={() => {
+                          void vaultTransport
+                            .pickDirectory('Choose cloud snapshot backup folder')
+                            .then((picked) => {
+                              if (picked) {
+                                setCloudFolder(picked);
+                                setCloudResult(null);
+                              }
+                            });
+                        }}
+                      />
+                    )}
+                  </div>
+                  <PraxisButton
+                    label={cloudBusy ? 'Writing snapshot...' : 'Back up to cloud folder'}
+                    variant="secondary"
+                    icon={<CloudUpload size={13} />}
+                    isDisabled={!stats?.vault_open || !cloudFolder.trim() || cloudBusy}
+                    onClick={() => void handleCloudBackup()}
+                  />
+                  <PraxisButton
+                    label={cloudListing ? 'Refreshing...' : 'Refresh'}
+                    variant="ghost"
+                    icon={<RefreshCw size={13} />}
+                    isDisabled={!stats?.vault_open || !cloudFolder.trim() || cloudListing}
+                    onClick={() => void refreshCloudSnapshots()}
+                  />
+                </div>
+                <PraxisText size="xs" color="secondary">
+                  Writes redacted vault.jsonl, vault.ttl, and a SHA-256 manifest under
+                  `VisionaryVault-Snapshots` in the selected folder. The sync client uploads them;
+                  Visionary Vault cannot confirm when that upload finishes.
+                </PraxisText>
+                {cloudResult && (
+                  <div {...stylex.props(sharedStyles.rowWrap)}>
+                    <PraxisBadge label="Snapshot written" variant="success" />
+                    <PraxisBadge label={cloudResult.provider_label} variant="info" />
+                    <PraxisBadge
+                      label={
+                        cloudResult.transfer.upload_confirmed
+                          ? 'Upload confirmed'
+                          : 'Upload not confirmed by Visionary Vault'
+                      }
+                      variant={cloudResult.transfer.upload_confirmed ? 'success' : 'warning'}
+                    />
+                    <PraxisBadge
+                      label={`${cloudResult.files.length} files · ${formatBytes(cloudResult.total_bytes)}`}
+                      variant="neutral"
+                    />
+                  </div>
+                )}
+                {cloudResult && (
+                  <PraxisText size="xs" color="secondary">
+                    {cloudResult.transfer.message}
+                  </PraxisText>
+                )}
+                {cloudBundles.length > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <PraxisText size="xs" weight="semibold">
+                      Bundles in this folder ({cloudBundles.length})
+                    </PraxisText>
+                    {cloudBundles.slice(0, 8).map((bundle) => (
+                      <div
+                        key={bundle.bundle_dir}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          border: `1px solid ${praxisVars.borderSubtle}`,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 2,
+                            minWidth: 0,
+                            flex: 1,
+                          }}
+                        >
+                          <PraxisText size="xs" weight="semibold">
+                            {bundle.vault_name} · {new Date(bundle.created_at).toLocaleString()}
+                          </PraxisText>
+                          <PraxisText size="xs" color="secondary">
+                            {bundle.provider_label} · {formatBytes(bundle.total_bytes)} ·{' '}
+                            {bundle.transfer.upload_confirmed
+                              ? 'Upload confirmed'
+                              : 'Sync client controls upload'}
+                          </PraxisText>
+                        </div>
+                        <PraxisButton
+                          label="Preview restore"
+                          variant="ghost"
+                          icon={<GitCompare size={13} />}
+                          isDisabled={!stats?.vault_open}
+                          onClick={() => void handleCloudBundlePreview(bundle)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {cloudFolder.trim() &&
+                  !cloudListing &&
+                  cloudBundles.length === 0 &&
+                  !cloudResult && (
+                    <PraxisText size="xs" color="secondary">
+                      No Visionary Vault snapshot bundles found in this folder yet.
+                    </PraxisText>
+                  )}
               </div>
             </>
           )}

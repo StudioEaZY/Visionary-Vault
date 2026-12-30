@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
+  Cloud,
   Database,
   EyeOff,
   FolderInput,
@@ -421,11 +422,14 @@ export const VaultManagerModal: React.FC = () => {
                 <div key={r.id} {...stylex.props(styles.rootRow)}>
                   <div {...stylex.props(styles.rootMeta)}>
                     <div {...stylex.props(sharedStyles.rowWrap)}>
-                      <HardDrive size={12} />
+                      {r.cloud_provider ? <Cloud size={12} /> : <HardDrive size={12} />}
                       <PraxisText size="sm" weight="semibold">
                         {r.label}
                       </PraxisText>
                       <PraxisBadge label={`${r.entry_count} assets`} />
+                      {r.cloud_provider_label && (
+                        <PraxisBadge label={`${r.cloud_provider_label} folder`} variant="info" />
+                      )}
                       <PraxisBadge
                         label={r.same_volume_shadow ? '0-KB Hardlink Ready' : 'Shadow unavailable'}
                         variant={r.same_volume_shadow ? 'success' : 'warning'}

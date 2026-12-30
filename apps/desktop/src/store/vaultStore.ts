@@ -5,6 +5,8 @@ import { useAppPreferences } from './preferencesStore';
 import { useConfirmStore } from './confirmStore';
 import {
   vaultTransport,
+  type CloudSnapshotBackupDto,
+  type CloudSnapshotListDto,
   type CloudHydrationResult,
   type CustomFieldDefDto,
   type CustomFieldType,
@@ -893,6 +895,8 @@ export interface VaultStoreState {
     remoteUrl?: string;
     message?: string;
   }) => Promise<GitSyncResult | null>;
+  backupSnapshotToCloud: (folder: string) => Promise<CloudSnapshotBackupDto | null>;
+  listCloudSnapshots: (folder: string) => Promise<CloudSnapshotListDto | null>;
   runDotOp: (op: string, params?: Record<string, unknown>) => Promise<unknown>;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
@@ -3895,6 +3899,34 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         'success',
       );
       return outcome.payload;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  backupSnapshotToCloud: async (folder) => {
+    try {
+      const outcome = await vaultTransport.dispatch<CloudSnapshotBackupDto>(
+        'snapshot.cloud_backup',
+        { folder },
+      );
+      get().addToast(
+        `Snapshot written to ${outcome.payload.provider_label}; upload timing is controlled by the sync client`,
+        'success',
+      );
+      return outcome.payload;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
+    }
+  },
+
+  listCloudSnapshots: async (folder) => {
+    try {
+      return await vaultTransport.query<CloudSnapshotListDto>('snapshot.cloud_bundles', {
+        folder,
+      });
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       return null;

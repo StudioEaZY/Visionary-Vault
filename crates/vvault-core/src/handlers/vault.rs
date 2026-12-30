@@ -676,9 +676,11 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                 return Err(CoreError::Validation(vol.reason));
             }
             let now = now_iso();
+            let cloud_provider =
+                crate::cloud_hydration::detect_cloud_folder(Path::new(&canonical));
             vault.writer.execute(
-                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, mirror_folders, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                rusqlite::params![label.trim(), canonical, i64::from(watch_enabled), i64::from(shadow_enabled), i64::from(mirror_folders), now],
+                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, mirror_folders, cloud_provider, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![label.trim(), canonical, i64::from(watch_enabled), i64::from(shadow_enabled), i64::from(mirror_folders), cloud_provider.map(|provider| provider.id()), now],
             )?;
             let root_id = vault.writer.last_insert_rowid();
             Ok((
@@ -689,7 +691,9 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                     "watch_enabled": watch_enabled,
                     "shadow_enabled": shadow_enabled,
                     "mirror_folders": mirror_folders,
-                    "same_volume_shadow": vol.hardlink_supported
+                    "same_volume_shadow": vol.hardlink_supported,
+                    "cloud_provider": cloud_provider.map(|provider| provider.id()),
+                    "cloud_provider_label": cloud_provider.map(|provider| provider.label()),
                 }),
                 StateDelta {
                     facets_dirty: true,
@@ -1339,6 +1343,7 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
             let shadow_dir = vault.vault_dir.join("shadow");
             let mut stmt = vault.reader.prepare(
                 "SELECT r.id, r.label, r.abs_path, r.watch_enabled, r.shadow_enabled, r.mirror_folders, r.status, r.created_at,
+                        r.cloud_provider,
                         (SELECT COUNT(*) FROM entries e WHERE e.root_id = r.id AND e.deletion_date IS NULL)
                  FROM roots r
                  ORDER BY r.id",
@@ -1347,6 +1352,13 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
                 .query_map([], |r| {
                     let abs_path: String = r.get(2)?;
                     let vol = shadow::check_same_volume(Path::new(&abs_path), &shadow_dir);
+                    let stored_provider: Option<String> = r.get(8)?;
+                    let cloud_provider = stored_provider
+                        .as_deref()
+                        .and_then(crate::cloud_hydration::CloudProvider::from_id)
+                        .or_else(|| {
+                            crate::cloud_hydration::detect_cloud_folder(Path::new(&abs_path))
+                        });
                     Ok(json!({
                         "id": r.get::<_, i64>(0)?,
                         "label": r.get::<_, String>(1)?,
@@ -1358,7 +1370,9 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
                         "volume_reason": vol.reason,
                         "status": r.get::<_, String>(6)?,
                         "created_at": r.get::<_, String>(7)?,
-                        "entry_count": r.get::<_, i64>(8)?,
+                        "entry_count": r.get::<_, i64>(9)?,
+                        "cloud_provider": cloud_provider.map(|provider| provider.id()),
+                        "cloud_provider_label": cloud_provider.map(|provider| provider.label()),
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
