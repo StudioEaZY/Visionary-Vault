@@ -23,6 +23,8 @@ import { GalleryHoverPreviewHost } from './components/GalleryHoverPreview';
 import { WorkspaceConfirmDialogs } from './components/WorkspaceConfirmDialogs';
 import { MassDeletionReviewModal } from './components/MassDeletionReviewModal';
 import { PrivacyReminderBar } from './components/PrivacyReminderBar';
+import { BlackHoleSuckEffect } from './components/trash/BlackHoleSuckEffect';
+import { useTrashFxStore } from './components/trash/trashFxStore';
 import { useConfirmStore } from './store/confirmStore';
 import { applyDrop } from './dnd/dropActions';
 import {
@@ -276,6 +278,8 @@ export default function App() {
   const ghostActive = useVaultStore((s) => s.ghostMode.active);
   const vaultModalOpen = useVaultStore((s) => s.vaultModalOpen);
   const onboardingOpen = useVaultStore((s) => s.onboardingOpen);
+  const suckEffect = useTrashFxStore((s) => s.suck);
+  const clearSuckEffect = useTrashFxStore((s) => s.clearSuck);
   const shadowGuardOpen = useVaultStore((s) => s.shadowGuardOpen);
   const eagleModalOpen = useVaultStore((s) => s.eagleModalOpen);
   const filtersModalOpen = useVaultStore((s) => s.filtersModalOpen);
@@ -954,6 +958,15 @@ export default function App() {
           {lightboxOpen && <LightboxModal />}
         </Suspense>
         <PrivacyReminderBar />
+        {suckEffect && (
+          <BlackHoleSuckEffect
+            key={suckEffect.token}
+            items={suckEffect.items}
+            startPos={suckEffect.startPos}
+            targetPos={suckEffect.targetPos}
+            onComplete={clearSuckEffect}
+          />
+        )}
         <DragOverlay />
         <GalleryHoverPreviewHost />
         <WorkspaceConfirmDialogs />

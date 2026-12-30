@@ -42,8 +42,12 @@ import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
 import { FOLDER_ICON_CHOICES, FolderIcon } from '../folders/folderIcons';
 import { pasteClipboard } from '../clipboard/clipboardActions';
 import { useClipboardStore } from '../clipboard/clipboardStore';
+import { useConfirmStore } from '../store/confirmStore';
 import { moveFolderRelative } from '../dnd/dropActions';
 import { StudioDialog } from '../components/StudioDialog';
+import { TrashBlackHole, type TrashHoleState } from '../components/trash/TrashBlackHole';
+import { SalvageEctoplasm } from '../components/trash/SalvageEctoplasm';
+import { SalvageRelease } from '../components/trash/SalvageRelease';
 import {
   VaultContextMenu,
   type VaultMenuItem,
@@ -438,6 +442,71 @@ export const SidebarPanel: React.FC = () => {
   const tagsCount = useVaultStore((s) => s.tags.length);
   const salvageCount = useVaultStore(
     (s) => s.facets?.total_salvage ?? s.salvageData.total_count,
+  );
+  const salvageWindow = useVaultStore((s) => s.salvageData.window);
+  const trashConfirmOpen = useConfirmStore((s) => s.trashConfirm !== null);
+  const trashCount = (facets?.total_trashed ?? 0) + (facets?.total_trashed_folders ?? 0);
+  const [trashVisualState, setTrashVisualState] = useState<TrashHoleState>('idle');
+  const prevTrashCountRef = useRef(trashCount);
+  const trashStateTimerRef = useRef<number | null>(null);
+  const [salvageFx, setSalvageFx] = useState<'idle' | 'ectoplasm' | 'release'>('idle');
+  const prevSalvageCountRef = useRef(salvageCount);
+  const salvageFxTimerRef = useRef<number | null>(null);
+  const salvageFxColors = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of salvageWindow) {
+      for (const color of item.colors) {
+        counts.set(color, (counts.get(color) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([color]) => color);
+  }, [salvageWindow]);
+
+  useEffect(() => {
+    if (trashConfirmOpen) {
+      setTrashVisualState('suspense');
+      return;
+    }
+    if (trashVisualState === 'suspense') {
+      if (trashCount > prevTrashCountRef.current) {
+        setTrashVisualState('consuming');
+        if (trashStateTimerRef.current !== null) window.clearTimeout(trashStateTimerRef.current);
+        trashStateTimerRef.current = window.setTimeout(() => setTrashVisualState('idle'), 1500);
+      } else {
+        setTrashVisualState('rejected');
+        if (trashStateTimerRef.current !== null) window.clearTimeout(trashStateTimerRef.current);
+        trashStateTimerRef.current = window.setTimeout(() => setTrashVisualState('idle'), 1200);
+      }
+    } else if (trashCount > prevTrashCountRef.current) {
+      setTrashVisualState('consuming');
+      if (trashStateTimerRef.current !== null) window.clearTimeout(trashStateTimerRef.current);
+      trashStateTimerRef.current = window.setTimeout(() => setTrashVisualState('idle'), 1500);
+    }
+    prevTrashCountRef.current = trashCount;
+  }, [trashConfirmOpen, trashCount, trashVisualState]);
+
+  useEffect(() => {
+    if (salvageCount > prevSalvageCountRef.current) {
+      setSalvageFx('ectoplasm');
+      if (salvageFxTimerRef.current !== null) window.clearTimeout(salvageFxTimerRef.current);
+      salvageFxTimerRef.current = window.setTimeout(() => setSalvageFx('idle'), 5000);
+    } else if (salvageCount < prevSalvageCountRef.current) {
+      setSalvageFx('release');
+      if (salvageFxTimerRef.current !== null) window.clearTimeout(salvageFxTimerRef.current);
+      salvageFxTimerRef.current = window.setTimeout(() => setSalvageFx('idle'), 3500);
+    }
+    prevSalvageCountRef.current = salvageCount;
+  }, [salvageCount]);
+
+  useEffect(
+    () => () => {
+      if (trashStateTimerRef.current !== null) window.clearTimeout(trashStateTimerRef.current);
+      if (salvageFxTimerRef.current !== null) window.clearTimeout(salvageFxTimerRef.current);
+    },
+    [],
   );
   const smartFolders = useVaultStore((s) => s.smartFolders);
   const applySmartFolder = useVaultStore((s) => s.applySmartFolder);
@@ -1356,7 +1425,67 @@ export const SidebarPanel: React.FC = () => {
                 )}
               >
                 <span {...stylex.props(styles.navLabelLeft)}>
-                  {item.icon(isTrashHot)}
+                  {item.id === 'trash' ? (
+                    <span
+                      style={{
+                        position: 'relative',
+                        width: 18,
+                        height: 18,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <TrashBlackHole
+                        state={
+                          trashVisualState !== 'idle'
+                            ? trashVisualState
+                            : isTrashHot
+                              ? 'hover'
+                              : 'idle'
+                        }
+                      />
+                    </span>
+                  ) : item.id === 'salvage' ? (
+                    <span
+                      style={{
+                        position: 'relative',
+                        width: 18,
+                        height: 18,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          opacity: salvageFx === 'idle' ? 1 : 0,
+                          transition: 'opacity 500ms',
+                        }}
+                      >
+                        <Palette size={14} />
+                      </span>
+                      {salvageFx === 'ectoplasm' && (
+                        <span style={{ position: 'absolute', inset: -4 }}>
+                          <SalvageEctoplasm colors={salvageFxColors} />
+                        </span>
+                      )}
+                      {salvageFx === 'release' && (
+                        <span style={{ position: 'absolute', inset: -6, pointerEvents: 'none' }}>
+                          <SalvageRelease colors={salvageFxColors} />
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    item.icon(isTrashHot)
+                  )}
                   <span {...stylex.props(sharedStyles.truncate)}>{item.label}</span>
                 </span>
                 {item.id === 'relink' && Number(item.count) > 0 ? (

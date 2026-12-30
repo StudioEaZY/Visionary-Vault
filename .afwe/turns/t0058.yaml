@@ -1,0 +1,391 @@
+id: t0058
+turn_hash: turn-c9126b5c73aa
+alias: t0058
+epoch_id: epoch-a2e75c
+token_hash: 66ac0c5f31e4247f50e5aa5a7384fe9e012413b87e613f5dd281436fd70640ac
+claims:
+- path: apps/desktop/src/components/trash/TrashBlackHole.tsx
+  claimed_at: 2026-12-30T08:21:28Z
+- path: apps/desktop/src/components/trash/BlackHoleSuckEffect.tsx
+  claimed_at: 2026-12-30T08:21:28Z
+- path: apps/desktop/src/components/trash/SalvageEctoplasm.tsx
+  claimed_at: 2026-12-30T08:21:28Z
+- path: apps/desktop/src/components/trash/SalvageRelease.tsx
+  claimed_at: 2026-12-30T08:21:28Z
+- path: apps/desktop/src/components/trash/trashFxStore.ts
+  claimed_at: 2026-12-30T08:21:29Z
+base_head: e955c96a65eef8da41d4ec33c397c00f2a74e3aa
+last_activity: 2026-12-30T08:24:06Z
+ts: 2026-12-30T08:21:27Z
+origin: human
+prompt: 'Batch 5E / R9 finish: port TrashBlackHole, BlackHoleSuckEffect, SalvageEctoplasm, and SalvageRelease with sidebar, pointer-drop, and salvage count wiring.'
+prompt_hash: 1168e648e843719c
+task: task-t0058
+targets:
+- apps/desktop/src/panels/SidebarPanel.tsx
+- apps/desktop/src/App.tsx
+- apps/desktop/src/dnd/dragDrop.ts
+- docs/BACKLOG.md
+- docs/PARITY_OVERHAUL.md
+- CHANGELOG.md
+- docs/releases/nightly-0.5.0-dev.md
+scope:
+  files:
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  - docs/BACKLOG.md
+  - docs/PARITY_OVERHAUL.md
+  - CHANGELOG.md
+  - docs/releases/nightly-0.5.0-dev.md
+intents:
+- id: r9-trash-fx
+  action: create
+  targets:
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+  title: Wire black hole state, pointer drop suck effect, and salvage ectoplasm/release into the sidebar and app
+- id: r9-docs
+  action: create
+  targets:
+  - docs/BACKLOG.md
+  - docs/PARITY_OVERHAUL.md
+  - CHANGELOG.md
+  - docs/releases/nightly-0.5.0-dev.md
+  title: Mark R9 complete with trash/salvage motion parity
+status: committed
+touched:
+  nodes:
+  - visionary-vault
+  files:
+  - .afwe/intents/r9-docs.yaml
+  - .afwe/intents/r9-trash-fx.yaml
+  - .gitattributes
+  - .github/workflows/release-matrix.yml
+  - .gitignore
+  - CHANGELOG.md
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/components/trash/BlackHoleSuckEffect.tsx
+  - apps/desktop/src/components/trash/SalvageEctoplasm.tsx
+  - apps/desktop/src/components/trash/SalvageRelease.tsx
+  - apps/desktop/src/components/trash/TrashBlackHole.tsx
+  - apps/desktop/src/components/trash/trashFxStore.ts
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - docs/BACKLOG.md
+  - docs/PARITY_OVERHAUL.md
+  - docs/releases/nightly-0.5.0-dev.md
+  - readonly/Alune-Migration/.gitignore
+  symbols:
+  - apps/desktop/src/App.tsx::App
+  - apps/desktop/src/components/trash/BlackHoleSuckEffect.tsx::BlackHoleSuckEffect
+  - apps/desktop/src/components/trash/BlackHoleSuckEffect.tsx::BlackHoleSuckEffectProps
+  - apps/desktop/src/components/trash/SalvageEctoplasm.tsx::FRAGMENT_SHADER
+  - apps/desktop/src/components/trash/SalvageEctoplasm.tsx::SalvageEctoplasm
+  - apps/desktop/src/components/trash/SalvageEctoplasm.tsx::SalvageEctoplasmProps
+  - apps/desktop/src/components/trash/SalvageEctoplasm.tsx::VERTEX_SHADER
+  - apps/desktop/src/components/trash/SalvageEctoplasm.tsx::hexToRgb
+  - apps/desktop/src/components/trash/SalvageRelease.tsx::FRAGMENT_SHADER
+  - apps/desktop/src/components/trash/SalvageRelease.tsx::SalvageRelease
+  - apps/desktop/src/components/trash/SalvageRelease.tsx::SalvageReleaseProps
+  - apps/desktop/src/components/trash/SalvageRelease.tsx::VERTEX_SHADER
+  - apps/desktop/src/components/trash/SalvageRelease.tsx::hexToRgb
+  - apps/desktop/src/components/trash/TrashBlackHole.tsx::FRAGMENT_SHADER
+  - apps/desktop/src/components/trash/TrashBlackHole.tsx::TrashBlackHole
+  - apps/desktop/src/components/trash/TrashBlackHole.tsx::TrashBlackHoleProps
+  - apps/desktop/src/components/trash/TrashBlackHole.tsx::TrashHoleState
+  - apps/desktop/src/components/trash/TrashBlackHole.tsx::VERTEX_SHADER
+  - apps/desktop/src/components/trash/trashFxStore.ts::SuckEffectState
+  - apps/desktop/src/components/trash/trashFxStore.ts::SuckItem
+  - apps/desktop/src/components/trash/trashFxStore.ts::TrashFxState
+  - apps/desktop/src/components/trash/trashFxStore.ts::useTrashFxStore
+  - apps/desktop/src/dnd/dragDrop.ts::DndState
+  - apps/desktop/src/dnd/dragDrop.ts::startPointerDrag
+  - apps/desktop/src/dnd/dragDrop.ts::useDndStore
+  - apps/desktop/src/panels/SidebarPanel.tsx::SidebarPanel
+implements:
+  visionary-vault:
+  - .gitattributes
+  - .github/workflows/release-matrix.yml
+  - .gitignore
+  - AGENTS.md
+  - CHANGELOG.md
+  - CONTRIBUTING.md
+  - Cargo.toml
+  - FEATURE_TRACKER.md
+  - LICENSE
+  - README.md
+  - apps/desktop/index.html
+  - apps/desktop/package.json
+  - apps/desktop/pnpm-lock.yaml
+  - apps/desktop/src-tauri/Cargo.toml
+  - apps/desktop/src-tauri/build.rs
+  - apps/desktop/src-tauri/capabilities/default.json
+  - apps/desktop/src-tauri/gen/schemas/acl-manifests.json
+  - apps/desktop/src-tauri/gen/schemas/capabilities.json
+  - apps/desktop/src-tauri/gen/schemas/desktop-schema.json
+  - apps/desktop/src-tauri/gen/schemas/windows-schema.json
+  - apps/desktop/src-tauri/icons/android/mipmap-anydpi-v26/ic_launcher.xml
+  - apps/desktop/src-tauri/icons/android/values/ic_launcher_background.xml
+  - apps/desktop/src-tauri/msix/AppxManifest.template.xml
+  - apps/desktop/src-tauri/nsis-hooks.nsh
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src-tauri/src/main.rs
+  - apps/desktop/src-tauri/tauri.conf.json
+  - apps/desktop/src-tauri/tauri.dev.conf.json
+  - apps/desktop/src-tauri/tauri.msix.conf.json
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/actions/exportEntries.ts
+  - apps/desktop/src/ai/providerPresets.ts
+  - apps/desktop/src/ambient.d.ts
+  - apps/desktop/src/awe/controllerBridge.ts
+  - apps/desktop/src/clipboard/clipboardActions.ts
+  - apps/desktop/src/clipboard/clipboardStore.ts
+  - apps/desktop/src/commands/registerCommands.ts
+  - apps/desktop/src/components/AiSettingsPanel.tsx
+  - apps/desktop/src/components/AtmosphereCanvas.tsx
+  - apps/desktop/src/components/AwePanelContextMenu.tsx
+  - apps/desktop/src/components/BrainTuningLab.tsx
+  - apps/desktop/src/components/CommandPaletteModal.tsx
+  - apps/desktop/src/components/ContextualConsentModal.tsx
+  - apps/desktop/src/components/DragOverlay.tsx
+  - apps/desktop/src/components/EagleGhostHelper.tsx
+  - apps/desktop/src/components/EaglePortModal.tsx
+  - apps/desktop/src/components/EmmetFolderModal.tsx
+  - apps/desktop/src/components/FieldsManagerModal.tsx
+  - apps/desktop/src/components/FilterBar.tsx
+  - apps/desktop/src/components/FiltersModal.tsx
+  - apps/desktop/src/components/FolderDeleteModal.tsx
+  - apps/desktop/src/components/FolderGridPicker.tsx
+  - apps/desktop/src/components/GalleryCard.tsx
+  - apps/desktop/src/components/GalleryHoverPreview.tsx
+  - apps/desktop/src/components/LanguageSettingsPanel.tsx
+  - apps/desktop/src/components/LightboxModal.tsx
+  - apps/desktop/src/components/LocalBrainPanel.tsx
+  - apps/desktop/src/components/ManageFoldersModal.tsx
+  - apps/desktop/src/components/ManageTagsModal.tsx
+  - apps/desktop/src/components/MassDeletionReviewModal.tsx
+  - apps/desktop/src/components/OnboardingModal.tsx
+  - apps/desktop/src/components/PaletteEyedropperModal.tsx
+  - apps/desktop/src/components/PrivacyReminderBar.tsx
+  - apps/desktop/src/components/PrivacySettingsPanel.tsx
+  - apps/desktop/src/components/RevealTargetsModal.tsx
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/components/ShadowGuardModal.tsx
+  - apps/desktop/src/components/ShortcutSettings.tsx
+  - apps/desktop/src/components/StudioDialog.tsx
+  - apps/desktop/src/components/ThemeEditorPanel.tsx
+  - apps/desktop/src/components/TimelineAnnotationBar.tsx
+  - apps/desktop/src/components/ToastHost.tsx
+  - apps/desktop/src/components/VaultContextMenu.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+  - apps/desktop/src/components/WorkspaceConfirmDialogs.tsx
+  - apps/desktop/src/components/filters/FilterControls.tsx
+  - apps/desktop/src/components/gallery/GalleryHeader.tsx
+  - apps/desktop/src/components/gallery/GroupedVirtualLayout.tsx
+  - apps/desktop/src/components/gallery/RiverLayout.tsx
+  - apps/desktop/src/components/gallery/ViewOptionsPopover.tsx
+  - apps/desktop/src/components/gallery/WaterfallLayout.tsx
+  - apps/desktop/src/components/renderers/OfflineAssetViewer.tsx
+  - apps/desktop/src/components/renderers/RichTextViewer.tsx
+  - apps/desktop/src/components/trash/BlackHoleSuckEffect.tsx
+  - apps/desktop/src/components/trash/SalvageEctoplasm.tsx
+  - apps/desktop/src/components/trash/SalvageRelease.tsx
+  - apps/desktop/src/components/trash/SoulReleaseEffect.tsx
+  - apps/desktop/src/components/trash/TrashBlackHole.tsx
+  - apps/desktop/src/components/trash/TrashOverlay.tsx
+  - apps/desktop/src/components/trash/trashFxStore.ts
+  - apps/desktop/src/dnd/dragDrop.ts
+  - apps/desktop/src/dnd/dropActions.ts
+  - apps/desktop/src/folders/folderIcons.tsx
+  - apps/desktop/src/hooks/usePaletteSwatchMenu.tsx
+  - apps/desktop/src/i18n/catalog.ts
+  - apps/desktop/src/i18n/i18nStore.ts
+  - apps/desktop/src/keyboard/shortcuts.ts
+  - apps/desktop/src/main.tsx
+  - apps/desktop/src/media/playbackCoordinator.ts
+  - apps/desktop/src/onboarding/onboardingState.ts
+  - apps/desktop/src/panels/GalleryPanel.tsx
+  - apps/desktop/src/panels/InspectorPanelView.tsx
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/store/confirmStore.ts
+  - apps/desktop/src/store/hoverPreviewStore.ts
+  - apps/desktop/src/store/preferencesStore.ts
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/styles/materialExpressiveShapes.ts
+  - apps/desktop/src/styles/praxis-awe-bridge.css
+  - apps/desktop/src/styles/shared.ts
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/views/RelationsGraphView.tsx
+  - apps/desktop/src/views/RelinkWorkbenchView.tsx
+  - apps/desktop/src/views/SalvageYardView.tsx
+  - apps/desktop/src/views/TagManagerView.tsx
+  - apps/desktop/src/views/TrashView.tsx
+  - apps/desktop/src/vite-env.d.ts
+  - apps/desktop/tsconfig.json
+  - apps/desktop/vite.config.ts
+  - apps/web-site/_headers
+  - apps/web-site/_redirects
+  - apps/web-site/app.js
+  - apps/web-site/index.html
+  - apps/web-site/privacy/index.html
+  - apps/web-site/scripts/generate-nano-assets.ps1
+  - apps/web-site/styles.css
+  - apps/web-site/terms/index.html
+  - apps/web-site/wrangler.toml
+  - crates/vvault-brain/Cargo.toml
+  - crates/vvault-brain/src/fuzzy.rs
+  - crates/vvault-brain/src/lib.rs
+  - crates/vvault-brain/src/rabitq.rs
+  - crates/vvault-brain/src/rrf.rs
+  - crates/vvault-brain/src/tuning.rs
+  - crates/vvault-brain/src/visual_hash.rs
+  - crates/vvault-cli/Cargo.toml
+  - crates/vvault-cli/src/embed_worker.rs
+  - crates/vvault-cli/src/main.rs
+  - crates/vvault-cli/src/serve.rs
+  - crates/vvault-core/Cargo.toml
+  - crates/vvault-core/src/ai.rs
+  - crates/vvault-core/src/app_config.rs
+  - crates/vvault-core/src/app_paths.rs
+  - crates/vvault-core/src/cloud_backup.rs
+  - crates/vvault-core/src/cloud_hydration.rs
+  - crates/vvault-core/src/db/mod.rs
+  - crates/vvault-core/src/db/schema.sql
+  - crates/vvault-core/src/dispatcher.rs
+  - crates/vvault-core/src/eagle.rs
+  - crates/vvault-core/src/emmet.rs
+  - crates/vvault-core/src/external_metadata.rs
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/git_sync.rs
+  - crates/vvault-core/src/handlers/clipboard_ai.rs
+  - crates/vvault-core/src/handlers/entries.rs
+  - crates/vvault-core/src/handlers/folders.rs
+  - crates/vvault-core/src/handlers/mod.rs
+  - crates/vvault-core/src/handlers/relations_fields.rs
+  - crates/vvault-core/src/handlers/search.rs
+  - crates/vvault-core/src/handlers/semantic.rs
+  - crates/vvault-core/src/handlers/settings.rs
+  - crates/vvault-core/src/handlers/tags.rs
+  - crates/vvault-core/src/handlers/trash_salvage.rs
+  - crates/vvault-core/src/handlers/vault.rs
+  - crates/vvault-core/src/idle_scheduler.rs
+  - crates/vvault-core/src/lib.rs
+  - crates/vvault-core/src/mass_deletion.rs
+  - crates/vvault-core/src/mass_deletion_scheduler.rs
+  - crates/vvault-core/src/media.rs
+  - crates/vvault-core/src/messages.rs
+  - crates/vvault-core/src/ocr.rs
+  - crates/vvault-core/src/offboarding.rs
+  - crates/vvault-core/src/privacy.rs
+  - crates/vvault-core/src/shadow.rs
+  - crates/vvault-core/src/snapshot.rs
+  - crates/vvault-core/src/storage.rs
+  - crates/vvault-core/src/updater.rs
+  - crates/vvault-core/tests/ai_provider.rs
+  - crates/vvault-core/tests/app_config.rs
+  - crates/vvault-core/tests/cloud_backup.rs
+  - crates/vvault-core/tests/cloud_hydration.rs
+  - crates/vvault-core/tests/drop_policy.rs
+  - crates/vvault-core/tests/engine_phase1.rs
+  - crates/vvault-core/tests/engine_phase2.rs
+  - crates/vvault-core/tests/engine_phase4.rs
+  - crates/vvault-core/tests/engine_phase5.rs
+  - crates/vvault-core/tests/git_sync.rs
+  - crates/vvault-core/tests/mass_deletion.rs
+  - crates/vvault-core/tests/mass_deletion_scheduler.rs
+  - crates/vvault-core/tests/multi_root.rs
+  - crates/vvault-core/tests/offboarding.rs
+  - crates/vvault-core/tests/oklab_warmup.rs
+  - crates/vvault-core/tests/privacy.rs
+  - crates/vvault-core/tests/shadow_policy.rs
+  - crates/vvault-core/tests/snapshot_roundtrip.rs
+  - docs/BACKLOG.md
+  - docs/PARITY_OVERHAUL.md
+  - docs/UBIQUITOUS_LANGUAGE.html
+  - docs/UBIQUITOUS_LANGUAGE.md
+  - docs/dogfooding/afwe.md
+  - docs/dogfooding/archive/awe-v1-pre-split.md
+  - docs/dogfooding/archive/praxis-v1-pre-batch3.md
+  - docs/dogfooding/awe.md
+  - docs/dogfooding/ledger.jsonl
+  - docs/dogfooding/praxis.md
+  - docs/marketing/MS_STORE_AND_PARALLAX_SITE.md
+  - docs/releases/nightly-0.5.0-dev.md
+  - docs/roadmap/better-3d-support.md
+  - docs/roadmap/future-photocraft-decoders.md
+  - docs/roadmap/infinite-canvas-mode.md
+  - docs/roadmap/mass-deletion-and-uninstall-export.md
+  - docs/roadmap/semantic-search-small-brain.md
+  - package.json
+  - readonly/Alune-Migration/.env.example
+  - readonly/Alune-Migration/.gitignore
+  - readonly/Alune-Migration/README.md
+  - readonly/Alune-Migration/index.html
+  - readonly/Alune-Migration/metadata.json
+  - readonly/Alune-Migration/package-lock.json
+  - readonly/Alune-Migration/package.json
+  - readonly/Alune-Migration/pnpm-lock.yaml
+  - readonly/Alune-Migration/server.ts
+  - readonly/Alune-Migration/src/App.tsx
+  - readonly/Alune-Migration/src/components/MigrationRunner.tsx
+  - readonly/Alune-Migration/src/components/PreviewMap.tsx
+  - readonly/Alune-Migration/src/index.css
+  - readonly/Alune-Migration/src/main.tsx
+  - readonly/Alune-Migration/src/mockData.ts
+  - readonly/Alune-Migration/tsconfig.json
+  - readonly/Alune-Migration/vite.config.ts
+checks:
+- id: afwe-verify
+  title: constraints and active guardrails
+  trust: deterministic
+  authored_by: afwe
+  passed: true
+  blocking: true
+- id: t0002-panel-radius-zero
+  title: Only the three main AWE panel containers are squared in the bridge stylesheet.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+- id: t0002-river-no-crop
+  title: River cards render images with object-fit contain so the layout never crops landscape or portrait assets.
+  trust: deterministic
+  authored_by: checkgen
+  passed: true
+  blocking: true
+strength: deterministic
+confidence: 1.0
+confidence_parts:
+  clarity: 1.0
+  mapping: 1.0
+  pins: 1.0
+  verification: 1.0
+gate:
+  decision: commit
+footer_shown: false
+summary: 'Batch 5E / R9: TrashBlackHole, drop suck, and Salvage ectoplasm/release parity'
+committed_at: 2026-12-30T08:24:13Z
+turn_token: afwe_tok_112b3559cda7a9a84fb8bf96bfe4f26b
+post_hashes:
+  .afwe/intents/r9-docs.yaml: 940d5803d6aa92fb
+  .afwe/intents/r9-trash-fx.yaml: ee8d169981f4fa02
+  .gitattributes: 21316a75c1ce7711
+  .github/workflows/release-matrix.yml: 666159bea2e105f8
+  .gitignore: d46da7e80eaae6b5
+  CHANGELOG.md: be523c402f5c084c
+  apps/desktop/src/App.tsx: 761fe9c2c4d7bbe9
+  apps/desktop/src/components/trash/BlackHoleSuckEffect.tsx: 081b14d1e5939375
+  apps/desktop/src/components/trash/SalvageEctoplasm.tsx: 2fd2390222f6701e
+  apps/desktop/src/components/trash/SalvageRelease.tsx: 516f7b08b1655bd0
+  apps/desktop/src/components/trash/TrashBlackHole.tsx: 71055d8f16c5f4bf
+  apps/desktop/src/components/trash/trashFxStore.ts: 6b3ec600bf6d18a0
+  apps/desktop/src/dnd/dragDrop.ts: 5be6b739ba286e99
+  apps/desktop/src/panels/SidebarPanel.tsx: 957f5cb90078df5d
+  docs/BACKLOG.md: fbf15b3004e52dd0
+  docs/PARITY_OVERHAUL.md: 7b8446530c670d3b
+  docs/releases/nightly-0.5.0-dev.md: ab460106a9e62742
+  readonly/Alune-Migration/.gitignore: 4e354c3ee53c90ec
+session_id: sess-a584e2

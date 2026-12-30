@@ -116,6 +116,6 @@ Delivered after this document: the full custom token theme editor with JSON impo
 AI Studio personalization, context-menu search, gallery background menu, app-logo settings
 access, and Shadow Guard grouped-batch triage.
 
-Remaining work is tracked by ID in [`BACKLOG.md`](BACKLOG.md): R9 (Trash visual parity,
-OGV fallback, 3D viewer parity), F2 (EXIF/XMP inspector), and deferred cross-platform
-release execution. Automatic companion texture discovery remains deferred.
+Remaining work is tracked by ID in [`BACKLOG.md`](BACKLOG.md): deferred cross-platform
+release execution and final verification. Automatic companion texture discovery and the
+optional Incinerator particle effect remain deferred.

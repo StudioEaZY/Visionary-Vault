@@ -1,5 +1,5 @@
 id: r9-docs
-title: Record R9 progress and correct OGV claims
+title: Mark R9 complete with trash/salvage motion parity
 statement: 'Batch 5D / R9: scope Gallery reconciliation per scanned root, add multi-root regression coverage, improve Trash/Salvage effects parity, 3D card parity, and make the OGV unsupported fallback explicit and honest.'
 status: active
 origin: human
@@ -12,10 +12,11 @@ attaches:
   - docs/releases/nightly-0.5.0-dev.md
 from_turns:
 - t0057
+- t0058
 history:
 - turn: t0057
   ts: 2026-12-30T08:14:33Z
   statement: 'Batch 5D / R9: scope Gallery reconciliation per scanned root, add multi-root regression coverage, improve Trash/Salvage effects parity, 3D card parity, and make the OGV unsupported fallback explicit and honest.'
 created: 2026-12-30T08:14:33Z
-updated: 2026-12-30T08:14:33Z
+updated: 2026-12-30T08:21:52Z
 task: task-t0057

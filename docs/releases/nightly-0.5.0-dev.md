@@ -34,7 +34,7 @@
 - Separate Vault and Gallery onboarding with create/open/monitor paths, persisted Smart/Copy/Track drop policy, default-yes 8-second local model/index countdown, OCR fallback, and a Google AI Studio keyring walkthrough.
 - Typed multi-language foundation with English fallback, persisted locale/overrides, validated locale import/export, and opt-in AI locale generation; onboarding and Language settings are localized.
 - Off-by-default privacy settings with opt-in modes/categories, exact local payload preview, a bounded queue, weekly reminder, and no automatic collector unless a release HTTPS endpoint is configured.
-- Multi-root scan cleanup (scoped Gallery reconciliation plus 10-root coverage), 3D card parity, explicit offline OGV fallback, and matched Trash overlay/soul-release motion; remaining sidebar trash/salvage shaders are still being ported.
+- Multi-root scan cleanup (scoped Gallery reconciliation plus 10-root coverage), 3D card parity, explicit offline OGV fallback, and matched Trash/Salvage motion including sidebar black-hole states, drop suck, ectoplasm/release, and overlay/soul effects.
 - Reusable action toasts with Undo support and hover/focus pause.
 - Planned per [`docs/BACKLOG.md`](../BACKLOG.md): onboarding, EXIF/XMP, complete Git-friendly
   snapshots, cloud-synced folder support, mass-deletion review, two-tier offboarding,

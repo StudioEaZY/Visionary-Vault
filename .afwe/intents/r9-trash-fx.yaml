@@ -1,0 +1,19 @@
+id: r9-trash-fx
+title: Wire black hole state, pointer drop suck effect, and salvage ectoplasm/release into the sidebar and app
+statement: 'Batch 5E / R9 finish: port TrashBlackHole, BlackHoleSuckEffect, SalvageEctoplasm, and SalvageRelease with sidebar, pointer-drop, and salvage count wiring.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/panels/SidebarPanel.tsx
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/dnd/dragDrop.ts
+from_turns:
+- t0058
+history:
+- turn: t0058
+  ts: 2026-12-30T08:21:52Z
+  statement: 'Batch 5E / R9 finish: port TrashBlackHole, BlackHoleSuckEffect, SalvageEctoplasm, and SalvageRelease with sidebar, pointer-drop, and salvage count wiring.'
+created: 2026-12-30T08:21:52Z
+updated: 2026-12-30T08:21:52Z
+task: task-t0058
