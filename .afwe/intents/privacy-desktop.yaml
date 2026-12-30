@@ -1,0 +1,23 @@
+id: privacy-desktop
+title: Expose privacy Tauri commands, settings panel, payload preview, reminder bar, navigation label, and instrumentation
+statement: 'Batch 5C / F8: add off-by-default desktop-only privacy and analytics settings with Manual/Automatic/Remind modes, exact payload preview, category toggles, bounded local queue, weekly reminder, collector gating only for release-configured HTTPS endpoint, and no personal or content data.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src-tauri/src/lib.rs
+  - apps/desktop/src/store/vaultStore.ts
+  - apps/desktop/src/components/SettingsSnapshotsModal.tsx
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/transport/index.ts
+  - apps/desktop/src/transport/types.ts
+  - apps/desktop/src/i18n/catalog.ts
+from_turns:
+- t0056
+history:
+- turn: t0056
+  ts: 2026-12-30T07:49:02Z
+  statement: 'Batch 5C / F8: add off-by-default desktop-only privacy and analytics settings with Manual/Automatic/Remind modes, exact payload preview, category toggles, bounded local queue, weekly reminder, collector gating only for release-configured HTTPS endpoint, and no personal or content data.'
+created: 2026-12-30T07:49:02Z
+updated: 2026-12-30T08:02:27Z
+task: task-t0056

@@ -456,6 +456,62 @@ export interface BootstrapDto {
   first_window?: SearchWindowResult;
 }
 
+export type PrivacyModeDto = 'off' | 'manual' | 'remind' | 'automatic';
+
+export interface PrivacyCategoriesDto {
+  app_info: boolean;
+  feature_usage: boolean;
+  reliability: boolean;
+}
+
+export interface PrivacyCountersDto {
+  launches: number;
+  searches: number;
+  ai_describes: number;
+  ai_organizes: number;
+  snapshot_exports: number;
+  clipboard_ingests: number;
+  eagle_ports: number;
+  crash_reports: number;
+  slow_operations: number;
+}
+
+export interface PrivacyStatusDto {
+  mode: PrivacyModeDto;
+  categories: PrivacyCategoriesDto;
+  collector_available: boolean;
+  queue_count: number;
+  invalid_queue_count: number;
+  reminder_due: boolean;
+  uncaptured: PrivacyCountersDto;
+}
+
+export interface PrivacyQueueItemDto {
+  id: string;
+  payload_json: string;
+  bytes: number;
+  created_at: string;
+}
+
+export interface PrivacyQueueDto {
+  count: number;
+  invalid_count: number;
+  items: PrivacyQueueItemDto[];
+}
+
+export interface PrivacyCaptureDto {
+  id: string;
+  payload_json: string;
+  bytes: number;
+}
+
+export interface PrivacySendResultDto {
+  sent: number;
+  failed: number;
+  remaining: number;
+  errors: string[];
+}
+
 export interface VaultTransport {
   readonly runtimeKind: 'tauri' | 'web';
   dispatch<T = unknown>(op: string, params?: Record<string, unknown>): Promise<DispatchOutcome<T>>;
@@ -481,6 +537,13 @@ export interface VaultTransport {
   getLastCrash(): Promise<CrashReportDto | null>;
   clearLastCrash(): Promise<void>;
   openCrashLog(): Promise<string | null>;
+  privacyStatus(): Promise<PrivacyStatusDto>;
+  privacySet(mode: PrivacyModeDto, categories: PrivacyCategoriesDto): Promise<PrivacyStatusDto>;
+  privacyCapture(): Promise<PrivacyCaptureDto>;
+  privacyQueue(): Promise<PrivacyQueueDto>;
+  privacySend(ids?: string[] | null): Promise<PrivacySendResultDto>;
+  privacyClearQueue(): Promise<{ removed: number }>;
+  privacyDismissReminder(): Promise<PrivacyStatusDto>;
   checkUpdate(includePrerelease?: boolean): Promise<UpdateCheckResultDto>;
   downloadInstallUpdate(
     downloadUrl: string,

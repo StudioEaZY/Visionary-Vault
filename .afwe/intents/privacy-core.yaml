@@ -1,0 +1,17 @@
+id: privacy-core
+title: Add user-scoped privacy config, counters, local queue, reminder, collector gating, and exact payload validation
+statement: 'Batch 5C / F8: add off-by-default desktop-only privacy and analytics settings with Manual/Automatic/Remind modes, exact payload preview, category toggles, bounded local queue, weekly reminder, collector gating only for release-configured HTTPS endpoint, and no personal or content data.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/lib.rs
+from_turns:
+- t0056
+history:
+- turn: t0056
+  ts: 2026-12-30T07:49:02Z
+  statement: 'Batch 5C / F8: add off-by-default desktop-only privacy and analytics settings with Manual/Automatic/Remind modes, exact payload preview, category toggles, bounded local queue, weekly reminder, collector gating only for release-configured HTTPS endpoint, and no personal or content data.'
+created: 2026-12-30T07:49:02Z
+updated: 2026-12-30T08:02:27Z
+task: task-t0056

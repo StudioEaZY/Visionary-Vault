@@ -22,6 +22,7 @@ import { DragOverlay } from './components/DragOverlay';
 import { GalleryHoverPreviewHost } from './components/GalleryHoverPreview';
 import { WorkspaceConfirmDialogs } from './components/WorkspaceConfirmDialogs';
 import { MassDeletionReviewModal } from './components/MassDeletionReviewModal';
+import { PrivacyReminderBar } from './components/PrivacyReminderBar';
 import { useConfirmStore } from './store/confirmStore';
 import { applyDrop } from './dnd/dropActions';
 import {
@@ -952,6 +953,7 @@ export default function App() {
           {settingsModalOpen && <SettingsSnapshotsModal />}
           {lightboxOpen && <LightboxModal />}
         </Suspense>
+        <PrivacyReminderBar />
         <DragOverlay />
         <GalleryHoverPreviewHost />
         <WorkspaceConfirmDialogs />

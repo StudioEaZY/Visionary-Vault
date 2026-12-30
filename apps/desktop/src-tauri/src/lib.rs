@@ -22,6 +22,9 @@ use vvault_core::{
     VaultWatcher,
 };
 use vvault_core::idle_scheduler::IdleHeavyScheduler;
+use vvault_core::privacy::{
+    self, PrivacyCategories, PrivacyCounters, PrivacyMode, PrivacyPaths,
+};
 use vvault_core::cloud_hydration::{
     detect_provider, hydrate_path_with_timeout, HydrateOutcome, DEFAULT_HYDRATION_TIMEOUT_SECS,
 };
@@ -224,6 +227,137 @@ struct AppEngineState {
     idle_scheduler: Arc<IdleHeavyScheduler>,
 }
 
+#[derive(Clone, Default)]
+struct PrivacyRuntime {
+    counters: Arc<Mutex<PrivacyCounters>>,
+    send_gate: Arc<Mutex<()>>,
+}
+
+fn privacy_now() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now()
+}
+
+fn parse_privacy_mode(value: &str) -> Result<PrivacyMode, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "off" => Ok(PrivacyMode::Off),
+        "manual" => Ok(PrivacyMode::Manual),
+        "remind" => Ok(PrivacyMode::Remind),
+        "automatic" => Ok(PrivacyMode::Automatic),
+        other => Err(format!("unknown privacy mode: {other}")),
+    }
+}
+
+fn record_privacy_operation(
+    counters: &Arc<Mutex<PrivacyCounters>>,
+    op: &str,
+    elapsed_ms: u128,
+    success: bool,
+) {
+    if let Ok(mut guard) = counters.lock() {
+        privacy::record_operation(
+            &PrivacyPaths::channel_default(),
+            &mut guard,
+            op,
+            elapsed_ms,
+            success,
+        );
+    }
+}
+
+#[tauri::command]
+fn vvault_privacy_status(state: State<'_, PrivacyRuntime>) -> Result<Value, String> {
+    let counters = state
+        .counters
+        .lock()
+        .map_err(|_| "privacy counters lock poisoned".to_string())?;
+    privacy::status(&PrivacyPaths::channel_default(), &counters, privacy_now())
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_privacy_set(
+    state: State<'_, PrivacyRuntime>,
+    mode: String,
+    categories: PrivacyCategories,
+) -> Result<Value, String> {
+    let mode = parse_privacy_mode(&mode)?;
+    let _send_guard = state
+        .send_gate
+        .lock()
+        .map_err(|_| "privacy send lock poisoned".to_string())?;
+    let mut counters = state
+        .counters
+        .lock()
+        .map_err(|_| "privacy counters lock poisoned".to_string())?;
+    privacy::set_config(
+        &PrivacyPaths::channel_default(),
+        &mut counters,
+        mode,
+        categories,
+        privacy_now(),
+    )
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_privacy_capture(state: State<'_, PrivacyRuntime>) -> Result<Value, String> {
+    let _send_guard = state
+        .send_gate
+        .lock()
+        .map_err(|_| "privacy send lock poisoned".to_string())?;
+    let mut counters = state
+        .counters
+        .lock()
+        .map_err(|_| "privacy counters lock poisoned".to_string())?;
+    privacy::capture(&PrivacyPaths::channel_default(), &mut counters, privacy_now())
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_privacy_queue() -> Result<Value, String> {
+    privacy::queue(&PrivacyPaths::channel_default()).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_privacy_clear_queue(state: State<'_, PrivacyRuntime>) -> Result<Value, String> {
+    let _send_guard = state
+        .send_gate
+        .lock()
+        .map_err(|_| "privacy send lock poisoned".to_string())?;
+    privacy::clear_queue(&PrivacyPaths::channel_default()).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn vvault_privacy_dismiss_reminder(state: State<'_, PrivacyRuntime>) -> Result<Value, String> {
+    let counters = state
+        .counters
+        .lock()
+        .map_err(|_| "privacy counters lock poisoned".to_string())?;
+    privacy::dismiss_reminder(
+        &PrivacyPaths::channel_default(),
+        &counters,
+        privacy_now(),
+    )
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn vvault_privacy_send(
+    state: State<'_, PrivacyRuntime>,
+    ids: Option<Vec<String>>,
+) -> Result<Value, String> {
+    let send_gate = Arc::clone(&state.send_gate);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _send_guard = send_gate
+            .lock()
+            .map_err(|_| "privacy send lock poisoned".to_string())?;
+        privacy::send_pending(&PrivacyPaths::channel_default(), ids.as_deref())
+            .map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| format!("task join error: {err}"))?
+}
+
 fn with_pooled_reader<T, F>(
     pool: &Arc<Mutex<ReadPool>>,
     vdir: &Path,
@@ -255,6 +389,7 @@ where
 #[tauri::command]
 async fn vvault_dispatch(
     state: State<'_, AppEngineState>,
+    privacy: State<'_, PrivacyRuntime>,
     op: String,
     params: Option<Value>,
 ) -> Result<Value, String> {
@@ -264,6 +399,7 @@ async fn vvault_dispatch(
     let read_pool = Arc::clone(&state.read_pool);
     let lock_since = Arc::clone(&state.dispatcher_lock_since);
     let processed_messages = Arc::clone(&state.processed_messages);
+    let privacy_counters = Arc::clone(&privacy.counters);
 
     tauri::async_runtime::spawn_blocking(move || {
         let t0 = Instant::now();
@@ -294,6 +430,7 @@ async fn vvault_dispatch(
             if elapsed > 250 {
                 log_perf_event("slow_dispatch_bg", &op, elapsed);
             }
+            record_privacy_operation(&privacy_counters, &op, elapsed, res.is_ok());
             return res;
         }
 
@@ -339,6 +476,7 @@ async fn vvault_dispatch(
         if elapsed > 250 {
             log_perf_event("slow_dispatch", &op, elapsed);
         }
+        record_privacy_operation(&privacy_counters, &op, elapsed, res.is_ok());
         res
     })
     .await
@@ -454,6 +592,7 @@ async fn copy_files_to_os_clipboard(paths: Vec<String>) -> Result<usize, String>
 #[tauri::command]
 async fn vvault_query(
     state: State<'_, AppEngineState>,
+    privacy: State<'_, PrivacyRuntime>,
     op: String,
     params: Option<Value>,
 ) -> Result<Value, String> {
@@ -465,6 +604,7 @@ async fn vvault_query(
         .clone();
     let pool = Arc::clone(&state.read_pool);
     let seq = state.processed_messages.load(Ordering::Relaxed);
+    let privacy_counters = Arc::clone(&privacy.counters);
 
     tauri::async_runtime::spawn_blocking(move || {
         let t0 = Instant::now();
@@ -486,6 +626,7 @@ async fn vvault_query(
         if elapsed > 250 {
             log_perf_event("slow_query", &op, elapsed);
         }
+        record_privacy_operation(&privacy_counters, &op, elapsed, res.is_ok());
         res
     })
     .await
@@ -1086,7 +1227,12 @@ fn vvault_scan_status(state: State<'_, AppEngineState>) -> ScanJobStatus {
 }
 
 #[tauri::command]
-fn vvault_log_crash(source: String, message: String, stack: Option<String>) -> Result<(), String> {
+fn vvault_log_crash(
+    state: State<'_, PrivacyRuntime>,
+    source: String,
+    message: String,
+    stack: Option<String>,
+) -> Result<(), String> {
     let thread = std::thread::current().name().map(str::to_string);
     write_crash_report(
         &source,
@@ -1095,6 +1241,9 @@ fn vvault_log_crash(source: String, message: String, stack: Option<String>) -> R
         thread.as_deref(),
         stack.as_deref().unwrap_or(""),
     );
+    if let Ok(mut counters) = state.counters.lock() {
+        privacy::record_crash(&PrivacyPaths::channel_default(), &mut counters);
+    }
     Ok(())
 }
 
@@ -1587,8 +1736,28 @@ pub fn run() {
     ));
     let watcher_vdir = Arc::clone(&active_vault_dir);
     let watcher_scan = Arc::clone(&scan_status_shared);
+    let privacy_runtime = PrivacyRuntime::default();
+    {
+        let paths = PrivacyPaths::channel_default();
+        if let Ok(mut counters) = privacy_runtime.counters.lock() {
+            privacy::record_launch(&paths, &mut counters);
+        }
+    }
+    if privacy::collector_available() {
+        let worker_runtime = privacy_runtime.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(3600));
+            let paths = PrivacyPaths::channel_default();
+            if let Ok(_send_guard) = worker_runtime.send_gate.lock() {
+                if let Ok(mut counters) = worker_runtime.counters.lock() {
+                    let _ = privacy::automatic_tick(&paths, &mut counters, privacy_now());
+                }
+            }
+        });
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(privacy_runtime)
         .setup(move |app| {
             let app_handle = app.handle().clone();
             if let Ok(mut slot) = idle_handle_slot.lock() {
@@ -1975,6 +2144,13 @@ pub fn run() {
             vvault_get_last_crash,
             vvault_clear_last_crash,
             vvault_open_crash_log,
+            vvault_privacy_status,
+            vvault_privacy_set,
+            vvault_privacy_capture,
+            vvault_privacy_queue,
+            vvault_privacy_send,
+            vvault_privacy_clear_queue,
+            vvault_privacy_dismiss_reminder,
             vvault_ai_secret_set,
             vvault_ai_secret_delete,
             vvault_ai_secret_status,

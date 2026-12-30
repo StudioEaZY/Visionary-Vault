@@ -6,6 +6,12 @@ import type {
   CrashReportDto,
   DispatchOutcome,
   OpSpec,
+  PrivacyCaptureDto,
+  PrivacyCategoriesDto,
+  PrivacyModeDto,
+  PrivacyQueueDto,
+  PrivacySendResultDto,
+  PrivacyStatusDto,
   RevealTargetDto,
   ScanJobStatusDto,
   VaultInfoDto,
@@ -114,6 +120,34 @@ class TauriTransport implements VaultTransport {
 
   async openCrashLog(): Promise<string | null> {
     return invoke<string>('vvault_open_crash_log');
+  }
+
+  privacyStatus(): Promise<PrivacyStatusDto> {
+    return invoke<PrivacyStatusDto>('vvault_privacy_status');
+  }
+
+  privacySet(mode: PrivacyModeDto, categories: PrivacyCategoriesDto): Promise<PrivacyStatusDto> {
+    return invoke<PrivacyStatusDto>('vvault_privacy_set', { mode, categories });
+  }
+
+  privacyCapture(): Promise<PrivacyCaptureDto> {
+    return invoke<PrivacyCaptureDto>('vvault_privacy_capture');
+  }
+
+  privacyQueue(): Promise<PrivacyQueueDto> {
+    return invoke<PrivacyQueueDto>('vvault_privacy_queue');
+  }
+
+  privacySend(ids?: string[] | null): Promise<PrivacySendResultDto> {
+    return invoke<PrivacySendResultDto>('vvault_privacy_send', { ids: ids ?? null });
+  }
+
+  privacyClearQueue(): Promise<{ removed: number }> {
+    return invoke<{ removed: number }>('vvault_privacy_clear_queue');
+  }
+
+  privacyDismissReminder(): Promise<PrivacyStatusDto> {
+    return invoke<PrivacyStatusDto>('vvault_privacy_dismiss_reminder');
   }
 
   checkUpdate(includePrerelease = __VVAULT_NIGHTLY__): Promise<import('./types').UpdateCheckResultDto> {
@@ -378,6 +412,52 @@ class HttpVaultTransport implements VaultTransport {
 
   async openCrashLog(): Promise<string | null> {
     return null;
+  }
+
+  async privacyStatus(): Promise<PrivacyStatusDto> {
+    return {
+      mode: 'off',
+      categories: { app_info: false, feature_usage: false, reliability: false },
+      collector_available: false,
+      queue_count: 0,
+      invalid_queue_count: 0,
+      reminder_due: false,
+      uncaptured: {
+        launches: 0,
+        searches: 0,
+        ai_describes: 0,
+        ai_organizes: 0,
+        snapshot_exports: 0,
+        clipboard_ingests: 0,
+        eagle_ports: 0,
+        crash_reports: 0,
+        slow_operations: 0,
+      },
+    };
+  }
+
+  async privacySet(): Promise<PrivacyStatusDto> {
+    throw new Error('Privacy settings are available in Desktop mode');
+  }
+
+  async privacyCapture(): Promise<PrivacyCaptureDto> {
+    throw new Error('Privacy summaries are available in Desktop mode');
+  }
+
+  async privacyQueue(): Promise<PrivacyQueueDto> {
+    return { count: 0, invalid_count: 0, items: [] };
+  }
+
+  async privacySend(): Promise<PrivacySendResultDto> {
+    throw new Error('Privacy sending is available in Desktop mode');
+  }
+
+  async privacyClearQueue(): Promise<{ removed: number }> {
+    return { removed: 0 };
+  }
+
+  async privacyDismissReminder(): Promise<PrivacyStatusDto> {
+    return this.privacyStatus();
   }
 
   async checkUpdate(): Promise<import('./types').UpdateCheckResultDto> {

@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Save,
   Settings,
+  ShieldCheck,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -78,6 +79,7 @@ import {
 } from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
 import { LocalBrainPanel } from './LocalBrainPanel';
+import { PrivacySettingsPanel } from './PrivacySettingsPanel';
 import { LanguageSettingsPanel } from './LanguageSettingsPanel';
 import { ShortcutSettings } from './ShortcutSettings';
 import { StudioDialog } from './StudioDialog';
@@ -98,6 +100,7 @@ type SettingsTab =
   | 'language'
   | 'shortcuts'
   | 'workspace'
+  | 'privacy'
   | 'about';
 
 const NAV_ITEMS: Array<{ id: SettingsTab; labelKey: MessageKey; icon: React.ReactNode }> = [
@@ -107,6 +110,7 @@ const NAV_ITEMS: Array<{ id: SettingsTab; labelKey: MessageKey; icon: React.Reac
   { id: 'language', labelKey: 'settings.nav.language', icon: <Languages size={14} /> },
   { id: 'shortcuts', labelKey: 'settings.nav.shortcuts', icon: <Keyboard size={14} /> },
   { id: 'workspace', labelKey: 'settings.nav.workspace', icon: <LayoutGrid size={14} /> },
+  { id: 'privacy', labelKey: 'settings.nav.privacy', icon: <ShieldCheck size={14} /> },
   { id: 'about', labelKey: 'settings.nav.about', icon: <FileWarning size={14} /> },
 ];
 
@@ -225,6 +229,8 @@ const styles = stylex.create({
 export const SettingsSnapshotsModal: React.FC = () => {
   const { t } = useI18n();
   const open = useVaultStore((s) => s.settingsModalOpen);
+  const settingsRequestedTab = useVaultStore((s) => s.settingsRequestedTab);
+  const setSettingsRequestedTab = useVaultStore((s) => s.setSettingsRequestedTab);
   const setOpen = useVaultStore((s) => s.setSettingsModalOpen);
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
   const setPraxisPlatform = useVaultStore((s) => s.setPraxisPlatform);
@@ -289,6 +295,12 @@ export const SettingsSnapshotsModal: React.FC = () => {
     setSavedLayouts(listSavedLayouts());
     setResetConfirmOpen(false);
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !settingsRequestedTab) return;
+    setTab(settingsRequestedTab);
+    setSettingsRequestedTab(null);
+  }, [open, settingsRequestedTab, setSettingsRequestedTab]);
 
   useEffect(() => {
     if (!open || !stats?.vault_open) return;
@@ -1968,6 +1980,8 @@ export const SettingsSnapshotsModal: React.FC = () => {
           )}
 
           {tab === 'language' && <LanguageSettingsPanel />}
+
+          {tab === 'privacy' && <PrivacySettingsPanel />}
 
           {tab === 'about' && (
             <>

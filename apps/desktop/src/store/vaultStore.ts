@@ -59,6 +59,15 @@ export type GroupByMode =
   | 'size'
   | 'name';
 export type TreeLineStyle = 'classic' | 'clean' | 'none';
+export type SettingsTargetTab =
+  | 'general'
+  | 'appearance'
+  | 'ai'
+  | 'language'
+  | 'shortcuts'
+  | 'workspace'
+  | 'about'
+  | 'privacy';
 
 export interface KnownVaultEntry {
   vault_dir: string;
@@ -582,6 +591,7 @@ export interface VaultStoreState {
   emmetModalOpen: boolean;
   emmetParentId: string | null;
   settingsModalOpen: boolean;
+  settingsRequestedTab: SettingsTargetTab | null;
   filtersModalOpen: boolean;
   manageTagsModalOpen: boolean;
   manageFoldersModalOpen: boolean;
@@ -613,6 +623,8 @@ export interface VaultStoreState {
   setCommandPaletteOpen: (open: boolean) => void;
   setEmmetModalOpen: (open: boolean, parentId?: string | null) => void;
   setSettingsModalOpen: (open: boolean) => void;
+  openSettingsAt: (tab: SettingsTargetTab) => void;
+  setSettingsRequestedTab: (tab: SettingsTargetTab | null) => void;
   setFiltersModalOpen: (open: boolean) => void;
   setManageTagsModalOpen: (open: boolean) => void;
   setManageFoldersModalOpen: (open: boolean) => void;
@@ -1114,6 +1126,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   emmetModalOpen: false,
   emmetParentId: null,
   settingsModalOpen: false,
+  settingsRequestedTab: null,
   filtersModalOpen: false,
   manageTagsModalOpen: false,
   manageFoldersModalOpen: false,
@@ -1164,6 +1177,8 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   setEmmetModalOpen: (open, parentId = null) =>
     set({ emmetModalOpen: open, emmetParentId: open ? parentId : null }),
   setSettingsModalOpen: (open) => set({ settingsModalOpen: open }),
+  openSettingsAt: (tab) => set({ settingsRequestedTab: tab, settingsModalOpen: true }),
+  setSettingsRequestedTab: (tab) => set({ settingsRequestedTab: tab }),
   setFiltersModalOpen: (open) => set({ filtersModalOpen: open }),
   setManageTagsModalOpen: (open) => set({ manageTagsModalOpen: open }),
   setManageFoldersModalOpen: (open) => set({ manageFoldersModalOpen: open }),
