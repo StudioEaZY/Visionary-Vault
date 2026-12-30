@@ -1,14 +1,73 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use chrono::Utc;
 use rusqlite::{params, Connection, OpenFlags};
 
 use crate::CoreError;
 
+static INITIALIZED_VAULT_DIRS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+static PERF_INDEXED_VAULT_DIRS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+fn ensure_perf_indexes_once(vault_dir: &Path, conn: &Connection) {
+    let cache = PERF_INDEXED_VAULT_DIRS.get_or_init(|| Mutex::new(HashSet::new()));
+    if let Ok(g) = cache.lock() {
+        if g.contains(vault_dir) {
+            return;
+        }
+    }
+    let _ = ensure_perf_indexes(conn);
+    if let Ok(mut g) = cache.lock() {
+        g.insert(vault_dir.to_path_buf());
+    }
+}
+
+fn ensure_perf_indexes(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_entries_active_created ON entries(deletion_date, created_at DESC, id);
+         CREATE INDEX IF NOT EXISTS idx_entries_active_title ON entries(deletion_date, title COLLATE NOCASE, id);
+         CREATE INDEX IF NOT EXISTS idx_entries_active_size ON entries(deletion_date, size_bytes DESC, id);
+         CREATE INDEX IF NOT EXISTS idx_entry_palettes_oklab ON entry_palettes(l, a, b_ok, entry_id);
+         CREATE TABLE IF NOT EXISTS asset_pipeline_state (
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            source_sig TEXT NOT NULL DEFAULT '',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (entry_id, stage)
+         );
+         CREATE INDEX IF NOT EXISTS idx_pipeline_stage_status ON asset_pipeline_state(stage, status, entry_id);",
+    )?;
+    Ok(())
+}
+
+fn ensure_vault_subdirs_once(vault_dir: &Path) -> Result<(), CoreError> {
+    let cache = INITIALIZED_VAULT_DIRS.get_or_init(|| Mutex::new(HashSet::new()));
+    if let Ok(g) = cache.lock() {
+        if g.contains(vault_dir) {
+            return Ok(());
+        }
+    }
+    fs::create_dir_all(vault_dir.join("library").join("files"))?;
+    fs::create_dir_all(vault_dir.join("library").join("clipboard"))?;
+    fs::create_dir_all(vault_dir.join("library").join("thumbs"))?;
+    fs::create_dir_all(vault_dir.join("snapshots"))?;
+    fs::create_dir_all(vault_dir.join("backups"))?;
+    fs::create_dir_all(vault_dir.join("shadow"))?;
+    fs::create_dir_all(vault_dir.join("logs"))?;
+    if let Ok(mut g) = cache.lock() {
+        g.insert(vault_dir.to_path_buf());
+    }
+    Ok(())
+}
+
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "8";
-const USER_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: &str = "9";
+const USER_VERSION: i64 = 9;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -23,13 +82,7 @@ impl VaultDb {
             return Err(CoreError::Validation("vault name cannot be empty".into()));
         }
         fs::create_dir_all(vault_dir)?;
-        fs::create_dir_all(vault_dir.join("library").join("files"))?;
-        fs::create_dir_all(vault_dir.join("library").join("clipboard"))?;
-        fs::create_dir_all(vault_dir.join("library").join("thumbs"))?;
-        fs::create_dir_all(vault_dir.join("snapshots"))?;
-        fs::create_dir_all(vault_dir.join("backups"))?;
-        fs::create_dir_all(vault_dir.join("shadow"))?;
-        fs::create_dir_all(vault_dir.join("logs"))?;
+        ensure_vault_subdirs_once(vault_dir)?;
 
         let db_path = vault_dir.join("vault.sqlite");
         if db_path.exists() {
@@ -79,13 +132,7 @@ impl VaultDb {
             )));
         }
 
-        fs::create_dir_all(vault_dir.join("library").join("files"))?;
-        fs::create_dir_all(vault_dir.join("library").join("clipboard"))?;
-        fs::create_dir_all(vault_dir.join("library").join("thumbs"))?;
-        fs::create_dir_all(vault_dir.join("snapshots"))?;
-        fs::create_dir_all(vault_dir.join("backups"))?;
-        fs::create_dir_all(vault_dir.join("shadow"))?;
-        fs::create_dir_all(vault_dir.join("logs"))?;
+        ensure_vault_subdirs_once(vault_dir)?;
 
         let writer = open_writer(&db_path)?;
         let cur_uv: i64 = writer
@@ -100,6 +147,7 @@ impl VaultDb {
                 params![SCHEMA_VERSION],
             );
         }
+        ensure_perf_indexes_once(vault_dir, &writer);
         let reader = open_reader(&db_path)?;
 
         Ok(Self {
@@ -154,6 +202,7 @@ impl VaultDb {
         }
         let reader = open_reader(&db_path)?;
         let writer = Connection::open_in_memory()?;
+        let _ = writer.execute_batch("PRAGMA cache_size = 10;");
         Ok(Self {
             vault_dir: vault_dir.to_path_buf(),
             db_path,
@@ -201,7 +250,8 @@ fn open_writer(db_path: &Path) -> Result<Connection, CoreError> {
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
          PRAGMA temp_store = MEMORY;
-         PRAGMA mmap_size = 268435456;
+         PRAGMA cache_size = -4000;
+         PRAGMA mmap_size = 16777216;
          PRAGMA busy_timeout = 5000;",
     )?;
     Ok(conn)
@@ -216,7 +266,8 @@ fn open_reader(db_path: &Path) -> Result<Connection, CoreError> {
         "PRAGMA query_only = ON;
          PRAGMA foreign_keys = ON;
          PRAGMA temp_store = MEMORY;
-         PRAGMA mmap_size = 268435456;
+         PRAGMA cache_size = -4000;
+         PRAGMA mmap_size = 16777216;
          PRAGMA busy_timeout = 5000;",
     )?;
     Ok(conn)
@@ -318,6 +369,10 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
          CREATE INDEX IF NOT EXISTS idx_entries_source_external_id ON entries(source_external_id);
          CREATE INDEX IF NOT EXISTS idx_entries_shadow_missing ON entries(link_status, shadow_rel_path);
          CREATE INDEX IF NOT EXISTS idx_entries_dup_hash ON entries(quick_hash_blake3, size_bytes);
+         CREATE INDEX IF NOT EXISTS idx_entries_active_created ON entries(deletion_date, created_at DESC, id);
+         CREATE INDEX IF NOT EXISTS idx_entries_active_title ON entries(deletion_date, title COLLATE NOCASE, id);
+         CREATE INDEX IF NOT EXISTS idx_entries_active_size ON entries(deletion_date, size_bytes DESC, id);
+         CREATE INDEX IF NOT EXISTS idx_entry_palettes_oklab ON entry_palettes(l, a, b_ok, entry_id);
          CREATE TABLE IF NOT EXISTS entry_annotations (
             id TEXT PRIMARY KEY,
             entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
@@ -363,7 +418,18 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
             entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
             original_path TEXT,
             PRIMARY KEY (review_id, entry_id)
-         );",
+         );
+         CREATE TABLE IF NOT EXISTS asset_pipeline_state (
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            source_sig TEXT NOT NULL DEFAULT '',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (entry_id, stage)
+         );
+         CREATE INDEX IF NOT EXISTS idx_pipeline_stage_status ON asset_pipeline_state(stage, status, entry_id);",
     )?;
     conn.execute_batch(
         "INSERT OR IGNORE INTO entry_annotations (

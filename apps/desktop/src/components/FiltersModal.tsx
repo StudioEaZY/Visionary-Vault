@@ -187,7 +187,11 @@ export const FiltersModal: React.FC = () => {
       draft.minHeight !== null ||
       draft.maxHeight !== null,
     size: draft.minSizeBytes !== null || draft.maxSizeBytes !== null,
-    content: draft.hasNote !== 'any' || draft.hasLinks !== 'any' || draft.hasComments !== 'any',
+    content:
+      draft.hasNote !== 'any' ||
+      draft.hasLinks !== 'any' ||
+      draft.hasComments !== 'any' ||
+      draft.hasRelations !== 'any',
     fields: draft.customFields.length > 0,
   };
 
@@ -204,7 +208,7 @@ export const FiltersModal: React.FC = () => {
     } else if (activeTab === 'size') {
       patchDraft({ minSizeBytes: null, maxSizeBytes: null });
     } else if (activeTab === 'content') {
-      patchDraft({ hasNote: 'any', hasLinks: 'any', hasComments: 'any' });
+      patchDraft({ hasNote: 'any', hasLinks: 'any', hasComments: 'any', hasRelations: 'any' });
     } else if (activeTab === 'fields') {
       patchDraft({ customFields: [] });
     }

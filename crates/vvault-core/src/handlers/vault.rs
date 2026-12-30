@@ -46,6 +46,14 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
             let dir_str = opened.vault_dir.to_string_lossy().to_string();
             let (pruned_count, hygiene_conflicts) =
                 crate::fs_engine::reconcile_gallery_standards(&mut opened).unwrap_or((0, vec![]));
+            // Backfill centralized Asset Brain once on open if empty so Overview and Local Brain stay in sync.
+            let has_brain_rows: i64 = opened
+                .reader
+                .query_row("SELECT COUNT(*) FROM asset_pipeline_state", [], |r| r.get(0))
+                .unwrap_or(0);
+            if has_brain_rows == 0 {
+                let _ = crate::pipeline_brain::reconcile_vault_pipeline(&mut opened, None, false, false);
+            }
             let is_gallery = crate::fs_engine::is_gallery_vault(&opened.reader);
             *db = Some(opened);
             Ok((
@@ -1452,10 +1460,30 @@ fn gallery_vault_info() -> Value {
             })
         })
         .collect();
+    let db_exists = vault_dir.join("vault.sqlite").is_file();
+    let needs_update = if db_exists {
+        VaultDb::open_readonly(&vault_dir)
+            .ok()
+            .map(|db| {
+                let cur: String = db
+                    .reader
+                    .query_row(
+                        "SELECT value FROM vault_meta WHERE key = 'gallery_standards_version'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or_default();
+                cur != crate::fs_engine::GALLERY_STANDARDS_VERSION
+            })
+            .unwrap_or(true)
+    } else {
+        true
+    };
     json!({
         "label": "Gallery Vault",
         "vault_dir": vault_dir.to_string_lossy(),
-        "exists": vault_dir.join("vault.sqlite").is_file(),
+        "exists": db_exists,
+        "needs_update": needs_update,
         "roots": roots,
     })
 }

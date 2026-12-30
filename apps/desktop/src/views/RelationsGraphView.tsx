@@ -677,12 +677,37 @@ export const RelationsGraphView: React.FC = () => {
       }
 
       ctx.restore();
-      rafId = requestAnimationFrame(step);
+      const maxBirthDone = nodes.every((n) => elapsed >= n.birth + 0.3);
+      const settled = alphaRef.current <= 0.015 && !dragRef.current && maxBirthDone;
+      rafId = 0;
+      if (!settled && document.visibilityState === 'visible') {
+        rafId = requestAnimationFrame(step);
+      }
     };
 
-    rafId = requestAnimationFrame(step);
+    const wakeLoop = () => {
+      if (!rafId && document.visibilityState === 'visible') {
+        rafId = requestAnimationFrame(step);
+      }
+    };
+    const onResize = () => {
+      resize();
+      wakeLoop();
+    };
+    window.addEventListener('resize', onResize);
+    canvas.addEventListener('pointerdown', wakeLoop);
+    canvas.addEventListener('pointermove', wakeLoop);
+    canvas.addEventListener('wheel', wakeLoop, { passive: true });
+    document.addEventListener('visibilitychange', wakeLoop);
+
+    wakeLoop();
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+      canvas.removeEventListener('pointerdown', wakeLoop);
+      canvas.removeEventListener('pointermove', wakeLoop);
+      canvas.removeEventListener('wheel', wakeLoop);
+      document.removeEventListener('visibilitychange', wakeLoop);
       ro.disconnect();
     };
   }, []);

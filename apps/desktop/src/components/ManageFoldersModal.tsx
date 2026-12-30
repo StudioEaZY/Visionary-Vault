@@ -59,6 +59,12 @@ function matchesSearch(path: string, query: string): boolean {
   return path.toLowerCase().includes(q);
 }
 
+function countSubfolders(node: FolderTreeNodeDto): number {
+  let total = node.children.length;
+  for (const child of node.children) total += countSubfolders(child);
+  return total;
+}
+
 function folderSubtreeMatches(node: FolderTreeNodeDto, query: string, path: string): boolean {
   if (matchesSearch(path, query)) return true;
   return node.children.some((child) =>
@@ -327,11 +333,11 @@ const CollapsibleTree: React.FC<{
               title={
                 countWithChildren
                   ? 'Assets in this folder and its subfolders'
-                  : 'Assets directly in this folder'
+                  : 'Subfolders inside this folder'
               }
             >
               <PraxisText type="code" size="xs" color="secondary" tabularNums>
-                {countWithChildren ? node.count : node.direct_count}
+                {countWithChildren ? node.count : countSubfolders(node)}
               </PraxisText>
             </span>
           </div>
@@ -393,7 +399,7 @@ export const ManageFoldersModal: React.FC = () => {
 
   // Manage tab state
   const [manageQuery, setManageQuery] = useState('');
-  const [countMode, setCountMode] = useState<'with_children' | 'direct'>('with_children');
+  const [countMode, setCountMode] = useState<'with_children' | 'direct'>('direct');
   const [selectedFolderSet, setSelectedFolderSet] = useState<Set<string>>(new Set());
   const [initialAssignments, setInitialAssignments] = useState<string[]>([]);
   const [aiSuggestions, setAiSuggestions] = useState<
@@ -450,7 +456,14 @@ export const ManageFoldersModal: React.FC = () => {
     setEmmetError(null);
     setParentId(defaultParentId ?? '');
     setAssignOnCreate(selectedIds.length > 0 && emmetOpen);
-    setAiSuggestions([]);
+    const cacheKey =
+      selectedIds.length === 1 && selectedDetail
+        ? `${selectedDetail.id}:${selectedDetail.modified_at}`
+        : null;
+    const cachedFolders = cacheKey
+      ? useVaultStore.getState().aiFolderSuggestionsCache[cacheKey]
+      : undefined;
+    setAiSuggestions(cachedFolders ?? []);
     const topIds = new Set(folders.map((f) => f.id));
     setExpandedManage(topIds);
     setExpandedCreate(topIds);
@@ -525,6 +538,13 @@ export const ManageFoldersModal: React.FC = () => {
     try {
       const res = await aiSuggestFolders(selectedIds[0]);
       setAiSuggestions(res);
+      const cacheKey =
+        selectedIds.length === 1 && selectedDetail
+          ? `${selectedDetail.id}:${selectedDetail.modified_at}`
+          : null;
+      if (cacheKey) {
+        useVaultStore.getState().setAiFolderSuggestionsCache(cacheKey, res);
+      }
     } finally {
       setAiSuggestBusy(false);
     }
@@ -724,12 +744,12 @@ export const ManageFoldersModal: React.FC = () => {
                   />
                 </div>
                 <PraxisSegmented<'with_children' | 'direct'>
-                  ariaLabel="Folder asset count mode"
+                  ariaLabel="Folder counter mode"
                   value={countMode}
                   onChange={setCountMode}
                   options={[
-                    { value: 'with_children', label: 'Incl. children' },
-                    { value: 'direct', label: 'Direct' },
+                    { value: 'direct', label: 'Folders only' },
+                    { value: 'with_children', label: 'Assets' },
                   ]}
                 />
               </div>
@@ -836,23 +856,26 @@ export const ManageFoldersModal: React.FC = () => {
                       Run Suggest for AI folder recommendations.
                     </PraxisText>
                   ) : (
-                    aiSuggestions
-                      .filter((s) => s.folder_id)
-                      .map((s) => (
-                        <button
-                          key={s.folder_id}
-                          type="button"
-                          onClick={() => {
-                            if (s.folder_id) {
-                              setSelectedFolderSet((prev) => new Set(prev).add(s.folder_id!));
-                            }
-                          }}
-                          {...stylex.props(styles.chip)}
-                        >
-                          <Folder size={10} />
-                          <span>{s.name}</span>
-                        </button>
-                      ))
+                    aiSuggestions.map((s, idx) => (
+                      <button
+                        key={s.folder_id ?? `new-${s.name}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          if (s.folder_id) {
+                            setSelectedFolderSet((prev) => new Set(prev).add(s.folder_id!));
+                          } else {
+                            setExpr((prev) => (prev.trim() ? `${prev.trim()}+${s.name}` : s.name));
+                            setTab('create');
+                            setAssignOnCreate(true);
+                          }
+                        }}
+                        {...stylex.props(styles.chip)}
+                        title={s.folder_id ? 'Existing folder' : 'New folder (opens Create tab)'}
+                      >
+                        <Folder size={10} />
+                        <span>{s.folder_id ? s.name : `+ ${s.name}`}</span>
+                      </button>
+                    ))
                   )}
                 </div>
               </div>

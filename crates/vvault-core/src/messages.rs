@@ -656,6 +656,18 @@ pub enum SemanticAction {
         #[serde(default)]
         include_visual_hashes: Option<bool>,
     },
+    GlobalReindex {
+        #[serde(default)]
+        force: Option<bool>,
+        #[serde(default)]
+        include_visual_hashes: Option<bool>,
+        #[serde(default)]
+        clear_cloud_ai: Option<bool>,
+    },
+    RetryFailed {
+        #[serde(default)]
+        stage: Option<String>,
+    },
     ClearIndex {
         #[serde(default)]
         include_visual_hashes: Option<bool>,
@@ -733,6 +745,12 @@ pub enum SemanticQuery {
         #[serde(default)]
         limit: Option<u32>,
     },
+    StageFailedItems {
+        #[serde(default)]
+        stage: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
     NextBatch {
         #[serde(default)]
         batch_size: Option<u32>,
@@ -799,6 +817,8 @@ pub struct SearchWindowParams {
     pub has_links: Option<String>,
     #[serde(default)]
     pub has_comments: Option<String>,
+    #[serde(default)]
+    pub has_relations: Option<String>,
     #[serde(default)]
     pub special_view: Option<String>,
     #[serde(default)]
@@ -1205,6 +1225,8 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("semantic.model_status", OpKind::Query, "Return installed local ONNX model packs, disk size, and indexing state", serde_json::json!({"type":"object"})),
         spec("semantic.download_progress", OpKind::Query, "Return live download progress bytes and current file for local ONNX packs", serde_json::json!({"type":"object"})),
         spec("semantic.failed_items", OpKind::Query, "Return failed semantic index items with error details for logging", serde_json::json!({"type":"object"})),
+        spec("semantic.stage_failed_items", OpKind::Query, "Return failed items with exact error details for one or all asset brain stages", serde_json::json!({"type":"object"})),
+        spec("semantic.retry_failed", OpKind::Message, "Reset failed items for one or all asset brain stages back to pending and wake background workers", serde_json::json!({"type":"object"})),
         spec("semantic.enqueue_dirty", OpKind::Message, "Queue new or modified entries for batch semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.next_batch", OpKind::Query, "Fetch the next read-only batch (default 32) of pending entries for semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.ack_batch", OpKind::Message, "Acknowledge indexed or failed items in the semantic queue", serde_json::json!({"type":"object","required":["items"]})),
@@ -1213,6 +1235,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("semantic.index_start", OpKind::Message, "Enqueue dirty entries and start local semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.index_pause", OpKind::Message, "Pause active local semantic indexing", serde_json::json!({"type":"object"})),
         spec("semantic.reindex_all", OpKind::Message, "Clear old semantic vectors and rebuild index from scratch without touching user vault data", serde_json::json!({"type":"object"})),
+        spec("semantic.global_reindex", OpKind::Message, "Run unified background reindex across thumbnails, OKLab palettes, OCR, visual hashes, and semantic vectors (force=true rebuilds from scratch)", serde_json::json!({"type":"object"})),
         spec("semantic.clear_index", OpKind::Message, "Delete semantic index data without touching tags, folders, notes, or files", serde_json::json!({"type":"object"})),
         spec("semantic.store_embeddings", OpKind::Message, "Encode float embeddings into RaBitQ 4-bit-plane codes + int8 vectors in SQLite", serde_json::json!({"type":"object","required":["model_id","items"]})),
         spec("entry.get_details_batch", OpKind::Query, "Fetch detailed metadata for multiple entries in one query", serde_json::json!({"type":"object","required":["entry_ids"]})),
@@ -1255,7 +1278,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("shadow", "check_volume" | "reconcile_queue")
         | ("eagle", "inspect" | "cleanup_audit")
         | ("smart_folder", "list")
-        | ("semantic", "queue_status" | "model_status" | "download_progress" | "failed_items" | "next_batch") => Some(serde_json::json!({
+        | ("semantic", "queue_status" | "model_status" | "download_progress" | "failed_items" | "stage_failed_items" | "next_batch") => Some(serde_json::json!({
             "domain": domain,
             "query": { "op": action, "params": params_obj }
         })),

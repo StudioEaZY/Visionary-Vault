@@ -1,5 +1,5 @@
 /* ============================================================================
- * Visionary Vault — Praxis Design System × AWE v2 Bridge
+ * Visionary Vault - Praxis Design System x AWE v2 Bridge
  * Maps AWE's `--awe-*` token contract onto Praxis platform tokens and gives the
  * AppFrame, workspace canvas, and docked `.awe-panel` containers authentic
  * Praxis specular gradients and calibrated SVG fractalNoise grain.
@@ -288,15 +288,36 @@ body,
 .awe-tab {
   min-width: 0;
   max-width: 210px;
-  border-radius: var(--praxis-radius-control, 6px) var(--praxis-radius-control, 6px) 0 0;
+  border-radius: 0;
+  border-right: 1px solid var(--praxis-border-subtle, rgba(255, 255, 255, 0.08));
   color: var(--praxis-text-secondary, #9ea8b8);
+  cursor: grab;
+  gap: 6px;
+}
+
+.awe-tab:active {
+  cursor: grabbing;
 }
 
 .awe-tab[aria-selected='true'] {
-  background-color: var(--praxis-surface-panel, rgba(28, 31, 38, 0.78));
-  border-color: var(--praxis-border-subtle, rgba(255, 255, 255, 0.11));
+  background-color: var(--praxis-surface-panel, rgba(28, 31, 38, 0.88));
+  border-color: var(--praxis-border-subtle, rgba(255, 255, 255, 0.14));
   color: var(--praxis-text-primary, #f0f3f8);
   box-shadow: inset 0 2px 0 var(--praxis-accent-primary, #479ef5);
+}
+
+.awe-tab-float {
+  flex-shrink: 0;
+  opacity: 0.55;
+  font-size: 10px;
+  line-height: 1;
+  padding: 1px 3px;
+  cursor: pointer;
+}
+
+.awe-tab-float:hover {
+  opacity: 1;
+  color: var(--praxis-accent-primary, #479ef5);
 }
 
 .awe-tab-close {

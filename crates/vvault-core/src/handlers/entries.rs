@@ -895,7 +895,7 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 let palette = if let Some(thumb) =
                     crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key)
                 {
-                    image::open(&thumb)
+                    crate::media::open_image_sniffed(&thumb)
                         .ok()
                         .map(|img| {
                             let rgba = img.to_rgba8();
@@ -1000,6 +1000,12 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                     serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok()
                 })
                 .map(|c| c.ocr_engine);
+            let paddle_installed = crate::ocr::PaddleOcrOnnxEngine {
+                model_dir: crate::handlers::semantic::pack_dir(
+                    crate::handlers::semantic::PADDLE_OCR_PACK_ID,
+                ),
+            }
+            .is_installed();
             let engine_choice: String = vault
                 .reader
                 .query_row(
@@ -1010,7 +1016,13 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 .ok()
                 .and_then(|raw| serde_json::from_str::<String>(&raw).ok())
                 .or(dev_engine)
-                .unwrap_or_else(|| "winrt".to_string());
+                .unwrap_or_else(|| {
+                    if paddle_installed {
+                        "paddleocr-onnx".to_string()
+                    } else {
+                        "winrt".to_string()
+                    }
+                });
             let paddle_engine = crate::ocr::PaddleOcrOnnxEngine {
                 model_dir: crate::handlers::semantic::pack_dir(
                     crate::handlers::semantic::PADDLE_OCR_PACK_ID,
@@ -1124,12 +1136,12 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
         EntryQuery::GetDetail { entry_id } => fetch_single_detail(vault, entry_id),
         EntryQuery::GetDetailsBatch { entry_ids } => {
             let mut out = Vec::with_capacity(entry_ids.len());
-            for eid in entry_ids.into_iter().take(200) {
+            for eid in entry_ids.into_iter().take(500) {
                 if let Ok(d) = fetch_single_detail(vault, eid) {
                     out.push(d);
                 }
             }
-            Ok(Value::Array(out))
+            Ok(json!({ "details": out }))
         }
         EntryQuery::GetBatchCards { entry_ids } => {
             if entry_ids.is_empty() {

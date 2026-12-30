@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -36,6 +36,40 @@ static THUMB_GEN_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
 static THUMB_IN_FLIGHT: OnceLock<Mutex<std::collections::HashSet<i64>>> = OnceLock::new();
 static ASSET_POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
 static ROOTS_REVISION: AtomicU64 = AtomicU64::new(0);
+static WATCHER_WAKE: OnceLock<Arc<(Mutex<u64>, Condvar)>> = OnceLock::new();
+static WATCHDOG_WAKE: OnceLock<Arc<(Mutex<bool>, Condvar)>> = OnceLock::new();
+
+fn watcher_wake() -> Arc<(Mutex<u64>, Condvar)> {
+    Arc::clone(WATCHER_WAKE.get_or_init(|| Arc::new((Mutex::new(0), Condvar::new()))))
+}
+
+fn notify_watcher_wake() {
+    let w = watcher_wake();
+    if let Ok(mut seq) = w.0.lock() {
+        *seq = seq.wrapping_add(1);
+        w.1.notify_all();
+    };
+}
+
+fn watchdog_wake() -> Arc<(Mutex<bool>, Condvar)> {
+    Arc::clone(WATCHDOG_WAKE.get_or_init(|| Arc::new((Mutex::new(false), Condvar::new()))))
+}
+
+fn notify_watchdog_active(active: bool) {
+    let w = watchdog_wake();
+    if let Ok(mut flag) = w.0.lock() {
+        *flag = active;
+        if active {
+            w.1.notify_all();
+        }
+    };
+}
+
+fn default_io_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 4))
+        .unwrap_or(4)
+}
 const MAX_BUFFERED_ASSET_BYTES: u64 = 8 * 1024 * 1024;
 
 fn crash_logs_dir() -> PathBuf {
@@ -144,7 +178,7 @@ fn format_panic_payload(payload: &(dyn std::any::Any + Send)) -> String {
 fn thumb_serve_pool() -> &'static rayon::ThreadPool {
     THUMB_SERVE_POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
-            .num_threads(8)
+            .num_threads(default_io_threads())
             .thread_name(|i| format!("vvault-thumb-srv-{i}"))
             .build()
             .expect("thumb serve pool")
@@ -168,7 +202,7 @@ fn thumb_in_flight() -> &'static Mutex<std::collections::HashSet<i64>> {
 fn asset_pool() -> &'static rayon::ThreadPool {
     ASSET_POOL.get_or_init(|| {
         rayon::ThreadPoolBuilder::new()
-            .num_threads(8)
+            .num_threads(default_io_threads())
             .thread_name(|i| format!("vvault-asset-{i}"))
             .build()
             .expect("asset pool")
@@ -206,7 +240,8 @@ impl ReadPool {
     }
 
     fn checkin(&mut self, vdir: &Path, db: VaultDb) {
-        if self.vault_dir.as_deref() == Some(vdir) && self.conns.len() < 8 {
+        if self.vault_dir.as_deref() == Some(vdir) && self.conns.len() < 2 {
+            let _ = db.reader.execute_batch("PRAGMA shrink_memory;");
             self.conns.push(db);
         }
     }
@@ -438,6 +473,7 @@ async fn vvault_dispatch(
             .lock()
             .map_err(|_| "dispatcher mutex poisoned".to_string())?;
         lock_since.store(now_epoch_ms(), Ordering::Relaxed);
+        notify_watchdog_active(true);
         let parsed = parse_dot_op(&op, params.unwrap_or(Value::Null)).map_err(|e| e.to_string());
         let res = match parsed {
             Ok(ParsedOp::Message(msg)) => {
@@ -452,6 +488,8 @@ async fn vvault_dispatch(
                             if let Ok(mut rp) = read_pool.lock() {
                                 rp.clear(next_dir.clone());
                             }
+                            notify_watcher_wake();
+                            vvault_core::idle_scheduler::mark_heavy_queue_dirty();
                             if matches!(op.as_str(), "vault.open" | "vault.create" | "vvault.vault.open" | "vvault.vault.create") {
                                 save_last_vault_dir(next_dir.as_deref());
                             }
@@ -461,6 +499,8 @@ async fn vvault_dispatch(
                             "root.add" | "root.remove" | "vvault.root.add" | "vvault.root.remove"
                         ) {
                             ROOTS_REVISION.fetch_add(1, Ordering::Relaxed);
+                            notify_watcher_wake();
+                            vvault_core::idle_scheduler::mark_heavy_queue_dirty();
                         }
                         processed_messages.store(guard.processed_messages(), Ordering::Relaxed);
                         serde_json::to_value(outcome).map_err(|e| e.to_string())
@@ -472,6 +512,7 @@ async fn vvault_dispatch(
             Err(e) => Err(e),
         };
         lock_since.store(0, Ordering::Relaxed);
+        notify_watchdog_active(false);
         let elapsed = t0.elapsed().as_millis();
         if elapsed > 250 {
             log_perf_event("slow_dispatch", &op, elapsed);
@@ -1692,23 +1733,34 @@ pub fn run() {
         }
     }
 
-    // Lightweight watchdog: logs to perf.log if Dispatcher mutex stays held > 5s.
+    // Event-driven watchdog: parks indefinitely when idle (0 wakeups/sec),
+    // only polling every 2s while Mutex<Dispatcher> is actively held.
     {
         let watch_since = Arc::clone(&dispatcher_lock_since);
+        let wd_wake = watchdog_wake();
         std::thread::spawn(move || {
             let mut last_logged = 0u64;
             loop {
-                std::thread::sleep(Duration::from_secs(2));
                 let since = watch_since.load(Ordering::Relaxed);
-                if since > 0 && since != last_logged {
-                    let held = now_epoch_ms().saturating_sub(since);
+                if since == 0 {
+                    if let Ok(guard) = wd_wake.0.lock() {
+                        if !*guard && watch_since.load(Ordering::Relaxed) == 0 {
+                            drop(wd_wake.1.wait(guard));
+                        }
+                    }
+                    continue;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+                let cur = watch_since.load(Ordering::Relaxed);
+                if cur > 0 && cur != last_logged {
+                    let held = now_epoch_ms().saturating_sub(cur);
                     if held > 5000 {
                         log_perf_event(
                             "dispatcher_stall",
                             "Mutex<Dispatcher> held longer than 5s",
                             held as u128,
                         );
-                        last_logged = since;
+                        last_logged = cur;
                     }
                 }
             }
@@ -1763,6 +1815,7 @@ pub fn run() {
             if let Ok(mut slot) = idle_handle_slot.lock() {
                 *slot = Some(app_handle.clone());
             }
+            let w_wake = watcher_wake();
             std::thread::spawn(move || {
                 let mut watched_dir: Option<PathBuf> = None;
                 let mut watched_roots_rev: u64 = ROOTS_REVISION.load(Ordering::Relaxed);
@@ -1771,9 +1824,9 @@ pub fn run() {
                     std::collections::HashSet::new();
                 let mut last_event_at: Option<Instant> = None;
                 let mut last_emit_at = Instant::now() - Duration::from_secs(2);
+                let mut last_wake_seq = w_wake.0.lock().map(|g| *g).unwrap_or(0);
 
                 loop {
-                    std::thread::sleep(Duration::from_millis(350));
                     let cur_dir = watcher_vdir.read().ok().and_then(|g| g.clone());
                     let cur_rev = ROOTS_REVISION.load(Ordering::Relaxed);
                     if cur_dir != watched_dir || cur_rev != watched_roots_rev {
@@ -1812,7 +1865,7 @@ pub fn run() {
                                     }
                                 }
                                 if !dedup.is_empty() {
-                                    watcher = VaultWatcher::start(&dedup).ok();
+                                    watcher = VaultWatcher::start_with_wake(&dedup, Some(Arc::clone(&w_wake))).ok();
                                 }
                             }
                         }
@@ -1832,48 +1885,66 @@ pub fn run() {
                         .unwrap_or(false);
                     if quiet && !dirty_roots.is_empty() {
                         let scan_busy = watcher_scan.lock().map(|g| g.running).unwrap_or(true);
-                        if scan_busy {
-                            continue;
-                        }
-                        if let Some(ref dir) = watched_dir {
-                            let batch: Vec<i64> = dirty_roots.drain().collect();
-                            last_event_at = None;
-                            if let Ok(mut bg_db) = VaultDb::open(dir) {
-                                let mut changed = false;
-                                for rid in batch {
-                                    if let Ok((out, _)) =
-                                        scan_roots_with_progress(&mut bg_db, Some(rid), None)
-                                    {
-                                        let ins = out
-                                            .get("inserted")
-                                            .and_then(Value::as_u64)
-                                            .unwrap_or(0);
-                                        let upd = out
-                                            .get("updated")
-                                            .and_then(Value::as_u64)
-                                            .unwrap_or(0);
-                                        let rel = out
-                                            .get("relinked")
-                                            .and_then(Value::as_u64)
-                                            .unwrap_or(0);
-                                        let mis = out
-                                            .get("missing")
-                                            .and_then(Value::as_u64)
-                                            .unwrap_or(0);
-                                        if ins + upd + rel + mis > 0 {
-                                            changed = true;
+                        if !scan_busy {
+                            if let Some(ref dir) = watched_dir {
+                                let batch: Vec<i64> = dirty_roots.drain().collect();
+                                last_event_at = None;
+                                if let Ok(mut bg_db) = VaultDb::open(dir) {
+                                    let mut changed = false;
+                                    for rid in batch {
+                                        if let Ok((out, _)) =
+                                            scan_roots_with_progress(&mut bg_db, Some(rid), None)
+                                        {
+                                            let ins = out
+                                                .get("inserted")
+                                                .and_then(Value::as_u64)
+                                                .unwrap_or(0);
+                                            let upd = out
+                                                .get("updated")
+                                                .and_then(Value::as_u64)
+                                                .unwrap_or(0);
+                                            let rel = out
+                                                .get("relinked")
+                                                .and_then(Value::as_u64)
+                                                .unwrap_or(0);
+                                            let mis = out
+                                                .get("missing")
+                                                .and_then(Value::as_u64)
+                                                .unwrap_or(0);
+                                            if ins + upd + rel + mis > 0 {
+                                                changed = true;
+                                            }
                                         }
                                     }
-                                }
-                                if changed && last_emit_at.elapsed() >= Duration::from_millis(500) {
-                                    last_emit_at = Instant::now();
-                                    let _ = app_handle.emit(
-                                        "vvault://fs-sync",
-                                        json!({ "changed": true }),
-                                    );
+                                    if changed && last_emit_at.elapsed() >= Duration::from_millis(500) {
+                                        last_emit_at = Instant::now();
+                                        vvault_core::idle_scheduler::mark_enrichment_dirty();
+                                        let _ = app_handle.emit(
+                                            "vvault://fs-sync",
+                                            json!({ "changed": true }),
+                                        );
+                                    }
                                 }
                             }
                         }
+                    }
+
+                    // Block with 0 idle CPU wakeups until notify, vault switch, or root change fires.
+                    if let Ok(mut guard) = w_wake.0.lock() {
+                        if *guard == last_wake_seq {
+                            guard = if dirty_roots.is_empty() {
+                                match w_wake.1.wait(guard) {
+                                    Ok(g) => g,
+                                    Err(e) => e.into_inner(),
+                                }
+                            } else {
+                                match w_wake.1.wait_timeout(guard, Duration::from_millis(350)) {
+                                    Ok((g, _)) => g,
+                                    Err(e) => e.into_inner().0,
+                                }
+                            };
+                        }
+                        last_wake_seq = *guard;
                     }
                 }
             });

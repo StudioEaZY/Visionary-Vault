@@ -143,24 +143,62 @@ export const SalvageEctoplasm: React.FC<SalvageEctoplasmProps> = ({ colors }) =>
     const uColor1 = gl.getUniformLocation(program, 'uColor1');
     const uColor2 = gl.getUniformLocation(program, 'uColor2');
     const activeColors = colors.length >= 2 ? colors : [...colors, '#10b981', '#3b82f6'].slice(0, 2);
+    const c1 = hexToRgb(activeColors[0]) ?? { r: 0, g: 255, b: 200 };
+    const c2 = hexToRgb(activeColors[1]) ?? { r: 0, g: 100, b: 255 };
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let windowFocused = document.hasFocus();
     let raf = 0;
-    const render = () => {
+    const isActive = () =>
+      document.visibilityState === 'visible' && windowFocused && !reducedMotion.matches;
+    const drawFrame = () => {
       gl.viewport(0, 0, canvas.width, canvas.height);
       const elapsed = (Date.now() - startTimeRef.current) * 0.001;
       const progress = Math.min(elapsed / 4.0, 1.0);
-      const c1 = hexToRgb(activeColors[0]) ?? { r: 0, g: 255, b: 200 };
-      const c2 = hexToRgb(activeColors[1]) ?? { r: 0, g: 100, b: 255 };
       gl.uniform1f(uTime, elapsed);
       gl.uniform1f(uProgress, progress);
       gl.uniform2f(uResolution, canvas.width, canvas.height);
       gl.uniform3f(uColor1, c1.r / 255, c1.g / 255, c1.b / 255);
       gl.uniform3f(uColor2, c2.r / 255, c2.g / 255, c2.b / 255);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+    };
+    let lastDraw = 0;
+    const render = (now: number) => {
+      raf = 0;
+      if (!isActive()) return;
+      if (now - lastDraw >= 33) {
+        lastDraw = now;
+        drawFrame();
+      }
       raf = requestAnimationFrame(render);
     };
-    render();
+    const syncLoop = () => {
+      if (isActive()) {
+        if (!raf) raf = requestAnimationFrame(render);
+      } else if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    const onFocus = () => {
+      windowFocused = true;
+      syncLoop();
+    };
+    const onBlur = () => {
+      windowFocused = false;
+      syncLoop();
+    };
+    document.addEventListener('visibilitychange', syncLoop);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    reducedMotion.addEventListener?.('change', syncLoop);
+    drawFrame();
+    if (isActive()) raf = requestAnimationFrame(render);
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', syncLoop);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+      reducedMotion.removeEventListener?.('change', syncLoop);
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);
       gl.deleteShader(vertex);

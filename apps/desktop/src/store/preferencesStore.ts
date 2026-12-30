@@ -201,7 +201,7 @@ const STORAGE_KEY = 'vvault.appPreferences.v1';
 const DEFAULT_APP_PREFERENCES: AppPreferences = {
   pasteBehavior: 'default',
   dropPolicy: 'smart',
-  confirmDeletions: false,
+  confirmDeletions: true,
   trashDefaultPolicy: '14d',
   density: 'comfortable',
   popupAlpha: 0.96,

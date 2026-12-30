@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS entries (
 );
 
 CREATE INDEX IF NOT EXISTS idx_entries_active_mod ON entries(deletion_date, modified_at DESC, id);
+CREATE INDEX IF NOT EXISTS idx_entries_active_created ON entries(deletion_date, created_at DESC, id);
+CREATE INDEX IF NOT EXISTS idx_entries_active_title ON entries(deletion_date, title COLLATE NOCASE, id);
+CREATE INDEX IF NOT EXISTS idx_entries_active_size ON entries(deletion_date, size_bytes DESC, id);
 CREATE INDEX IF NOT EXISTS idx_entries_active_ext ON entries(deletion_date, ext);
 CREATE INDEX IF NOT EXISTS idx_entries_hash ON entries(quick_hash_blake3, size_bytes);
 CREATE INDEX IF NOT EXISTS idx_entries_root_status ON entries(root_id, link_status);
@@ -194,6 +197,8 @@ CREATE TABLE IF NOT EXISTS entry_palettes (
     b_ok REAL NOT NULL,
     PRIMARY KEY (entry_id, rank)
 );
+
+CREATE INDEX IF NOT EXISTS idx_entry_palettes_oklab ON entry_palettes(l, a, b_ok, entry_id);
 
 CREATE TABLE IF NOT EXISTS entry_comments (
     id TEXT PRIMARY KEY,
@@ -358,3 +363,15 @@ CREATE TABLE IF NOT EXISTS entry_ai_knowledge (
     confidence REAL NOT NULL DEFAULT 0.0,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS asset_pipeline_state (
+    entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    source_sig TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (entry_id, stage)
+);
+CREATE INDEX IF NOT EXISTS idx_pipeline_stage_status ON asset_pipeline_state(stage, status, entry_id);

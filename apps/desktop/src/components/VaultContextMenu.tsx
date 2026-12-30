@@ -24,7 +24,7 @@ export type VaultMenuItem =
       disabled?: boolean;
       danger?: boolean;
       checked?: boolean;
-      onClick?: () => void;
+      onClick?: (event?: React.MouseEvent<HTMLElement>) => void;
       subitems?: VaultMenuItem[];
     };
 
@@ -324,9 +324,9 @@ export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
           type="button"
           disabled={it.disabled}
           onMouseEnter={(e) => handleEnterItem(it, e.currentTarget)}
-          onClick={() => {
+          onClick={(event) => {
             if (it.disabled || hasSub) return;
-            it.onClick?.();
+            it.onClick?.(event);
             onClose();
           }}
           {...stylex.props(
@@ -465,9 +465,9 @@ export const VaultContextMenu: React.FC<VaultContextMenuProps> = ({
                 key={sub.id}
                 type="button"
                 disabled={sub.disabled}
-                onClick={() => {
+                onClick={(event) => {
                   if (sub.disabled) return;
-                  sub.onClick?.();
+                  sub.onClick?.(event);
                   onClose();
                 }}
                 {...stylex.props(

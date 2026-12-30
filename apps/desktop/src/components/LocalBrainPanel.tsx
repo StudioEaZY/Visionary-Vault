@@ -68,6 +68,31 @@ interface SemanticModelStatusDto {
     failed: number;
     total_embeddings: number;
   };
+  pipeline?: {
+    total_entries: number;
+    missing_entries: number;
+    palettes_done: number;
+    ocr_scanned: number;
+    ocr_with_text: number;
+    visual_hashes_done: number;
+    cloud_ai_done: number;
+    heavy_thumbs_pending: number;
+    heavy_thumbs_failed: number;
+  };
+  pipeline_stages?: {
+    paused: boolean;
+    cloud_vision_mode: 'manual' | 'automatic';
+    total_active: number;
+    stages: Array<{
+      stage: string;
+      label: string;
+      total: number;
+      ready: number;
+      pending: number;
+      failed: number;
+      skipped: number;
+    }>;
+  };
   ram_preset: string;
   ocr_engine: string;
 }
@@ -124,7 +149,12 @@ function formatBytes(bytes: number): string {
   return `${mb.toFixed(1)} MB`;
 }
 
-export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
+export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'models' | 'handoff' }> = ({
+  active,
+  section = 'all',
+}) => {
+  const showModels = section === 'all' || section === 'models';
+  const showHandoff = section === 'all' || section === 'handoff';
   const vaultOpen = useVaultStore((s) => Boolean(s.stats?.vault_open));
   const vaultKind = useVaultStore((s) => s.vaultInfo?.vault_kind ?? 'standard');
   const addToast = useVaultStore((s) => s.addToast);
@@ -154,6 +184,11 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
   >([]);
   const [ramPreset, setRamPreset] = useState<RamPreset>('balanced_8gb');
   const [ocrEngine, setOcrEngine] = useState<OcrEngineId>('winrt');
+  const [cloudMode, setCloudMode] = useState<'manual' | 'automatic'>('manual');
+  const [cloudFailedItems, setCloudFailedItems] = useState<
+    Array<{ entry_id: number; title: string | null; filename?: string | null; last_error: string | null; attempts: number }>
+  >([]);
+  const [cloudFailedOpen, setCloudFailedOpen] = useState(false);
   const [dlProgress, setDlProgress] = useState<{
     active: boolean;
     current_file: string;
@@ -219,16 +254,42 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
       if (res.ocr_engine === 'winrt' || res.ocr_engine === 'paddleocr-onnx') {
         setOcrEngine(res.ocr_engine);
       }
+      if (res.pipeline_stages?.cloud_vision_mode === 'automatic' || res.pipeline_stages?.cloud_vision_mode === 'manual') {
+        setCloudMode(res.pipeline_stages.cloud_vision_mode);
+      }
     } catch {
       // ignore if vault closed or offline web preview
     }
   }, [vaultOpen]);
 
   useEffect(() => {
-    if (active && vaultOpen) {
-      void refresh();
-    }
+    if (!active || !vaultOpen) return;
+    void refresh();
   }, [active, vaultOpen, refresh]);
+
+  // Realtime polling only while active and work is pending/running (zero idle cost).
+  useEffect(() => {
+    if (!active || !vaultOpen) return;
+    const isRunning = Boolean(status?.index_state.running && !status?.index_state.paused);
+    const hasPendingWork =
+      (status?.pipeline?.heavy_thumbs_pending ?? 0) > 0 ||
+      Boolean(status?.pipeline_stages?.stages.some((st) => st.pending > 0 && !status?.pipeline_stages?.paused));
+    if (!isRunning && !hasPendingWork && !busyPack && !cloudBusy) return;
+    const timer = window.setInterval(() => {
+      void refresh();
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [
+    active,
+    vaultOpen,
+    status?.index_state.running,
+    status?.index_state.paused,
+    status?.pipeline?.heavy_thumbs_pending,
+    status?.pipeline_stages,
+    busyPack,
+    cloudBusy,
+    refresh,
+  ]);
 
   const handleDownloadPack = async (packId: string) => {
     setBusyPack(packId);
@@ -496,6 +557,8 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
 
   return (
     <div {...stylex.props(styles.card)}>
+      {showModels && (
+      <>
       <div {...stylex.props(styles.rowBetween)}>
         <div {...stylex.props(styles.rowCompact)}>
           <Cpu size={14} />
@@ -503,8 +566,20 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
             Local Semantic Brain
           </PraxisText>
           <PraxisBadge
-            label={status?.installed ? 'Models Ready' : 'Zero-Download Mode'}
-            variant={status?.installed ? 'success' : 'neutral'}
+            label={
+              status?.index_state.running && !status.index_state.paused
+                ? 'Indexing...'
+                : status?.installed
+                  ? 'Models Ready'
+                  : 'Zero-Download Mode'
+            }
+            variant={
+              status?.index_state.running && !status.index_state.paused
+                ? 'info'
+                : status?.installed
+                  ? 'success'
+                  : 'neutral'
+            }
           />
         </div>
         <PraxisIconButton
@@ -517,9 +592,43 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
       </div>
 
       <PraxisText size="xs" color="secondary">
-        Optional local ONNX packs download on demand into your AppData folder, keeping the main
-        installer lean. The ephemeral worker exits after idle timeout so zero RAM lingers.
+        Optional local ONNX packs download on demand into AppData. The ephemeral worker exits after
+        idle timeout so zero RAM lingers.
       </PraxisText>
+
+      {status?.pipeline && status.pipeline.total_entries > 0 && (() => {
+        const total = Math.max(1, status.pipeline.total_entries);
+        const embPct = Math.min(100, Math.round((status.index_state.total_embeddings / total) * 100));
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <PraxisText size="xs" color="secondary">
+                Semantic progress: {status.index_state.total_embeddings} / {status.pipeline.total_entries} ({embPct}%)
+              </PraxisText>
+              <PraxisText size="xs" color="secondary">
+                Pending {status.index_state.pending} · Failed {status.index_state.failed}
+              </PraxisText>
+            </div>
+            <div
+              style={{
+                height: 6,
+                borderRadius: 999,
+                backgroundColor: praxisVars.surfaceElevated,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  height: '100%',
+                  width: `${embPct}%`,
+                  backgroundColor: praxisVars.accentPrimary,
+                  transition: 'width 200ms ease',
+                }}
+              />
+            </div>
+          </div>
+        );
+      })()}
 
       <div {...stylex.props(styles.rowBetween)}>
         <div {...stylex.props(styles.rowCompact)}>
@@ -696,21 +805,38 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
         </label>
       </div>
 
+      </>
+      )}
+
+      {showHandoff && (() => {
+        const cvStage = status?.pipeline_stages?.stages.find((st) => st.stage === 'cloud_vision');
+        const cvTotal = cvStage ? Math.max(0, cvStage.total - cvStage.skipped) : (status?.pipeline?.total_entries ?? 0);
+        const cvReady = cvStage?.ready ?? (status?.pipeline?.cloud_ai_done ?? 0);
+        const cvPending = cvStage?.pending ?? Math.max(0, cvTotal - cvReady);
+        const cvFailed = cvStage?.failed ?? 0;
+        const cvPct = cvTotal > 0 ? Math.min(100, Math.round((cvReady / cvTotal) * 100)) : 0;
+        return (
       <div
         style={{
           display: 'flex',
           flexDirection: 'column',
-          gap: 8,
-          padding: '9px 10px',
-          borderRadius: 8,
+          gap: 10,
+          padding: '11px 12px',
+          borderRadius: 9,
           border: `1px solid ${praxisVars.borderSubtle}`,
           backgroundColor: praxisVars.surfacePanel,
         }}
       >
         <div {...stylex.props(styles.rowBetween)}>
-          <PraxisText size="xs" weight="semibold">
-            Batch Vision Handoff (High-Signal Tiers)
-          </PraxisText>
+          <div {...stylex.props(styles.rowCompact)}>
+            <PraxisText size="xs" weight="semibold">
+              Batch Vision Handoff (High-Signal Tiers)
+            </PraxisText>
+            <PraxisBadge
+              label={cloudBusy ? 'Running' : cloudMode === 'automatic' ? 'Automatic' : 'Manual'}
+              variant={cloudBusy ? 'info' : cloudMode === 'automatic' ? 'warning' : 'neutral'}
+            />
+          </div>
           <div {...stylex.props(styles.rowCompact)}>
             {cloudEstimate?.route && (
               <PraxisBadge
@@ -734,12 +860,112 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
             />
           </div>
         </div>
+
+        {/* Centralized Asset Brain live status for cloud_vision */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <div {...stylex.props(styles.rowBetween)}>
+            <PraxisText size="xs" color="secondary" tabularNums>
+              Brain status: {cvReady} / {cvTotal} ready ({cvPct}%) · {cvPending} pending
+              {cvFailed > 0 ? ` · ${cvFailed} failed` : ''}
+            </PraxisText>
+            {cvFailed > 0 && (
+              <div {...stylex.props(styles.rowCompact)}>
+                <PraxisButton
+                  label={cloudFailedOpen ? 'Hide Failed' : `View ${cvFailed} Failed`}
+                  variant="ghost"
+                  onClick={() => {
+                    if (cloudFailedOpen) {
+                      setCloudFailedOpen(false);
+                      return;
+                    }
+                    void vaultTransport
+                      .query<{ items: typeof cloudFailedItems }>('semantic.stage_failed_items', {
+                        stage: 'cloud_vision',
+                        limit: 50,
+                      })
+                      .then((res) => {
+                        setCloudFailedItems(res.items ?? []);
+                        setCloudFailedOpen(true);
+                      })
+                      .catch((err) => addToast(String(err), 'error'));
+                  }}
+                />
+                <PraxisButton
+                  label="Retry Failed"
+                  variant="ghost"
+                  onClick={() => {
+                    void vaultTransport
+                      .dispatch<{ retried_count?: number }>('semantic.retry_failed', { stage: 'cloud_vision' })
+                      .then((res) => addToast(`Queued ${res.payload.retried_count ?? 0} failed Vision item(s)`, 'info'))
+                      .catch((err) => addToast(String(err), 'error'));
+                  }}
+                />
+              </div>
+            )}
+          </div>
+          <div style={{ height: 6, borderRadius: 999, backgroundColor: praxisVars.surfaceElevated, overflow: 'hidden' }}>
+            <div
+              style={{
+                height: '100%',
+                width: `${cvPct}%`,
+                backgroundColor: cvFailed > 0 ? '#d97706' : praxisVars.accentPrimary,
+                transition: 'width 200ms ease',
+              }}
+            />
+          </div>
+        </div>
+
+        <div {...stylex.props(styles.rowBetween)}>
+          <PraxisText size="xs" color="secondary">
+            Execution Mode (tokens spent only on pending files when Automatic)
+          </PraxisText>
+          <PraxisSegmented<'manual' | 'automatic'>
+            ariaLabel="Batch Vision Handoff mode"
+            value={cloudMode}
+            onChange={(mode) => {
+              setCloudMode(mode);
+              void handleSaveSetting('cloud_vision_mode', mode);
+              addToast(
+                mode === 'automatic'
+                  ? 'Vision Handoff set to Automatic (only new/modified pending items use tokens)'
+                  : 'Vision Handoff set to Manual',
+                'info',
+              );
+            }}
+            options={[
+              { value: 'manual', label: 'Manual (Default)' },
+              { value: 'automatic', label: 'Automatic' },
+            ]}
+          />
+        </div>
+
         <PraxisText size="xs" color="secondary">
           Packs cached thumbnails into 1024x1024 contact sheets using your configured Vision route.
-          Detailed 2x2 is the default for sharper text/UI reading; Fast 4x4 and Deep 1x1 are
-          available. Already-enriched files are skipped until modified, cleared, or explicitly
-          upgraded from a lower tier.
+          Ready entries are tracked by file version in the Asset Brain and never re-sent unless
+          modified, cleared, or explicitly upgraded from a lower tier.
         </PraxisText>
+
+        {cloudFailedOpen && cloudFailedItems.length > 0 && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+              padding: 8,
+              borderRadius: 7,
+              border: `1px solid ${praxisVars.borderSubtle}`,
+              backgroundColor: praxisVars.surfaceInset,
+              maxHeight: 140,
+              overflowY: 'auto',
+            }}
+          >
+            {cloudFailedItems.map((it) => (
+              <PraxisText key={it.entry_id} type="code" size="xs" color="secondary">
+                #{it.entry_id} {it.title ?? it.filename ?? 'Untitled'} ({it.attempts}x): {it.last_error ?? 'unknown error'}
+              </PraxisText>
+            ))}
+          </div>
+        )}
         <PraxisSegmented<VisionTier>
           ariaLabel="Vision enrichment detail tier"
           value={cloudTier}
@@ -912,8 +1138,10 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
           </div>
         )}
       </div>
+        );
+      })()}
 
-      {vaultKind === 'gallery' && hygieneConflicts.length > 0 && (
+      {showModels && vaultKind === 'gallery' && hygieneConflicts.length > 0 && (
         <div
           style={{
             display: 'flex',
@@ -957,7 +1185,7 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
         </div>
       )}
 
-      {failedOpen && failedItems && (
+      {showModels && failedOpen && failedItems && (
         <div
           style={{
             display: 'flex',
@@ -995,12 +1223,12 @@ export const LocalBrainPanel: React.FC<{ active: boolean }> = ({ active }) => {
         </div>
       )}
 
-      {status?.models_dir && (
+      {showModels && status?.models_dir && (
         <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
           Models: {status.models_dir}
         </PraxisText>
       )}
-      {activeVaultDir && (
+      {showModels && activeVaultDir && (
         <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
           Index DB: {activeVaultDir}\vault.sqlite
         </PraxisText>

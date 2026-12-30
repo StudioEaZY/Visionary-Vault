@@ -38,6 +38,7 @@ const styles = stylex.create({
     borderStyle: 'solid',
     borderColor: praxisVars.borderSubtle,
     overflow: 'hidden',
+    contain: 'layout style',
     cursor: 'pointer',
     userSelect: 'none',
     transitionProperty: 'border-color, box-shadow',
@@ -959,6 +960,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               src={assetUrl}
               alt={card.title}
               decoding="async"
+              loading="lazy"
               draggable={false}
               {...imageSx}
             />

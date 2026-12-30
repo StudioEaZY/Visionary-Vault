@@ -465,8 +465,34 @@ export const PrivacySettingsPanel: React.FC = () => {
             <pre {...stylex.props(styles.payload)}>{preview}</pre>
           </div>
         )}
+        <div {...stylex.props(sharedStyles.rowWrap)}>
+          <PraxisButton
+            label="View privacy.rs on GitHub"
+            variant="ghost"
+            onClick={() =>
+              window.open(
+                'https://github.com/StudioEaZY/Visionary-Vault/blob/main/crates/vvault-core/src/privacy.rs',
+                '_blank',
+                'noopener,noreferrer',
+              )
+            }
+          />
+          <PraxisButton
+            label="Copy AI verification prompt"
+            variant="ghost"
+            icon={<Copy size={12} />}
+            onClick={() => {
+              const snippet = preview ?? '(Click "Capture summary" above to preview the exact JSON payload.)';
+              const prompt = `Audit Visionary Vault's anonymous summary privacy implementation in crates/vvault-core/src/privacy.rs (https://github.com/StudioEaZY/Visionary-Vault/blob/main/crates/vvault-core/src/privacy.rs). Confirm whether any network request happens without explicit user consent and verify this exact JSON payload contains zero personal paths, filenames, queries, or identifiers:\n\n${snippet}`;
+              void navigator.clipboard.writeText(prompt).then(
+                () => addToast('Copied AI verification prompt', 'success'),
+                () => addToast('Clipboard unavailable', 'info'),
+              );
+            }}
+          />
+        </div>
         <PraxisText size="xs" color="secondary">
-          <Bell size={12} style={{ verticalAlign: -2 }} /> Reminder messages are non-modal and can be snoozed for seven days. Deselecting Off clears queued items immediately.
+          <Bell size={12} style={{ verticalAlign: -2 }} /> Monthly reminder messages are non-modal and snooze for 30 days. Selecting Off clears queued items immediately. Zero network requests happen unless you manually click Send.
         </PraxisText>
       </div>
     </div>

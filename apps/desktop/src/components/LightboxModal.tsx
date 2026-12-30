@@ -33,7 +33,7 @@ import {
   PraxisToggleButton,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
-import type { EntryAnnotationDto, EntryAnnotationStyleDto } from '../transport';
+import { vaultTransport, type EntryAnnotationDto, type EntryAnnotationStyleDto } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
 import { classifyViewerMode, OfflineAssetViewer } from './renderers/OfflineAssetViewer';
@@ -471,21 +471,6 @@ export const LightboxModal: React.FC = () => {
 
   useEffect(() => {
     if (lightboxEntryId === null) return;
-    setLiveMediaMs(0);
-    setLiveMediaDurationMs(0);
-    const timer = window.setInterval(() => {
-      const media = viewportRef.current?.querySelector('video, audio') as HTMLMediaElement | null;
-      if (!media) return;
-      if (Number.isFinite(media.duration) && media.duration > 0) {
-        setLiveMediaDurationMs(Math.round(media.duration * 1000));
-      }
-      setLiveMediaMs(Math.round(media.currentTime * 1000));
-    }, 120);
-    return () => window.clearInterval(timer);
-  }, [lightboxEntryId]);
-
-  useEffect(() => {
-    if (lightboxEntryId === null) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const isInput =
@@ -595,6 +580,28 @@ export const LightboxModal: React.FC = () => {
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, [lightboxEntryId, selectionMode, applyZoomAt]);
+
+  const activeMediaExt = (
+    (lightboxDetail && lightboxDetail.id === lightboxEntryId ? lightboxDetail : null) ??
+    (selectedDetail && selectedDetail.id === lightboxEntryId ? selectedDetail : null)
+  )?.ext?.toLowerCase() ?? '';
+
+  useEffect(() => {
+    if (lightboxEntryId === null) return;
+    setLiveMediaMs(0);
+    setLiveMediaDurationMs(0);
+    const isTimedMedia = ['mp4', 'mov', 'webm', 'mkv', 'avi', 'ogv', 'mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac'].includes(activeMediaExt);
+    if (!isTimedMedia) return;
+    const timer = window.setInterval(() => {
+      const media = viewportRef.current?.querySelector('video, audio') as HTMLMediaElement | null;
+      if (!media) return;
+      if (Number.isFinite(media.duration) && media.duration > 0) {
+        setLiveMediaDurationMs(Math.round(media.duration * 1000));
+      }
+      setLiveMediaMs(Math.round(media.currentTime * 1000));
+    }, 120);
+    return () => window.clearInterval(timer);
+  }, [lightboxEntryId, activeMediaExt]);
 
   if (lightboxEntryId === null) return null;
   const detail =
@@ -874,62 +881,73 @@ export const LightboxModal: React.FC = () => {
     }
   };
 
+  const moveRafRef = useRef<number | null>(null);
+  const pendingMoveRef = useRef<{ clientX: number; clientY: number; shiftKey: boolean } | null>(null);
+
   const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStartRef.current) return;
-    if (selectionMode && !isPanningRef.current) {
-      const cur = toNormalizedStage(e.clientX, e.clientY);
-      const sx = dragStartRef.current.normX;
-      const sy = dragStartRef.current.normY;
-      let w = Math.abs(cur.x - sx);
-      let h = Math.abs(cur.y - sy);
-      if (e.shiftKey) {
-        const side = Math.max(w, h);
-        w = side;
-        h = side;
-      }
-      setSelectionDraft({
-        x: cur.x < sx ? sx - w : sx,
-        y: cur.y < sy ? sy - h : sy,
-        w,
-        h,
-      });
-      return;
-    }
-    if (annotateMode && !isPanningRef.current) {
-      const cur = toNormalizedStage(e.clientX, e.clientY);
-      const sx = dragStartRef.current.normX;
-      const sy = dragStartRef.current.normY;
-      if (markupTool === 'rectangle' || markupTool === 'ellipse') {
+    pendingMoveRef.current = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey };
+    if (moveRafRef.current !== null) return;
+    moveRafRef.current = requestAnimationFrame(() => {
+      moveRafRef.current = null;
+      const pt = pendingMoveRef.current;
+      const dragStart = dragStartRef.current;
+      if (!pt || !dragStart) return;
+      if (selectionMode && !isPanningRef.current) {
+        const cur = toNormalizedStage(pt.clientX, pt.clientY);
+        const sx = dragStart.normX;
+        const sy = dragStart.normY;
         let w = Math.abs(cur.x - sx);
         let h = Math.abs(cur.y - sy);
-        if (e.shiftKey) {
+        if (pt.shiftKey) {
           const side = Math.max(w, h);
           w = side;
           h = side;
         }
-        setDraftRect({
+        setSelectionDraft({
           x: cur.x < sx ? sx - w : sx,
           y: cur.y < sy ? sy - h : sy,
           w,
           h,
         });
-      } else if (markupTool === 'arrow') {
-        setDraftArrow({ x1: sx, y1: sy, x2: cur.x, y2: cur.y });
-      } else if (markupTool === 'freehand') {
-        setDraftFreehand((previous) => {
-          const last = previous[previous.length - 1];
-          if (last && Math.hypot(cur.x - last.x, cur.y - last.y) < 0.006) return previous;
-          return [...previous.slice(-3999), cur];
-        });
+        return;
       }
-      return;
-    }
-    const nextPan = {
-      x: dragStartRef.current.panX + (e.clientX - dragStartRef.current.x),
-      y: dragStartRef.current.panY + (e.clientY - dragStartRef.current.y),
-    };
-    panRef.current = nextPan;
-    setPan(nextPan);
+      if (annotateMode && !isPanningRef.current) {
+        const cur = toNormalizedStage(pt.clientX, pt.clientY);
+        const sx = dragStart.normX;
+        const sy = dragStart.normY;
+        if (markupTool === 'rectangle' || markupTool === 'ellipse') {
+          let w = Math.abs(cur.x - sx);
+          let h = Math.abs(cur.y - sy);
+          if (pt.shiftKey) {
+            const side = Math.max(w, h);
+            w = side;
+            h = side;
+          }
+          setDraftRect({
+            x: cur.x < sx ? sx - w : sx,
+            y: cur.y < sy ? sy - h : sy,
+            w,
+            h,
+          });
+        } else if (markupTool === 'arrow') {
+          setDraftArrow({ x1: sx, y1: sy, x2: cur.x, y2: cur.y });
+        } else if (markupTool === 'freehand') {
+          setDraftFreehand((previous) => {
+            const last = previous[previous.length - 1];
+            if (last && Math.hypot(cur.x - last.x, cur.y - last.y) < 0.006) return previous;
+            return [...previous.slice(-3999), cur];
+          });
+        }
+        return;
+      }
+      const nextPan = {
+        x: dragStart.panX + (pt.clientX - dragStart.x),
+        y: dragStart.panY + (pt.clientY - dragStart.y),
+      };
+      panRef.current = nextPan;
+      setPan(nextPan);
+    });
   };
 
   const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1441,12 +1459,37 @@ export const LightboxModal: React.FC = () => {
                   }}
                 />
               ) : (
-                <OfflineAssetViewer detail={detail} onToast={(m) => addToast(m, 'info')} />
+                <div
+                  style={{
+                    position: 'relative',
+                    width: '100%',
+                    height: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    pointerEvents: annotateMode || selectionMode ? 'none' : 'auto',
+                  }}
+                >
+                  <OfflineAssetViewer detail={detail} onToast={(m) => addToast(m, 'info')} />
+                </div>
               )
             ) : (
               <PraxisText size="sm" color="secondary">
                 Loading full asset...
               </PraxisText>
+            )}
+
+            {detail && !croppedPreview && (annotateMode || selectionMode) && (
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  zIndex: 6,
+                  pointerEvents: 'auto',
+                  cursor: 'crosshair',
+                }}
+              />
             )}
 
             {!croppedPreview && shapeAnnotations.length > 0 && (
@@ -1796,19 +1839,63 @@ export const LightboxModal: React.FC = () => {
                     label="Find Similar"
                     variant="secondary"
                     onClick={() => {
-                      const canvas = selectionToCanvas();
-                      if (!canvas) return;
-                      const dataUrl = canvas.toDataURL('image/png');
-                      void useVaultStore
-                        .getState()
-                        .runReverseImageSearch({
+                      const run = async () => {
+                        const canvas = selectionToCanvas();
+                        if (!canvas) return;
+                        let dataUrl: string | null = null;
+                        try {
+                          dataUrl = canvas.toDataURL('image/png');
+                        } catch {
+                          // Tainted canvas fallback: re-draw from fetched blob URL for same-origin crop.
+                          if (detail) {
+                            const assetUrl = vaultTransport.resolveAssetUrl(detail.id);
+                            const resp = await fetch(assetUrl);
+                            const blob = await resp.blob();
+                            const objUrl = URL.createObjectURL(blob);
+                            try {
+                              const img = new Image();
+                              await new Promise<void>((resolve, reject) => {
+                                img.onload = () => resolve();
+                                img.onerror = () => reject(new Error('image reload failed'));
+                                img.src = objUrl;
+                              });
+                              const c2 = document.createElement('canvas');
+                              c2.width = Math.max(1, Math.round(selectionRect.w * img.naturalWidth));
+                              c2.height = Math.max(1, Math.round(selectionRect.h * img.naturalHeight));
+                              const ctx2 = c2.getContext('2d');
+                              if (ctx2) {
+                                ctx2.drawImage(
+                                  img,
+                                  Math.round(selectionRect.x * img.naturalWidth),
+                                  Math.round(selectionRect.y * img.naturalHeight),
+                                  c2.width,
+                                  c2.height,
+                                  0,
+                                  0,
+                                  c2.width,
+                                  c2.height,
+                                );
+                                dataUrl = c2.toDataURL('image/png');
+                              }
+                            } finally {
+                              URL.revokeObjectURL(objUrl);
+                            }
+                          }
+                        }
+                        if (!dataUrl) {
+                          addToast('Could not capture selected region for similarity search', 'error');
+                          return;
+                        }
+                        await useVaultStore.getState().runReverseImageSearch({
                           imageBase64: dataUrl,
                           label: detail ? `${detail.title} (region)` : 'Cropped Region',
                           mode: 'all',
-                        })
-                        .then(() => {
-                          closeLightbox();
                         });
+                        closeLightbox();
+                      };
+                      void run().catch((err: unknown) =>
+                        addToast(err instanceof Error ? err.message : String(err), 'error'),
+                      );
                     }}
                   />
                   <PraxisButton

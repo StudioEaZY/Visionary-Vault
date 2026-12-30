@@ -324,7 +324,7 @@ const CloudOfflineCard: React.FC<{ detail: EntryDetailDto }> = ({ detail }) => {
 export const OfflineAssetViewer: React.FC<{
   detail: EntryDetailDto;
   onToast?: (msg: string) => void;
-}> = ({ detail, onToast }) => {
+}> = React.memo(({ detail, onToast }) => {
   const ext = detail.ext.toLowerCase();
   const assetUrl = vaultTransport.resolveAssetUrl(detail.id);
   const isVirtual = detail.root_id === null;
@@ -461,7 +461,7 @@ export const OfflineAssetViewer: React.FC<{
       </PraxisSurface>
     </div>
   );
-};
+});
 
 const ColourViewer: React.FC<{
   detail: EntryDetailDto;
@@ -1226,11 +1226,11 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
   const [tab, setTab] = useState<'preview' | 'glyphs' | 'info'>('preview');
   const [glyphs, setGlyphs] = useState<number[]>([]);
   const [meta, setMeta] = useState({
-    family: '—',
-    style: '—',
-    designer: '—',
-    license: '—',
-    version: '—',
+    family: '-',
+    style: '-',
+    designer: '-',
+    license: '-',
+    version: '-',
   });
 
   useEffect(() => {
@@ -1256,7 +1256,7 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
             names?: Record<string, Record<string, string> | undefined>;
           }
         ).names;
-        const name = (key: string) => names?.[key]?.en ?? names?.[key]?.['en-US'] ?? '—';
+        const name = (key: string) => names?.[key]?.en ?? names?.[key]?.['en-US'] ?? '-';
         setMeta({
           family: name('fontFamily'),
           style: name('fontSubfamily'),
@@ -1398,7 +1398,7 @@ const FontViewer: React.FC<{ assetUrl: string; entryId: number; title: string }>
                   ['Designer', meta.designer],
                   ['License', meta.license],
                   ['Version', meta.version],
-                  ['Glyphs', glyphCount !== null ? String(glyphCount) : '—'],
+                  ['Glyphs', glyphCount !== null ? String(glyphCount) : '-'],
                 ].map(([label, value]) => (
                   <React.Fragment key={label}>
                     <span style={{ color: praxisVars.textMuted }}>{label}</span>

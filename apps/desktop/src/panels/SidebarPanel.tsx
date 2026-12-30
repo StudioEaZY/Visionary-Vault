@@ -37,6 +37,7 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import type { FolderTreeNodeDto } from '../transport';
 import { type ActiveViewKind, useVaultStore } from '../store/vaultStore';
+import { useI18n } from '../i18n/i18nStore';
 import { sharedStyles } from '../styles/shared';
 import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
 import { FOLDER_ICON_CHOICES, FolderIcon } from '../folders/folderIcons';
@@ -175,7 +176,7 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: '7px',
     minWidth: 0,
-    overflow: 'hidden',
+    overflow: 'visible',
   },
   countText: {
     fontSize: '11px',
@@ -408,6 +409,7 @@ function folderAncestorIds(
 }
 
 export const SidebarPanel: React.FC = () => {
+  const { t } = useI18n();
   const stats = useVaultStore((s) => s.stats);
   const vaultInfo = useVaultStore((s) => s.vaultInfo);
   const knownVaults = useVaultStore((s) => s.knownVaults);
@@ -617,7 +619,8 @@ export const SidebarPanel: React.FC = () => {
       filters.maxSizeBytes !== null ||
       filters.hasNote !== 'any' ||
       filters.hasLinks !== 'any' ||
-      filters.hasComments !== 'any'
+      filters.hasComments !== 'any' ||
+      filters.hasRelations !== 'any'
     );
   }, [filters]);
 
@@ -629,37 +632,37 @@ export const SidebarPanel: React.FC = () => {
   >(
     () => ({
       all: {
-        label: 'All Assets',
+        label: t('sidebar.allAssets'),
         count: facets?.total_active ?? stats?.total_entries ?? 0,
         icon: () => <Layers size={14} />,
       },
       uncategorized: {
-        label: 'Uncategorized',
+        label: t('sidebar.uncategorized'),
         count: facets?.uncategorized_count ?? 0,
         icon: () => <Folder size={14} />,
       },
       untagged: {
-        label: 'Untagged',
+        label: t('sidebar.untagged'),
         count: facets?.untagged_count ?? 0,
         icon: () => <Tag size={14} />,
       },
       tags: {
-        label: 'Tag Manager',
+        label: t('sidebar.tagManager'),
         count: tagsCount,
         icon: () => <Tag size={14} />,
       },
       relations: {
-        label: 'Relations Graph',
+        label: t('sidebar.relationsGraph'),
         count: 'Graph',
         icon: () => <GitFork size={14} />,
       },
       relink: {
-        label: 'Missing / Relink',
+        label: t('sidebar.missingRelink'),
         count: relinkQueue.length,
         icon: () => <AlertTriangle size={14} color={relinkQueue.length > 0 ? '#f59e0b' : undefined} />,
       },
       trash: {
-        label: 'Trash',
+        label: t('sidebar.trash'),
         count: (facets?.total_trashed ?? 0) + (facets?.total_trashed_folders ?? 0),
         icon: (hot?: boolean) => (
           <span {...stylex.props(styles.trashVortexIdle, hot && styles.trashVortexHot)}>
@@ -668,7 +671,7 @@ export const SidebarPanel: React.FC = () => {
         ),
       },
       salvage: {
-        label: 'Salvage Yard',
+        label: t('sidebar.salvageYard'),
         count: salvageCount,
         icon: () => <Palette size={14} />,
       },
@@ -1557,7 +1560,7 @@ export const SidebarPanel: React.FC = () => {
           }}
         >
           <div {...stylex.props(sharedStyles.sectionHeader)}>
-            <span>Virtual Folders ({stats?.total_folders ?? folders.length})</span>
+            <span>{t('sidebar.virtualFolders')} ({stats?.total_folders ?? folders.length})</span>
             <div {...stylex.props(sharedStyles.rowCompact)}>
               <PraxisIconButton
                 size="sm"
@@ -1571,9 +1574,16 @@ export const SidebarPanel: React.FC = () => {
                 size="sm"
                 variant="ghost"
                 icon={<Plus size={12} />}
-                ariaLabel="Create root virtual folder"
+                ariaLabel="Create virtual folder"
                 isDisabled={!stats?.vault_open}
-                onClick={() => beginInlineCreate(null)}
+                onClick={() => {
+                  if (selectedFolderIds.length > 1) {
+                    addToast('Multiple folders selected: created at root. Use Emmet mode for batch nesting.', 'info');
+                    beginInlineCreate(null);
+                  } else {
+                    beginInlineCreate(activeFolderId ?? null);
+                  }
+                }}
               />
             </div>
           </div>

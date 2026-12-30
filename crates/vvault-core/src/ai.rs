@@ -1408,7 +1408,7 @@ fn build_contact_sheet_jpeg(
         let row = (idx as u32) / grid;
         let ox = col * cell;
         let oy = row * cell;
-        if let Ok(img) = image::open(path) {
+        if let Ok(img) = crate::media::open_image_sniffed(path) {
             let inset = if grid == 1 { 0 } else { 8 };
             let resized = img.resize(cell - inset, cell - inset, filter).to_rgb8();
             let dx = ox + (cell - resized.width()) / 2;
@@ -1712,12 +1712,75 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             };
             let started = Instant::now();
             let models = list_provider_models(provider)?;
+            let probe_model = saved_provider
+                .and_then(|p| p.models.first().map(|m| m.id.clone()))
+                .or_else(|| models.first().cloned())
+                .ok_or_else(|| {
+                    CoreError::Validation(format!(
+                        "AI provider {} returned no models to verify the API key",
+                        provider.id
+                    ))
+                })?;
+
+            // Real authenticated chat completion probe so unauthenticated `/models`
+            // endpoints (like DeepSeek) cannot pass with a wrong or invalid API key.
+            let client = build_client(provider)?;
+            let url = join_url(&provider.base_url, &provider.chat_path);
+            let chat_body = json!({
+                "model": probe_model,
+                "messages": [{ "role": "user", "content": "ping" }],
+                "max_tokens": 1,
+                "temperature": 0
+            });
+            let chat_resp = apply_auth_and_headers(client.post(&url).json(&chat_body), provider)?
+                .send()
+                .map_err(|err| {
+                    CoreError::Validation(format!(
+                        "AI provider {} auth probe failed: {err}",
+                        provider.id
+                    ))
+                })?;
+            let chat_status = chat_resp.status();
+            let chat_text = chat_resp.text().unwrap_or_default();
+            if !chat_status.is_success() {
+                return Err(CoreError::Validation(redact_error(
+                    chat_status.as_u16(),
+                    &chat_text,
+                    provider,
+                )));
+            }
+
+            let mut detected_caps: Vec<AiCapability> = vec![AiCapability::Chat];
+            // Minimal 1x1 transparent PNG vision probe to auto-detect vision capability.
+            const TINY_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+            let vision_body = json!({
+                "model": probe_model,
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        { "type": "text", "text": "ok" },
+                        { "type": "image_url", "image_url": { "url": TINY_PNG_DATA_URL } }
+                    ]
+                }],
+                "max_tokens": 1,
+                "temperature": 0
+            });
+            if let Ok(req) = apply_auth_and_headers(client.post(&url).json(&vision_body), provider) {
+                if let Ok(resp) = req.send() {
+                    if resp.status().is_success() {
+                        detected_caps.push(AiCapability::Vision);
+                    }
+                }
+            }
+
             let latency_ms = started.elapsed().as_millis() as u64;
             Ok(json!({
                 "ok": true,
                 "provider_id": provider.id,
                 "latency_ms": latency_ms,
-                "models": models
+                "models": models,
+                "probe_model": probe_model,
+                "detected_capabilities": detected_caps
             }))
         }
         AiQuery::ListModels { provider_id } => {
@@ -2785,6 +2848,16 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                                 "UPDATE entries SET ai_description = ?1 WHERE id = ?2",
                                 rusqlite::params![summary, eid],
                             );
+                            if let Some(sig) = crate::pipeline_brain::entry_source_sig(&tx, *eid) {
+                                let _ = crate::pipeline_brain::mark_stage(
+                                    &tx,
+                                    *eid,
+                                    crate::pipeline_brain::STAGE_CLOUD_VISION,
+                                    "ready",
+                                    &sig,
+                                    None,
+                                );
+                            }
                             enriched_ids.push(*eid);
                             let title = chunk
                                 .get(idx_1.saturating_sub(1) as usize)

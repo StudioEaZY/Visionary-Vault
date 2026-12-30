@@ -14,6 +14,7 @@ let activeId: string | null = null;
 let listenersInstalled = false;
 let autoPip: { id: string; userDismissed: boolean } | null = null;
 let exitingForForeground = false;
+let pipRequestedAt = 0;
 
 async function exitPictureInPictureFor(element: HTMLMediaElement): Promise<void> {
   if (document.pictureInPictureElement !== element) return;
@@ -46,6 +47,8 @@ export function registerManagedMedia(
   entries.set(id, { id, owner, entryId, element });
   const onPlay = () => claimMedia(id);
   const onPause = () => {
+    // Do not drop activeId when exiting PiP for foreground restoration causes a transient pause.
+    if (exitingForForeground) return;
     if (activeId === id && element.paused) activeId = null;
   };
   element.addEventListener('play', onPlay);
@@ -87,7 +90,12 @@ export function useManagedMediaRef(
 }
 
 async function requestAutoPictureInPicture(): Promise<void> {
+  if (autoPip?.userDismissed && !document.pictureInPictureElement) {
+    autoPip = null;
+  }
   if (!activeId || autoPip || document.pictureInPictureElement) return;
+  const now = performance.now();
+  if (now - pipRequestedAt < 250) return;
   const active = entries.get(activeId);
   if (!active || (active.owner !== 'lightbox' && active.owner !== 'inspector')) return;
   if (!(active.element instanceof HTMLVideoElement)) return;
@@ -95,41 +103,60 @@ async function requestAutoPictureInPicture(): Promise<void> {
   if (!document.pictureInPictureEnabled || typeof active.element.requestPictureInPicture !== 'function') {
     return;
   }
+  pipRequestedAt = now;
   try {
     await active.element.requestPictureInPicture();
     autoPip = { id: active.id, userDismissed: false };
-    active.element.addEventListener(
-      'leavepictureinpicture',
-      () => {
-        if (exitingForForeground) {
-          exitingForForeground = false;
-          autoPip = null;
-          return;
+    const videoEl = active.element;
+    const onLeavePip = () => {
+      if (exitingForForeground) {
+        exitingForForeground = false;
+        autoPip = null;
+        // Keep activeId bound and restore playback if the WebView auto-paused on PiP exit.
+        if (entries.has(active.id)) {
+          activeId = active.id;
+          if (videoEl.paused && document.visibilityState === 'visible') {
+            void videoEl.play().catch(() => {});
+          }
         }
-        if (autoPip?.id === active.id) autoPip.userDismissed = true;
-      },
-      { once: true },
-    );
+        return;
+      }
+      // Reset cleanly so switching away again on the same Lightbox can re-enter PiP.
+      autoPip = null;
+      if (!videoEl.paused && entries.has(active.id)) {
+        activeId = active.id;
+      }
+    };
+    videoEl.addEventListener('leavepictureinpicture', onLeavePip, { once: true });
   } catch {
+    autoPip = null;
     // Browsers may reject PiP without a fresh user gesture; native controls still work.
   }
 }
 
 async function restoreFromAutoPictureInPicture(): Promise<void> {
-  if (!autoPip || autoPip.userDismissed) {
-    autoPip = null;
-    return;
-  }
   const element = document.pictureInPictureElement;
-  if (element) {
+  if (element && autoPip && !autoPip.userDismissed) {
+    const restoreId = autoPip.id;
     exitingForForeground = true;
     try {
       await document.exitPictureInPicture();
     } catch {
       exitingForForeground = false;
+    } finally {
+      autoPip = null;
+      const entry = entries.get(restoreId);
+      if (entry && entry.element === element) {
+        activeId = restoreId;
+        if (entry.element.paused && document.visibilityState === 'visible') {
+          void entry.element.play().catch(() => {});
+        }
+      }
     }
+    return;
   }
   autoPip = null;
+  exitingForForeground = false;
 }
 
 export function installPlaybackCoordinator(): void {

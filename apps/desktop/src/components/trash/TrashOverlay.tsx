@@ -125,18 +125,56 @@ export const TrashOverlay: React.FC = () => {
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
 
-    const render = (now: number) => {
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let windowFocused = document.hasFocus();
+    const isActive = () =>
+      document.visibilityState === 'visible' && windowFocused && !reducedMotion.matches;
+
+    const draw = (now: number) => {
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(uTime, (now - start) * 0.001);
       gl.uniform2f(uResolution, canvas.width, canvas.height);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+    };
+
+    const render = (now: number) => {
+      raf = 0;
+      if (!isActive()) return;
+      draw(now);
       raf = requestAnimationFrame(render);
     };
-    raf = requestAnimationFrame(render);
+
+    const syncLoop = () => {
+      if (isActive()) {
+        if (!raf) raf = requestAnimationFrame(render);
+      } else if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    const onFocus = () => {
+      windowFocused = true;
+      syncLoop();
+    };
+    const onBlur = () => {
+      windowFocused = false;
+      syncLoop();
+    };
+
+    document.addEventListener('visibilitychange', syncLoop);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    reducedMotion.addEventListener?.('change', syncLoop);
+    draw(start);
+    if (isActive()) raf = requestAnimationFrame(render);
 
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', syncLoop);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+      reducedMotion.removeEventListener?.('change', syncLoop);
       observer.disconnect();
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);

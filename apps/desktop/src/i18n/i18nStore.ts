@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react';
 import { create } from 'zustand';
 import {
   BUILT_IN_LOCALES,
@@ -331,14 +332,21 @@ export function useI18n() {
   const locale = useI18nStore((state) => state.locale);
   const overrides = useI18nStore((state) => state.overrides);
   const customLocales = useI18nStore((state) => state.customLocales);
-  const locales = [
-    ...BUILT_IN_LOCALES.map((item) => ({ id: item.id, label: item.label, builtIn: true })),
-    ...customLocales.map((item) => ({ id: item.id, label: item.label, builtIn: false })),
-  ];
+  const locales = useMemo(
+    () => [
+      ...BUILT_IN_LOCALES.map((item) => ({ id: item.id, label: item.label, builtIn: true })),
+      ...customLocales.map((item) => ({ id: item.id, label: item.label, builtIn: false })),
+    ],
+    [customLocales],
+  );
+  const t = useCallback(
+    (key: MessageKey, vars?: Record<string, string | number>) =>
+      translateFor(locale, key, vars, overrides, customLocales),
+    [locale, overrides, customLocales],
+  );
   return {
     locale,
     locales,
-    t: (key: MessageKey, vars?: Record<string, string | number>) =>
-      translateFor(locale, key, vars, overrides, customLocales),
+    t,
   };
 }

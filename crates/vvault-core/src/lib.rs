@@ -18,6 +18,7 @@ pub mod media;
 pub mod messages;
 pub mod ocr;
 pub mod offboarding;
+pub mod pipeline_brain;
 pub mod privacy;
 pub mod shadow;
 pub mod snapshot;
@@ -433,6 +434,59 @@ mod tests {
         assert_eq!(pruned, 1, "unmodified desktop.ini must be pruned");
         assert_eq!(conflicts.len(), 1, "user-modified History.json must be flagged");
         assert_eq!(conflicts[0]["entry_id"].as_i64(), Some(edited_id));
+        drop(vdb);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn gallery_reconcile_prunes_unmodified_missing_and_keeps_modified_missing() {
+        let tmp = std::env::temp_dir().join(format!("vvault_gal_miss_{}", uuid::Uuid::new_v4()));
+        let root_dir = tmp.join("root");
+        std::fs::create_dir_all(&root_dir).unwrap();
+        let vault_dir = tmp.join("vault");
+        let mut vdb = VaultDb::create(&vault_dir, "Gallery").unwrap();
+        vdb.writer
+            .execute(
+                "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('vault_kind', 'gallery')",
+                [],
+            )
+            .unwrap();
+        vdb.writer
+            .execute(
+                "INSERT INTO roots (label, abs_path, watch_enabled, shadow_enabled, created_at) VALUES ('R', ?1, 1, 0, '2026-01-01T00:00:00Z')",
+                rusqlite::params![root_dir.to_string_lossy().to_string()],
+            )
+            .unwrap();
+        let rid = vdb.writer.last_insert_rowid();
+        vdb.writer
+            .execute(
+                "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, link_status, created_at, modified_at, indexed_at)
+                 VALUES (?1, 'gone_plain.png', 'gone_plain.png', 'png', 'Gone Plain', '', 16, 'missing', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                rusqlite::params![rid],
+            )
+            .unwrap();
+        vdb.writer
+            .execute(
+                "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, link_status, created_at, modified_at, indexed_at)
+                 VALUES (?1, 'gone_noted.png', 'gone_noted.png', 'png', 'Gone Noted', 'keep me', 16, 'missing', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                rusqlite::params![rid],
+            )
+            .unwrap();
+        let kept_id = vdb.writer.last_insert_rowid();
+
+        let (pruned, conflicts) = crate::fs_engine::reconcile_gallery_standards(&mut vdb).unwrap();
+        assert_eq!(pruned, 1, "unmodified missing Gallery entry must be pruned");
+        assert!(conflicts.is_empty(), "modified missing entries stay in Relink without cluttering hygiene conflicts");
+        let remaining: Vec<i64> = vdb
+            .reader
+            .prepare("SELECT id FROM entries WHERE deletion_date IS NULL")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(remaining, vec![kept_id]);
+
         drop(vdb);
         let _ = std::fs::remove_dir_all(&tmp);
     }

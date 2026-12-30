@@ -43,21 +43,25 @@ fn enabled_all() -> PrivacyCategories {
 }
 
 #[test]
-fn privacy_defaults_off_and_corrupt_config_never_enables_sharing() {
+fn privacy_defaults_local_remind_and_corrupt_config_fails_closed_off() {
     let tmp = TempDir::new("vvault_privacy_default");
     let paths = PrivacyPaths::for_root(&tmp.0);
-    let counters = PrivacyCounters::default();
+    let mut counters = PrivacyCounters::default();
     let initial = status(&paths, &counters, now()).unwrap();
-    assert_eq!(initial["mode"], "off");
-    assert_eq!(initial["categories"]["app_info"], false);
-    assert_eq!(initial["categories"]["feature_usage"], false);
-    assert_eq!(initial["categories"]["reliability"], false);
+    assert_eq!(initial["mode"], "remind");
+    assert_eq!(initial["categories"]["app_info"], true);
+    assert_eq!(initial["categories"]["feature_usage"], true);
+    assert_eq!(initial["categories"]["reliability"], true);
     assert_eq!(initial["queue_count"], 0);
     assert_eq!(initial["reminder_due"], false);
     assert_eq!(
         initial["collector_available"],
         serde_json::json!(vvault_core::privacy::collector_available())
     );
+    // Default local Remind mode must never auto-send via automatic_tick.
+    record_launch(&paths, &mut counters);
+    let tick = automatic_tick(&paths, &mut counters, now() + chrono::Duration::days(40)).unwrap();
+    assert_eq!(tick["skipped"], true);
 
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     fs::write(
@@ -75,6 +79,7 @@ fn off_blocks_capture_and_sending() {
     let tmp = TempDir::new("vvault_privacy_off");
     let paths = PrivacyPaths::for_root(&tmp.0);
     let mut counters = PrivacyCounters::default();
+    set_config(&paths, &mut counters, PrivacyMode::Off, PrivacyCategories::default(), now()).unwrap();
     record_launch(&paths, &mut counters);
     assert!(capture(&paths, &mut counters, now()).is_err());
     let err = send_pending_with(&paths, None, "https://collector.invalid", |_, _| Ok(true))
@@ -207,7 +212,7 @@ fn tampered_queue_items_are_never_listed_as_valid_or_sent() {
 }
 
 #[test]
-fn reminder_waits_for_activity_and_snoozes_for_a_week() {
+fn reminder_waits_for_activity_and_snoozes_for_a_month() {
     let tmp = TempDir::new("vvault_privacy_remind");
     let paths = PrivacyPaths::for_root(&tmp.0);
     let mut counters = PrivacyCounters::default();
@@ -216,15 +221,17 @@ fn reminder_waits_for_activity_and_snoozes_for_a_week() {
     record_launch(&paths, &mut counters);
     record_operation(&paths, &mut counters, "search.window", 1, true);
     assert_eq!(status(&paths, &counters, now()).unwrap()["reminder_due"], false);
-    let later = now() + chrono::Duration::days(8);
-    assert_eq!(status(&paths, &counters, later).unwrap()["reminder_due"], true);
-    dismiss_reminder(&paths, &counters, later).unwrap();
-    assert_eq!(status(&paths, &counters, later).unwrap()["reminder_due"], false);
-    assert!(capture(&paths, &mut counters, later).is_ok());
+    let week_later = now() + chrono::Duration::days(8);
+    assert_eq!(status(&paths, &counters, week_later).unwrap()["reminder_due"], false);
+    let month_later = now() + chrono::Duration::days(31);
+    assert_eq!(status(&paths, &counters, month_later).unwrap()["reminder_due"], true);
+    dismiss_reminder(&paths, &counters, month_later).unwrap();
+    assert_eq!(status(&paths, &counters, month_later).unwrap()["reminder_due"], false);
+    assert!(capture(&paths, &mut counters, month_later).is_ok());
     clear_queue(&paths).unwrap();
     record_crash(&paths, &mut counters);
-    let even_later = later + chrono::Duration::days(8);
-    assert_eq!(status(&paths, &counters, even_later).unwrap()["reminder_due"], true);
+    let next_month = month_later + chrono::Duration::days(31);
+    assert_eq!(status(&paths, &counters, next_month).unwrap()["reminder_due"], true);
 }
 
 #[test]

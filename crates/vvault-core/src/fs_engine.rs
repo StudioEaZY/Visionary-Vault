@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use ignore::WalkBuilder;
@@ -40,6 +40,13 @@ pub struct VaultWatcher {
 
 impl VaultWatcher {
     pub fn start(roots: &[(i64, PathBuf)]) -> Result<Self, CoreError> {
+        Self::start_with_wake(roots, None)
+    }
+
+    pub fn start_with_wake(
+        roots: &[(i64, PathBuf)],
+        wake: Option<Arc<(Mutex<u64>, Condvar)>>,
+    ) -> Result<Self, CoreError> {
         let events: Arc<Mutex<Vec<FsWatchEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let events_cb = Arc::clone(&events);
         let root_map: Vec<(i64, PathBuf)> = roots.to_vec();
@@ -47,6 +54,7 @@ impl VaultWatcher {
         let mut watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
             if let Ok(ev) = res {
                 let kind = format!("{:?}", ev.kind);
+                let mut pushed = false;
                 if let Ok(mut guard) = events_cb.lock() {
                     for p in ev.paths {
                         let matched_root = root_map
@@ -59,6 +67,15 @@ impl VaultWatcher {
                             path: p,
                             kind: kind.clone(),
                         });
+                        pushed = true;
+                    }
+                }
+                if pushed {
+                    if let Some(ref w) = wake {
+                        if let Ok(mut seq) = w.0.lock() {
+                            *seq = seq.wrapping_add(1);
+                            w.1.notify_all();
+                        }
                     }
                 }
             }
@@ -965,6 +982,13 @@ pub fn scan_roots_with_progress(
         if sync_small_batch {
             let _ = handle.join();
         }
+    }
+
+    // Reconcile centralized Asset Brain so newly added (N+1) or modified entries are
+    // marked pending across all stages while leaving ready and failed rows intact.
+    if total_inserted > 0 || total_updated > 0 || total_relinked > 0 {
+        let _ = crate::pipeline_brain::reconcile_vault_pipeline(vault, None, false, false);
+        crate::idle_scheduler::mark_enrichment_dirty();
     }
 
     Ok((
@@ -2248,6 +2272,8 @@ fn load_gallery_whitelist(conn: &rusqlite::Connection) -> HashSet<i64> {
 /// finds active entries matching `is_smart_auto_ignored`.
 /// - Unmodified entries are automatically pruned so Gallery self-heals to new standards.
 /// - User-modified entries are left 100% intact and returned as conflicts for one-click resolution.
+pub const GALLERY_STANDARDS_VERSION: &str = "2";
+
 pub fn reconcile_gallery_standards(vault: &mut VaultDb) -> Result<(usize, Vec<Value>), CoreError> {
     reconcile_gallery_standards_for_root(vault, None)
 }
@@ -2294,20 +2320,29 @@ pub fn reconcile_gallery_standards_for_root(
     let root_map: std::collections::HashMap<i64, PathBuf> = roots.into_iter().collect();
 
     let mut ent_stmt = vault.reader.prepare(
-        "SELECT id, root_id, rel_path, filename, title
+        "SELECT id, root_id, rel_path, filename, title, COALESCE(link_status, 'ok')
          FROM entries
          WHERE deletion_date IS NULL AND root_id IS NOT NULL AND rel_path IS NOT NULL
            AND root_id = COALESCE(?1, root_id)",
     )?;
-    let rows: Vec<(i64, i64, String, String, String)> = ent_stmt
-        .query_map(params![root_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))? 
+    let rows: Vec<(i64, i64, String, String, String, String)> = ent_stmt
+        .query_map(params![root_id], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(ent_stmt);
 
     let mut pruned_ids: Vec<i64> = Vec::new();
     let mut conflicts: Vec<Value> = Vec::new();
 
-    for (eid, rid, rel_path, filename, title) in rows {
+    for (eid, rid, rel_path, filename, title, link_status) in rows {
         if whitelist.contains(&eid) {
             continue;
         }
@@ -2316,15 +2351,21 @@ pub fn reconcile_gallery_standards_for_root(
         };
         let abs = root_path.join(&rel_path);
         let eagle_libs = root_eagle.get(&rid).map(Vec::as_slice).unwrap_or(&[]);
-        if is_smart_auto_ignored(&abs, root_path, eagle_libs, &extra_globs) {
+        // Prune unmodified missing entries in Gallery Vaults when their root folder is mounted.
+        let is_missing_and_root_mounted = link_status == "missing" && root_path.is_dir();
+        if is_smart_auto_ignored(&abs, root_path, eagle_libs, &extra_globs)
+            || is_missing_and_root_mounted
+        {
             if entry_has_user_modifications(&vault.reader, eid) {
-                conflicts.push(json!({
-                    "entry_id": eid,
-                    "title": title,
-                    "filename": filename,
-                    "rel_path": rel_path,
-                    "reason": "Matches auto-ignore rule but has user edits/tags/folders",
-                }));
+                if !is_missing_and_root_mounted {
+                    conflicts.push(json!({
+                        "entry_id": eid,
+                        "title": title,
+                        "filename": filename,
+                        "rel_path": rel_path,
+                        "reason": "Matches auto-ignore rule but has user edits/tags/folders",
+                    }));
+                }
             } else {
                 pruned_ids.push(eid);
             }
@@ -2339,6 +2380,13 @@ pub fn reconcile_gallery_standards_for_root(
             let _ = tx.execute("DELETE FROM entries WHERE id = ?1", params![eid]);
         }
         tx.commit()?;
+    }
+
+    if root_id.is_none() {
+        let _ = vault.writer.execute(
+            "INSERT OR REPLACE INTO vault_meta (key, value) VALUES ('gallery_standards_version', ?1)",
+            params![GALLERY_STANDARDS_VERSION],
+        );
     }
 
     Ok((pruned_ids.len(), conflicts))

@@ -37,11 +37,18 @@ const styles = stylex.create({
   },
 });
 
+const MAX_TOAST_DURATION_MS = 90_000;
+
 const ToastCard: React.FC<{ toast: ToastItem }> = ({ toast }) => {
   const dismiss = useVaultStore((s) => s.dismissToast);
-  const duration =
+  const rawDuration =
     toast.durationMs ??
-    (toast.persistent || toast.variant === 'error' ? 0 : 3600);
+    (toast.persistent || toast.variant === 'error' ? MAX_TOAST_DURATION_MS : 3600);
+  // Hard cap: even persistent or error toasts auto-clear after 1m 30s.
+  const duration =
+    rawDuration <= 0
+      ? MAX_TOAST_DURATION_MS
+      : Math.min(rawDuration, MAX_TOAST_DURATION_MS);
   const remainingRef = useRef(duration);
   const startedRef = useRef(0);
   const timerRef = useRef<number | null>(null);

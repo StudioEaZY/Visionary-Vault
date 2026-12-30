@@ -102,6 +102,13 @@ export const TrashBlackHole: React.FC<TrashBlackHoleProps> = ({ state }) => {
   const [fallback, setFallback] = useState(false);
   const startTimeRef = useRef<number>(Date.now());
   const hoverValRef = useRef(0);
+  const stateRef = useRef(state);
+  const wakeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    stateRef.current = state;
+    wakeRef.current?.();
+  }, [state]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -156,8 +163,15 @@ export const TrashBlackHole: React.FC<TrashBlackHoleProps> = ({ state }) => {
     const uResolution = gl.getUniformLocation(program, 'uResolution');
     const uHover = gl.getUniformLocation(program, 'uHover');
     const uState = gl.getUniformLocation(program, 'uState');
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let raf = 0;
-    const render = () => {
+    let lastDraw = 0;
+    let windowFocused = document.hasFocus();
+    const isActive = () =>
+      document.visibilityState === 'visible' && windowFocused && !reducedMotion.matches;
+
+    const drawFrame = () => {
       const width = Math.max(1, canvas.clientWidth);
       const height = Math.max(1, canvas.clientHeight);
       if (canvas.width !== width || canvas.height !== height) {
@@ -165,30 +179,75 @@ export const TrashBlackHole: React.FC<TrashBlackHoleProps> = ({ state }) => {
         canvas.height = height;
         gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
       }
-      const targetHover = state === 'hover' ? 1.0 : 0.0;
+      const curState = stateRef.current;
+      const targetHover = curState === 'hover' ? 1.0 : 0.0;
       hoverValRef.current += (targetHover - hoverValRef.current) * 0.1;
       const time = (Date.now() - startTimeRef.current) * 0.001;
       let stateVal = 0.0;
-      if (state === 'consuming') stateVal = 1.0;
-      if (state === 'suspense') stateVal = 2.0;
-      if (state === 'rejected') stateVal = 3.0;
+      if (curState === 'consuming') stateVal = 1.0;
+      if (curState === 'suspense') stateVal = 2.0;
+      if (curState === 'rejected') stateVal = 3.0;
       gl.uniform1f(uTime, time);
       gl.uniform2f(uResolution, canvas.width, canvas.height);
       gl.uniform1f(uHover, hoverValRef.current);
       gl.uniform1f(uState, stateVal);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+    };
+
+    const render = (now: number) => {
+      raf = 0;
+      if (!isActive()) return;
+      const minInterval = stateRef.current === 'idle' ? 50 : 16; // ~20fps when calm idle
+      if (now - lastDraw >= minInterval) {
+        lastDraw = now;
+        drawFrame();
+      }
       raf = requestAnimationFrame(render);
     };
-    render();
+
+    const syncLoop = () => {
+      if (isActive()) {
+        if (!raf) raf = requestAnimationFrame(render);
+      } else {
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+        drawFrame();
+      }
+    };
+
+    const onFocus = () => {
+      windowFocused = true;
+      syncLoop();
+    };
+    const onBlur = () => {
+      windowFocused = false;
+      syncLoop();
+    };
+
+    wakeRef.current = syncLoop;
+    document.addEventListener('visibilitychange', syncLoop);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    reducedMotion.addEventListener?.('change', syncLoop);
+    drawFrame();
+    if (isActive()) raf = requestAnimationFrame(render);
+
     return () => {
-      cancelAnimationFrame(raf);
+      wakeRef.current = null;
+      if (raf) cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', syncLoop);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+      reducedMotion.removeEventListener?.('change', syncLoop);
       gl.deleteBuffer(buffer);
       gl.deleteProgram(program);
       gl.deleteShader(vertex);
       gl.deleteShader(fragment);
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     };
-  }, [state]);
+  }, []);
 
   if (fallback) {
     return (

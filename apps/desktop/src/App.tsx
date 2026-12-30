@@ -61,9 +61,6 @@ const EagleGhostHelper = lazy(() =>
 const EaglePortModal = lazy(() =>
   import('./components/EaglePortModal').then((m) => ({ default: m.EaglePortModal })),
 );
-const EmmetFolderModal = lazy(() =>
-  import('./components/EmmetFolderModal').then((m) => ({ default: m.EmmetFolderModal })),
-);
 const FiltersModal = lazy(() =>
   import('./components/FiltersModal').then((m) => ({ default: m.FiltersModal })),
 );
@@ -950,9 +947,8 @@ export default function App() {
           {eagleModalOpen && <EaglePortModal />}
           {filtersModalOpen && <FiltersModal />}
           {manageTagsModalOpen && <ManageTagsModal />}
-          {manageFoldersModalOpen && <ManageFoldersModal />}
+          {(manageFoldersModalOpen || emmetModalOpen) && <ManageFoldersModal />}
           {commandPaletteOpen && <CommandPaletteModal />}
-          {emmetModalOpen && <EmmetFolderModal />}
           {folderDeleteOpen && <FolderDeleteModal />}
           {settingsModalOpen && <SettingsSnapshotsModal />}
           {lightboxOpen && <LightboxModal />}

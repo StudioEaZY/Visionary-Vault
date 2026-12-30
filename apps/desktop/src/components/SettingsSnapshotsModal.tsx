@@ -61,7 +61,6 @@ import {
   type HoverPreviewAnchor,
   type HoverPreviewMode,
   type PaletteSwatchShape,
-  type PasteBehavior,
   type TrashPreference,
   useAppPreferences,
 } from '../store/preferencesStore';
@@ -232,6 +231,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const settingsRequestedTab = useVaultStore((s) => s.settingsRequestedTab);
   const setSettingsRequestedTab = useVaultStore((s) => s.setSettingsRequestedTab);
   const setOpen = useVaultStore((s) => s.setSettingsModalOpen);
+  const setOnboardingOpen = useVaultStore((s) => s.setOnboardingOpen);
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
   const setPraxisPlatform = useVaultStore((s) => s.setPraxisPlatform);
   const colorMode = useVaultStore((s) => s.colorMode);
@@ -247,13 +247,47 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const gitSyncSnapshot = useVaultStore((s) => s.gitSyncSnapshot);
   const backupSnapshotToCloud = useVaultStore((s) => s.backupSnapshotToCloud);
   const listCloudSnapshots = useVaultStore((s) => s.listCloudSnapshots);
-  const leaveVault = useVaultStore((s) => s.leaveVault);
   const addToast = useVaultStore((s) => s.addToast);
   const preferences = useAppPreferences((s) => s.preferences);
   const updatePreferences = useAppPreferences((s) => s.update);
   const resetPreferences = useAppPreferences((s) => s.reset);
 
   const [tab, setTab] = useState<SettingsTab>('general');
+  const [searchAiSubTab, setSearchAiSubTab] = useState<'overview' | 'models' | 'providers' | 'tuning'>('overview');
+  const [globalStatus, setGlobalStatus] = useState<{
+    installed: boolean;
+    index_state: { running: boolean; paused: boolean; pending: number; done: number; failed: number; total_embeddings: number };
+    pipeline?: {
+      total_entries: number;
+      missing_entries: number;
+      palettes_done: number;
+      ocr_scanned: number;
+      ocr_with_text: number;
+      visual_hashes_done: number;
+      cloud_ai_done: number;
+      heavy_thumbs_pending: number;
+      heavy_thumbs_failed: number;
+    };
+    pipeline_stages?: {
+      paused: boolean;
+      cloud_vision_mode: 'manual' | 'automatic';
+      total_active: number;
+      stages: Array<{
+        stage: string;
+        label: string;
+        total: number;
+        ready: number;
+        pending: number;
+        failed: number;
+        skipped: number;
+      }>;
+    };
+  } | null>(null);
+  const [selectedFailedStage, setSelectedFailedStage] = useState<string | null>(null);
+  const [globalFailed, setGlobalFailed] = useState<
+    Array<{ entry_id: number; stage?: string; title: string | null; filename?: string | null; last_error: string | null; attempts: number }>
+  >([]);
+  const [globalReindexBusy, setGlobalReindexBusy] = useState(false);
   const [editingTheme, setEditingTheme] = useState<CustomThemeDef | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [themePrompt, setThemePrompt] = useState('Cyber Neon Studio');
@@ -263,9 +297,6 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [importPreview, setImportPreview] = useState<SnapshotImportResult | null>(null);
   const [replaceAcknowledged, setReplaceAcknowledged] = useState(false);
-  const [leaveConfirmText, setLeaveConfirmText] = useState('');
-  const [leavePurgeAppData, setLeavePurgeAppData] = useState(true);
-  const [leaveBusy, setLeaveBusy] = useState(false);
   const [diff, setDiff] = useState<SnapshotDiffDto | null>(null);
   const [layoutName, setLayoutName] = useState('');
   const [savedLayouts, setSavedLayouts] = useState<SavedWorkspaceLayout[]>([]);
@@ -301,6 +332,70 @@ export const SettingsSnapshotsModal: React.FC = () => {
     setTab(settingsRequestedTab);
     setSettingsRequestedTab(null);
   }, [open, settingsRequestedTab, setSettingsRequestedTab]);
+
+  useEffect(() => {
+    if (!open || !stats?.vault_open || tab !== 'ai') return;
+    let alive = true;
+    const poll = () => {
+      void vaultTransport
+        .query<{
+          installed: boolean;
+          index_state: { running: boolean; paused: boolean; pending: number; done: number; failed: number; total_embeddings: number };
+          pipeline?: {
+            total_entries: number;
+            missing_entries: number;
+            palettes_done: number;
+            ocr_scanned: number;
+            ocr_with_text: number;
+            visual_hashes_done: number;
+            cloud_ai_done: number;
+            heavy_thumbs_pending: number;
+            heavy_thumbs_failed: number;
+          };
+          pipeline_stages?: {
+            paused: boolean;
+            cloud_vision_mode: 'manual' | 'automatic';
+            total_active: number;
+            stages: Array<{
+              stage: string;
+              label: string;
+              total: number;
+              ready: number;
+              pending: number;
+              failed: number;
+              skipped: number;
+            }>;
+          };
+        }>('semantic.model_status')
+        .then((res) => {
+          if (!alive) return;
+          setGlobalStatus(res);
+          const anyFailed =
+            res.index_state.failed > 0 ||
+            Boolean(res.pipeline_stages?.stages.some((st) => st.failed > 0));
+          if (anyFailed) {
+            void vaultTransport
+              .query<{ items: Array<{ entry_id: number; stage?: string; title: string | null; filename?: string | null; last_error: string | null; attempts: number }> }>(
+                'semantic.stage_failed_items',
+                { stage: selectedFailedStage ?? undefined, limit: 40 },
+              )
+              .then((f) => {
+                if (alive) setGlobalFailed(f.items ?? []);
+              })
+              .catch(() => {});
+          } else {
+            setGlobalFailed([]);
+          }
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 1600);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [open, stats?.vault_open, tab, selectedFailedStage]);
 
   useEffect(() => {
     if (!open || !stats?.vault_open) return;
@@ -578,20 +673,6 @@ export const SettingsSnapshotsModal: React.FC = () => {
     }
   };
 
-  const handlePermanentLeave = async () => {
-    if (leaveConfirmText.trim() !== 'LEAVE' || !stats?.vault_open) return;
-    setLeaveBusy(true);
-    try {
-      const result = await leaveVault({ purgeAppData: leavePurgeAppData });
-      if (result) {
-        setLeaveConfirmText('');
-        setTab('general');
-      }
-    } finally {
-      setLeaveBusy(false);
-    }
-  };
-
   const saveMassDeletionSetting = async (key: string, value: unknown) => {
     try {
       await vaultTransport.dispatch('settings.set', { key, value });
@@ -665,35 +746,29 @@ export const SettingsSnapshotsModal: React.FC = () => {
                 <PraxisText size="xs" weight="semibold">
                   Workspace Behavior
                 </PraxisText>
-                <div {...stylex.props(styles.rowItem)}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div {...stylex.props(styles.rowItem)}>
+                    <PraxisText size="xs" color="secondary">
+                      {preferences.dropPolicy === 'smart'
+                        ? 'Dropped files and folders: Smart tracks dropped folders in place and copies loose files into the vault'
+                        : preferences.dropPolicy === 'copy'
+                          ? 'Dropped files and folders: Copies everything into the vault managed folder'
+                          : 'Dropped files and folders: Tracks dropped folders and files in place without copying'}
+                    </PraxisText>
+                    <PraxisSegmented<DropPolicy>
+                      ariaLabel="Drop policy"
+                      value={preferences.dropPolicy}
+                      onChange={(value) => updatePreferences({ dropPolicy: value })}
+                      options={[
+                        { value: 'smart', label: 'Smart' },
+                        { value: 'copy', label: 'Copy into vault' },
+                        { value: 'track', label: 'Track in place' },
+                      ]}
+                    />
+                  </div>
                   <PraxisText size="xs" color="secondary">
-                    Clipboard paste behavior when no folder is selected
+                    Tip: vVault is folder-first. Dropping an entire folder tracks it in place with zero duplicates, while dropping loose files copies them in Smart mode. Browser and non-disk drops save into library/clipboard/.
                   </PraxisText>
-                  <PraxisSegmented<PasteBehavior>
-                    ariaLabel="Paste behavior"
-                    value={preferences.pasteBehavior}
-                    onChange={(value) => updatePreferences({ pasteBehavior: value })}
-                    options={[
-                      { value: 'default', label: 'Clone folders' },
-                      { value: 'uncategorized', label: 'Uncategorized' },
-                      { value: 'ask', label: 'Ask' },
-                    ]}
-                  />
-                </div>
-                <div {...stylex.props(styles.rowItem)}>
-                  <PraxisText size="xs" color="secondary">
-                    Dropped files and folders: Smart tracks dropped folders and copies loose files
-                  </PraxisText>
-                  <PraxisSegmented<DropPolicy>
-                    ariaLabel="Drop policy"
-                    value={preferences.dropPolicy}
-                    onChange={(value) => updatePreferences({ dropPolicy: value })}
-                    options={[
-                      { value: 'smart', label: 'Smart' },
-                      { value: 'copy', label: 'Copy into vault' },
-                      { value: 'track', label: 'Track in place' },
-                    ]}
-                  />
                 </div>
                 <div {...stylex.props(styles.rowItem)}>
                   <PraxisText size="xs" color="secondary">
@@ -902,6 +977,19 @@ export const SettingsSnapshotsModal: React.FC = () => {
                 </div>
               ) : (
                 <div {...stylex.props(styles.card)}>
+                  <div {...stylex.props(styles.rowItem)}>
+                    <PraxisText size="xs" color="secondary">
+                      Re-open the welcome and setup guide anytime to test onboarding or reconnect AI keys.
+                    </PraxisText>
+                    <PraxisButton
+                      label="Replay Onboarding"
+                      variant="secondary"
+                      onClick={() => {
+                        setOpen(false);
+                        setOnboardingOpen(true);
+                      }}
+                    />
+                  </div>
                   <div {...stylex.props(styles.rowItem)}>
                     <PraxisText size="xs" color="secondary">
                       Reset all UI preferences. Vaults, files, and AI keys are untouched.
@@ -1463,11 +1551,212 @@ export const SettingsSnapshotsModal: React.FC = () => {
 
           {tab === 'ai' && (
             <>
-              <LocalBrainPanel active={open} />
-              <PraxisSurface variant="inset" padding="sm" noise={false}>
-                <AiSettingsPanel active={open} />
-              </PraxisSurface>
-              {__VVAULT_NIGHTLY__ && BrainTuningLab && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+                <PraxisSegmented<'overview' | 'models' | 'providers' | 'tuning'>
+                  ariaLabel="Search and AI sections"
+                  value={searchAiSubTab}
+                  onChange={setSearchAiSubTab}
+                  options={[
+                    { value: 'overview', label: 'Overview' },
+                    { value: 'models', label: 'Local Brain & OCR' },
+                    { value: 'providers', label: 'Providers & Routing' },
+                    ...( __VVAULT_NIGHTLY__ && BrainTuningLab
+                      ? [{ value: 'tuning' as const, label: 'Tuning' }]
+                      : [] ),
+                  ]}
+                />
+              </div>
+
+              {searchAiSubTab === 'overview' && (
+                <div {...stylex.props(styles.card)}>
+                  <div {...stylex.props(styles.rowItem)}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <PraxisText size="sm" weight="semibold">
+                        Search & AI Asset Brain
+                      </PraxisText>
+                      <PraxisBadge
+                        label={
+                          globalStatus?.pipeline_stages?.paused
+                            ? 'Paused'
+                            : globalStatus?.index_state.running
+                              ? 'Running in background'
+                              : (globalStatus?.pipeline_stages?.stages.some((st) => st.pending > 0) ?? false)
+                                ? 'Catching up'
+                                : 'Up to Date'
+                        }
+                        variant={
+                          globalStatus?.pipeline_stages?.paused
+                            ? 'warning'
+                            : globalStatus?.index_state.running
+                              ? 'info'
+                              : 'success'
+                        }
+                      />
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <PraxisButton
+                        label={globalStatus?.pipeline_stages?.paused ? 'Resume Brain' : 'Pause Brain'}
+                        variant="secondary"
+                        isDisabled={!stats?.vault_open}
+                        onClick={() => {
+                          const pausing = !globalStatus?.pipeline_stages?.paused;
+                          void vaultTransport
+                            .dispatch(pausing ? 'semantic.index_pause' : 'semantic.index_start', {})
+                            .then(() => {
+                              addToast(
+                                pausing
+                                  ? 'Asset Brain paused (persisted across restarts)'
+                                  : 'Asset Brain resumed',
+                                'info',
+                              );
+                            })
+                            .catch((err) => addToast(String(err), 'error'));
+                        }}
+                      />
+                      <div
+                        title="Click: smart catch-up across missing/modified items only. Shift+Click: force clear local index caches and rebuild from scratch."
+                        onClick={(e) => {
+                          if (globalReindexBusy || !stats?.vault_open) return;
+                          const force = e.shiftKey;
+                          setGlobalReindexBusy(true);
+                          void vaultTransport
+                            .dispatch<{ enqueued_count?: number; brain_marked_pending?: number; brain_preserved_ready?: number }>('semantic.global_reindex', {
+                              force,
+                              include_visual_hashes: force,
+                            })
+                            .then((res) => {
+                              addToast(
+                                force
+                                  ? `Force rebuild queued (${res.payload.brain_marked_pending ?? res.payload.enqueued_count ?? 0} stage tasks)`
+                                  : `Smart catch-up started (${res.payload.brain_marked_pending ?? 0} pending, ${res.payload.brain_preserved_ready ?? 0} already ready)`,
+                                'success',
+                              );
+                            })
+                            .catch((err) => addToast(String(err), 'error'))
+                            .finally(() => setGlobalReindexBusy(false));
+                        }}
+                      >
+                        <PraxisButton
+                          label={globalReindexBusy ? 'Starting...' : 'Global Reindex'}
+                          variant="primary"
+                          icon={<RefreshCw size={12} />}
+                          isDisabled={!stats?.vault_open || globalReindexBusy}
+                          onClick={() => {}}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <PraxisText size="xs" color="secondary">
+                    Every engine tracks its own ready, pending, and failed state per file version. New or modified files queue automatically unless paused. Click Global Reindex to catch up only what changed; hold Shift+Click to rebuild from scratch. Vision Handoff runs automatically only when set to Automatic in Local Brain & OCR.
+                  </PraxisText>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 8 }}>
+                    {(globalStatus?.pipeline_stages?.stages ?? []).map((st) => {
+                      const denom = Math.max(1, st.total - st.skipped);
+                      const pct = Math.min(100, Math.round((st.ready / denom) * 100));
+                      const isSelected = selectedFailedStage === st.stage;
+                      return (
+                        <PraxisSurface key={st.stage} variant="inset" padding="sm" noise={false}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                              <PraxisText size="xs" weight="semibold">{st.label}</PraxisText>
+                              <PraxisText size="xs" color="secondary" tabularNums>{pct}%</PraxisText>
+                            </div>
+                            <div style={{ height: 5, borderRadius: 999, backgroundColor: praxisVars.surfaceElevated, overflow: 'hidden' }}>
+                              <div
+                                style={{
+                                  height: '100%',
+                                  width: `${pct}%`,
+                                  backgroundColor: st.failed > 0 ? '#d97706' : praxisVars.accentPrimary,
+                                  transition: 'width 200ms ease',
+                                }}
+                              />
+                            </div>
+                            <PraxisText size="xs" color="secondary" tabularNums>
+                              {st.ready} / {st.total - st.skipped} ready
+                              {st.pending > 0 ? ` · ${st.pending} pending` : ''}
+                              {st.skipped > 0 ? ` · ${st.skipped} n/a` : ''}
+                            </PraxisText>
+                            {st.failed > 0 && (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <PraxisButton
+                                  label={isSelected ? `Hide ${st.failed} failed` : `${st.failed} failed`}
+                                  variant="ghost"
+                                  onClick={() => setSelectedFailedStage(isSelected ? null : st.stage)}
+                                />
+                                <PraxisButton
+                                  label="Retry"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    void vaultTransport
+                                      .dispatch<{ retried_count?: number }>('semantic.retry_failed', { stage: st.stage })
+                                      .then((r) => addToast(`Retrying ${r.payload.retried_count ?? 0} failed ${st.label} item(s)`, 'info'))
+                                      .catch((err) => addToast(String(err), 'error'));
+                                  }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        </PraxisSurface>
+                      );
+                    })}
+                  </div>
+                  {globalFailed.length > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        border: `1px solid ${praxisVars.borderSubtle}`,
+                        backgroundColor: praxisVars.surfacePanel,
+                        maxHeight: 190,
+                        overflowY: 'auto',
+                      }}
+                    >
+                      <div {...stylex.props(styles.rowItem)}>
+                        <PraxisText size="xs" weight="semibold">
+                          Failed Items {selectedFailedStage ? `(${selectedFailedStage})` : '(all stages)'} · {globalFailed.length}
+                        </PraxisText>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {selectedFailedStage && (
+                            <PraxisButton
+                              label="Show All"
+                              variant="ghost"
+                              onClick={() => setSelectedFailedStage(null)}
+                            />
+                          )}
+                          <PraxisButton
+                            label="Retry All Failed"
+                            variant="secondary"
+                            onClick={() => {
+                              void vaultTransport
+                                .dispatch<{ retried_count?: number }>('semantic.retry_failed', {
+                                  stage: selectedFailedStage ?? undefined,
+                                })
+                                .then((r) => addToast(`Queued ${r.payload.retried_count ?? 0} failed item(s) for retry`, 'success'))
+                                .catch((err) => addToast(String(err), 'error'));
+                            }}
+                          />
+                        </div>
+                      </div>
+                      {globalFailed.map((it, idx) => (
+                        <PraxisText key={`${it.entry_id}-${it.stage ?? idx}`} type="code" size="xs" color="secondary">
+                          [{it.stage ?? 'semantic'}] #{it.entry_id} {it.title ?? it.filename ?? 'Untitled'} ({it.attempts}x): {it.last_error ?? 'unknown error'}
+                        </PraxisText>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {searchAiSubTab === 'models' && <LocalBrainPanel active={open} section="all" />}
+              {searchAiSubTab === 'providers' && (
+                <PraxisSurface variant="inset" padding="sm" noise={false}>
+                  <AiSettingsPanel active={open} />
+                </PraxisSurface>
+              )}
+              {searchAiSubTab === 'tuning' && __VVAULT_NIGHTLY__ && BrainTuningLab && (
                 <React.Suspense fallback={null}>
                   <BrainTuningLab active={open} />
                 </React.Suspense>
@@ -2114,51 +2403,16 @@ export const SettingsSnapshotsModal: React.FC = () => {
 
               <div {...stylex.props(styles.card)}>
                 <div {...stylex.props(styles.rowItem)}>
-                  <div {...stylex.props(sharedStyles.rowCompact)}>
-                    <Trash2 size={14} />
-                    <PraxisText size="xs" weight="semibold">
-                      Permanent Leave
-                    </PraxisText>
-                  </div>
-                  <PraxisBadge label="Verified export first" variant="warning" />
+                  <PraxisText size="xs" weight="semibold">
+                    Uninstalling Visionary Vault
+                  </PraxisText>
+                  <PraxisBadge label="Handled in Uninstaller" variant="info" />
                 </div>
                 <PraxisText size="xs" color="secondary">
-                  A normal uninstall keeps your vault, settings, and snapshots. Permanent Leave
-                  creates a verified bundle in{' '}
-                  <code>Desktop\vvault_goodbye\&lt;vault&gt;-&lt;timestamp&gt;\</code> with
-                  JSONL/Turtle snapshots, a consistent SQLite backup, managed vault files, and a
-                  SHA-256 manifest. Only after verification does it remove this vault.
+                  Vault folders, original media files, and backups are always kept safe on uninstall.
+                  During uninstall on Windows, you will be asked if you also want to remove local
+                  app data (<code>%LOCALAPPDATA%\vVault</code>).
                 </PraxisText>
-                <PraxisText size="xs" color="secondary">
-                  Originals in monitored folders are never included in the bundle and are never
-                  deleted. MSIX users should use this Settings flow before uninstalling.
-                </PraxisText>
-                <PraxisSwitch
-                  label="Also remove shared app data and saved AI credentials"
-                  checked={leavePurgeAppData}
-                  onChange={setLeavePurgeAppData}
-                />
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <div style={{ flex: 1 }}>
-                    <PraxisTextInput
-                      value={leaveConfirmText}
-                      onChange={setLeaveConfirmText}
-                      placeholder="Type LEAVE to confirm permanent leave"
-                      ariaLabel="Type LEAVE to confirm permanent leave"
-                    />
-                  </div>
-                  <PraxisButton
-                    label={leaveBusy ? 'Preparing verified bundle...' : 'Permanent Leave'}
-                    variant="primary"
-                    icon={<Trash2 size={13} />}
-                    isDisabled={
-                      leaveBusy ||
-                      !stats?.vault_open ||
-                      leaveConfirmText.trim() !== 'LEAVE'
-                    }
-                    onClick={() => void handlePermanentLeave()}
-                  />
-                </div>
               </div>
             </>
           )}

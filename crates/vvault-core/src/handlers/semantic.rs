@@ -325,6 +325,78 @@ fn build_model_status(vault: &VaultDb) -> Value {
         }));
     }
 
+    let total_entries: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let missing_entries: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL AND link_status = 'missing'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let palettes_done: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(DISTINCT ep.entry_id) FROM entry_palettes ep JOIN entries e ON e.id = ep.entry_id WHERE e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let ocr_scanned: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing' AND COALESCE(ocr_text, '') != ''",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let ocr_with_text: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing' AND trim(COALESCE(ocr_text, '')) != ''",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let visual_hashes_done: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(DISTINCT vh.entry_id) FROM entry_visual_hashes vh JOIN entries e ON e.id = vh.entry_id WHERE e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let cloud_ai_done: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(DISTINCT ak.entry_id) FROM entry_ai_knowledge ak JOIN entries e ON e.id = ak.entry_id WHERE e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let heavy_thumbs_pending: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(*) FROM heavy_thumb_queue WHERE status = 'pending'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let heavy_thumbs_failed: i64 = vault
+        .reader
+        .query_row(
+            "SELECT COUNT(*) FROM heavy_thumb_queue WHERE status = 'failed'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
     let total_embeddings: i64 = vault
         .reader
         .query_row("SELECT COUNT(*) FROM entry_embeddings", [], |r| r.get(0))
@@ -363,6 +435,10 @@ fn build_model_status(vault: &VaultDb) -> Value {
         .ok()
         .and_then(|s| serde_json::from_str::<String>(&s).ok())
         .unwrap_or_else(|| "balanced_8gb".into());
+    let paddle_installed = crate::ocr::PaddleOcrOnnxEngine {
+        model_dir: pack_dir(PADDLE_OCR_PACK_ID),
+    }
+    .is_installed();
     let ocr_engine: String = vault
         .reader
         .query_row(
@@ -372,7 +448,13 @@ fn build_model_status(vault: &VaultDb) -> Value {
         )
         .ok()
         .and_then(|s| serde_json::from_str::<String>(&s).ok())
-        .unwrap_or_else(|| "winrt".into());
+        .unwrap_or_else(|| {
+            if paddle_installed {
+                "paddleocr-onnx".into()
+            } else {
+                "winrt".into()
+            }
+        });
 
     json!({
         "models_dir": models_dir.to_string_lossy(),
@@ -387,6 +469,18 @@ fn build_model_status(vault: &VaultDb) -> Value {
             "failed": failed,
             "total_embeddings": total_embeddings,
         },
+        "pipeline": {
+            "total_entries": total_entries,
+            "missing_entries": missing_entries,
+            "palettes_done": palettes_done,
+            "ocr_scanned": ocr_scanned,
+            "ocr_with_text": ocr_with_text,
+            "visual_hashes_done": visual_hashes_done,
+            "cloud_ai_done": cloud_ai_done,
+            "heavy_thumbs_pending": heavy_thumbs_pending,
+            "heavy_thumbs_failed": heavy_thumbs_failed,
+        },
+        "pipeline_stages": crate::pipeline_brain::build_pipeline_overview(vault),
         "ram_preset": ram_preset,
         "ocr_engine": ocr_engine,
     })
@@ -734,6 +828,82 @@ pub fn embed_text_via_worker(text: &str) -> Option<Vec<f32>> {
     }
 }
 
+/// Spawns an ephemeral `vvault embed-worker --mode vision` process to embed a single
+/// cropped image file for Lightbox region `Find Similar`, then exits cleanly so idle RAM stays 0.
+pub fn embed_image_path_ephemeral(image_path: &Path) -> Option<(String, Vec<f32>)> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let model_id = DEFAULT_SIGLIP_MODEL_ID.to_string();
+    let dir = pack_dir(&model_id);
+    if !dir.join("manifest.json").is_file() {
+        return None;
+    }
+    let cli_bin = crate::ocr::find_vvault_cli_binary().ok()?;
+    let mut cmd = Command::new(cli_bin);
+    cmd.args([
+        "embed-worker",
+        "--model-dir",
+        &dir.to_string_lossy(),
+        "--mode",
+        "vision",
+        "--idle-timeout-secs",
+        "10",
+        "--threads",
+        "2",
+    ])
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let mut stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    let _ = reader.read_line(&mut line);
+    let ready: Value = serde_json::from_str(line.trim()).ok()?;
+    if ready.get("engine_ready").and_then(Value::as_bool) != Some(true) {
+        let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+        let _ = child.wait();
+        return None;
+    }
+    let req = json!({
+        "id": 1,
+        "op": "embed_image",
+        "path": image_path.to_string_lossy()
+    });
+    let _ = writeln!(stdin, "{req}");
+    let _ = stdin.flush();
+    line.clear();
+    let read_ok = reader.read_line(&mut line).is_ok();
+    let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+    let _ = stdin.flush();
+    let _ = child.wait();
+    if !read_ok || line.trim().is_empty() {
+        return None;
+    }
+    let resp: Value = serde_json::from_str(line.trim()).ok()?;
+    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let vec: Vec<f32> = resp
+        .get("vector")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_f64().map(|f| f as f32))
+        .collect();
+    if vec.is_empty() {
+        None
+    } else {
+        Some((model_id, vec))
+    }
+}
+
 fn compute_payload_hash(
     quick_hash: Option<&str>,
     title: &str,
@@ -767,6 +937,7 @@ fn enqueue_dirty_entries(
             "SELECT id, quick_hash_blake3, title, note
              FROM entries
              WHERE deletion_date IS NULL
+               AND COALESCE(link_status, 'ok') != 'missing'
              ORDER BY id",
         )?;
         let collected: Vec<(i64, Option<String>, String, String)> = stmt
@@ -898,6 +1069,21 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
                      WHERE entry_id = ?5",
                     params![status, eff_model, item.error, now, item.entry_id],
                 )?;
+                let brain_status = match status {
+                    "done" => "ready",
+                    "failed" => "failed",
+                    _ => "pending",
+                };
+                if let Some(sig) = crate::pipeline_brain::entry_source_sig(&tx, item.entry_id) {
+                    let _ = crate::pipeline_brain::mark_stage(
+                        &tx,
+                        item.entry_id,
+                        crate::pipeline_brain::STAGE_SEMANTIC,
+                        brain_status,
+                        &sig,
+                        item.error.as_deref(),
+                    );
+                }
                 updated += affected;
             }
             tx.commit()?;
@@ -981,6 +1167,14 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
                 dir.join("manifest.json"),
                 serde_json::to_string_pretty(&manifest).unwrap_or_default(),
             )?;
+            if spec.id == PADDLE_OCR_PACK_ID {
+                let _ = vault.writer.execute(
+                    "INSERT INTO settings (key, value_json, updated_at)
+                     VALUES ('ocr_engine', '\"paddleocr-onnx\"', ?1)
+                     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                    params![now_iso()],
+                );
+            }
             if let Ok(mut st) = dl_state().lock() {
                 st.active = false;
                 st.current_file.clear();
@@ -1088,11 +1282,128 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
                 None,
             ))
         }
+        SemanticAction::RetryFailed { stage } => {
+            let retried = crate::pipeline_brain::retry_failed_stage(vault, stage.as_deref())?;
+            let _ = crate::pipeline_brain::set_brain_paused(&vault.writer, false);
+            crate::idle_scheduler::reset_idle_retry_caches();
+            INDEX_PAUSED.store(false, Ordering::Relaxed);
+            let worker_spawned = if stage.is_none() || stage.as_deref() == Some(crate::pipeline_brain::STAGE_SEMANTIC) {
+                maybe_spawn_vision_indexer(
+                    vault.vault_dir.clone(),
+                    DEFAULT_SIGLIP_MODEL_ID.into(),
+                    32,
+                    15,
+                    2,
+                )
+            } else {
+                false
+            };
+            Ok((
+                json!({
+                    "retried_count": retried,
+                    "stage": stage,
+                    "worker_spawned": worker_spawned,
+                    "status": build_model_status(vault),
+                }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        SemanticAction::GlobalReindex {
+            force,
+            include_visual_hashes,
+            clear_cloud_ai,
+        } => {
+            let is_force = force.unwrap_or(false);
+            let clear_hashes = include_visual_hashes.unwrap_or(is_force);
+            let cloud_auto = crate::pipeline_brain::get_cloud_vision_mode(&vault.reader) == "automatic";
+            let reset_cloud = clear_cloud_ai.unwrap_or(is_force && cloud_auto);
+            if is_force {
+                INDEX_PAUSED.store(true, Ordering::Relaxed);
+                INDEX_RUNNING.store(false, Ordering::Relaxed);
+                let tx = vault.writer.transaction()?;
+                tx.execute("DELETE FROM entry_embeddings", [])?;
+                tx.execute("DELETE FROM semantic_index_queue", [])?;
+                tx.execute("DELETE FROM entry_palettes", [])?;
+                tx.execute("UPDATE entries SET ocr_text = '' WHERE deletion_date IS NULL", [])?;
+                let _ = tx.execute("DELETE FROM heavy_thumb_queue", []);
+                if clear_hashes {
+                    let _ = tx.execute("DELETE FROM entry_visual_hashes", []);
+                }
+                if reset_cloud {
+                    let _ = tx.execute("DELETE FROM entry_ai_knowledge", []);
+                }
+                tx.commit()?;
+            } else {
+                // Re-queue failed heavy thumbs cleanly on incremental global reindex.
+                let _ = vault.writer.execute(
+                    "UPDATE heavy_thumb_queue SET status = 'pending', attempts = 0, last_error = NULL WHERE status = 'failed'",
+                    [],
+                );
+            }
+
+            // Reconcile the centralized asset brain and unpause background engines.
+            let _ = crate::pipeline_brain::set_brain_paused(&vault.writer, false);
+            let brain_report = crate::pipeline_brain::reconcile_vault_pipeline(
+                vault,
+                None,
+                is_force,
+                reset_cloud,
+            )?;
+
+            // Reset idle retry caches and wake the background thumb/OKLab/OCR scheduler immediately.
+            crate::idle_scheduler::reset_idle_retry_caches();
+
+            let eff_model = DEFAULT_SIGLIP_MODEL_ID.to_string();
+            let (enqueued, unchanged) =
+                enqueue_dirty_entries(vault, vec![], is_force, Some(eff_model.clone()))?;
+            INDEX_PAUSED.store(false, Ordering::Relaxed);
+
+            let eff_preset: String = vault
+                .reader
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key = 'semantic_ram_preset'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|s| serde_json::from_str::<String>(&s).ok())
+                .unwrap_or_else(|| "balanced_8gb".into());
+            let eff_batch = if eff_preset == "ultra_light_4gb" { 16 } else { 32 };
+            let eff_threads = if eff_preset == "ultra_light_4gb" { 1 } else { 2 };
+            let worker_spawned = maybe_spawn_vision_indexer(
+                vault.vault_dir.clone(),
+                eff_model.clone(),
+                eff_batch,
+                15,
+                eff_threads,
+            );
+
+            Ok((
+                json!({
+                    "reindexing": true,
+                    "force": is_force,
+                    "enqueued_count": enqueued,
+                    "unchanged_count": unchanged,
+                    "brain_marked_pending": brain_report.marked_pending,
+                    "brain_preserved_ready": brain_report.preserved_ready,
+                    "worker_spawned": worker_spawned,
+                    "status": build_model_status(vault),
+                }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
         SemanticAction::IndexStart {
             batch_size,
             model_id,
             ram_preset,
         } => {
+            let _ = crate::pipeline_brain::set_brain_paused(&vault.writer, false);
+            let _ = crate::pipeline_brain::reconcile_vault_pipeline(vault, None, false, false);
+            crate::idle_scheduler::mark_enrichment_dirty();
             let eff_model = model_id
                 .clone()
                 .unwrap_or_else(|| DEFAULT_SIGLIP_MODEL_ID.to_string());
@@ -1174,6 +1485,7 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
         SemanticAction::IndexPause => {
             INDEX_PAUSED.store(true, Ordering::Relaxed);
             INDEX_RUNNING.store(false, Ordering::Relaxed);
+            let _ = crate::pipeline_brain::set_brain_paused(&vault.writer, true);
             Ok((
                 json!({
                     "paused": true,
@@ -1238,6 +1550,16 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
                        updated_at = excluded.updated_at",
                     params![item.entry_id, model_id, now],
                 )?;
+                if let Some(sig) = crate::pipeline_brain::entry_source_sig(&tx, item.entry_id) {
+                    let _ = crate::pipeline_brain::mark_stage(
+                        &tx,
+                        item.entry_id,
+                        crate::pipeline_brain::STAGE_SEMANTIC,
+                        "ready",
+                        &sig,
+                        None,
+                    );
+                }
                 stored += 1;
             }
             tx.commit()?;
@@ -1296,6 +1618,19 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
                 "count": items.len(),
                 "vault_db_path": vault.vault_dir.join("vault.sqlite").to_string_lossy(),
                 "models_dir": default_models_dir().to_string_lossy(),
+                "items": items
+            }))
+        }
+        SemanticQuery::StageFailedItems { stage, limit } => {
+            let items = crate::pipeline_brain::list_stage_failed_items(
+                &vault.reader,
+                stage.as_deref(),
+                limit.unwrap_or(100) as usize,
+            )?;
+            Ok(json!({
+                "count": items.len(),
+                "stage": stage,
+                "vault_db_path": vault.vault_dir.join("vault.sqlite").to_string_lossy(),
                 "items": items
             }))
         }

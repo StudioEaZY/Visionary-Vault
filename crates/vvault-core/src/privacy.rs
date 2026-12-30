@@ -44,12 +44,26 @@ struct PrivacyConfig {
     pub categories: PrivacyCategories,
 }
 
-impl Default for PrivacyConfig {
-    fn default() -> Self {
+impl PrivacyConfig {
+    fn off() -> Self {
         Self {
             schema: 1,
             mode: PrivacyMode::Off,
             categories: PrivacyCategories::default(),
+        }
+    }
+}
+
+impl Default for PrivacyConfig {
+    fn default() -> Self {
+        Self {
+            schema: 1,
+            mode: PrivacyMode::Remind,
+            categories: PrivacyCategories {
+                app_info: true,
+                feature_usage: true,
+                reliability: true,
+            },
         }
     }
 }
@@ -204,11 +218,14 @@ fn write_atomic(path: &Path, content: &str) -> Result<(), CoreError> {
 }
 
 fn load_config(paths: &PrivacyPaths) -> PrivacyConfig {
-    fs::read_to_string(&paths.config_file)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<PrivacyConfig>(&raw).ok())
-        .filter(|config| config.schema == 1)
-        .unwrap_or_default()
+    match fs::read_to_string(&paths.config_file) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => PrivacyConfig::default(),
+        Err(_) => PrivacyConfig::off(),
+        Ok(raw) => serde_json::from_str::<PrivacyConfig>(&raw)
+            .ok()
+            .filter(|config| config.schema == 1)
+            .unwrap_or_else(PrivacyConfig::off),
+    }
 }
 
 fn save_config(paths: &PrivacyPaths, config: &PrivacyConfig) -> Result<(), CoreError> {
@@ -367,8 +384,10 @@ pub fn set_config(
     clear_queue_files(paths)?;
     *counters = PrivacyCounters::default();
     let mut state = load_state(paths);
-    if mode == PrivacyMode::Remind && previous.mode != PrivacyMode::Remind {
-        state.reminder_snoozed_until = Some((now + ChronoDuration::days(7)).to_rfc3339());
+    if mode == PrivacyMode::Remind
+        && (previous.mode != PrivacyMode::Remind || state.reminder_snoozed_until.is_none())
+    {
+        state.reminder_snoozed_until = Some((now + ChronoDuration::days(30)).to_rfc3339());
     } else if mode != PrivacyMode::Remind {
         state.reminder_snoozed_until = None;
     }
@@ -472,7 +491,7 @@ pub fn dismiss_reminder(
     now: DateTime<Utc>,
 ) -> Result<Value, CoreError> {
     let mut state = load_state(paths);
-    state.reminder_snoozed_until = Some((now + ChronoDuration::days(7)).to_rfc3339());
+    state.reminder_snoozed_until = Some((now + ChronoDuration::days(30)).to_rfc3339());
     save_state(paths, &state)?;
     status(paths, counters, now)
 }

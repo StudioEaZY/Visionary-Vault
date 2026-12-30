@@ -172,7 +172,8 @@ export const FilterBar: React.FC = () => {
   const contentCount =
     (filters.hasNote !== 'any' ? 1 : 0) +
     (filters.hasLinks !== 'any' ? 1 : 0) +
-    (filters.hasComments !== 'any' ? 1 : 0);
+    (filters.hasComments !== 'any' ? 1 : 0) +
+    (filters.hasRelations !== 'any' ? 1 : 0);
   const fieldCount = (filters.customFields ?? []).filter(
     (cf) => cf.op === 'exists' || cf.value.trim() !== '',
   ).length;

@@ -190,7 +190,8 @@ function hasActiveFilters(f: ActiveFiltersState): boolean {
       f.maxSizeBytes !== null ||
       f.hasNote !== 'any' ||
       f.hasLinks !== 'any' ||
-      f.hasComments !== 'any',
+      f.hasComments !== 'any' ||
+      f.hasRelations !== 'any',
   );
 }
 
@@ -405,6 +406,7 @@ export interface ActiveFiltersState {
   hasNote: TriFlag;
   hasLinks: TriFlag;
   hasComments: TriFlag;
+  hasRelations: TriFlag;
   customFields: Array<{ key: string; value: string; op?: 'contains' | 'eq' | 'gt' | 'gte' | 'lt' | 'lte' | 'exists' }>;
 }
 
@@ -504,6 +506,7 @@ export const DEFAULT_FILTERS: ActiveFiltersState = {
   hasNote: 'any',
   hasLinks: 'any',
   hasComments: 'any',
+  hasRelations: 'any',
   customFields: [],
 };
 
@@ -610,6 +613,8 @@ export interface VaultStoreState {
   trashData: TrashListByPolicyDto;
   salvageData: SalvageWindowDto;
   createFolderModal: { open: boolean; parentId: string | null };
+  aiFolderSuggestionsCache: Record<string, Array<{ folder_id: string | null; name: string; is_new?: boolean }>>;
+  aiTagSuggestionsCache: Record<string, string[]>;
   toasts: ToastItem[];
 
   addToast: (
@@ -628,6 +633,8 @@ export interface VaultStoreState {
   setFiltersModalOpen: (open: boolean) => void;
   setManageTagsModalOpen: (open: boolean) => void;
   setManageFoldersModalOpen: (open: boolean) => void;
+  setAiFolderSuggestionsCache: (key: string, items: Array<{ folder_id: string | null; name: string; is_new?: boolean }>) => void;
+  setAiTagSuggestionsCache: (key: string, items: string[]) => void;
   setCustomizerFolder: (folder: FolderTreeNodeDto | null) => void;
   setFolderDeleteModal: (state: {
     open: boolean;
@@ -959,6 +966,7 @@ function buildSearchParams(
     has_note: filters.hasNote === 'any' ? null : filters.hasNote,
     has_links: filters.hasLinks === 'any' ? null : filters.hasLinks,
     has_comments: filters.hasComments === 'any' ? null : filters.hasComments,
+    has_relations: filters.hasRelations === 'any' ? null : filters.hasRelations,
     custom_fields: filters.customFields.length > 0 ? filters.customFields : null,
     special_view:
       activeView === 'uncategorized' || activeView === 'untagged' ? activeView : null,
@@ -1158,6 +1166,8 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   trashData: { entries: [], folders: [] },
   salvageData: { total_count: 0, window: [] },
   createFolderModal: { open: false, parentId: null },
+  aiFolderSuggestionsCache: {},
+  aiTagSuggestionsCache: {},
   toasts: [],
 
   addToast: (message, variant = 'info', options = {}) => {
@@ -1182,6 +1192,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   setFiltersModalOpen: (open) => set({ filtersModalOpen: open }),
   setManageTagsModalOpen: (open) => set({ manageTagsModalOpen: open }),
   setManageFoldersModalOpen: (open) => set({ manageFoldersModalOpen: open }),
+  setAiFolderSuggestionsCache: (key, items) =>
+    set((s) => ({ aiFolderSuggestionsCache: { ...s.aiFolderSuggestionsCache, [key]: items } })),
+  setAiTagSuggestionsCache: (key, items) =>
+    set((s) => ({ aiTagSuggestionsCache: { ...s.aiTagSuggestionsCache, [key]: items } })),
   setCustomizerFolder: (customizerFolder) => set({ customizerFolder }),
   setFolderDeleteModal: (folderDeleteModal) =>
     set({
@@ -1489,7 +1503,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         if (missingLastVault) {
           set({ vaultModalOpen: true });
           get().addToast(
-            `Last vault not found at ${missingLastVault} — relocate or select a vault.`,
+            `Last vault not found at ${missingLastVault}. Relocate or select a vault.`,
             'error',
           );
         }
@@ -2288,7 +2302,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       });
       await get().bootstrap();
       get().addToast(
-        `Ghost Preview active for "${report.library_name}" (${report.total_assets} assets — read-only)`,
+        `Ghost Preview active for "${report.library_name}" (${report.total_assets} assets, read-only)`,
         'info',
       );
     } catch (err) {

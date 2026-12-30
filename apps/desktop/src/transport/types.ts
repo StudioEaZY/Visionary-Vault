@@ -334,6 +334,7 @@ export interface SearchWindowParams {
   has_note?: string | null;
   has_links?: string | null;
   has_comments?: string | null;
+  has_relations?: string | null;
   custom_fields?: CustomFieldFilterDto[] | null;
   special_view?: string | null;
   sort_field?: string | null;
@@ -387,6 +388,7 @@ export interface GalleryVaultInfoDto {
   label: string;
   vault_dir: string;
   exists: boolean;
+  needs_update?: boolean;
   roots: GalleryVaultRootDto[];
 }
 

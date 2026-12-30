@@ -52,6 +52,7 @@ import {
   type PaletteSwatchShape,
   useAppPreferences,
 } from '../store/preferencesStore';
+import { useI18n } from '../i18n/i18nStore';
 import { pickExpressiveShape } from '../styles/materialExpressiveShapes';
 import { deriveFieldKey, FieldsManagerModal, RatingGlyph } from '../components/FieldsManagerModal';
 import { usePaletteSwatchMenu } from '../hooks/usePaletteSwatchMenu';
@@ -66,14 +67,6 @@ const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
 const MULTI_DETAIL_LIMIT = 200;
 
-const TAB_DEFS: Array<{ id: InspectorTab; label: string; icon: React.ReactNode }> = [
-  { id: 'details', label: 'Details', icon: <Info size={14} /> },
-  { id: 'ai', label: 'Organization', icon: <Folder size={14} /> },
-  { id: 'folders', label: 'Notes & Links', icon: <Link2 size={14} /> },
-  { id: 'fields', label: 'Relations & Fields', icon: <GitBranch size={14} /> },
-  { id: 'properties', label: 'Properties', icon: <SlidersHorizontal size={14} /> },
-];
-
 function stripExtension(title: string, ext: string): string {
   const cleanExt = ext.replace(/^\./, '').trim();
   if (!cleanExt) return title;
@@ -85,7 +78,7 @@ function stripExtension(title: string, ext: string): string {
 }
 
 function formatMetadataValue(value: unknown): string {
-  if (value === null || value === undefined) return '—';
+  if (value === null || value === undefined) return '-';
   if (Array.isArray(value)) return value.map((item) => formatMetadataValue(item)).join(', ');
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
@@ -768,6 +761,7 @@ function folderSummaryList(details: EntryDetailDto[]) {
 }
 
 export const InspectorPanelView: React.FC = () => {
+  const { t } = useI18n();
   const stats = useVaultStore((s) => s.stats);
   const selectedIds = useVaultStore((s) => s.selectedIds);
   const managedPreviewVideoRef = useManagedMediaRef(
@@ -802,6 +796,8 @@ export const InspectorPanelView: React.FC = () => {
   const setManageFoldersModalOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
   const aiBatchDescribe = useVaultStore((s) => s.aiBatchDescribe);
   const aiOrganizeEntries = useVaultStore((s) => s.aiOrganizeEntries);
+  const aiSuggestTags = useVaultStore((s) => s.aiSuggestTags);
+  const aiSuggestFolders = useVaultStore((s) => s.aiSuggestFolders);
   const appendNoteTexts = useVaultStore((s) => s.appendNoteTexts);
   const extractExternalMetadata = useVaultStore((s) => s.extractExternalMetadata);
   const hydrateCloudEntry = useVaultStore((s) => s.hydrateCloudEntry);
@@ -847,11 +843,8 @@ export const InspectorPanelView: React.FC = () => {
   const [relPred, setRelPred] = useState('inspired_by');
   const [relObjId, setRelObjId] = useState('');
   const [imgErr, setImgErr] = useState(false);
+  const [previewHovered, setPreviewHovered] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
-  const [aiTier, setAiTier] = useState<'fast_4x4' | 'detailed_2x2' | 'deep_1x1'>(
-    'detailed_2x2',
-  );
-  const [aiRefreshExisting, setAiRefreshExisting] = useState(false);
   const [aiDescriptionResult, setAiDescriptionResult] =
     useState<AiBatchDescriptionOutcome | null>(null);
   const [aiOrganizeResult, setAiOrganizeResult] = useState<AiOrganizeOutcome | null>(null);
@@ -911,10 +904,11 @@ export const InspectorPanelView: React.FC = () => {
     setMultiDetailsLoading(true);
     const ids = selectedIds.slice(0, MULTI_DETAIL_LIMIT);
     void vaultTransport
-      .query<{ details?: EntryDetailDto[] }>('entry.get_details_batch', { entry_ids: ids })
+      .query<EntryDetailDto[] | { details?: EntryDetailDto[] }>('entry.get_details_batch', { entry_ids: ids })
       .then((res) => {
         if (!alive) return;
-        setMultiDetails(Array.isArray(res.details) ? res.details : []);
+        const list = Array.isArray(res) ? res : Array.isArray(res.details) ? res.details : [];
+        setMultiDetails(list);
         setMultiDetailsLoading(false);
       })
       .catch(() => {
@@ -985,20 +979,104 @@ export const InspectorPanelView: React.FC = () => {
     [details],
   );
   const combinedPalette = useMemo(() => {
-    const out: string[] = [];
+    if (!isMulti) return details[0]?.palette.slice(0, 7) ?? [];
+    // Multi-select: pick the 5 most perceptually distinct OKLab colors first (farthest-point),
+    // then 2 deterministically seeded random colors from whatever remains.
+    const unique: string[] = [];
     const seen = new Set<string>();
     for (const detail of details) {
       for (const hex of detail.palette) {
-        const lower = hex.toLowerCase();
-        if (!seen.has(lower)) {
-          seen.add(lower);
-          out.push(hex);
-          if (out.length >= 6) return out;
-        }
+        const lower = hex.trim().toLowerCase();
+        if (!lower || seen.has(lower)) continue;
+        seen.add(lower);
+        unique.push(hex);
       }
     }
-    return out;
-  }, [details]);
+    if (unique.length <= 7) return unique;
+
+    const toOklab = (hex: string): [number, number, number] => {
+      const clean = hex.replace('#', '');
+      const full =
+        clean.length === 3
+          ? clean.split('').map((c) => c + c).join('')
+          : clean.padEnd(6, '0').slice(0, 6);
+      const num = Number.parseInt(full, 16);
+      const sr = ((num >> 16) & 255) / 255;
+      const sg = ((num >> 8) & 255) / 255;
+      const sb = (num & 255) / 255;
+      const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      const r = lin(sr);
+      const g = lin(sg);
+      const b = lin(sb);
+      const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+      const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+      const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+      return [
+        0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+      ];
+    };
+    const distSq = (a: [number, number, number], b: [number, number, number]) => {
+      const dl = a[0] - b[0];
+      const da = a[1] - b[1];
+      const db = a[2] - b[2];
+      return dl * dl + da * da + db * db;
+    };
+
+    const labs = unique.map(toOklab);
+    const chosen: number[] = [];
+    // Seed farthest-point with the highest-chroma color for vibrant contrast.
+    let firstIdx = 0;
+    let bestChroma = -1;
+    for (let i = 0; i < labs.length; i += 1) {
+      const chroma = labs[i][1] * labs[i][1] + labs[i][2] * labs[i][2];
+      if (chroma > bestChroma) {
+        bestChroma = chroma;
+        firstIdx = i;
+      }
+    }
+    chosen.push(firstIdx);
+
+    const distinctTarget = Math.min(5, unique.length);
+    while (chosen.length < distinctTarget) {
+      let bestIdx = -1;
+      let bestMinDist = -1;
+      for (let i = 0; i < labs.length; i += 1) {
+        if (chosen.includes(i)) continue;
+        let minDist = Number.POSITIVE_INFINITY;
+        for (const cIdx of chosen) {
+          const d = distSq(labs[i], labs[cIdx]);
+          if (d < minDist) minDist = d;
+        }
+        if (minDist > bestMinDist) {
+          bestMinDist = minDist;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx === -1) break;
+      chosen.push(bestIdx);
+    }
+
+    const remaining = unique.filter((_, idx) => !chosen.includes(idx));
+    // Deterministic Fisher-Yates shuffle seeded by selection IDs so colors stay stable until selection changes.
+    let seed = 2166136261;
+    for (const id of selectedIds) {
+      seed = Math.imul(seed ^ id, 16777619) >>> 0;
+    }
+    const rand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = remaining.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(rand() * (i + 1));
+      const tmp = remaining[i];
+      remaining[i] = remaining[j];
+      remaining[j] = tmp;
+    }
+
+    return [...chosen.map((i) => unique[i]), ...remaining.slice(0, 2)];
+  }, [details, isMulti, selectedIds]);
 
   const selectedCards = useMemo(() => {
     const lookup = new Map<number, (typeof cardsByIndex)[number]>();
@@ -1029,7 +1107,16 @@ export const InspectorPanelView: React.FC = () => {
   const selectionKey = selectedIds.join(',');
   const detailsTruncated = isMulti && selectedIds.length > MULTI_DETAIL_LIMIT;
   const isLoadingDetails = isMulti && multiDetailsLoading;
-  const tabDefs = TAB_DEFS;
+  const tabDefs = useMemo(
+    () => [
+      { id: 'details' as InspectorTab, label: t('inspector.tab.details'), icon: <Info size={14} /> },
+      { id: 'ai' as InspectorTab, label: t('inspector.tab.organization'), icon: <Folder size={14} /> },
+      { id: 'folders' as InspectorTab, label: t('inspector.tab.notes'), icon: <Link2 size={14} /> },
+      { id: 'fields' as InspectorTab, label: t('inspector.tab.relations'), icon: <GitBranch size={14} /> },
+      { id: 'properties' as InspectorTab, label: t('inspector.tab.properties'), icon: <SlidersHorizontal size={14} /> },
+    ],
+    [t],
+  );
   const visibleTabs = activeTabs.length > 0 ? activeTabs : ['details'];
 
   const handleTabPointerDown = (id: InspectorTab, e: React.PointerEvent) => {
@@ -1521,52 +1608,7 @@ export const InspectorPanelView: React.FC = () => {
         </div>
       )}
 
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexWrap: 'wrap',
-          gap: 8,
-        }}
-      >
-        <PraxisText size="xs" color="secondary">
-          Describe detail
-        </PraxisText>
-        <div style={{ width: 164 }}>
-          <PraxisSelect<'fast_4x4' | 'detailed_2x2' | 'deep_1x1'>
-            size="sm"
-            ariaLabel="Describe vision detail tier"
-            value={aiTier}
-            onChange={setAiTier}
-            options={[
-              { value: 'fast_4x4', label: 'Fast 4x4' },
-              { value: 'detailed_2x2', label: 'Detailed 2x2' },
-              { value: 'deep_1x1', label: 'Deep 1x1' },
-            ]}
-            fullWidth
-          />
-        </div>
-        <label
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            cursor: 'pointer',
-          }}
-        >
-          <input
-            type="checkbox"
-            checked={aiRefreshExisting}
-            onChange={(event) => setAiRefreshExisting(event.target.checked)}
-          />
-          <PraxisText size="xs" color="secondary">
-            Refresh existing
-          </PraxisText>
-        </label>
-      </div>
-
-      {/* Centered floating AI action buttons (zero banned icons) */}
+      {/* Clean 3-button AI Studio layout (auto-selects 2x2 vs 4x4 batching on multi-select) */}
       <div {...stylex.props(styles.aiActionRow)}>
         <button
           type="button"
@@ -1574,9 +1616,15 @@ export const InspectorPanelView: React.FC = () => {
           onClick={() => {
             if (selectedIds.length === 0) return;
             setAiBusy(true);
+            const autoTier: 'fast_4x4' | 'detailed_2x2' | 'deep_1x1' =
+              selectedIds.length <= 1
+                ? 'deep_1x1'
+                : selectedIds.length <= 10
+                  ? 'detailed_2x2'
+                  : 'fast_4x4';
             void aiBatchDescribe(selectedIds, {
-              detailTier: aiTier,
-              force: aiRefreshExisting,
+              detailTier: autoTier,
+              force: false,
             })
               .then((outcome) => {
                 setAiDescriptionResult(outcome);
@@ -1599,7 +1647,7 @@ export const InspectorPanelView: React.FC = () => {
           {...stylex.props(styles.aiActionBtn)}
         >
           <Cpu size={12} />
-          <span>{isMulti ? 'Describe selection' : 'Describe'}</span>
+          <span>Describe</span>
         </button>
         <button
           type="button"
@@ -1607,29 +1655,89 @@ export const InspectorPanelView: React.FC = () => {
           onClick={() => {
             if (selectedIds.length === 0) return;
             setAiBusy(true);
-            void aiOrganizeEntries(selectedIds)
-              .then((outcome) => {
-                setAiOrganizeResult(outcome);
-                setAiAppliedOrganize(new Set());
-                if (outcome.items.length > 0) {
-                  const skipped =
-                    outcome.skipped_items.length > 0
-                      ? ` · ${outcome.skipped_items.length} skipped`
-                      : '';
-                  addToast(
-                    `Organized ${outcome.items.length} item(s) with tag and folder suggestions${skipped}`,
-                    outcome.skipped_items.length > 0 ? 'info' : 'success',
-                  );
-                } else if (outcome.skipped_items.length > 0) {
-                  addToast(`No organization suggestions: ${outcome.skipped_items[0].reason}`, 'info');
-                }
-              })
-              .finally(() => setAiBusy(false));
+            const run =
+              selectedIds.length === 1
+                ? aiSuggestTags(selectedIds[0]).then((tags) => {
+                    if (!tags || tags.length === 0) {
+                      addToast('No tag suggestions returned', 'info');
+                      return;
+                    }
+                    setAiOrganizeResult({
+                      requested_count: 1,
+                      items: [
+                        {
+                          entry_id: selectedIds[0],
+                          title: d?.title ?? `Asset #${selectedIds[0]}`,
+                          suggested_tags: tags.map((name) => ({ name, is_new: false })),
+                          suggested_folders: [],
+                        },
+                      ],
+                      skipped_items: [],
+                    });
+                    setAiAppliedOrganize(new Set());
+                    addToast(`Suggested ${tags.length} tag(s)`, 'success');
+                  })
+                : aiOrganizeEntries(selectedIds).then((outcome) => {
+                    setAiOrganizeResult({
+                      ...outcome,
+                      items: outcome.items.map((it) => ({ ...it, suggested_folders: [] })),
+                    });
+                    setAiAppliedOrganize(new Set());
+                    addToast(`Suggested tags for ${outcome.items.length} item(s)`, 'success');
+                  });
+            void run.finally(() => setAiBusy(false));
+          }}
+          {...stylex.props(styles.aiActionBtn)}
+        >
+          <Tag size={12} />
+          <span>Suggest tags</span>
+        </button>
+        <button
+          type="button"
+          disabled={aiBusy || selectedIds.length === 0}
+          onClick={() => {
+            if (selectedIds.length === 0) return;
+            setAiBusy(true);
+            const run =
+              selectedIds.length === 1
+                ? aiSuggestFolders(selectedIds[0]).then((suggs) => {
+                    if (!suggs || suggs.length === 0) {
+                      addToast('No folder suggestions returned', 'info');
+                      return;
+                    }
+                    setAiOrganizeResult({
+                      requested_count: 1,
+                      items: [
+                        {
+                          entry_id: selectedIds[0],
+                          title: d?.title ?? `Asset #${selectedIds[0]}`,
+                          suggested_tags: [],
+                          suggested_folders: suggs.map((f) => ({
+                            folder_id: f.folder_id ?? null,
+                            name: f.name,
+                            is_new: !f.folder_id,
+                          })),
+                        },
+                      ],
+                      skipped_items: [],
+                    });
+                    setAiAppliedOrganize(new Set());
+                    addToast(`Suggested ${suggs.length} folder(s)`, 'success');
+                  })
+                : aiOrganizeEntries(selectedIds).then((outcome) => {
+                    setAiOrganizeResult({
+                      ...outcome,
+                      items: outcome.items.map((it) => ({ ...it, suggested_tags: [] })),
+                    });
+                    setAiAppliedOrganize(new Set());
+                    addToast(`Suggested folders for ${outcome.items.length} item(s)`, 'success');
+                  });
+            void run.finally(() => setAiBusy(false));
           }}
           {...stylex.props(styles.aiActionBtn)}
         >
           <Folder size={12} />
-          <span>{isMulti ? 'Organize selection with AI' : 'Organize with AI'}</span>
+          <span>Suggest folders</span>
         </button>
       </div>
 
@@ -2358,6 +2466,8 @@ export const InspectorPanelView: React.FC = () => {
           role="button"
           tabIndex={0}
           onClick={() => openLightbox(d.id)}
+          onMouseEnter={() => setPreviewHovered(true)}
+          onMouseLeave={() => setPreviewHovered(false)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
@@ -2379,7 +2489,7 @@ export const InspectorPanelView: React.FC = () => {
               key={d.id}
               ref={managedPreviewVideoRef}
               src={`${vaultTransport.resolveAssetUrl(d.id)}#t=0.1`}
-              controls
+              controls={previewHovered}
               playsInline
               preload="metadata"
               onClick={(e) => e.stopPropagation()}
@@ -2684,7 +2794,10 @@ export const InspectorPanelView: React.FC = () => {
         )}
         {fieldDefs
           .filter((def) => {
-            if (d?.hidden_field_ids) return !d.hidden_field_ids.includes(def.id);
+            if (details.length > 0) {
+              // Show the field if at least one selected asset does NOT hide it.
+              return details.some((item) => !(item.hidden_field_ids ?? []).includes(def.id));
+            }
             return !def.default_hidden;
           })
           .map((def) => {
@@ -2770,7 +2883,7 @@ export const InspectorPanelView: React.FC = () => {
         if (values.length === 1 || values[0] === values[values.length - 1]) {
           return formatDateShort(values[0]);
         }
-        return `${formatDateShort(values[0])} – ${formatDateShort(values[values.length - 1])}`;
+        return `${formatDateShort(values[0])} to ${formatDateShort(values[values.length - 1])}`;
       };
       const dimensions = Array.from(
         new Set(
