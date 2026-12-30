@@ -1706,12 +1706,13 @@ const VideoAssetViewer: React.FC<{
 }> = ({ entryId, assetUrl, ext, filename }) => {
   const [failed, setFailed] = useState(false);
   const managedVideoRef = useManagedMediaRef('lightbox', entryId);
+  const unsupportedTheora = ext === 'ogv';
 
   useEffect(() => {
     setFailed(false);
   }, [assetUrl]);
 
-  if (failed) {
+  if (unsupportedTheora || failed) {
     return (
       <div {...stylex.props(styles.stage)}>
         <PraxisSurface variant="panel" padding="lg">
@@ -1722,7 +1723,7 @@ const VideoAssetViewer: React.FC<{
             </PraxisText>
             <PraxisText size="sm" color="secondary">
               {ext === 'ogv'
-                ? 'OGV (Theora) playback is not supported in this WebView codec set.'
+                ? 'OGV (Theora) is not decoded by this WebView. The offline fallback hands the original file to your system player.'
                 : 'This video codec could not be decoded inside the built-in player.'}
             </PraxisText>
             <PraxisButton

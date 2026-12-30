@@ -37,12 +37,12 @@ const FRAGMENT_SHADER = `
     float radius = length(uv - center);
     float spiral = angle + (1.0 / (radius + 0.1)) * (uTime * 0.1);
     float n = noise(vec2(radius * 5.0 - uTime * 0.2, spiral * 3.0));
-    float vignette = smoothstep(0.28, 0.88, dist);
-    vec3 voidColor = vec3(0.02, 0.0, 0.04);
-    vec3 glowColor = vec3(0.16, 0.05, 0.22) * n;
-    vec3 finalColor = mix(voidColor, glowColor, 0.45);
-    float alpha = vignette * 0.72;
-    float grain = hash(uv * max(uTime, 1.0)) * 0.03;
+    float vignette = smoothstep(0.3, 0.85, dist);
+    vec3 voidColor = vec3(0.01, 0.0, 0.03);
+    vec3 glowColor = vec3(0.12, 0.04, 0.2) * n;
+    vec3 finalColor = mix(voidColor, glowColor, 0.4);
+    float alpha = vignette * 0.85;
+    float grain = hash(uv * uTime) * 0.04;
     gl_FragColor = vec4(finalColor + grain, alpha);
   }
 `;

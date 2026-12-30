@@ -33,7 +33,7 @@ verification evidence collected on the branch, and the remaining follow-ups.
   Preview/Glyphs/Info tabs, 3D, audio, video, animated GIF/APNG/WebP with timeline,
   and generic images.
 - Code viewer line numbers and lazy Prism language loading.
-- Font inspector, GIF/APNG/WebP timeline scrubbing, and OGV video support.
+- Font inspector, GIF/APNG/WebP timeline scrubbing, and an explicit system-player fallback for OGV (no in-app Theora decoder).
 - OBJ/FBX mesh viewer using a lazy Three.js chunk with auto-fit camera, orbit controls,
   lighting, and resource disposal.
 - Image marquee selection with PNG clipboard copy and in-memory cropped preview.

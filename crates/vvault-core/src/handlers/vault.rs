@@ -911,7 +911,9 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
         }
         RootAction::Scan { root_id } => {
             let (mut payload, mut delta) = scan_roots(vault, root_id)?;
-            if let Ok((pruned, conflicts)) = crate::fs_engine::reconcile_gallery_standards(vault) {
+            if let Ok((pruned, conflicts)) =
+                crate::fs_engine::reconcile_gallery_standards_for_root(vault, root_id)
+            {
                 if pruned > 0 {
                     delta.facets_dirty = true;
                     delta.folders_dirty = true;

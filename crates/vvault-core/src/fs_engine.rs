@@ -2249,15 +2249,41 @@ fn load_gallery_whitelist(conn: &rusqlite::Connection) -> HashSet<i64> {
 /// - Unmodified entries are automatically pruned so Gallery self-heals to new standards.
 /// - User-modified entries are left 100% intact and returned as conflicts for one-click resolution.
 pub fn reconcile_gallery_standards(vault: &mut VaultDb) -> Result<(usize, Vec<Value>), CoreError> {
+    reconcile_gallery_standards_for_root(vault, None)
+}
+
+/// Reconciles Gallery hygiene rules for one root (or all roots when `root_id` is None).
+/// Watcher and per-root scans pass a root id so a 10-root library does not pay for a
+/// full-library reconcile after every root.
+pub fn reconcile_gallery_standards_for_root(
+    vault: &mut VaultDb,
+    root_id: Option<i64>,
+) -> Result<(usize, Vec<Value>), CoreError> {
     if !is_gallery_vault(&vault.reader) {
         return Ok((0, vec![]));
     }
     let whitelist = load_gallery_whitelist(&vault.reader);
     let extra_globs = load_vault_ignore_globs(&vault.reader);
-    let mut root_stmt = vault.reader.prepare("SELECT id, abs_path FROM roots")?;
-    let roots: Vec<(i64, PathBuf)> = root_stmt
-        .query_map([], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?))))?
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut root_stmt = if root_id.is_some() {
+        vault
+            .reader
+            .prepare("SELECT id, abs_path FROM roots WHERE id = ?1")?
+    } else {
+        vault.reader.prepare("SELECT id, abs_path FROM roots")?
+    };
+    let roots: Vec<(i64, PathBuf)> = if root_id.is_some() {
+        root_stmt
+            .query_map(params![root_id], |r| {
+                Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?)))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        root_stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?)))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+    };
     drop(root_stmt);
 
     let mut root_eagle: std::collections::HashMap<i64, Vec<PathBuf>> =
@@ -2270,10 +2296,11 @@ pub fn reconcile_gallery_standards(vault: &mut VaultDb) -> Result<(usize, Vec<Va
     let mut ent_stmt = vault.reader.prepare(
         "SELECT id, root_id, rel_path, filename, title
          FROM entries
-         WHERE deletion_date IS NULL AND root_id IS NOT NULL AND rel_path IS NOT NULL",
+         WHERE deletion_date IS NULL AND root_id IS NOT NULL AND rel_path IS NOT NULL
+           AND root_id = COALESCE(?1, root_id)",
     )?;
     let rows: Vec<(i64, i64, String, String, String)> = ent_stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map(params![root_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))? 
         .collect::<Result<Vec<_>, _>>()?;
     drop(ent_stmt);
 

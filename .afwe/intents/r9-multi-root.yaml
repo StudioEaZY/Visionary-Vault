@@ -1,0 +1,18 @@
+id: r9-multi-root
+title: Scope Gallery reconciliation to the scanned root and cover multi-root scanning
+statement: 'Batch 5D / R9: scope Gallery reconciliation per scanned root, add multi-root regression coverage, improve Trash/Salvage effects parity, 3D card parity, and make the OGV unsupported fallback explicit and honest.'
+status: active
+origin: human
+attaches:
+  files:
+  - crates/vvault-core/src/fs_engine.rs
+  - crates/vvault-core/src/handlers/vault.rs
+from_turns:
+- t0057
+history:
+- turn: t0057
+  ts: 2026-12-30T08:07:57Z
+  statement: 'Batch 5D / R9: scope Gallery reconciliation per scanned root, add multi-root regression coverage, improve Trash/Salvage effects parity, 3D card parity, and make the OGV unsupported fallback explicit and honest.'
+created: 2026-12-30T08:07:57Z
+updated: 2026-12-30T08:14:33Z
+task: task-t0057
