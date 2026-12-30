@@ -37,7 +37,7 @@ import {
   type ProviderPresetId,
 } from '../ai/providerPresets';
 import { useI18n } from '../i18n/i18nStore';
-import { markGallerySeeded, saveOnboarding } from '../onboarding/onboardingState';
+import { loadOnboarding, markGallerySeeded, saveOnboarding } from '../onboarding/onboardingState';
 import { useAppPreferences, type DropPolicy } from '../store/preferencesStore';
 import { useVaultStore } from '../store/vaultStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
@@ -164,11 +164,11 @@ const styles = stylex.create({
     borderRadius: '11px',
     backgroundColor: praxisVars.surfacePanel,
     backgroundImage: 'radial-gradient(circle at 50% 0%, rgba(59,130,246,0.12) 0%, transparent 72%)',
-    height: '148px',
+    height: '176px',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: '12px',
+    padding: '16px',
   },
   stepperWrap: {
     display: 'flex',
@@ -216,7 +216,7 @@ const styles = stylex.create({
 });
 
 const FolderInPlaceDiagram: React.FC = () => (
-  <svg viewBox="0 0 360 112" width="100%" height="112" role="img" aria-label="Local folder synced to vVault index">
+  <svg viewBox="0 0 360 112" width="100%" height="136" role="img" aria-label="Local folder synced to vVault index">
     <defs>
       <linearGradient id="vvFolderGrad" x1="0" y1="0" x2="1" y2="1">
         <stop offset="0%" stopColor="#60a5fa" stopOpacity="0.65" />
@@ -248,7 +248,7 @@ const FolderInPlaceDiagram: React.FC = () => (
 );
 
 const LooseFilesCopyDiagram: React.FC = () => (
-  <svg viewBox="0 0 360 112" width="100%" height="112" role="img" aria-label="Loose media files copied into vault box">
+  <svg viewBox="0 0 360 112" width="100%" height="136" role="img" aria-label="Loose media files copied into vault box">
     <defs>
       <linearGradient id="vvBoxGrad" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stopColor="#60a5fa" stopOpacity="0.55" />
@@ -801,6 +801,8 @@ export const OnboardingModal: React.FC = () => {
   if (!open) return null;
 
   const existingVaults = knownVaults.filter((v) => v.exists !== false);
+  const onboardingRec = loadOnboarding();
+  const isFirstRun = !vaultOpen && existingVaults.length === 0 && !onboardingRec.vaultComplete;
   const step2Blocked = step === 1 && !step2Acked;
   const skipWarnBlocked = step === 4 && !modelsReady && !downloadInBg && skipWarnActive && skipWarnSecsLeft > 0;
   const assetCount = stats?.total_entries ?? 0;
@@ -866,8 +868,10 @@ export const OnboardingModal: React.FC = () => {
       }}
       title={step === 0 ? 'Visionary Vault' : STEP_LABELS[step]}
       subtitle={step === 0 ? '' : `Step ${step + 1} of ${TOTAL_STEPS}`}
-      width="min(1080px, 95vw)"
+      width="min(1180px, 95vw)"
+      height="min(840px, 94dvh)"
       maxHeight="94dvh"
+      dismissable={!isFirstRun}
       footer={
         <div
           style={{
@@ -892,8 +896,10 @@ export const OnboardingModal: React.FC = () => {
                   }
                 }}
               />
-            ) : (
+            ) : !isFirstRun ? (
               <PraxisButton label="Skip" variant="ghost" onClick={() => finish(false)} />
+            ) : (
+              <span />
             )}
           </div>
 
@@ -956,7 +962,7 @@ export const OnboardingModal: React.FC = () => {
         </div>
       }
     >
-      <div style={{ minHeight: 540, display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ minHeight: '100%', height: '100%', display: 'flex', flexDirection: 'column', gap: 14 }}>
         {step > 0 && (
           <StepProgressBar
             step={step}
@@ -995,18 +1001,22 @@ export const OnboardingModal: React.FC = () => {
                 By continuing, you agree to the{' '}
                 <a
                   href="https://vvault.studioeazy.com/terms"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ color: praxisVars.accentPrimary, textDecoration: 'underline' }}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void vaultTransport.openExternalUrl('https://vvault.studioeazy.com/terms');
+                  }}
+                  style={{ color: praxisVars.accentPrimary, textDecoration: 'underline', cursor: 'pointer' }}
                 >
                   Terms of Service
                 </a>{' '}
                 and{' '}
                 <a
                   href="https://vvault.studioeazy.com/privacy"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ color: praxisVars.accentPrimary, textDecoration: 'underline' }}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void vaultTransport.openExternalUrl('https://vvault.studioeazy.com/privacy');
+                  }}
+                  style={{ color: praxisVars.accentPrimary, textDecoration: 'underline', cursor: 'pointer' }}
                 >
                   Privacy Policy
                 </a>
@@ -1018,7 +1028,10 @@ export const OnboardingModal: React.FC = () => {
               <PraxisSegmented<'dark' | 'light'>
                 ariaLabel="Preview color mode"
                 value={colorMode}
-                onChange={(mode) => setColorMode(mode)}
+                onChange={(mode) => {
+                  updatePreferences({ activeThemeId: mode === 'light' ? 'clean-light' : 'visionary-dark' });
+                  setColorMode(mode);
+                }}
                 options={[
                   { value: 'dark', label: 'Dark Mode', icon: <Moon size={12} /> },
                   { value: 'light', label: 'Light Mode', icon: <Sun size={12} /> },
@@ -1030,26 +1043,31 @@ export const OnboardingModal: React.FC = () => {
               style={{
                 position: 'relative',
                 width: '100%',
-                maxWidth: 880,
-                borderRadius: 14,
+                maxWidth: 960,
+                flex: 1,
+                minHeight: 380,
+                maxHeight: 470,
+                borderRadius: '14px 14px 0 0',
                 overflow: 'hidden',
-                border: `1px solid ${praxisVars.borderStrong}`,
-                boxShadow: '0 24px 54px rgba(0, 0, 0, 0.36)',
-                backgroundColor: praxisVars.surfaceInset,
+                borderTop: `1px solid ${praxisVars.borderStrong}`,
+                borderLeft: `1px solid ${praxisVars.borderStrong}`,
+                borderRight: `1px solid ${praxisVars.borderStrong}`,
+                backgroundColor: 'transparent',
+                WebkitMaskImage:
+                  'linear-gradient(to bottom, #000 0%, #000 44%, rgba(0,0,0,0.45) 72%, transparent 100%)',
+                maskImage:
+                  'linear-gradient(to bottom, #000 0%, #000 44%, rgba(0,0,0,0.45) 72%, transparent 100%)',
               }}
             >
               <img
                 src={isLightMode ? '/onboarding-hero-light.webp' : '/onboarding-hero-dark.webp'}
                 alt="Visionary Vault workspace preview"
-                style={{ width: '100%', display: 'block', objectFit: 'cover', objectPosition: 'top', height: 330 }}
-              />
-              <div
-                aria-hidden="true"
                 style={{
-                  position: 'absolute',
-                  inset: 0,
-                  background: `linear-gradient(to top, ${praxisVars.surfacePanel} 0%, ${praxisVars.surfacePanel} 6%, rgba(0,0,0,0) 44%)`,
-                  pointerEvents: 'none',
+                  width: '100%',
+                  height: '100%',
+                  display: 'block',
+                  objectFit: 'cover',
+                  objectPosition: 'top',
                 }}
               />
             </div>
@@ -1058,7 +1076,7 @@ export const OnboardingModal: React.FC = () => {
 
         {/* STEP 2: FOLDER-FIRST */}
         {step === 1 && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 18 }}>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 24 }}>
             <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 8, maxWidth: 740, margin: '0 auto' }}>
               <PraxisText size="lg" weight="semibold">
                 How vVault handles your files
@@ -1146,7 +1164,7 @@ export const OnboardingModal: React.FC = () => {
 
         {/* STEP 3: YOUR VAULT */}
         {step === 2 && vaultSubStep === 'choose' && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 18 }}>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 24 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <PraxisText size="lg" weight="semibold">
                 Set Up Your Working Vault
@@ -1156,7 +1174,7 @@ export const OnboardingModal: React.FC = () => {
               </PraxisText>
             </div>
 
-            <div {...stylex.props(styles.cardGlass, isLightMode && styles.cardGlassLight)} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div {...stylex.props(styles.cardGlass, isLightMode && styles.cardGlassLight)} style={{ display: 'flex', flexDirection: 'column', gap: 16, padding: 22 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <PraxisText size="md" weight="semibold">Create a New Vault</PraxisText>
                 <PraxisBadge label="Recommended for New Users" variant="success" />
@@ -1164,7 +1182,7 @@ export const OnboardingModal: React.FC = () => {
               <PraxisText size="xs" color="secondary">
                 Set up a new vVault library with its own database, thumbnails, and snapshots. Your original media folders remain untouched.
               </PraxisText>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.35fr', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.35fr', gap: 14 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <PraxisText size="xs" color="secondary">Vault Name</PraxisText>
                   <PraxisTextInput
@@ -1216,70 +1234,101 @@ export const OnboardingModal: React.FC = () => {
               </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div {...stylex.props(sharedStyles.rowBetween)}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <PraxisText size="sm" weight="semibold">Detected Vaults</PraxisText>
                   <PraxisText size="xs" color="secondary">{existingVaults.length} found</PraxisText>
                 </div>
-                <PraxisText size="xs" color="secondary">Already have a vVault library? Open it below.</PraxisText>
+                <PraxisText size="xs" color="secondary">Already have a vVault library? Open it by path.</PraxisText>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 }}>
-                {existingVaults.slice(0, 6).map((v) => {
-                  const isActive =
-                    vaultInfo?.vault_dir && normPath(vaultInfo.vault_dir) === normPath(v.vault_dir);
-                  return (
-                    <div
-                      key={v.vault_dir}
-                      {...stylex.props(styles.vaultCard, Boolean(isActive) && styles.vaultCardActive)}
-                    >
-                      <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        <PraxisText size="xs" weight="semibold" maxLines={1}>
-                          {v.name}
-                        </PraxisText>
-                        <PraxisText size="xs" color="secondary" tabularNums>
-                          {(v.entry_count ?? 0).toLocaleString()} assets
-                        </PraxisText>
-                        <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
-                          {compactPath(v.vault_dir)}
-                        </PraxisText>
-                      </div>
-                      {isActive ? (
-                        <PraxisBadge label="Active" variant="success" />
-                      ) : (
-                        <PraxisButton
-                          label="Open"
-                          variant="secondary"
-                          isDisabled={busy}
-                          onClick={() => void handleOpenKnownVault(v.vault_dir)}
-                        />
-                      )}
+              <div style={{ display: 'flex', alignItems: 'stretch', gap: 16 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  {existingVaults.length > 0 ? (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 10 }}>
+                      {existingVaults.slice(0, 6).map((v) => {
+                        const isActive =
+                          vaultInfo?.vault_dir && normPath(vaultInfo.vault_dir) === normPath(v.vault_dir);
+                        return (
+                          <div
+                            key={v.vault_dir}
+                            {...stylex.props(styles.vaultCard, Boolean(isActive) && styles.vaultCardActive)}
+                          >
+                            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <PraxisText size="xs" weight="semibold" maxLines={1}>
+                                {v.name}
+                              </PraxisText>
+                              <PraxisText size="xs" color="secondary" tabularNums>
+                                {(v.entry_count ?? 0).toLocaleString()} assets
+                              </PraxisText>
+                              <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
+                                {compactPath(v.vault_dir)}
+                              </PraxisText>
+                            </div>
+                            {isActive ? (
+                              <PraxisBadge label="Active" variant="success" />
+                            ) : (
+                              <PraxisButton
+                                label="Open"
+                                variant="secondary"
+                                isDisabled={busy}
+                                onClick={() => void handleOpenKnownVault(v.vault_dir)}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setShowOpenByPath((v) => !v)}
+                  ) : (
+                    <div
+                      style={{
+                        borderRadius: 11,
+                        border: `1px dashed ${praxisVars.borderSubtle}`,
+                        padding: '16px 14px',
+                        color: praxisVars.textSecondary,
+                        fontSize: 12,
+                      }}
+                    >
+                      No existing vaults detected on this machine yet.
+                    </div>
+                  )}
+                </div>
+                <div
                   style={{
-                    borderRadius: 11,
-                    border: `1px solid ${praxisVars.borderSubtle}`,
-                    backgroundColor: praxisVars.surfacePanel,
-                    color: praxisVars.textPrimary,
-                    padding: '12px 14px',
+                    flexShrink: 0,
+                    width: 248,
+                    paddingLeft: 16,
+                    borderLeft: `1px solid ${praxisVars.borderSubtle}`,
                     display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    fontFamily: praxisVars.fontUi,
-                    fontSize: 12,
-                    fontWeight: 500,
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                    alignItems: 'stretch',
                   }}
                 >
-                  <span>Open Existing Vault by Path...</span>
-                  <ArrowRight size={14} />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowOpenByPath((v) => !v)}
+                    style={{
+                      borderRadius: 11,
+                      border: `1px solid ${praxisVars.borderSubtle}`,
+                      backgroundColor: praxisVars.surfacePanel,
+                      color: praxisVars.textPrimary,
+                      padding: '14px 14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      fontFamily: praxisVars.fontUi,
+                      fontSize: 12,
+                      fontWeight: 500,
+                    }}
+                  >
+                    <span>Open Existing Vault by Path...</span>
+                    <ArrowRight size={14} />
+                  </button>
+                </div>
               </div>
               {showOpenByPath && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
@@ -1490,7 +1539,7 @@ export const OnboardingModal: React.FC = () => {
 
         {/* STEP 5: SEARCH & AI */}
         {step === 4 && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 20 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <PraxisText size="lg" weight="semibold">
                 Enhance Your Vault with Search & AI
@@ -1719,7 +1768,7 @@ export const OnboardingModal: React.FC = () => {
                               variant="secondary"
                               icon={<ExternalLink size={12} />}
                               onClick={() =>
-                                window.open('https://aistudio.google.com/api-keys', '_blank', 'noopener,noreferrer')
+                                void vaultTransport.openExternalUrl('https://aistudio.google.com/api-keys')
                               }
                             />
                           </div>

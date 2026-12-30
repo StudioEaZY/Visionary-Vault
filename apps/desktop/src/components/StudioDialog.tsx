@@ -12,7 +12,9 @@ export interface StudioDialogProps {
   headerEnd?: React.ReactNode;
   footer?: React.ReactNode;
   width?: number | string;
+  height?: number | string;
   maxHeight?: number | string;
+  dismissable?: boolean;
   contentPadding?: number | string;
   children: React.ReactNode;
 }
@@ -85,7 +87,9 @@ export const StudioDialog: React.FC<StudioDialogProps> = ({
   headerEnd,
   footer,
   width = 'min(700px, 92vw)',
+  height,
   maxHeight = '86dvh',
+  dismissable = true,
   contentPadding,
   children,
 }) => {
@@ -95,17 +99,25 @@ export const StudioDialog: React.FC<StudioDialogProps> = ({
       ? `${Math.max(0, contentPadding * 6)}px`
       : contentPadding;
 
+  const handleOpenChange = (next: boolean) => {
+    if (!next && !dismissable) return;
+    onOpenChange(next);
+  };
+
   return (
     <Dialog
       isOpen={isOpen}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
       width={width}
       maxHeight={maxHeight}
       padding={0}
       purpose="form"
       aria-label={ariaLabel}
     >
-      <div {...stylex.props(styles.shell)} style={{ maxHeight }}>
+      <div
+        {...stylex.props(styles.shell)}
+        style={{ height, maxHeight }}
+      >
         <div {...stylex.props(styles.header)}>
           <div {...stylex.props(styles.titleCol)}>
             <h2 {...stylex.props(styles.titleText)}>{title}</h2>
@@ -117,13 +129,15 @@ export const StudioDialog: React.FC<StudioDialogProps> = ({
           </div>
           <div {...stylex.props(styles.headerActions)}>
             {headerEnd}
-            <PraxisIconButton
-              size="sm"
-              variant="ghost"
-              icon={<X size={15} />}
-              ariaLabel="Close dialog"
-              onClick={() => onOpenChange(false)}
-            />
+            {dismissable && (
+              <PraxisIconButton
+                size="sm"
+                variant="ghost"
+                icon={<X size={15} />}
+                ariaLabel="Close dialog"
+                onClick={() => onOpenChange(false)}
+              />
+            )}
           </div>
         </div>
 

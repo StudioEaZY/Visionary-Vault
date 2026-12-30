@@ -21,6 +21,7 @@ import { registerVaultCommands } from './commands/registerCommands';
 import { DragOverlay } from './components/DragOverlay';
 import { GalleryHoverPreviewHost } from './components/GalleryHoverPreview';
 import { WorkspaceConfirmDialogs } from './components/WorkspaceConfirmDialogs';
+import { StudioDialog } from './components/StudioDialog';
 import { MassDeletionReviewModal } from './components/MassDeletionReviewModal';
 import { PrivacyReminderBar } from './components/PrivacyReminderBar';
 import { BlackHoleSuckEffect } from './components/trash/BlackHoleSuckEffect';
@@ -275,6 +276,9 @@ export default function App() {
   const ghostActive = useVaultStore((s) => s.ghostMode.active);
   const vaultModalOpen = useVaultStore((s) => s.vaultModalOpen);
   const onboardingOpen = useVaultStore((s) => s.onboardingOpen);
+  const pendingLooseDrop = useVaultStore((s) => s.pendingLooseDrop);
+  const resolvePendingLooseDrop = useVaultStore((s) => s.resolvePendingLooseDrop);
+  const [switchLooseToToast, setSwitchLooseToToast] = useState(false);
   const suckEffect = useTrashFxStore((s) => s.suck);
   const clearSuckEffect = useTrashFxStore((s) => s.clearSuck);
   const shadowGuardOpen = useVaultStore((s) => s.shadowGuardOpen);
@@ -966,6 +970,78 @@ export default function App() {
         <DragOverlay />
         <GalleryHoverPreviewHost />
         <WorkspaceConfirmDialogs />
+        {pendingLooseDrop && (
+          <StudioDialog
+            isOpen={Boolean(pendingLooseDrop)}
+            onOpenChange={(next) => {
+              if (!next) {
+                setSwitchLooseToToast(false);
+                void resolvePendingLooseDrop('cancel', false);
+              }
+            }}
+            title="Folder-First Drop Tip"
+            subtitle="Dropping loose local files creates copies inside the vault."
+            width="min(520px, 92vw)"
+            footer={
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8, flexWrap: 'wrap' }}>
+                <PraxisButton
+                  label="Copy Loose Files Anyway"
+                  variant="ghost"
+                  onClick={() => {
+                    const useToast = switchLooseToToast;
+                    setSwitchLooseToToast(false);
+                    void resolvePendingLooseDrop('copy_anyway', useToast);
+                  }}
+                />
+                <PraxisButton
+                  label="Attach Parent Folder Instead"
+                  variant="primary"
+                  onClick={() => {
+                    const useToast = switchLooseToToast;
+                    setSwitchLooseToToast(false);
+                    void resolvePendingLooseDrop('attach_parent', useToast);
+                  }}
+                />
+              </div>
+            }
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <PraxisText size="sm" color="secondary">
+                vVault works best when you drop a folder so files stay tracked in place with zero duplicates and live sync.
+              </PraxisText>
+              <div
+                style={{
+                  borderRadius: 8,
+                  border: `1px solid ${praxisVars.borderSubtle}`,
+                  backgroundColor: praxisVars.surfaceInset,
+                  padding: '8px 10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                <PraxisText size="xs" weight="semibold">
+                  Detected parent folder(s):
+                </PraxisText>
+                {pendingLooseDrop.parentDirs.slice(0, 4).map((dir) => (
+                  <PraxisText key={dir} type="code" size="xs" color="secondary" maxLines={1}>
+                    {dir}
+                  </PraxisText>
+                ))}
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={switchLooseToToast}
+                  onChange={(e) => setSwitchLooseToToast(e.target.checked)}
+                />
+                <PraxisText size="xs" color="secondary">
+                  Switch to quiet toast reminder instead of this dialog (disable fully in Settings &gt; General)
+                </PraxisText>
+              </label>
+            </div>
+          </StudioDialog>
+        )}
         <MassDeletionReviewModal />
         <AwePanelContextMenu target={aweCtxTarget} onClose={() => setAweCtxTarget(null)} />
         {lastCrash && (

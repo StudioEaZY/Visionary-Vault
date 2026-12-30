@@ -60,6 +60,7 @@ import {
   type ExpressiveRandomizeTiming,
   type HoverPreviewAnchor,
   type HoverPreviewMode,
+  type LooseDropNudgeMode,
   type PaletteSwatchShape,
   type TrashPreference,
   useAppPreferences,
@@ -769,6 +770,21 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   <PraxisText size="xs" color="secondary">
                     Tip: vVault is folder-first. Dropping an entire folder tracks it in place with zero duplicates, while dropping loose files copies them in Smart mode. Browser and non-disk drops save into library/clipboard/.
                   </PraxisText>
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Loose file drop reminder
+                  </PraxisText>
+                  <PraxisSegmented<LooseDropNudgeMode>
+                    ariaLabel="Loose file drop reminder"
+                    value={preferences.looseDropNudgeMode}
+                    onChange={(value) => updatePreferences({ looseDropNudgeMode: value })}
+                    options={[
+                      { value: 'dialog', label: 'Dialog' },
+                      { value: 'toast', label: 'Toast' },
+                      { value: 'off', label: 'Off' },
+                    ]}
+                  />
                 </div>
                 <div {...stylex.props(styles.rowItem)}>
                   <PraxisText size="xs" color="secondary">
@@ -1580,7 +1596,12 @@ export const SettingsSnapshotsModal: React.FC = () => {
                             ? 'Paused'
                             : globalStatus?.index_state.running
                               ? 'Running in background'
-                              : (globalStatus?.pipeline_stages?.stages.some((st) => st.pending > 0) ?? false)
+                              : (globalStatus?.pipeline_stages?.stages.some(
+                                    (st) =>
+                                      st.pending > 0 &&
+                                      (st.stage !== 'cloud_vision' ||
+                                        globalStatus.pipeline_stages?.cloud_vision_mode === 'automatic'),
+                                  ) ?? false)
                                 ? 'Catching up'
                                 : 'Up to Date'
                         }

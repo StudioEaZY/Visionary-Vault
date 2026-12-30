@@ -428,7 +428,15 @@ async fn vvault_dispatch(
     op: String,
     params: Option<Value>,
 ) -> Result<Value, String> {
-    state.idle_scheduler.mark_activity();
+    let clean_op = op.strip_prefix("vvault.").unwrap_or(&op);
+    if matches!(
+        clean_op,
+        "semantic.global_reindex" | "semantic.index_start" | "semantic.retry_failed"
+    ) {
+        state.idle_scheduler.wake_now();
+    } else {
+        state.idle_scheduler.mark_activity();
+    }
     let dispatcher = Arc::clone(&state.dispatcher);
     let active_vault_dir = Arc::clone(&state.active_vault_dir);
     let read_pool = Arc::clone(&state.read_pool);
@@ -637,7 +645,19 @@ async fn vvault_query(
     op: String,
     params: Option<Value>,
 ) -> Result<Value, String> {
-    state.idle_scheduler.mark_activity();
+    let clean_op = op.strip_prefix("vvault.").unwrap_or(&op);
+    if !matches!(
+        clean_op,
+        "semantic.model_status"
+            | "semantic.download_progress"
+            | "semantic.queue_status"
+            | "semantic.failed_items"
+            | "semantic.stage_failed_items"
+            | "vault.stats"
+            | "vault.settings"
+    ) {
+        state.idle_scheduler.mark_activity();
+    }
     let vdir = state
         .active_vault_dir
         .read()
@@ -1254,6 +1274,30 @@ async fn vvault_open_in_os(
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         Command::new("xdg-open").arg(&arg).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn vvault_open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs are allowed".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(trimmed).spawn().map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open").arg(trimmed).spawn().map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -2209,6 +2253,7 @@ pub fn run() {
             vvault_start_os_drag,
             vvault_binary_query,
             vvault_open_in_os,
+            vvault_open_external_url,
             vvault_scan_async,
             vvault_scan_status,
             vvault_log_crash,

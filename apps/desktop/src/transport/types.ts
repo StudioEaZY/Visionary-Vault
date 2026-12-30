@@ -530,6 +530,7 @@ export interface VaultTransport {
   startOsDrag(entryIds: number[]): Promise<void>;
   copyFilesToOsClipboard(paths: string[]): Promise<number>;
   openInOs(entryId: number): Promise<void>;
+  openExternalUrl(url: string): Promise<void>;
   startScan(
     rootId?: number,
     onProgress?: (status: ScanJobStatusDto) => void,

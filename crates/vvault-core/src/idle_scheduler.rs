@@ -198,7 +198,7 @@ impl IdleHeavyScheduler {
                     match result {
                         Some(done_id) => {
                             on_thumb_ready(done_id);
-                            std::thread::sleep(Duration::from_millis(250));
+                            std::thread::sleep(Duration::from_millis(25));
                         }
                         None => {
                             if !HEAVY_QUEUE_DIRTY.load(Ordering::Relaxed)
@@ -314,7 +314,7 @@ impl IdleHeavyScheduler {
                     match result {
                         Some(done_id) => {
                             on_thumb_ready(done_id);
-                            std::thread::sleep(Duration::from_millis(250));
+                            std::thread::sleep(Duration::from_millis(25));
                         }
                         None => {
                             if !HEAVY_QUEUE_DIRTY.load(Ordering::Relaxed)
@@ -336,6 +336,11 @@ impl IdleHeavyScheduler {
 
     pub fn mark_activity(&self) {
         self.last_activity_unix.store(unix_secs(), Ordering::Relaxed);
+    }
+
+    pub fn wake_now(&self) {
+        self.last_activity_unix.store(0, Ordering::Relaxed);
+        mark_heavy_queue_dirty();
     }
 
     pub fn set_scan_active(&self, active: bool) {
@@ -568,6 +573,74 @@ fn process_one_idle_enrichment_with_db(vault_dir: &std::path::Path, db: &VaultDb
         let _ = crate::pipeline_brain::mark_stage(&db.writer, eid, crate::pipeline_brain::STAGE_OKLAB, "failed", &sig, Some("no readable image or palette"));
         if let Ok(mut s) = failed_palette_ids().lock() {
             s.insert(eid);
+        }
+        return Some(eid);
+    }
+
+    // 1b. Backfill one pending Visual PDQ hash from cached thumbnail (or raster source fallback).
+    let pending_pdq: Option<IdleAssetRow> = db
+        .reader
+        .query_row(
+            "SELECT e.id, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
+                    r.abs_path, e.rel_path, lower(e.ext)
+             FROM asset_pipeline_state p
+             JOIN entries e ON e.id = p.entry_id
+             LEFT JOIN roots r ON r.id = e.root_id
+             WHERE p.stage = 'visual_hash' AND p.status = 'pending'
+               AND e.deletion_date IS NULL
+               AND COALESCE(e.link_status, 'ok') != 'missing'
+             ORDER BY e.id DESC
+             LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .ok();
+    if let Some((eid, thumb_key, root_abs, rel_path, ext)) = pending_pdq {
+        let sig = crate::pipeline_brain::entry_source_sig(&db.reader, eid).unwrap_or_default();
+        let img_opt = crate::storage::resolve_existing_thumb(vault_dir, &thumb_key)
+            .and_then(|p| crate::media::open_image_sniffed(&p).ok())
+            .or_else(|| {
+                let (ra, rp) = (root_abs?, rel_path?);
+                if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff") {
+                    let src = join_normalized_path(&ra, &rp);
+                    crate::media::open_image_sniffed(&src).ok()
+                } else {
+                    None
+                }
+            });
+        if let Some(img) = img_opt {
+            match crate::media::store_visual_hash_for_image(&db.writer, eid, &img) {
+                Ok(()) => {
+                    let _ = crate::pipeline_brain::mark_stage(
+                        &db.writer,
+                        eid,
+                        crate::pipeline_brain::STAGE_VISUAL_HASH,
+                        "ready",
+                        &sig,
+                        None,
+                    );
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    let _ = crate::pipeline_brain::mark_stage(
+                        &db.writer,
+                        eid,
+                        crate::pipeline_brain::STAGE_VISUAL_HASH,
+                        "failed",
+                        &sig,
+                        Some(&msg),
+                    );
+                }
+            }
+        } else {
+            let _ = crate::pipeline_brain::mark_stage(
+                &db.writer,
+                eid,
+                crate::pipeline_brain::STAGE_VISUAL_HASH,
+                "failed",
+                &sig,
+                Some("no readable image or thumbnail"),
+            );
         }
         return Some(eid);
     }

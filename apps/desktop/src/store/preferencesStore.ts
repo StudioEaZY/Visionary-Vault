@@ -9,6 +9,7 @@ import {
 
 export type PasteBehavior = 'default' | 'uncategorized' | 'ask';
 export type DropPolicy = 'smart' | 'copy' | 'track';
+export type LooseDropNudgeMode = 'dialog' | 'toast' | 'off';
 export type DensityPreference = 'comfortable' | 'compact';
 export type TrashPreference = TrashPolicy;
 export type HoverPreviewMode = 'off' | 'near-card' | 'anchored';
@@ -173,6 +174,7 @@ const HOVER_PREVIEW_ANCHORS: HoverPreviewAnchor[] = [
 interface AppPreferences {
   pasteBehavior: PasteBehavior;
   dropPolicy: DropPolicy;
+  looseDropNudgeMode: LooseDropNudgeMode;
   confirmDeletions: boolean;
   trashDefaultPolicy: TrashPreference;
   density: DensityPreference;
@@ -201,6 +203,7 @@ const STORAGE_KEY = 'vvault.appPreferences.v1';
 const DEFAULT_APP_PREFERENCES: AppPreferences = {
   pasteBehavior: 'default',
   dropPolicy: 'smart',
+  looseDropNudgeMode: 'dialog',
   confirmDeletions: true,
   trashDefaultPolicy: '14d',
   density: 'comfortable',
@@ -238,6 +241,10 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
       value.dropPolicy === 'copy' || value.dropPolicy === 'track'
         ? value.dropPolicy
         : 'smart',
+    looseDropNudgeMode:
+      value.looseDropNudgeMode === 'toast' || value.looseDropNudgeMode === 'off'
+        ? value.looseDropNudgeMode
+        : 'dialog',
     confirmDeletions: value.confirmDeletions === true,
     trashDefaultPolicy: VALID_TRASH_POLICIES.includes(value.trashDefaultPolicy as TrashPreference)
       ? (value.trashDefaultPolicy as TrashPreference)

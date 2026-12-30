@@ -58,6 +58,7 @@ const TagManagerView = lazy(() =>
 const TrashView = lazy(() =>
   import('../views/TrashView').then((m) => ({ default: m.TrashView })),
 );
+import { BatchRenameModal, type BatchRenameItem } from '../components/BatchRenameModal';
 import { vaultTransport, type EntryCardDto, type EntryDetailDto } from '../transport';
 import {
   copySelectedFolders,
@@ -203,6 +204,7 @@ export const GalleryPanel: React.FC = () => {
     entryId: number;
     filename: string;
   }>({ open: false, entryId: 0, filename: '' });
+  const [batchRenameItems, setBatchRenameItems] = useState<BatchRenameItem[]>([]);
 
   const [marquee, setMarquee] = useState<{
     startX: number;
@@ -380,15 +382,24 @@ export const GalleryPanel: React.FC = () => {
       },
       {
         id: 'rename',
-        label: t('menu.rename'),
+        label: targetEntryIds.length > 1 ? `Batch Rename (${targetEntryIds.length})` : t('menu.rename'),
         icon: <Pencil size={14} />,
-        disabled: targetEntryIds.length > 1,
         onClick: () => {
-          setRenameDialog({
-            open: true,
-            entryId: ctxMenu.entryId,
-            filename: card ? `${card.title}.${card.ext}` : '',
-          });
+          if (targetEntryIds.length > 1) {
+            const lookup = new Map<number, EntryCardDto>();
+            Object.values(cardsByIndex).forEach((c) => lookup.set(c.id, c));
+            const batch: BatchRenameItem[] = targetEntryIds
+              .map((id) => lookup.get(id))
+              .filter((c): c is EntryCardDto => Boolean(c))
+              .map((c) => ({ id: c.id, title: c.title, ext: c.ext }));
+            if (batch.length > 0) setBatchRenameItems(batch);
+          } else {
+            setRenameDialog({
+              open: true,
+              entryId: ctxMenu.entryId,
+              filename: card ? `${card.title}.${card.ext}` : '',
+            });
+          }
         },
       },
     ];
@@ -1411,6 +1422,12 @@ export const GalleryPanel: React.FC = () => {
           ariaLabel="New filename on disk"
         />
       </StudioDialog>
+
+      <BatchRenameModal
+        open={batchRenameItems.length > 0}
+        items={batchRenameItems}
+        onClose={() => setBatchRenameItems([])}
+      />
 
       <RevealTargetsModal entryId={revealEntryId} onClose={() => setRevealEntryId(null)} />
     </div>

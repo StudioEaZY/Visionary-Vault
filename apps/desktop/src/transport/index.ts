@@ -102,6 +102,10 @@ class TauriTransport implements VaultTransport {
     return invoke<void>('vvault_open_in_os', { entryId });
   }
 
+  openExternalUrl(url: string): Promise<void> {
+    return invoke<void>('vvault_open_external_url', { url });
+  }
+
   getScanStatus(): Promise<ScanJobStatusDto> {
     return invoke<ScanJobStatusDto>('vvault_scan_status');
   }
@@ -361,6 +365,11 @@ class HttpVaultTransport implements VaultTransport {
 
   async openInOs(entryId: number): Promise<void> {
     window.open(this.resolveAssetUrl(entryId), '_blank');
+  }
+
+  async openExternalUrl(url: string): Promise<void> {
+    if (!/^https?:\/\//i.test(url.trim())) return;
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
 
   async getScanStatus(): Promise<ScanJobStatusDto> {

@@ -616,6 +616,7 @@ export interface VaultStoreState {
   aiFolderSuggestionsCache: Record<string, Array<{ folder_id: string | null; name: string; is_new?: boolean }>>;
   aiTagSuggestionsCache: Record<string, string[]>;
   toasts: ToastItem[];
+  pendingLooseDrop: { paths: string[]; parentDirs: string[]; resolve?: () => void } | null;
 
   addToast: (
     message: string,
@@ -747,7 +748,12 @@ export interface VaultStoreState {
   scanRoots: (rootId?: number) => Promise<void>;
   importExternalPaths: (
     paths: string[],
+    options?: { skipLooseNudge?: boolean },
   ) => Promise<(ImportPathsResultDto & { entry_ids: number[] }) | null>;
+  resolvePendingLooseDrop: (
+    action: 'attach_parent' | 'copy_anyway' | 'cancel',
+    switchToToast?: boolean,
+  ) => Promise<void>;
   unassignAllFolders: (entryIds: number[]) => Promise<void>;
   clearTagsFromEntries: (entryIds: number[]) => Promise<void>;
   createVirtualEntry: (title: string, fileType: string, note?: string) => Promise<void>;
@@ -1169,6 +1175,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   aiFolderSuggestionsCache: {},
   aiTagSuggestionsCache: {},
   toasts: [],
+  pendingLooseDrop: null,
 
   addToast: (message, variant = 'info', options = {}) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -2822,15 +2829,79 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  importExternalPaths: async (paths) => {
+  importExternalPaths: async (paths, options) => {
     if (!get().stats?.vault_open) {
       get().addToast('Open or create a vault before dropping files', 'error');
       return null;
     }
     if (paths.length === 0) return null;
+
+    // Detect normal local PC loose files (exclude directories, temp/browser paths, URLs, and UNC paths).
+    const policy = useAppPreferences.getState().preferences.dropPolicy;
+    const nudgeMode = useAppPreferences.getState().preferences.looseDropNudgeMode;
+    const isLikelyTempOrNonLocal = (p: string): boolean => {
+      const lower = p.trim().toLowerCase().replace(/\//g, '\\');
+      if (/^(https?|blob|data|file):/.test(lower)) return true;
+      if (lower.startsWith('\\\\')) return true; // UNC/network share
+      if (
+        lower.includes('\\appdata\\local\\temp\\') ||
+        lower.includes('\\windows\\temp\\') ||
+        lower.startsWith('/tmp/') ||
+        lower.startsWith('/var/tmp/')
+      ) {
+        return true;
+      }
+      return false;
+    };
+    const isLikelyFileWithExt = (p: string): boolean => {
+      const clean = p.replace(/[\\/]+$/, '');
+      const base = clean.split(/[\\/]/).pop() ?? '';
+      return base.includes('.') && !base.startsWith('.');
+    };
+    const getParentDir = (p: string): string | null => {
+      const norm = p.replace(/[\\/]+$/, '');
+      const idx = Math.max(norm.lastIndexOf('\\'), norm.lastIndexOf('/'));
+      if (idx <= 2) return null;
+      return norm.slice(0, idx);
+    };
+
+    if (!options?.skipLooseNudge && policy !== 'track') {
+      const nonLocal = paths.filter(isLikelyTempOrNonLocal);
+      const localLoose = paths.filter(
+        (p) => !isLikelyTempOrNonLocal(p) && isLikelyFileWithExt(p),
+      );
+      if (nonLocal.length > 0 && localLoose.length === 0) {
+        get().addToast(
+          'Browser or temporary drop detected: saved into your vault automatically.',
+          'info',
+          { durationMs: 4500 },
+        );
+      } else if (localLoose.length > 0) {
+        const parentDirs = Array.from(
+          new Set(
+            localLoose
+              .map(getParentDir)
+              .filter((d): d is string => Boolean(d)),
+          ),
+        );
+        if (parentDirs.length > 0) {
+          if (nudgeMode === 'dialog') {
+            set({ pendingLooseDrop: { paths, parentDirs } });
+            return null;
+          }
+          if (nudgeMode === 'toast') {
+            get().addToast(
+              'Tip: Drop the parent folder instead of loose files to avoid copies. (Turn off in Settings > General.)',
+              'info',
+              { durationMs: 6500 },
+            );
+          }
+        }
+      }
+    }
+
     try {
       set({ busy: true });
-      const policy = useAppPreferences.getState().preferences.dropPolicy;
       const outcome = await vaultTransport.dispatch<ImportPathsResultDto>('vault.import_paths', {
         paths,
         policy,
@@ -2900,6 +2971,20 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       set({ busy: false });
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       return null;
+    }
+  },
+
+  resolvePendingLooseDrop: async (action, switchToToast) => {
+    const pending = get().pendingLooseDrop;
+    set({ pendingLooseDrop: null });
+    if (switchToToast) {
+      useAppPreferences.getState().update({ looseDropNudgeMode: 'toast' });
+    }
+    if (!pending || action === 'cancel') return;
+    if (action === 'attach_parent') {
+      await get().importExternalPaths(pending.parentDirs, { skipLooseNudge: true });
+    } else {
+      await get().importExternalPaths(pending.paths, { skipLooseNudge: true });
     }
   },
 

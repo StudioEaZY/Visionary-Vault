@@ -35,7 +35,7 @@ import {
   PraxisTextInput,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
-import type { FolderTreeNodeDto } from '../transport';
+import { vaultTransport, type FolderTreeNodeDto } from '../transport';
 import { type ActiveViewKind, useVaultStore } from '../store/vaultStore';
 import { useI18n } from '../i18n/i18nStore';
 import { sharedStyles } from '../styles/shared';
@@ -436,6 +436,52 @@ export const SidebarPanel: React.FC = () => {
   const setEagleModalOpen = useVaultStore((s) => s.setEagleModalOpen);
   const setEmmetModalOpen = useVaultStore((s) => s.setEmmetModalOpen);
   const setSettingsModalOpen = useVaultStore((s) => s.setSettingsModalOpen);
+  const openSettingsAt = useVaultStore((s) => s.openSettingsAt);
+  const scanProgress = useVaultStore((s) => s.scanProgress);
+  const [bgBrainStatus, setBgBrainStatus] = useState<{ running: boolean; pending: number } | null>(null);
+
+  useEffect(() => {
+    if (!stats?.vault_open) {
+      setBgBrainStatus(null);
+      return;
+    }
+    let alive = true;
+    let timer: number | null = null;
+    const poll = () => {
+      if (document.hidden) return;
+      void vaultTransport
+        .query<{
+          index_state?: { running?: boolean; paused?: boolean; pending?: number };
+          pipeline_stages?: {
+            paused?: boolean;
+            cloud_vision_mode?: 'manual' | 'automatic';
+            stages?: Array<{ stage?: string; pending?: number }>;
+          };
+        }>('semantic.model_status')
+        .then((res) => {
+          if (!alive) return;
+          const paused = Boolean(res.pipeline_stages?.paused ?? res.index_state?.paused);
+          const running = Boolean(res.index_state?.running && !paused);
+          const cloudAuto = res.pipeline_stages?.cloud_vision_mode === 'automatic';
+          const pending =
+            paused
+              ? 0
+              : (res.pipeline_stages?.stages ?? []).reduce(
+                  (acc, st) =>
+                    st.stage === 'cloud_vision' && !cloudAuto ? acc : acc + (st.pending ?? 0),
+                  0,
+                ) || (res.index_state?.pending ?? 0);
+          setBgBrainStatus({ running, pending });
+        })
+        .catch(() => {});
+    };
+    poll();
+    timer = window.setInterval(poll, bgBrainStatus?.running || (bgBrainStatus?.pending ?? 0) > 0 ? 4000 : 15000);
+    return () => {
+      alive = false;
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [stats?.vault_open, bgBrainStatus?.running, bgBrainStatus?.pending]);
   const setFiltersModalOpen = useVaultStore((s) => s.setFiltersModalOpen);
   const setFolderDeleteModal = useVaultStore((s) => s.setFolderDeleteModal);
   const setCustomizerFolder = useVaultStore((s) => s.setCustomizerFolder);
@@ -1594,6 +1640,46 @@ export const SidebarPanel: React.FC = () => {
           )}
         </div>
       </div>
+
+      {(Boolean(scanProgress?.running) || Boolean(bgBrainStatus?.running) || (bgBrainStatus?.pending ?? 0) > 0) && (
+        <button
+          type="button"
+          onClick={() => openSettingsAt('ai')}
+          title="Background indexing active. Click to view progress in Settings > Search & AI."
+          style={{
+            margin: '0 8px 6px',
+            padding: '6px 9px',
+            borderRadius: 8,
+            border: `1px solid ${praxisVars.borderSubtle}`,
+            backgroundColor: praxisVars.surfaceInset,
+            color: praxisVars.textSecondary,
+            fontSize: 11,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 6,
+            cursor: 'pointer',
+            fontFamily: praxisVars.fontUi,
+          }}
+        >
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {scanProgress?.running
+              ? 'Scanning folders...'
+              : bgBrainStatus?.running
+                ? 'Indexing in background...'
+                : `${bgBrainStatus?.pending ?? 0} brain task(s) queued`}
+          </span>
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 999,
+              backgroundColor: praxisVars.accentPrimary,
+              flexShrink: 0,
+            }}
+          />
+        </button>
+      )}
 
       <div {...stylex.props(styles.bottomDock)}>
         <button

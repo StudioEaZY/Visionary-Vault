@@ -164,10 +164,42 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
   const [indexBusy, setIndexBusy] = useState(false);
   const [clearHashes, setClearHashes] = useState(true);
   const [autoIndex, setAutoIndex] = useState(true);
-  const [cloudMaxImages, setCloudMaxImages] = useState(1000);
-  const [cloudMaxTokens, setCloudMaxTokens] = useState(5000000);
-  const [cloudTier, setCloudTier] = useState<VisionTier>('detailed_2x2');
-  const [cloudUpgradeLower, setCloudUpgradeLower] = useState(false);
+  const [cloudMaxImages, setCloudMaxImages] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('vvault.cloudVisionMaxImages'));
+      if (Number.isFinite(saved) && saved >= 1 && saved <= 50000) return Math.round(saved);
+    } catch {
+      // ignore storage errors
+    }
+    return 1000;
+  });
+  const [cloudMaxTokens, setCloudMaxTokens] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('vvault.cloudVisionMaxTokens'));
+      if (Number.isFinite(saved) && saved >= 500 && saved <= 50000000) return Math.round(saved);
+    } catch {
+      // ignore storage errors
+    }
+    return 5000000;
+  });
+  const [cloudTier, setCloudTier] = useState<VisionTier>(() => {
+    try {
+      const saved = localStorage.getItem('vvault.cloudVisionTier');
+      if (saved === 'fast_4x4' || saved === 'detailed_2x2' || saved === 'deep_1x1') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'detailed_2x2';
+  });
+  const [cloudUpgradeLower, setCloudUpgradeLower] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('vvault.cloudVisionUpgradeLower') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [cloudProgress, setCloudProgress] = useState<CloudEnrichProgress | null>(null);
   const cloudCancelRef = useRef(false);
   const [cloudEstimate, setCloudEstimate] = useState<{
@@ -257,6 +289,49 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
       if (res.pipeline_stages?.cloud_vision_mode === 'automatic' || res.pipeline_stages?.cloud_vision_mode === 'manual') {
         setCloudMode(res.pipeline_stages.cloud_vision_mode);
       }
+      // Hydrate persisted Vision Handoff preferences from vault settings when available.
+      void vaultTransport
+        .query<Record<string, unknown>>('vault.settings')
+        .then((settings) => {
+          const savedTier = settings?.cloud_vision_tier;
+          if (savedTier === 'fast_4x4' || savedTier === 'detailed_2x2' || savedTier === 'deep_1x1') {
+            setCloudTier(savedTier);
+            try {
+              localStorage.setItem('vvault.cloudVisionTier', savedTier);
+            } catch {
+              // ignore storage errors
+            }
+          }
+          const savedMaxImages = Number(settings?.cloud_vision_max_images);
+          if (Number.isFinite(savedMaxImages) && savedMaxImages >= 1 && savedMaxImages <= 50000) {
+            const clamped = Math.round(savedMaxImages);
+            setCloudMaxImages(clamped);
+            try {
+              localStorage.setItem('vvault.cloudVisionMaxImages', String(clamped));
+            } catch {
+              // ignore storage errors
+            }
+          }
+          const savedMaxTokens = Number(settings?.cloud_vision_max_tokens);
+          if (Number.isFinite(savedMaxTokens) && savedMaxTokens >= 500 && savedMaxTokens <= 50000000) {
+            const clamped = Math.round(savedMaxTokens);
+            setCloudMaxTokens(clamped);
+            try {
+              localStorage.setItem('vvault.cloudVisionMaxTokens', String(clamped));
+            } catch {
+              // ignore storage errors
+            }
+          }
+          if (typeof settings?.cloud_vision_upgrade_lower === 'boolean') {
+            setCloudUpgradeLower(settings.cloud_vision_upgrade_lower);
+            try {
+              localStorage.setItem('vvault.cloudVisionUpgradeLower', String(settings.cloud_vision_upgrade_lower));
+            } catch {
+              // ignore storage errors
+            }
+          }
+        })
+        .catch(() => {});
     } catch {
       // ignore if vault closed or offline web preview
     }
@@ -444,6 +519,28 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
     }
+  };
+
+  const persistCloudMaxImages = (val: number) => {
+    const clamped = Math.max(1, Math.min(50000, Math.round(val) || 1000));
+    setCloudMaxImages(clamped);
+    try {
+      localStorage.setItem('vvault.cloudVisionMaxImages', String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+    void handleSaveSetting('cloud_vision_max_images', String(clamped));
+  };
+
+  const persistCloudMaxTokens = (val: number) => {
+    const clamped = Math.max(500, Math.min(50000000, Math.round(val) || 5000000));
+    setCloudMaxTokens(clamped);
+    try {
+      localStorage.setItem('vvault.cloudVisionMaxTokens', String(clamped));
+    } catch {
+      // ignore storage errors
+    }
+    void handleSaveSetting('cloud_vision_max_tokens', String(clamped));
   };
 
   const handleCloudEstimate = async () => {
@@ -793,7 +890,10 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
             Auto-index when models are ready and files change
           </PraxisText>
         </label>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+        <label
+          title="PDQ (Perceptual Difference Quantization) is an offline visual fingerprint used for Find Visually Similar and duplicate-image matching. Keeping this checked clears and rebuilds those fingerprints from scratch when you clear or re-index."
+          style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'help' }}
+        >
           <input
             type="checkbox"
             checked={clearHashes}
@@ -971,6 +1071,12 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
           value={cloudTier}
           onChange={(value) => {
             setCloudTier(value);
+            try {
+              localStorage.setItem('vvault.cloudVisionTier', value);
+            } catch {
+              // ignore storage errors
+            }
+            void handleSaveSetting('cloud_vision_tier', value);
             setCloudEstimate(null);
           }}
           options={[
@@ -979,12 +1085,22 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
             { value: 'deep_1x1', label: '1x1 Deep' },
           ]}
         />
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+        <label
+          title="Re-runs Vision Handoff on assets previously enriched at a lower-detail grid (such as 4x4 Fast) so they get sharper text and object detail at your currently selected tier. Assets already enriched at this tier or higher are skipped."
+          style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'help' }}
+        >
           <input
             type="checkbox"
             checked={cloudUpgradeLower}
             onChange={(e) => {
-              setCloudUpgradeLower(e.target.checked);
+              const checked = e.target.checked;
+              setCloudUpgradeLower(checked);
+              try {
+                localStorage.setItem('vvault.cloudVisionUpgradeLower', String(checked));
+              } catch {
+                // ignore storage errors
+              }
+              void handleSaveSetting('cloud_vision_upgrade_lower', checked);
               setCloudEstimate(null);
             }}
           />
@@ -1000,7 +1116,7 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
               min={1}
               max={50000}
               value={cloudMaxImages}
-              onChange={(e) => setCloudMaxImages(Number(e.target.value) || 1000)}
+              onChange={(e) => persistCloudMaxImages(Number(e.target.value))}
               style={{
                 width: 78,
                 padding: '3px 6px',
@@ -1020,7 +1136,7 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
               max={50000000}
               step={10000}
               value={cloudMaxTokens}
-              onChange={(e) => setCloudMaxTokens(Number(e.target.value) || 5000000)}
+              onChange={(e) => persistCloudMaxTokens(Number(e.target.value))}
               style={{
                 width: 96,
                 padding: '3px 6px',
@@ -1032,10 +1148,10 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
               }}
             />
           </label>
-          <PraxisButton label="64" variant="ghost" onClick={() => setCloudMaxImages(64)} />
-          <PraxisButton label="256" variant="ghost" onClick={() => setCloudMaxImages(256)} />
-          <PraxisButton label="1k" variant="ghost" onClick={() => setCloudMaxImages(1000)} />
-          <PraxisButton label="Full Vault" variant="ghost" onClick={() => setCloudMaxImages(50000)} />
+          <PraxisButton label="64" variant="ghost" onClick={() => persistCloudMaxImages(64)} />
+          <PraxisButton label="256" variant="ghost" onClick={() => persistCloudMaxImages(256)} />
+          <PraxisButton label="1k" variant="ghost" onClick={() => persistCloudMaxImages(1000)} />
+          <PraxisButton label="Full Vault" variant="ghost" onClick={() => persistCloudMaxImages(50000)} />
         </div>
         <div {...stylex.props(styles.rowCompact)}>
           <PraxisButton
