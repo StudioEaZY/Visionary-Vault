@@ -318,7 +318,7 @@
   <main>
     <h1>Privacy Policy</h1>
     <p class="lead">Visionary Vault is a local-first, open-source media organizer built by StudioEaZY. Your files, folders, tags, and search indexes stay on your own machine.</p>
-    <p class="meta">Effective date: December 27, 2026 | Product: Visionary Vault (Microsoft Store ID 9NNQD7L8316D)</p>
+    <p class="meta">Effective date: December 30, 2026 | Product: Visionary Vault (Microsoft Store ID 9NNQD7L8316D)</p>
 
     <div class="summary-strip">
       <div class="summary-card">
@@ -327,7 +327,7 @@
       </div>
       <div class="summary-card">
         <div class="summary-label">Telemetry</div>
-        <div class="summary-value">None collected by default</div>
+        <div class="summary-value">Local-only until you send</div>
       </div>
       <div class="summary-card">
         <div class="summary-label">Cloud AI</div>
@@ -346,10 +346,16 @@
     </section>
 
     <section id="no-telemetry">
-      <h2>Zero Telemetry and Zero Advertising</h2>
-      <p>Visionary Vault contains no advertising SDKs, no behavioral analytics trackers, no third-party cookies, and no automatic background usage reporting. We do not sell, rent, trade, or share personal information with data brokers or advertisers.</p>
+      <h2>Optional Anonymous Summaries and Zero Advertising</h2>
+      <p>Visionary Vault contains no advertising SDKs, no behavioral analytics trackers, and no third-party cookies. We do not sell, rent, trade, or share personal information with data brokers or advertisers.</p>
+      <p>Starting in v0.5.0, Visionary Vault defaults to local-only <strong>Remind</strong> mode on a 30-day monthly review cadence. It records fixed anonymous counters on your device only and makes <strong>zero network requests</strong> unless you manually click Send or manually switch the mode to <strong>Automatic</strong> in Settings.</p>
+      <ul>
+        <li><strong>What may be included if you send:</strong> App info (version, build channel, OS family, CPU architecture), fixed feature usage totals (launches, searches, AI batches, snapshot exports, clipboard ingests, Eagle ports), and reliability totals (crashes and operations slower than 250 ms).</li>
+        <li><strong>What is never included:</strong> No file paths, filenames, directory trees, search queries, vault names, tags, notes, AI content, crash messages, stack traces, logs, hostnames, usernames, or device IDs.</li>
+        <li><strong>Full control and verification:</strong> You can inspect the exact JSON payload before sending, switch to <strong>Off</strong> at any time to clear all queued summaries and counters immediately (corrupt config files fail closed to <strong>Off</strong>), and audit the exact implementation in <a class="inline-link" href="https://github.com/StudioEaZY/Visionary-Vault/blob/main/crates/vvault-core/src/privacy.rs" target="_blank" rel="noreferrer">crates/vvault-core/src/privacy.rs</a>.</li>
+      </ul>
       <div class="callout">
-        <strong>Contextual Feedback Opt-In:</strong> If a future release offers optional anonymous diagnostic reporting (for example, submitting a manually ignored system filename pattern to improve default ignore rules), it will remain strictly off unless you explicitly opt in after a deliberate confirmation prompt.
+        <strong>Contextual Consent Rule:</strong> Nothing is ever sent behind your back. You only see a non-modal monthly reminder after real activity, and you can dismiss it for 30 days, turn sharing Off, or copy a prefilled verification prompt to audit the exact payload with any AI assistant.
       </div>
     </section>
 
@@ -375,6 +381,7 @@
     <section id="microsoft-store">
       <h2>Microsoft Store Distribution</h2>
       <p>When you download Visionary Vault through the Microsoft Store (Product ID <code>9NNQD7L8316D</code>), Microsoft handles package distribution, signing, and automatic updates under the Microsoft Privacy Statement. Visionary Vault receives no personal identity details about you from the Microsoft Store.</p>
+      <p>On Windows, uninstalling Visionary Vault removes only scheduled mass-deletion review tasks and presents an optional prompt (defaulting to No) asking whether to also delete local app data in <code>%LOCALAPPDATA%\vVault</code>. Your vault folders, original media files, and backups are always left untouched.</p>
     </section>
 
     <section id="open-source">
@@ -398,6 +405,7 @@
     <span>StudioEaZY | Visionary Vault (MIT Open Source)</span>
     <div class="footer-links">
       <a href="/">Home</a>
+      <a href="/terms">Terms</a>
       <a href="https://github.com/StudioEaZY/Visionary-Vault" target="_blank" rel="noreferrer">GitHub</a>
       <a href="https://studioeazy.com" target="_blank" rel="noreferrer">studioeazy.com</a>
     </div>
