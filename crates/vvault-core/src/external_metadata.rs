@@ -49,6 +49,7 @@ impl<'a> TiffReader<'a> {
         })
     }
 
+    #[allow(clippy::chunks_exact_to_as_chunks)]
     fn read_value(&self, typ: u16, count: u32, value_field: usize) -> Option<Value> {
         let unit = type_size(typ)?;
         let count = usize::try_from(count).ok()?;
@@ -468,16 +469,16 @@ pub fn extract_entry_metadata(vault: &VaultDb, entry_id: i64) -> Result<Value, C
 }
 
 fn background_extract(vault: &VaultDb, entry_id: i64) {
-    let Ok((path, ext, _link_status, source_hash)) = entry_file(&vault, entry_id) else {
+    let Ok((path, ext, _link_status, source_hash)) = entry_file(vault, entry_id) else {
         return;
     };
     match extract_from_path(&path, &ext) {
         Ok((exif, xmp)) => {
-            let _ = persist_metadata(&vault, entry_id, &source_hash, &exif, &xmp, None);
+            let _ = persist_metadata(vault, entry_id, &source_hash, &exif, &xmp, None);
         }
         Err(err) => {
             let _ = persist_metadata(
-                &vault,
+                vault,
                 entry_id,
                 &source_hash,
                 &json!({}),

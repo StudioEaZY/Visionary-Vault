@@ -183,9 +183,9 @@ fn snapshot_roundtrip_covers_curated_metadata_and_redacts_secrets() {
     assert!(jsonl.contains("\"annotations\""));
     assert!(jsonl.contains("\"ann-1\""));
     assert!(jsonl.contains("A bright hero"));
-    assert!(jsonl.contains("entry_field_visibility") == false);
-    assert!(jsonl.contains("super-secret") == false);
-    assert!(jsonl.contains("leaky") == false);
+    assert!(!jsonl.contains("entry_field_visibility"));
+    assert!(!jsonl.contains("super-secret"));
+    assert!(!jsonl.contains("leaky"));
     assert!(jsonl.contains("[redacted]"));
     assert!(jsonl.contains("env:SAFE"));
     let first_export = jsonl.clone();

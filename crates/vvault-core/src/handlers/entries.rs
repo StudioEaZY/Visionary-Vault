@@ -10,6 +10,19 @@ use crate::messages::{
 };
 use crate::CoreError;
 
+type AnnotationUpdateRow = (
+    String,
+    String,
+    String,
+    String,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<f64>,
+    Option<i64>,
+);
+
 pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> HandlerResult {
     let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
     match action {
@@ -315,18 +328,7 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
             page_index,
         } => {
             ensure_entry_exists(&vault.reader, entry_id)?;
-            let existing: Option<(
-                String,
-                String,
-                String,
-                String,
-                Option<i64>,
-                Option<i64>,
-                Option<i64>,
-                Option<i64>,
-                Option<f64>,
-                Option<i64>,
-            )> = vault
+            let existing: Option<AnnotationUpdateRow> = vault
                 .writer
                 .query_row(
                     "SELECT kind, text, geometry_json, style_json, time_start_ms, time_end_ms,
@@ -983,6 +985,21 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 rows
             };
 
+            #[cfg(not(feature = "nightly"))]
+            let dev_engine: Option<String> = None;
+            #[cfg(feature = "nightly")]
+            let dev_engine: Option<String> = vault
+                .reader
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|raw| {
+                    serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok()
+                })
+                .map(|c| c.ocr_engine);
             let engine_choice: String = vault
                 .reader
                 .query_row(
@@ -992,25 +1009,7 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 )
                 .ok()
                 .and_then(|raw| serde_json::from_str::<String>(&raw).ok())
-                .or_else(|| {
-                    #[cfg(not(feature = "nightly"))]
-                    {
-                        return None;
-                    }
-                    #[cfg(feature = "nightly")]
-                    vault
-                        .reader
-                        .query_row(
-                            "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
-                            [],
-                            |r| r.get::<_, String>(0),
-                        )
-                        .ok()
-                        .and_then(|raw| {
-                            serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok()
-                        })
-                        .map(|c| c.ocr_engine)
-                })
+                .or(dev_engine)
                 .unwrap_or_else(|| "winrt".to_string());
             let paddle_engine = crate::ocr::PaddleOcrOnnxEngine {
                 model_dir: crate::handlers::semantic::pack_dir(

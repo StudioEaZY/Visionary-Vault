@@ -452,6 +452,8 @@ fn deterministic_jsonl_and_turtle_snapshot_roundtrip() {
     d2.dispatch(VaultMessage::Snapshot(SnapshotAction::Import {
         format: SnapshotFormat::Turtle,
         in_path: ttl_path,
+        mode: None,
+        dry_run: false,
     }))
     .unwrap();
 

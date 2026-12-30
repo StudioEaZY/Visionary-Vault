@@ -1639,6 +1639,17 @@ fn normalize_locale_translations(
     translations
 }
 
+type DescribeBatchEntryRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+);
+
 pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value, CoreError> {
     let vault = db.ok_or(CoreError::VaultNotOpen)?;
     let config = load_config(vault)?;
@@ -1822,16 +1833,7 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             let mut estimated_tokens_used = 0usize;
 
             for entry_id in &ordered_ids {
-                let row: Option<(
-                    String,
-                    String,
-                    String,
-                    String,
-                    String,
-                    String,
-                    Option<String>,
-                    Option<String>,
-                )> = vault
+                let row: Option<DescribeBatchEntryRow> = vault
                     .reader
                     .query_row(
                         "SELECT e.title, e.ext, COALESCE(e.note, ''),
