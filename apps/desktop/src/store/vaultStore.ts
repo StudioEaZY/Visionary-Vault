@@ -3,6 +3,7 @@ import type { DomVisualizerId } from '@awe/core';
 import { notifyAweDocumentChange } from '../awe/controllerBridge';
 import { useAppPreferences } from './preferencesStore';
 import { useConfirmStore } from './confirmStore';
+import { isOnboardingComplete, loadOnboarding } from '../onboarding/onboardingState';
 import {
   vaultTransport,
   type CloudSnapshotBackupDto,
@@ -576,6 +577,7 @@ export interface VaultStoreState {
   detailLoading: boolean;
 
   vaultModalOpen: boolean;
+  onboardingOpen: boolean;
   commandPaletteOpen: boolean;
   emmetModalOpen: boolean;
   emmetParentId: string | null;
@@ -607,6 +609,7 @@ export interface VaultStoreState {
   ) => void;
   dismissToast: (id: string) => void;
   setVaultModalOpen: (open: boolean) => void;
+  setOnboardingOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setEmmetModalOpen: (open: boolean, parentId?: string | null) => void;
   setSettingsModalOpen: (open: boolean) => void;
@@ -1106,6 +1109,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   detailLoading: false,
 
   vaultModalOpen: false,
+  onboardingOpen: !isOnboardingComplete(loadOnboarding()),
   commandPaletteOpen: false,
   emmetModalOpen: false,
   emmetParentId: null,
@@ -1155,6 +1159,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   },
 
   setVaultModalOpen: (open) => set({ vaultModalOpen: open }),
+  setOnboardingOpen: (open) => set({ onboardingOpen: open }),
   setCommandPaletteOpen: (open) => set({ commandPaletteOpen: open }),
   setEmmetModalOpen: (open, parentId = null) =>
     set({ emmetModalOpen: open, emmetParentId: open ? parentId : null }),
@@ -1293,6 +1298,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       let gallery: GalleryVaultInfoDto | undefined;
       let autoGalleryCreated = false;
       let missingLastVault: string | null = null;
+      const onboarding = loadOnboarding();
+      const allowGallerySeed =
+        (onboarding.galleryComplete && !onboarding.gallerySkipped) ||
+        hasSeededGalleryVault();
 
       // Auto-reopen the last vault, then fall back to the default Gallery Vault.
       if (!stats.vault_open) {
@@ -1326,7 +1335,11 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           gallery = discovered?.gallery_vault;
         }
 
-        if (!openedLast && gallery && (gallery.exists || gallery.roots.length > 0)) {
+        if (
+          !openedLast &&
+          gallery &&
+          (gallery.exists || (allowGallerySeed && gallery.roots.length > 0))
+        ) {
           try {
             if (gallery.exists) {
               await vaultTransport.dispatch('vault.open', { vault_dir: gallery.vault_dir });
@@ -1478,7 +1491,12 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         }
         const backgroundGallery = backgroundDiscover?.gallery_vault;
 
-        if (!hasSeededGalleryVault() && backgroundGallery && backgroundGallery.roots.length > 0) {
+        if (
+          !hasSeededGalleryVault() &&
+          allowGallerySeed &&
+          backgroundGallery &&
+          backgroundGallery.roots.length > 0
+        ) {
           try {
             await vaultTransport.dispatch('vault.provision_gallery', {
               vault_dir: backgroundGallery.vault_dir,
@@ -2783,8 +2801,10 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     if (paths.length === 0) return null;
     try {
       set({ busy: true });
+      const policy = useAppPreferences.getState().preferences.dropPolicy;
       const outcome = await vaultTransport.dispatch<ImportPathsResultDto>('vault.import_paths', {
         paths,
+        policy,
       });
       const payload = outcome.payload;
       const scanErrors: string[] = [];

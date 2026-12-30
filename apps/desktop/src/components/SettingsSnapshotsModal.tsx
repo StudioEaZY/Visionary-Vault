@@ -54,6 +54,7 @@ import {
   BUILT_IN_THEMES,
   type CustomThemeDef,
   type DensityPreference,
+  type DropPolicy,
   type ExpressiveRandomizeTiming,
   type HoverPreviewAnchor,
   type HoverPreviewMode,
@@ -651,6 +652,21 @@ export const SettingsSnapshotsModal: React.FC = () => {
                       { value: 'default', label: 'Clone folders' },
                       { value: 'uncategorized', label: 'Uncategorized' },
                       { value: 'ask', label: 'Ask' },
+                    ]}
+                  />
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Dropped files and folders: Smart tracks dropped folders and copies loose files
+                  </PraxisText>
+                  <PraxisSegmented<DropPolicy>
+                    ariaLabel="Drop policy"
+                    value={preferences.dropPolicy}
+                    onChange={(value) => updatePreferences({ dropPolicy: value })}
+                    options={[
+                      { value: 'smart', label: 'Smart' },
+                      { value: 'copy', label: 'Copy into vault' },
+                      { value: 'track', label: 'Track in place' },
                     ]}
                   />
                 </div>

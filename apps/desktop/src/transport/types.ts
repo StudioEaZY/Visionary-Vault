@@ -398,6 +398,7 @@ export interface VaultDiscoverDto {
 }
 
 export interface ImportPathsResultDto {
+  policy?: string;
   imported_files: number;
   attached_roots: number[];
   roots_to_scan: number[];

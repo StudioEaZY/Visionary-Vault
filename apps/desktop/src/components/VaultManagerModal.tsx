@@ -100,6 +100,7 @@ export const VaultManagerModal: React.FC = () => {
   const setRootShadowEnabled = useVaultStore((s) => s.setRootShadowEnabled);
   const setRootMirrorFolders = useVaultStore((s) => s.setRootMirrorFolders);
   const setEagleModalOpen = useVaultStore((s) => s.setEagleModalOpen);
+  const setOnboardingOpen = useVaultStore((s) => s.setOnboardingOpen);
   const regenEntryThumbs = useVaultStore((s) => s.regenEntryThumbs);
 
   const [preset, setPreset] = useState<PresetId>('documents');
@@ -156,6 +157,15 @@ export const VaultManagerModal: React.FC = () => {
                 status={stats?.vault_open ? 'success' : 'warning'}
               />
               <div {...stylex.props(sharedStyles.rowWrap)}>
+                <PraxisButton
+                  label="Setup guide"
+                  variant="ghost"
+                  icon={<Cloud size={13} />}
+                  onClick={() => {
+                    setOpen(false);
+                    setOnboardingOpen(true);
+                  }}
+                />
                 <PraxisButton
                   label="Port Eagle .library..."
                   variant="secondary"

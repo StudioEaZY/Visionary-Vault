@@ -8,6 +8,7 @@ import {
 } from '../styles/materialExpressiveShapes';
 
 export type PasteBehavior = 'default' | 'uncategorized' | 'ask';
+export type DropPolicy = 'smart' | 'copy' | 'track';
 export type DensityPreference = 'comfortable' | 'compact';
 export type TrashPreference = TrashPolicy;
 export type HoverPreviewMode = 'off' | 'near-card' | 'anchored';
@@ -171,6 +172,7 @@ const HOVER_PREVIEW_ANCHORS: HoverPreviewAnchor[] = [
 
 interface AppPreferences {
   pasteBehavior: PasteBehavior;
+  dropPolicy: DropPolicy;
   confirmDeletions: boolean;
   trashDefaultPolicy: TrashPreference;
   density: DensityPreference;
@@ -198,6 +200,7 @@ const STORAGE_KEY = 'vvault.appPreferences.v1';
 
 const DEFAULT_APP_PREFERENCES: AppPreferences = {
   pasteBehavior: 'default',
+  dropPolicy: 'smart',
   confirmDeletions: false,
   trashDefaultPolicy: '14d',
   density: 'comfortable',
@@ -231,6 +234,10 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
       value.pasteBehavior === 'uncategorized' || value.pasteBehavior === 'ask'
         ? value.pasteBehavior
         : 'default',
+    dropPolicy:
+      value.dropPolicy === 'copy' || value.dropPolicy === 'track'
+        ? value.dropPolicy
+        : 'smart',
     confirmDeletions: value.confirmDeletions === true,
     trashDefaultPolicy: VALID_TRASH_POLICIES.includes(value.trashDefaultPolicy as TrashPreference)
       ? (value.trashDefaultPolicy as TrashPreference)

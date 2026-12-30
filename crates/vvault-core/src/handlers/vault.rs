@@ -227,9 +227,9 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
             let payload = crate::mass_deletion_scheduler::set_enabled(vault, enabled)?;
             Ok((payload, StateDelta::default(), vec![], None))
         }
-        VaultAction::ImportPaths { paths } => {
+        VaultAction::ImportPaths { paths, policy } => {
             let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
-            let (payload, delta) = import_external_paths(vault, &paths)?;
+            let (payload, delta) = import_external_paths(vault, &paths, policy.as_deref())?;
             Ok((payload, delta, vec![], None))
         }
         VaultAction::ProvisionGallery {
@@ -437,13 +437,92 @@ fn copy_file_into_unique(dir: &Path, source: &Path) -> Result<PathBuf, CoreError
     Ok(destination)
 }
 
+fn ensure_import_library_month(
+    vault: &mut VaultDb,
+    roots: &mut Vec<(i64, PathBuf)>,
+    new_roots: &mut Vec<i64>,
+    cache: &mut Option<(i64, PathBuf)>,
+    now: &str,
+) -> Result<(i64, PathBuf), CoreError> {
+    if let Some(found) = cache.clone() {
+        return Ok(found);
+    }
+    let (root_id, library_dir, created) = ensure_managed_library_root(vault, now)?;
+    if created {
+        new_roots.push(root_id);
+    }
+    if !roots.iter().any(|(existing, _)| *existing == root_id) {
+        roots.push((root_id, library_dir.clone()));
+    }
+    let month_dir = library_dir.join(crate::storage::current_month_bucket());
+    fs::create_dir_all(&month_dir)?;
+    let found = (root_id, month_dir);
+    *cache = Some(found.clone());
+    Ok(found)
+}
+
+fn copy_directory_into_unique(
+    parent: &Path,
+    source: &Path,
+) -> Result<(PathBuf, usize), CoreError> {
+    let name = source
+        .file_name()
+        .ok_or_else(|| CoreError::Validation(format!("dropped folder has no name: {}", source.display())))?
+        .to_string_lossy()
+        .to_string();
+    let destination = unique_destination(parent, &name);
+    fs::create_dir_all(&destination)?;
+    let copy_result = (|| -> Result<usize, std::io::Error> {
+        let mut files = 0usize;
+        let mut stack = vec![(source.to_path_buf(), destination.clone())];
+        while let Some((src, dst)) = stack.pop() {
+            for entry in fs::read_dir(&src)? {
+                let entry = entry?;
+                let file_type = entry.file_type()?;
+                if file_type.is_symlink() {
+                    continue;
+                }
+                let target = dst.join(entry.file_name());
+                if file_type.is_dir() {
+                    fs::create_dir_all(&target)?;
+                    stack.push((entry.path(), target));
+                } else if file_type.is_file() {
+                    fs::copy(entry.path(), &target)?;
+                    files += 1;
+                }
+            }
+        }
+        Ok(files)
+    })();
+    match copy_result {
+        Ok(files) => Ok((destination, files)),
+        Err(err) => {
+            let _ = fs::remove_dir_all(&destination);
+            Err(err.into())
+        }
+    }
+}
+
 fn import_external_paths(
     vault: &mut VaultDb,
     paths: &[String],
+    policy: Option<&str>,
 ) -> Result<(Value, StateDelta), CoreError> {
     if paths.is_empty() {
         return Err(CoreError::Validation("no dropped paths supplied".into()));
     }
+    let effective_policy = match policy.unwrap_or("smart").trim().to_ascii_lowercase().as_str() {
+        "" | "smart" | "auto" | "ask" => "smart",
+        "copy" => "copy",
+        "track" => "track",
+        other => {
+            return Err(CoreError::Validation(format!(
+                "drop policy must be smart, copy, or track, got {other}"
+            )))
+        }
+    };
+    let copy_policy = effective_policy == "copy";
+    let track_policy = effective_policy == "track";
 
     let now = now_iso();
     let mut roots = list_roots(vault)?;
@@ -464,36 +543,21 @@ fn import_external_paths(
         };
 
         if canonical.is_file() {
-            if let Some((root_id, root_abs)) = find_containing_root(&roots, &canonical) {
-                let rel = normalized_rel(&root_abs, &canonical);
-                if !active_entry_exists_for_file(vault, root_id, &rel)?
-                    && !roots_to_scan.contains(&root_id)
-                {
-                    roots_to_scan.push(root_id);
-                }
-                if !vault_paths.contains(&canonical) {
-                    vault_paths.push(canonical);
-                }
-            } else {
-                let (root_id, library_dir) = match library_root.clone() {
-                    Some(found) => found,
-                    None => {
-                        let (id, dir, created) = ensure_managed_library_root(vault, &now)?;
-                        if created {
-                            new_roots.push(id);
-                        }
-                        if !roots.iter().any(|(existing, _)| *existing == id) {
-                            roots.push((id, dir.clone()));
-                        }
-                        library_root = Some((id, dir.clone()));
-                        (id, dir)
+            let containing = find_containing_root(&roots, &canonical);
+            if copy_policy || (containing.is_none() && !track_policy) {
+                let (root_id, month_dir) = match ensure_import_library_month(
+                    vault,
+                    &mut roots,
+                    &mut new_roots,
+                    &mut library_root,
+                    &now,
+                ) {
+                    Ok(found) => found,
+                    Err(err) => {
+                        skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                        continue;
                     }
                 };
-                let month_dir = library_dir.join(crate::storage::current_month_bucket());
-                if let Err(err) = fs::create_dir_all(&month_dir) {
-                    skipped.push(json!({ "path": raw, "reason": err.to_string() }));
-                    continue;
-                }
                 match copy_file_into_unique(&month_dir, &canonical) {
                     Ok(destination) => {
                         imported_files += 1;
@@ -508,9 +572,66 @@ fn import_external_paths(
                         skipped.push(json!({ "path": raw, "reason": err.to_string() }));
                     }
                 }
+            } else if let Some((root_id, root_abs)) = containing {
+                let rel = normalized_rel(&root_abs, &canonical);
+                if !active_entry_exists_for_file(vault, root_id, &rel)?
+                    && !roots_to_scan.contains(&root_id)
+                {
+                    roots_to_scan.push(root_id);
+                }
+                if !vault_paths.contains(&canonical) {
+                    vault_paths.push(canonical);
+                }
+            } else {
+                let Some(parent) = canonical.parent() else {
+                    skipped.push(json!({ "path": raw, "reason": "dropped file has no parent folder" }));
+                    continue;
+                };
+                match attach_directory_root(vault, &mut roots, parent, &now) {
+                    Ok(root_id) => {
+                        new_roots.push(root_id);
+                        if !roots_to_scan.contains(&root_id) {
+                            roots_to_scan.push(root_id);
+                        }
+                        if !vault_paths.contains(&canonical) {
+                            vault_paths.push(canonical);
+                        }
+                    }
+                    Err(err) => {
+                        skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                    }
+                }
             }
         } else if canonical.is_dir() {
-            if let Some((root_id, root_abs)) = find_containing_root(&roots, &canonical) {
+            if copy_policy {
+                let (root_id, month_dir) = match ensure_import_library_month(
+                    vault,
+                    &mut roots,
+                    &mut new_roots,
+                    &mut library_root,
+                    &now,
+                ) {
+                    Ok(found) => found,
+                    Err(err) => {
+                        skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                        continue;
+                    }
+                };
+                match copy_directory_into_unique(&month_dir, &canonical) {
+                    Ok((destination, copied_files)) => {
+                        imported_files += copied_files;
+                        if !roots_to_scan.contains(&root_id) {
+                            roots_to_scan.push(root_id);
+                        }
+                        if !vault_paths.contains(&destination) {
+                            vault_paths.push(destination);
+                        }
+                    }
+                    Err(err) => {
+                        skipped.push(json!({ "path": raw, "reason": err.to_string() }));
+                    }
+                }
+            } else if let Some((root_id, root_abs)) = find_containing_root(&roots, &canonical) {
                 if dir_has_unindexed_file(vault, root_id, &root_abs, &canonical)?
                     && !roots_to_scan.contains(&root_id)
                 {
@@ -545,6 +666,7 @@ fn import_external_paths(
 
     Ok((
         json!({
+            "policy": effective_policy,
             "imported_files": imported_files,
             "attached_roots": new_roots,
             "roots_to_scan": roots_to_scan,

@@ -87,6 +87,9 @@ const ShadowGuardModal = lazy(() =>
 const VaultManagerModal = lazy(() =>
   import('./components/VaultManagerModal').then((m) => ({ default: m.VaultManagerModal })),
 );
+const OnboardingModal = lazy(() =>
+  import('./components/OnboardingModal').then((m) => ({ default: m.OnboardingModal })),
+);
 
 const AWE_PRAXIS_THEME_VARS: React.CSSProperties = {
   '--awe-bg-canvas': praxisVars.surfaceCanvas,
@@ -271,6 +274,7 @@ export default function App() {
   const aweVisualizer = useVaultStore((s) => s.aweVisualizer);
   const ghostActive = useVaultStore((s) => s.ghostMode.active);
   const vaultModalOpen = useVaultStore((s) => s.vaultModalOpen);
+  const onboardingOpen = useVaultStore((s) => s.onboardingOpen);
   const shadowGuardOpen = useVaultStore((s) => s.shadowGuardOpen);
   const eagleModalOpen = useVaultStore((s) => s.eagleModalOpen);
   const filtersModalOpen = useVaultStore((s) => s.filtersModalOpen);
@@ -675,6 +679,7 @@ export default function App() {
       const confirmSt = useConfirmStore.getState();
       const modalOpen =
         st.vaultModalOpen ||
+        st.onboardingOpen ||
         st.commandPaletteOpen ||
         st.emmetModalOpen ||
         st.settingsModalOpen ||
@@ -934,6 +939,7 @@ export default function App() {
         </div>
         <Suspense fallback={null}>
           {ghostActive && <EagleGhostHelper />}
+          {onboardingOpen && <OnboardingModal />}
           {vaultModalOpen && <VaultManagerModal />}
           {shadowGuardOpen && <ShadowGuardModal />}
           {eagleModalOpen && <EaglePortModal />}

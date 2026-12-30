@@ -1,0 +1,18 @@
+id: onboarding-ui
+title: Add separate Vault and Gallery onboarding with model countdown and Google AI Studio key walkthrough
+statement: 'Batch 5 / F1: first-run onboarding with separate Vault and Gallery tracks, three vault setup paths, persisted smart/copy/track drop policy wired into import, OCR-aware index queue countdown, Google AI Studio key walkthrough, and persisted onboarding preferences.'
+status: active
+origin: human
+attaches:
+  files:
+  - apps/desktop/src/App.tsx
+  - apps/desktop/src/components/VaultManagerModal.tsx
+from_turns:
+- t0054
+history:
+- turn: t0054
+  ts: 2026-12-30T00:27:21Z
+  statement: 'Batch 5 / F1: first-run onboarding with separate Vault and Gallery tracks, three vault setup paths, persisted smart/copy/track drop policy wired into import, OCR-aware index queue countdown, Google AI Studio key walkthrough, and persisted onboarding preferences.'
+created: 2026-12-30T00:27:21Z
+updated: 2026-12-30T00:27:21Z
+task: task-t0054

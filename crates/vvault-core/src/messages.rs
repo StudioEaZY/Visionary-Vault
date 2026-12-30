@@ -49,6 +49,8 @@ pub enum VaultAction {
     SetMassDeletionScheduler { enabled: bool },
     ImportPaths {
         paths: Vec<String>,
+        #[serde(default)]
+        policy: Option<String>,
     },
     ProvisionGallery {
         vault_dir: String,
@@ -1051,7 +1053,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("vault.themes", OpKind::Query, "Return installed and custom themes", serde_json::json!({"type":"object"})),
         spec("vault.discover", OpKind::Query, "Discover OS preset locations, existing vaults, and hidden ghost vault path", serde_json::json!({"type":"object"})),
         spec("vault.check_paths", OpKind::Query, "Verify which vault directories still exist on disk and read their live metadata", serde_json::json!({"type":"object","required":["paths"]})),
-        spec("vault.import_paths", OpKind::Message, "Stage external dropped files and folders: copy files into the Library root, attach new roots, and return vault paths plus roots for the async scanner", serde_json::json!({"type":"object","required":["paths"]})),
+        spec("vault.import_paths", OpKind::Message, "Stage external dropped files and folders using smart, copy, or track policy, returning vault paths plus roots for the async scanner", serde_json::json!({"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}},"policy":{"type":"string","enum":["smart","copy","track"]}},"required":["paths"]})),
         spec("vault.provision_gallery", OpKind::Message, "Create or attach roots to the Gallery Vault without changing the currently open vault", serde_json::json!({"type":"object","required":["vault_dir","name"]})),
         spec("vault.resolve_paths", OpKind::Query, "Resolve files or folders inside attached roots to active entry ids after an async scan", serde_json::json!({"type":"object","required":["paths"]})),
         spec("vault.gallery_hygiene_conflicts", OpKind::Query, "List user-modified Gallery Vault entries matching new auto-ignore rules", serde_json::json!({"type":"object"})),
