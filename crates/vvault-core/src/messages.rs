@@ -198,6 +198,7 @@ pub enum EntryAction {
     },
     DeleteAnnotation { entry_id: i64, annotation_id: String },
     ExtractExternalMetadata { entry_id: i64 },
+    HydrateCloud { entry_id: i64 },
     ResolveDeletionReview {
         review_id: i64,
         resolution: String,
@@ -1076,6 +1077,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("entry.update_annotation", OpKind::Message, "Update a Lightbox markup annotation, style, or temporal range", serde_json::json!({"type":"object","required":["entry_id","annotation_id"]})),
         spec("entry.delete_annotation", OpKind::Message, "Delete a Lightbox markup annotation", serde_json::json!({"type":"object","required":["entry_id","annotation_id"]})),
         spec("entry.extract_external_metadata", OpKind::Message, "Extract bounded EXIF/XMP metadata for one available entry", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.hydrate_cloud", OpKind::Message, "Explicitly download one cloud-only placeholder through its provider and serve it locally", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("entry.resolve_deletion_review", OpKind::Message, "Restore or move a mass-deletion review batch to Trash; removal requires confirm REMOVE", serde_json::json!({"type":"object","required":["review_id","resolution"]})),
         spec("entry.duplicate", OpKind::Message, "Duplicate entries with copied files and cloned metadata", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("entry.regen_thumbs", OpKind::Message, "Regenerate missing or stale thumbnails (including Affinity Windows Shell previews)", serde_json::json!({"type":"object"})),

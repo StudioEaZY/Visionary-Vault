@@ -804,6 +804,7 @@ export const InspectorPanelView: React.FC = () => {
   const aiOrganizeEntries = useVaultStore((s) => s.aiOrganizeEntries);
   const appendNoteTexts = useVaultStore((s) => s.appendNoteTexts);
   const extractExternalMetadata = useVaultStore((s) => s.extractExternalMetadata);
+  const hydrateCloudEntry = useVaultStore((s) => s.hydrateCloudEntry);
   const addToast = useVaultStore((s) => s.addToast);
 
   const activeTabs = useAppPreferences((s) => s.preferences.inspectorTabs);
@@ -856,6 +857,7 @@ export const InspectorPanelView: React.FC = () => {
   const [aiOrganizeResult, setAiOrganizeResult] = useState<AiOrganizeOutcome | null>(null);
   const [aiAppliedOrganize, setAiAppliedOrganize] = useState<Set<string>>(new Set());
   const [metadataBusy, setMetadataBusy] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
   const [multiDetails, setMultiDetails] = useState<EntryDetailDto[]>([]);
   const [multiDetailsLoading, setMultiDetailsLoading] = useState(false);
   const [multiRefreshTick, setMultiRefreshTick] = useState(0);
@@ -2828,6 +2830,26 @@ export const InspectorPanelView: React.FC = () => {
             <PraxisText size="xs" color="secondary">Link Status</PraxisText>
             <PraxisStatusDot label={d.link_status} status={d.link_status === 'ok' ? 'success' : 'warning'} />
           </div>
+          {d.link_status === 'cloud_offline' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <PraxisButton
+                label={
+                  cloudBusy
+                    ? `Downloading from ${d.cloud_provider ?? 'cloud'}...`
+                    : 'Download from cloud'
+                }
+                variant="secondary"
+                isDisabled={cloudBusy}
+                onClick={() => {
+                  setCloudBusy(true);
+                  void hydrateCloudEntry(d.id).finally(() => setCloudBusy(false));
+                }}
+              />
+              <PraxisText size="xs" color="secondary">
+                Explicit download only. Cached previews stay available offline.
+              </PraxisText>
+            </div>
+          )}
           <div {...stylex.props(styles.propRow)}>
             <PraxisText size="xs" color="secondary">Dimensions</PraxisText>
             <PraxisText type="code" size="xs" tabularNums>

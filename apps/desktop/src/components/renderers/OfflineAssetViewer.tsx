@@ -1,6 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { ChevronLeft, ChevronRight, ExternalLink, Layers, Pause, Play } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  CloudDownload,
+  ExternalLink,
+  Layers,
+  Pause,
+  Play,
+  RefreshCw,
+} from 'lucide-react';
 import {
   ColorPicker,
   PraxisBadge,
@@ -18,6 +27,7 @@ import { vaultTransport, type EntryDetailDto } from '../../transport';
 import { formatBytes, sharedStyles } from '../../styles/shared';
 import { usePaletteSwatchMenu } from '../../hooks/usePaletteSwatchMenu';
 import { useManagedMediaRef } from '../../media/playbackCoordinator';
+import { useVaultStore } from '../../store/vaultStore';
 import { OdtViewer, RtfViewer } from './RichTextViewer';
 
 const styles = stylex.create({
@@ -224,6 +234,93 @@ interface PsdLayerInfo {
   canvas?: HTMLCanvasElement;
 }
 
+const CloudOfflineCard: React.FC<{ detail: EntryDetailDto }> = ({ detail }) => {
+  const hydrateCloudEntry = useVaultStore((s) => s.hydrateCloudEntry);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [previewOk, setPreviewOk] = useState(true);
+  const provider = detail.cloud_provider ?? 'Cloud storage';
+  const thumbUrl = vaultTransport.resolveThumbUrl(detail.id);
+
+  useEffect(() => {
+    setMessage(null);
+    setPreviewOk(true);
+  }, [detail.id]);
+
+  const hydrate = async () => {
+    setBusy(true);
+    setMessage(null);
+    const result = await hydrateCloudEntry(detail.id);
+    if (result && !result.hydrated) {
+      setMessage(result.message);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <PraxisSurface variant="panel" padding="lg">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', maxWidth: 620 }}>
+          <PraxisBadge label={`CLOUD ONLY · ${provider.toUpperCase()}`} variant="warning" />
+          {previewOk && (
+            <img
+              src={thumbUrl}
+              alt={`Cached preview of ${detail.filename}`}
+              draggable={false}
+              onError={() => setPreviewOk(false)}
+              style={{
+                maxWidth: '100%',
+                maxHeight: 280,
+                objectFit: 'contain',
+                borderRadius: 8,
+                border: `1px solid ${praxisVars.borderSubtle}`,
+              }}
+            />
+          )}
+          <PraxisText size="md" weight="semibold">
+            {detail.filename}
+          </PraxisText>
+          <div style={{ textAlign: 'center' }}>
+            <PraxisText size="sm" color="secondary">
+              {detail.link_status === 'cloud_offline'
+                ? `This file is stored online only in ${provider}. Scanning never downloads cloud files automatically.`
+                : `${provider} is preparing this file.`}
+            </PraxisText>
+          </div>
+          <div style={{ textAlign: 'center' }}>
+            <PraxisText size="xs" color="secondary">
+              {previewOk
+                ? 'A cached preview stays available offline. Download the original to preview full quality and refresh metadata.'
+                : 'No cached preview is available yet. Download the original to preview full quality.'}
+            </PraxisText>
+          </div>
+          {message && (
+            <div style={{ textAlign: 'center' }}>
+              <PraxisText size="xs" color="secondary">
+                {message}
+              </PraxisText>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <PraxisButton
+              label={busy ? `Downloading from ${provider}...` : message ? 'Try again' : `Download from ${provider}`}
+              variant="primary"
+              icon={busy ? <RefreshCw size={14} /> : <CloudDownload size={14} />}
+              isDisabled={busy}
+              onClick={() => void hydrate()}
+            />
+            <PraxisButton
+              label="Open in OS"
+              variant="secondary"
+              onClick={() => void vaultTransport.openInOs(detail.id)}
+            />
+          </div>
+        </div>
+      </PraxisSurface>
+    </div>
+  );
+};
+
 export const OfflineAssetViewer: React.FC<{
   detail: EntryDetailDto;
   onToast?: (msg: string) => void;
@@ -296,26 +393,7 @@ export const OfflineAssetViewer: React.FC<{
   }
 
   if (detail.link_status === 'cloud_offline') {
-    return (
-      <div {...stylex.props(styles.stage)}>
-        <PraxisSurface variant="panel" padding="lg">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
-            <PraxisBadge label="CLOUD OFFLINE" variant="warning" />
-            <PraxisText size="md" weight="semibold">
-              {detail.filename}
-            </PraxisText>
-            <PraxisText size="sm" color="secondary">
-              This file is stored online only (placeholder). Open it in your OS to download and preview.
-            </PraxisText>
-            <PraxisButton
-              label="Open in OS"
-              variant="primary"
-              onClick={() => void vaultTransport.openInOs(detail.id)}
-            />
-          </div>
-        </PraxisSurface>
-      </div>
-    );
+    return <CloudOfflineCard detail={detail} />;
   }
 
   if (VIDEO_EXTS.has(ext)) {

@@ -24,7 +24,7 @@
 | B4 | P1 | Done | **OKLab palettes are missing after attaching a folder to a new vault.** Palette generation is skipped when a thumbnail already exists. | Palette backfill now reads the cached thumbnail when needed, queues entries missing palettes even when thumbnails exist, and has a pre-existing-thumbnail regression test. |
 | B5 | P1 | Done | **Vault-tree Emmet button is unreliable; normal folder creation uses an unnecessary modal.** | Normal root/subfolder creation now inserts an inline `NewFolder` edit row that commits on Enter/blur and cancels on Escape without a dialog; Emmet still opens Manage Folders from the tree button. |
 | B6 | P1 | Done | **AWE stacked panels look poor.** | VVault's bridge CSS now normalizes stacked titlebar/tab strips, seam-cell clipping, resize-gutter stacking, focused/collapsed panels, floating/popout rounding/backgrounds, and light/dark tab states without modifying external AWE. |
-| B7 | P1 | Open | **Cloud-only files appear broken.** | Explicit provider hydration replaces the 204 placeholder response; progress/retry/offline cache and no whole-library hydration during scan. |
+| B7 | P1 | Done | **Cloud-only files appear broken.** | Explicit provider-aware hydration (OneDrive, Dropbox, Google Drive, iCloud, Box, generic) replaces the asset-route 204 when online; the UI shows an indeterminate download state, timeout/offline retry, and cached preview. Hydration marks the entry local and later scans refresh its hash/status; scanning still never hydrates placeholders. |
 
 ## Refinements
 

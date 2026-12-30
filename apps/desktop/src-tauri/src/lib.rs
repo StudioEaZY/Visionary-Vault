@@ -22,6 +22,9 @@ use vvault_core::{
     VaultWatcher,
 };
 use vvault_core::idle_scheduler::IdleHeavyScheduler;
+use vvault_core::cloud_hydration::{
+    detect_provider, hydrate_path_with_timeout, HydrateOutcome, DEFAULT_HYDRATION_TIMEOUT_SECS,
+};
 
 const MAX_OPEN_RANGE_CHUNK: u64 = 2 * 1024 * 1024;
 
@@ -1830,18 +1833,44 @@ pub fn run() {
                             responder.respond(build_empty_response(404));
                             return;
                         };
-                        let Ok(meta) = std::fs::metadata(&path) else {
+                        let Ok(mut meta) = std::fs::metadata(&path) else {
                             responder.respond(build_empty_response(404));
                             return;
                         };
                         if is_cloud_placeholder(&meta) {
-                            let resp = cors_response_builder(204)
-                                .header("Cache-Control", "no-store")
-                                .header("X-VVault-Cloud-Offline", "1")
-                                .body(Vec::new())
-                                .unwrap_or_else(|_| build_empty_response(204));
-                            responder.respond(resp);
-                            return;
+                            let provider = detect_provider(&path);
+                            let timeout =
+                                Duration::from_secs(DEFAULT_HYDRATION_TIMEOUT_SECS);
+                            match hydrate_path_with_timeout(&path, timeout) {
+                                Ok(outcome) if outcome.is_available() => {
+                                    match std::fs::metadata(&path) {
+                                        Ok(updated) => meta = updated,
+                                        Err(_) => {
+                                            responder.respond(build_empty_response(404));
+                                            return;
+                                        }
+                                    }
+                                }
+                                Ok(outcome) => {
+                                    let mut builder = cors_response_builder(204)
+                                        .header("Cache-Control", "no-store")
+                                        .header("X-VVault-Cloud-Offline", "1")
+                                        .header("X-VVault-Cloud-Provider", provider.id());
+                                    if outcome == HydrateOutcome::TimedOut {
+                                        builder =
+                                            builder.header("X-VVault-Cloud-Timed-Out", "1");
+                                    }
+                                    let resp = builder
+                                        .body(Vec::new())
+                                        .unwrap_or_else(|_| build_empty_response(204));
+                                    responder.respond(resp);
+                                    return;
+                                }
+                                Err(_) => {
+                                    responder.respond(build_empty_response(404));
+                                    return;
+                                }
+                            }
                         }
                         let total = meta.len();
                         let mime = mime_type_for_ext(&ext);

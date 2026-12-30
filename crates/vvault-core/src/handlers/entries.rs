@@ -484,6 +484,19 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                 None,
             ))
         }
+        EntryAction::HydrateCloud { entry_id } => {
+            ensure_entry_exists(&vault.reader, entry_id)?;
+            let (payload, hydrated) = crate::cloud_hydration::hydrate_entry(vault, entry_id)?;
+            Ok((
+                payload,
+                StateDelta {
+                    updated_entry_ids: if hydrated { vec![entry_id] } else { vec![] },
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
         EntryAction::ResolveDeletionReview {
             review_id,
             resolution,
@@ -1179,7 +1192,7 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
 }
 
 fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreError> {
-    let row = vault
+    let mut row = vault
         .reader
         .query_row(
             "SELECT e.id, e.root_id, r.abs_path, e.rel_path, e.filename, e.ext, e.title, e.note,
@@ -1223,6 +1236,17 @@ fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreErro
             },
         )
         .map_err(|_| CoreError::NotFound(format!("entry {entry_id} not found")))?;
+    if row.get("link_status").and_then(Value::as_str) == Some("cloud_offline") {
+        if let (Some(root_abs), Some(rel_path)) = (
+            row.get("root_abs_path").and_then(Value::as_str),
+            row.get("rel_path").and_then(Value::as_str),
+        ) {
+            let full_path = crate::storage::join_normalized_path(root_abs, rel_path);
+            let provider = crate::cloud_hydration::detect_provider(&full_path);
+            row["cloud_provider"] = json!(provider.label());
+            row["cloud_provider_id"] = json!(provider.id());
+        }
+    }
 
     let ai_knowledge: Value = vault
         .reader

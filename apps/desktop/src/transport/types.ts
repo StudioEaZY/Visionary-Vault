@@ -263,6 +263,8 @@ export interface EntryDetailDto {
   last_known_abs_path?: string | null;
   ai_description?: string | null;
   ocr_text?: string | null;
+  cloud_provider?: string | null;
+  cloud_provider_id?: string | null;
   ai_knowledge?: {
     summary: string;
     keywords: string[];
@@ -641,6 +643,21 @@ export interface GitSyncResult {
   files: Array<{ path: string; bytes: number }>;
   credentials?: string;
   force_push?: boolean;
+}
+
+export interface CloudHydrationResult {
+  entry_id: number;
+  provider: string;
+  provider_label: string;
+  hydrated: boolean;
+  already_local: boolean;
+  offline: boolean;
+  timed_out: boolean;
+  link_status_before: string;
+  link_status: string;
+  cached_thumb: boolean;
+  timeout_secs: number;
+  message: string;
 }
 
 export interface DeletionReviewEntryDto {

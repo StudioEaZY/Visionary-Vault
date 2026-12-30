@@ -3,12 +3,15 @@ use std::io::{Cursor, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 use anyhow::Result;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 use vvault_core::{
+    cloud_hydration::{hydrate_path_with_timeout, DEFAULT_HYDRATION_TIMEOUT_SECS},
+    fs_engine::is_cloud_placeholder,
     mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range, query_vault_dir,
     read_file_range, resolve_asset_file_for_dir, resolve_thumb_file_for_dir,
     scan_roots_with_progress, Dispatcher, ParsedOp, ScanProgressEvent, VaultDb,
@@ -376,10 +379,36 @@ fn handle_http_request(ctx: Arc<ServeContext>, mut req: Request) {
                 respond_empty(req, 404);
                 return;
             };
-            let Ok(meta) = std::fs::metadata(&path) else {
+            let Ok(mut meta) = std::fs::metadata(&path) else {
                 respond_empty(req, 404);
                 return;
             };
+            if is_cloud_placeholder(&meta) {
+                match hydrate_path_with_timeout(
+                    &path,
+                    Duration::from_secs(DEFAULT_HYDRATION_TIMEOUT_SECS),
+                ) {
+                    Ok(outcome) if outcome.is_available() => match std::fs::metadata(&path) {
+                        Ok(updated) => meta = updated,
+                        Err(_) => {
+                            respond_empty(req, 404);
+                            return;
+                        }
+                    },
+                    Ok(_) => {
+                        let mut resp = Response::empty(StatusCode(204));
+                        for h in cors_headers() {
+                            resp.add_header(h);
+                        }
+                        let _ = req.respond(resp);
+                        return;
+                    }
+                    Err(_) => {
+                        respond_empty(req, 404);
+                        return;
+                    }
+                }
+            }
             let total = meta.len();
             let mime = mime_type_for_ext(&ext);
             let range_header = req

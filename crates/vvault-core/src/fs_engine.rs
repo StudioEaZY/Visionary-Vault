@@ -508,9 +508,17 @@ pub fn scan_roots_with_progress(
                     .map(system_time_to_iso)
                     .unwrap_or_else(|| modified_iso.clone());
 
-                // Skip heavy hashing if unchanged
-                if let Some((_, prev_sz, Some(prev_mt), Some(_))) = existing_by_rel.get(&rel_path) {
-                    if *prev_sz == size_bytes as i64 && *prev_mt == mtime_ms {
+                let placeholder = is_cloud_placeholder(&meta);
+
+                // Skip heavy hashing if unchanged, but recompute when a file moved between
+                // local and cloud-placeholder state so link_status and dedupe keys stay honest.
+                if let Some((_, prev_sz, Some(prev_mt), Some(prev_qh))) =
+                    existing_by_rel.get(&rel_path)
+                {
+                    if *prev_sz == size_bytes as i64
+                        && *prev_mt == mtime_ms
+                        && placeholder == prev_qh.starts_with("cloud_")
+                    {
                         return Some(ScannedFile {
                             rel_path,
                             filename,
@@ -532,7 +540,7 @@ pub fn scan_roots_with_progress(
 
                 // Skip byte-reading on unhydrated cloud placeholders (OneDrive/iCloud/Google Drive)
                 // so Gallery Vault scanning never stalls triggering network downloads.
-                if is_cloud_placeholder(&meta) {
+                if placeholder {
                     return Some(ScannedFile {
                         rel_path,
                         filename,

@@ -5,6 +5,7 @@ import { useAppPreferences } from './preferencesStore';
 import { useConfirmStore } from './confirmStore';
 import {
   vaultTransport,
+  type CloudHydrationResult,
   type CustomFieldDefDto,
   type CustomFieldType,
   type DeletionReviewDto,
@@ -828,6 +829,7 @@ export interface VaultStoreState {
   ) => Promise<boolean>;
   deleteAnnotation: (entryId: number, annotationId: string) => Promise<void>;
   extractExternalMetadata: (entryId: number) => Promise<boolean>;
+  hydrateCloudEntry: (entryId: number) => Promise<CloudHydrationResult | null>;
   createTag: (name: string, groupId?: string | null, color?: string | null) => Promise<void>;
   updateTag: (
     tagId: number,
@@ -3435,6 +3437,42 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
       return false;
+    }
+  },
+
+  hydrateCloudEntry: async (entryId) => {
+    try {
+      const outcome = await vaultTransport.dispatch<CloudHydrationResult>(
+        'entry.hydrate_cloud',
+        { entry_id: entryId },
+      );
+      await get().applyDelta(outcome.delta);
+      await get().loadEntryDetail(entryId);
+      if (outcome.payload.hydrated) {
+        set((state) => {
+          const cardsByIndex = { ...state.cardsByIndex };
+          for (const key of Object.keys(cardsByIndex)) {
+            const index = Number(key);
+            const card = cardsByIndex[index];
+            if (card && card.id === entryId) {
+              cardsByIndex[index] = { ...card, link_status: 'ok' };
+            }
+          }
+          return { cardsByIndex };
+        });
+        get().addToast(
+          outcome.payload.already_local
+            ? `${outcome.payload.provider_label} file is already available locally`
+            : `Downloaded from ${outcome.payload.provider_label}`,
+          'success',
+        );
+      } else {
+        get().addToast(outcome.payload.message, outcome.payload.timed_out ? 'info' : 'error');
+      }
+      return outcome.payload;
+    } catch (err) {
+      get().addToast(err instanceof Error ? err.message : String(err), 'error');
+      return null;
     }
   },
 
