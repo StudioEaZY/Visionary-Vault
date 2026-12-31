@@ -196,6 +196,8 @@ interface AppPreferences {
   activeThemeId: string | null;
   customThemes: CustomThemeDef[];
   shortcuts: Record<string, string>;
+  labsPsdEngine: 'legacy' | 'craft_psd';
+  labsCanvasMode: boolean;
 }
 
 const STORAGE_KEY = 'vvault.appPreferences.v1';
@@ -225,6 +227,8 @@ const DEFAULT_APP_PREFERENCES: AppPreferences = {
   activeThemeId: 'visionary-dark',
   customThemes: [],
   shortcuts: { ...DEFAULT_SHORTCUTS },
+  labsPsdEngine: 'legacy',
+  labsCanvasMode: false,
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -325,6 +329,8 @@ function sanitize(value: Partial<AppPreferences>): AppPreferences {
         ),
       ),
     },
+    labsPsdEngine: value.labsPsdEngine === 'craft_psd' ? 'craft_psd' : 'legacy',
+    labsCanvasMode: value.labsCanvasMode === true,
   };
 }
 

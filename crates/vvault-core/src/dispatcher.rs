@@ -9,7 +9,8 @@ use crate::eagle::{
     audit_eagle_cleanup, execute_eagle_cleanup, inspect_eagle_library, port_eagle_library,
 };
 use crate::handlers::{
-    clipboard_ai::handle_clipboard_action,
+    canvas::{handle_canvas_action, query_canvas},
+    clipboard_ai::{handle_ai_action, handle_clipboard_action},
     entries::{handle_entry_action, query_entry},
     folders::{handle_folder_action, handle_smart_folder_action, query_folder, query_smart_folder},
     relations_fields::{handle_field_action, handle_relation_action, query_field, query_relation},
@@ -162,6 +163,8 @@ impl Dispatcher {
             VaultMessage::Folder(action) => handle_folder_action(&mut self.db, action),
             VaultMessage::SmartFolder(action) => handle_smart_folder_action(&mut self.db, action),
             VaultMessage::Semantic(action) => handle_semantic_action(&mut self.db, action),
+            VaultMessage::Ai(action) => handle_ai_action(&mut self.db, action),
+            VaultMessage::Canvas(action) => handle_canvas_action(&mut self.db, action),
             VaultMessage::Tag(action) => handle_tag_action_wrap(&mut self.db, action),
             VaultMessage::Relation(action) => handle_relation_action(&mut self.db, action),
             VaultMessage::Field(action) => handle_field_action(&mut self.db, action),
@@ -401,6 +404,7 @@ pub fn query_with_db(
         VaultQuery::Trash(q) => query_trash(db, q),
         VaultQuery::Salvage(q) => query_salvage(db, q),
         VaultQuery::Ai(q) => crate::ai::handle_ai_query(db, q),
+        VaultQuery::Canvas(q) => query_canvas(db, q),
         VaultQuery::Snapshot(snapshot_query) => match snapshot_query {
             SnapshotQuery::Diff => {
                 let vault = db.ok_or(CoreError::VaultNotOpen)?;

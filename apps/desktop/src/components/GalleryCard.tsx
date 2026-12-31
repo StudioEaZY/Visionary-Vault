@@ -23,6 +23,11 @@ import { vaultTransport, type EntryCardDto } from '../transport';
 import { type HoverPreviewAnchor, useAppPreferences } from '../store/preferencesStore';
 import { useHoverPreviewStore } from '../store/hoverPreviewStore';
 import { registerManagedMedia } from '../media/playbackCoordinator';
+import {
+  FONT_EXTS,
+  isRichThumbnailExt,
+  RichFileThumbnail,
+} from './RichFileThumbnail';
 
 const styles = stylex.create({
   card: {
@@ -350,7 +355,12 @@ export const THUMBNAILABLE_EXTS = new Set([
   'pdf',
   'svg',
   'fig',
+  'sketch',
+  'kra',
+  'ora',
+  'procreate',
   'mp4',
+  'm4v',
   'webm',
   'mov',
   'mkv',
@@ -358,7 +368,7 @@ export const THUMBNAILABLE_EXTS = new Set([
   'ogv',
 ]);
 
-const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
+const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
 const MODEL_VIEWER_EXTS = new Set(['glb', 'gltf']);
 const THREE_D_EXTS = new Set(['glb', 'gltf', 'obj', 'fbx']);
@@ -376,31 +386,6 @@ const HOVER_IMAGE_EXTS = new Set([
   'avif',
 ]);
 const AUDIO_BARS = [8, 16, 12, 22, 14, 19, 10, 15, 9, 18, 11, 20, 13, 17, 8, 22, 10, 15];
-const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
-const DOC_CODE_EXTS = new Set([
-  'txt',
-  'md',
-  'json',
-  'ts',
-  'tsx',
-  'js',
-  'mjs',
-  'rs',
-  'css',
-  'html',
-  'htm',
-  'yaml',
-  'yml',
-  'toml',
-  'sql',
-  'py',
-  'xml',
-  'csv',
-  'log',
-  'ini',
-  'docx',
-  'rtf',
-]);
 
 function FallbackIcon({ ext }: { ext: string }) {
   if (VIDEO_EXTS.has(ext)) return <Film size={22} />;
@@ -468,7 +453,6 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const retryTimerRef = useRef<number | null>(null);
     const [videoHover, setVideoHover] = useState(false);
     const [audioHover, setAudioHover] = useState(false);
-    const [textSnippet, setTextSnippet] = useState<string | null>(null);
     const [animatedHover, setAnimatedHover] = useState(false);
     const [modelHover, setModelHover] = useState(false);
     const [modelReady, setModelReady] = useState(false);
@@ -556,23 +540,6 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     }, [audioHover, lightboxOpen, card.id, setActiveMediaId]);
 
     useEffect(() => {
-      if (!DOC_CODE_EXTS.has(ext) || textSnippet !== null) return;
-      let alive = true;
-      const url = vaultTransport.resolveAssetUrl(card.id);
-      void fetch(url, { headers: { Range: 'bytes=0-1200' } })
-        .then((r) => (r.ok ? r.text() : ''))
-        .then((raw) => {
-          if (alive) setTextSnippet(raw.slice(0, 600));
-        })
-        .catch(() => {
-          if (alive) setTextSnippet('');
-        });
-      return () => {
-        alive = false;
-      };
-    }, [ext, card.id, textSnippet]);
-
-    useEffect(() => {
       if (!modelHover || modelReady) return;
       let alive = true;
       const load = async () => {
@@ -623,7 +590,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const isModelViewer = MODEL_VIEWER_EXTS.has(ext);
     const isAnimatedRaster = ANIMATED_IMAGE_EXTS.has(ext) && card.is_animated;
     const isFont = FONT_EXTS.has(ext);
-    const isDocCode = DOC_CODE_EXTS.has(ext);
+    const isRichThumb = isRichThumbnailExt(ext);
     const isColour = ext === 'colour';
     const isAvif = ext === 'avif';
     const isHoverImage = HOVER_IMAGE_EXTS.has(ext);
@@ -794,6 +761,14 @@ export const GalleryCard = React.memo<GalleryCardProps>(
                 decoding="async"
                 draggable={false}
                 {...imageSx}
+              />
+            ) : isRichThumb ? (
+              <RichFileThumbnail
+                entryId={card.id}
+                ext={ext}
+                name={card.title}
+                cacheKey={card.thumb_key}
+                variant="list"
               />
             ) : (
               <FallbackIcon ext={ext} />
@@ -1028,11 +1003,6 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               </div>
               <span {...stylex.props(styles.metaRow)}>.{card.ext}</span>
             </div>
-          ) : isFont ? (
-            <div {...stylex.props(styles.placeholder)}>
-              <span {...stylex.props(styles.fontSpecimen)}>Aa</span>
-              <span {...stylex.props(styles.metaRow)}>.{card.ext}</span>
-            </div>
           ) : ext === 'svg' ? (
             <img
               src={assetUrl}
@@ -1042,41 +1012,14 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               draggable={false}
               {...imageSx}
             />
-          ) : isDocCode ? (
-            <div {...stylex.props(styles.placeholder)}>
-              <div {...stylex.props(styles.docMiniBox)} style={{ width: '90%', height: '84%', overflow: 'hidden' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <FileText size={13} />
-                  <span style={{ fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase' }}>
-                    {card.ext}
-                  </span>
-                </div>
-                {textSnippet ? (
-                  <pre
-                    style={{
-                      margin: 0,
-                      fontSize: 9,
-                      lineHeight: 1.35,
-                      fontFamily: praxisVars.fontMono,
-                      color: praxisVars.textSecondary,
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-word',
-                      overflow: 'hidden',
-                      flex: 1,
-                    }}
-                  >
-                    {textSnippet}
-                  </pre>
-                ) : (
-                  <div {...stylex.props(styles.docMiniLines)}>
-                    <div {...stylex.props(styles.docLine)} style={{ width: '88%' }} />
-                    <div {...stylex.props(styles.docLine)} style={{ width: '72%' }} />
-                    <div {...stylex.props(styles.docLine)} style={{ width: '94%' }} />
-                    <div {...stylex.props(styles.docLine)} style={{ width: '60%' }} />
-                  </div>
-                )}
-              </div>
-            </div>
+          ) : isRichThumb ? (
+            <RichFileThumbnail
+              entryId={card.id}
+              ext={ext}
+              name={card.title}
+              cacheKey={card.thumb_key}
+              variant="card"
+            />
           ) : isHoverUrl ? (
             <div {...stylex.props(styles.placeholder)}>
               <Globe size={24} color={praxisVars.accentPrimary} />
@@ -1170,6 +1113,20 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           {isModel && (
             <div {...stylex.props(styles.modelBadge)} title="3D model - open in Lightbox for the full viewer">
               <PraxisBadge label="3D" variant="info" />
+            </div>
+          )}
+          {card.match_confidence === 'low' && (
+            <div
+              style={{
+                position: 'absolute',
+                right: 6,
+                bottom: 6,
+                zIndex: 5,
+                pointerEvents: 'none',
+              }}
+              title="Matched via broad zero-AI conceptual fallback"
+            >
+              <PraxisBadge label="Low conf." variant="warning" />
             </div>
           )}
           {card.link_status !== 'ok' && (

@@ -550,6 +550,8 @@ export interface VaultStoreState {
   groupHeaders: GroupHeaderDto[];
   lastRouteProfile: string | null;
   searchRefining: boolean;
+  lowConfidenceCount: number;
+  expandedConcepts: string[];
   reverseImageFilter: {
     entryId?: number;
     imageBase64?: string;
@@ -1073,6 +1075,8 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   groupHeaders: [],
   lastRouteProfile: null,
   searchRefining: false,
+  lowConfidenceCount: 0,
+  expandedConcepts: [],
   reverseImageFilter: null,
   filters: INITIAL_SESSION.filters
     ? { ...DEFAULT_FILTERS, ...INITIAL_SESSION.filters }
@@ -1773,6 +1777,8 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           groupHeaders: res.group_headers ?? [],
           lastRouteProfile: res.route_profile ?? null,
           searchRefining: shouldProgressiveSemantic,
+          lowConfidenceCount: res.low_confidence_count ?? 0,
+          expandedConcepts: res.expanded_concepts ?? [],
         };
       });
 
@@ -1837,6 +1843,8 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
               loadingPages: {},
               lastRouteProfile: semRes.route_profile ?? null,
               searchRefining: false,
+              lowConfidenceCount: semRes.low_confidence_count ?? 0,
+              expandedConcepts: semRes.expanded_concepts ?? [],
             }));
           })
           .catch(() => {

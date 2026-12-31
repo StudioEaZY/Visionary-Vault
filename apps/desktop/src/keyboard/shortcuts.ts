@@ -18,9 +18,31 @@ export type ShortcutCommandId =
   | 'manage-folders'
   | 'select-all'
   | 'delete'
-  | 'lightbox';
+  | 'lightbox'
+  | 'canvas-toggle-morph'
+  | 'canvas-open-mini'
+  | 'canvas-toggle-drawer'
+  | 'canvas-toggle-pin'
+  | 'canvas-toggle-overlay'
+  | 'canvas-toggle-click-through'
+  | 'canvas-fit-view'
+  | 'canvas-reset-zoom'
+  | 'canvas-zoom-in'
+  | 'canvas-zoom-out'
+  | 'canvas-opacity-up'
+  | 'canvas-opacity-down'
+  | 'canvas-group'
+  | 'canvas-ungroup'
+  | 'canvas-add-note'
+  | 'canvas-toggle-markup'
+  | 'canvas-bring-forward'
+  | 'canvas-send-backward'
+  | 'canvas-toggle-grayscale'
+  | 'canvas-flip-x'
+  | 'canvas-toggle-lock'
+  | 'canvas-optimal-pack';
 
-export type ShortcutGroup = 'General' | 'Edit' | 'View' | 'Tools';
+export type ShortcutGroup = 'General' | 'Edit' | 'View' | 'Tools' | 'Canvas';
 
 export interface ShortcutCommand {
   id: ShortcutCommandId;
@@ -91,6 +113,28 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: 'select-all', label: 'Select all in gallery', group: 'General', defaultBinding: 'Mod+A' },
   { id: 'delete', label: 'Move selection to Trash', group: 'Edit', defaultBinding: 'Delete' },
   { id: 'lightbox', label: 'Open Lightbox', group: 'View', defaultBinding: 'Space' },
+  { id: 'canvas-toggle-morph', label: 'Toggle full-app Canvas mode', group: 'Canvas', defaultBinding: 'Alt+Shift+C', allowInInput: true },
+  { id: 'canvas-open-mini', label: 'Open mini Canvas window', group: 'Canvas', defaultBinding: 'Alt+Shift+M', allowInInput: true },
+  { id: 'canvas-toggle-drawer', label: 'Toggle Canvas asset drawer', group: 'Canvas', defaultBinding: 'Tab' },
+  { id: 'canvas-toggle-pin', label: 'Toggle Always on Top', group: 'Canvas', defaultBinding: 'Mod+Shift+A' },
+  { id: 'canvas-toggle-overlay', label: 'Toggle Overlay-Only mode', group: 'Canvas', defaultBinding: 'Mod+Shift+O' },
+  { id: 'canvas-toggle-click-through', label: 'Toggle click-through recovery', group: 'Canvas', defaultBinding: 'Mod+Alt+Shift+T', allowInInput: true },
+  { id: 'canvas-fit-view', label: 'Fit Canvas items in view', group: 'Canvas', defaultBinding: 'F' },
+  { id: 'canvas-reset-zoom', label: 'Reset Canvas zoom', group: 'Canvas', defaultBinding: '0' },
+  { id: 'canvas-zoom-in', label: 'Canvas zoom in', group: 'Canvas', defaultBinding: '=' },
+  { id: 'canvas-zoom-out', label: 'Canvas zoom out', group: 'Canvas', defaultBinding: '-' },
+  { id: 'canvas-opacity-up', label: 'Canvas opacity up', group: 'Canvas', defaultBinding: 'Mod+Alt+=' },
+  { id: 'canvas-opacity-down', label: 'Canvas opacity down', group: 'Canvas', defaultBinding: 'Mod+Alt+-' },
+  { id: 'canvas-group', label: 'Group selected Canvas items', group: 'Canvas', defaultBinding: 'Mod+G' },
+  { id: 'canvas-ungroup', label: 'Ungroup selected Canvas items', group: 'Canvas', defaultBinding: 'Mod+Shift+G' },
+  { id: 'canvas-add-note', label: 'Add sticky note on Canvas', group: 'Canvas', defaultBinding: 'N' },
+  { id: 'canvas-toggle-markup', label: 'Toggle item Markup mode', group: 'Canvas', defaultBinding: 'M' },
+  { id: 'canvas-bring-forward', label: 'Bring Canvas item forward', group: 'Canvas', defaultBinding: ']' },
+  { id: 'canvas-send-backward', label: 'Send Canvas item backward', group: 'Canvas', defaultBinding: '[' },
+  { id: 'canvas-toggle-grayscale', label: 'Toggle grayscale on selection', group: 'Canvas', defaultBinding: 'G' },
+  { id: 'canvas-flip-x', label: 'Flip selection horizontally', group: 'Canvas', defaultBinding: 'H' },
+  { id: 'canvas-toggle-lock', label: 'Lock/unlock selection', group: 'Canvas', defaultBinding: 'L' },
+  { id: 'canvas-optimal-pack', label: 'Optimal pack Canvas items', group: 'Canvas', defaultBinding: 'Mod+Shift+P' },
 ];
 
 export const DEFAULT_SHORTCUTS: Record<string, string> = Object.fromEntries(

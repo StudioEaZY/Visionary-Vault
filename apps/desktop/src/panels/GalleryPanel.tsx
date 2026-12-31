@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   FolderTree,
+  LayoutGrid,
   Maximize2,
   Pencil,
   RefreshCw,
@@ -33,6 +34,8 @@ import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { FilterBar } from '../components/FilterBar';
 import { GalleryCard } from '../components/GalleryCard';
 import { RevealTargetsModal, smartRevealEntry } from '../components/RevealTargetsModal';
+import { CanvasDropZone } from '../canvas/CanvasDropZone';
+import { canvasNative } from '../canvas/canvasNative';
 import { StudioDialog } from '../components/StudioDialog';
 import {
   VaultContextMenu,
@@ -68,6 +71,8 @@ import {
   revealSelected,
 } from '../clipboard/clipboardActions';
 import { useClipboardStore } from '../clipboard/clipboardStore';
+import { useDndStore } from '../dnd/dragDrop';
+import { useAppPreferences } from '../store/preferencesStore';
 import { useVaultStore } from '../store/vaultStore';
 import { useI18n } from '../i18n/i18nStore';
 import { sharedStyles } from '../styles/shared';
@@ -174,6 +179,8 @@ export const GalleryPanel: React.FC = () => {
   const selectAllInGallery = useVaultStore((s) => s.selectAllInGallery);
   const fetchWindow = useVaultStore((s) => s.fetchWindow);
   const openLightbox = useVaultStore((s) => s.openLightbox);
+  const dragState = useDndStore((s) => s.drag);
+  const draggingEntryIds = dragState?.payload.kind === 'entries' ? dragState.payload.ids : [];
   const selectEntry = useVaultStore((s) => s.selectEntry);
   const setSelectionIds = useVaultStore((s) => s.setSelectionIds);
   const ensureRangeLoaded = useVaultStore((s) => s.ensureRangeLoaded);
@@ -443,6 +450,32 @@ export const GalleryPanel: React.FC = () => {
         shortcut: 'Space',
         onClick: () => openLightbox(ctxMenu.entryId),
       },
+      ...(useAppPreferences.getState().preferences.labsCanvasMode
+        ? [
+            {
+              id: 'open-in-canvas',
+              label: `Open in Canvas (${targetEntryIds.length})`,
+              icon: <LayoutGrid size={13} />,
+              shortcut: 'Alt+Shift+C',
+              onClick: () => {
+                window.dispatchEvent(
+                  new CustomEvent('vvault:open-morphed-canvas', {
+                    detail: { entryIds: targetEntryIds },
+                  }),
+                );
+              },
+            },
+            {
+              id: 'send-to-mini-canvas',
+              label: `Send to Mini Canvas (${targetEntryIds.length})`,
+              icon: <ExternalLink size={13} />,
+              shortcut: 'Alt+Shift+M',
+              onClick: () => {
+                void canvasNative.openMiniWindow(null, targetEntryIds);
+              },
+            },
+          ]
+        : []),
       { kind: 'separator', id: 'sep-org' },
       {
         id: 'manage-tags',
@@ -1035,13 +1068,12 @@ export const GalleryPanel: React.FC = () => {
           </div>
         ) : !stats?.vault_open ? (
           <div {...stylex.props(styles.emptyCenter)}>
-            <PraxisHeading level={4}>Open or Create a Visionary Vault</PraxisHeading>
+            <PraxisHeading level={4}>{t('gallery.openCreateTitle')}</PraxisHeading>
             <PraxisText size="sm" color="secondary">
-              Zero sidecar files. Attach existing asset roots across drives without copying or
-              altering your files.
+              {t('gallery.openCreateHint')}
             </PraxisText>
             <PraxisButton
-              label="Open / Create Vault"
+              label={t('gallery.openCreateBtn')}
               variant="primary"
               icon={<FolderOpen size={14} />}
               onClick={() => setVaultModalOpen(true)}
@@ -1109,12 +1141,12 @@ export const GalleryPanel: React.FC = () => {
           </Suspense>
         ) : totalCount === 0 ? (
           <div {...stylex.props(styles.emptyCenter)}>
-            <PraxisHeading level={5}>No matching assets in this view</PraxisHeading>
+            <PraxisHeading level={5}>{t('gallery.noMatchingView')}</PraxisHeading>
             <PraxisText size="sm" color="secondary">
-              Attach a filesystem root and click Scan, or clear active search/filter criteria.
+              {t('gallery.noMatchingHint')}
             </PraxisText>
             <PraxisButton
-              label="Manage Vault & Roots"
+              label={t('gallery.manageVaultRoots')}
               variant="secondary"
               onClick={() => setVaultModalOpen(true)}
             />
@@ -1431,6 +1463,13 @@ export const GalleryPanel: React.FC = () => {
       />
 
       <RevealTargetsModal entryId={revealEntryId} onClose={() => setRevealEntryId(null)} />
+      {useAppPreferences.getState().preferences.labsCanvasMode && (
+        <CanvasDropZone
+          visible={draggingEntryIds.length > 0}
+          entryIds={draggingEntryIds}
+          onDone={() => {}}
+        />
+      )}
     </div>
   );
 };

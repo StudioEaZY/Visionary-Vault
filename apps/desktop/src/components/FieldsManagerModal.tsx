@@ -11,6 +11,7 @@ import {
   PraxisTextInput,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
+import { useI18n } from '../i18n/i18nStore';
 import { StudioDialog } from './StudioDialog';
 import { useVaultStore } from '../store/vaultStore';
 import { vaultTransport, type CustomFieldType } from '../transport';
@@ -77,6 +78,7 @@ export const FieldsManagerModal: React.FC<{
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
 }> = ({ isOpen, onOpenChange }) => {
+  const { t } = useI18n();
   const fieldDefs = useVaultStore((s) => s.fieldDefs);
   const selectedIds = useVaultStore((s) => s.selectedIds);
   const selectedDetail = useVaultStore((s) => s.selectedDetail);
@@ -165,10 +167,10 @@ export const FieldsManagerModal: React.FC<{
     <StudioDialog
       isOpen={isOpen}
       onOpenChange={onOpenChange}
-      title="Custom Fields Manager"
+      title={t('modals.fieldsManager.title')}
       subtitle="Search existing fields to toggle on your selection, or define a new field."
       width="min(600px, 94vw)"
-      footer={<PraxisButton label="Done" variant="primary" onClick={() => onOpenChange(false)} />}
+      footer={<PraxisButton label={t('common.done')} variant="primary" onClick={() => onOpenChange(false)} />}
     >
       <div {...stylex.props(styles.root)}>
         <div {...stylex.props(styles.warn)}>

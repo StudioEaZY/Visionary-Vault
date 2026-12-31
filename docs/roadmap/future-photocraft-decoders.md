@@ -1,23 +1,32 @@
-# Future Roadmap: PhotoCraft Read-Only Format Decoders & Standalone MIT Packages
+# Future Roadmap: Craft-Libs / PhotoCraft Read-Only Format Decoders
 
-> **Status: Deferred beyond 0.5.0.** Tracked under Deferred in [`../BACKLOG.md`](../BACKLOG.md).
+> **Status: Partially piloted in 0.5.5 (Labs `craft-psd` dual engine); full suite deferred to 0.5.6 / 0.6.0.** Tracked under Deferred in [`../BACKLOG.md`](../BACKLOG.md).
 
-**Source Upstream:** [`storytold/photocraft`](https://github.com/storytold/photocraft) — *PhotoCraft: An open-source photo editor written from scratch in pure Rust* (MIT License).
+**Source Upstream:** [`storytold/craft-libs`](https://github.com/storytold/craft-libs) (Apache-2.0 / MIT, extracted from [`storytold/photocraft`](https://github.com/storytold/photocraft)).
 
 ---
 
-## Objective (Post-vVault Stabilization)
+## 0.5.5 Pilot Milestone (Labs)
 
-Once Visionary Vault's core 10k+ asset engine, UI, and MCP workflows are stable and verified, we will expand native format support—specifically targeting proprietary/closed creative formats that PhotoCraft already decodes in pure Rust, such as **Affinity Photo/Designer/Publisher (`.afphoto`, `.afdesign`, `.afpub`)** and any other raster/vector formats PhotoCraft supports.
+In Visionary Vault `0.5.5`, `craft-psd` is wired behind a **Labs -> PSD Decoder Engine** toggle (`Legacy` vs `Craft PSD`) so real PSD/PSB libraries can be compared safely against the existing `psd` crate without changing the default decoder yet.
+
+## Objective (0.5.6 / 0.6.0 Full Suite)
+
+Once the `craft-psd` Labs pilot proves out across large PSD/PSB files, replace the legacy `psd` crate and expand native pure-Rust read-only decoders across the formats supported by `storytold/craft-libs`:
+
+- Layered design & raster editors: `psd` / `psb`, `xcf` (GIMP), `pdn` (Paint.NET), `kra` (Krita), `ora` (OpenRaster), `cdr` (CorelDRAW), `indd` (InDesign)
+- UI & vector tools: `fig` (Figma), `sketch`, `eps` / `ps`
+- High-dynamic-range & modern imaging: `jxl`, `heif`, `exr`, camera RAW
+- Affinity `.afphoto` / `.afdesign` / `.afpub` pure-Rust decoders (beyond the O(1) embedded thumbnail extractor already shipped in `0.5.5`)
 
 ## Execution Principles
 
 1. **Read-Only Integration in Visionary Vault**:
-   - Use PhotoCraft's decoders strictly as **read-only** thumbnailers, metadata extractors, and Lightbox composite/layer viewers inside `vvault-core` and the `vault://` media pipeline.
-   - Never mutate or re-save proprietary `.afphoto`/Affinity files.
-2. **Standalone, Open-Source Package Redistribution**:
-   - Extract/adapt the format decoders into clean, zero-UI standalone Rust crates (and optionally WASM/npm bindings if needed for Web/Lightbox layer inspection) published independently so the wider Rust/creative-tools ecosystem can use them without pulling in all of PhotoCraft or vVault.
+   - Use `craft-libs` decoders strictly as **read-only** thumbnailers, metadata extractors, and Lightbox composite/layer viewers inside `vvault-core` and the `vault://` media pipeline.
+   - Never mutate or re-save proprietary source files.
+2. **Standalone, Open-Source Package Discipline**:
+   - Where standalone extraction makes sense, keep decoder wrappers clean and UI-free so they can be reused cleanly without pulling in app chrome.
 3. **Strict Attribution & Downstream Discipline**:
-   - Preserve the **MIT License** across all extracted/adapted decoder crates.
-   - Explicitly credit **PhotoCraft (`storytold/photocraft`)** as the original author/owner in `Cargo.toml`, `LICENSE`, `NOTICE`, and `README.md` of every standalone crate.
-   - Maintain a documented downstream sync workflow (tracking upstream `storytold/photocraft` commits/releases) so decoder bugfixes and newly added formats flow cleanly downstream.
+   - Preserve Apache-2.0 / MIT attribution for **PhotoCraft / `storytold/craft-libs`** in `Cargo.toml`, `LICENSE`, `NOTICE`, and `README.md`.
+   - Maintain a documented pinned-rev sync workflow against upstream `storytold/craft-libs` so decoder fixes flow cleanly downstream.
+

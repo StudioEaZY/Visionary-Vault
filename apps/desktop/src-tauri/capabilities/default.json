@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for Visionary Vault desktop window and AWE popouts",
-  "windows": ["main", "awe-popout-*"],
+  "windows": ["main", "awe-popout-*", "canvas-*"],
   "permissions": [
     "core:default",
     "dialog:default",
@@ -11,6 +11,13 @@
     "core:window:allow-start-dragging",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
-    "core:window:allow-set-focus"
+    "core:window:allow-set-focus",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-set-ignore-cursor-events",
+    "core:window:allow-set-shadow",
+    "core:window:allow-set-position",
+    "core:window:allow-set-size",
+    "core:window:allow-show",
+    "core:window:allow-hide"
   ]
 }

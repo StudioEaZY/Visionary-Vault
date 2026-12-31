@@ -12,6 +12,7 @@ import {
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import type { CustomFieldDefDto, FolderTreeNodeDto, SearchFacetsDto, TagDetailDto, TagGroupDto } from '../../transport';
 import type { ActiveFiltersState, ShapeFilter, TriFlag } from '../../store/vaultStore';
+import { useI18n } from '../../i18n/i18nStore';
 import { FolderGridPicker } from '../FolderGridPicker';
 
 const styles = stylex.create({
@@ -221,6 +222,7 @@ export const ColorFilterControl: React.FC<{
   facets: SearchFacetsDto | null;
   onChange: (patch: Partial<ActiveFiltersState>) => void;
 }> = ({ filters, facets, onChange }) => {
+  const { t } = useI18n();
   const initial = hexToHsv(filters.colorHex ?? '#3b82f6');
   const [hsv, setHsv] = useState<[number, number, number]>(initial);
   const [hexDraft, setHexDraft] = useState((filters.colorHex ?? '').replace('#', ''));
@@ -287,7 +289,7 @@ export const ColorFilterControl: React.FC<{
     <div {...stylex.props(styles.col)}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <PraxisText size="sm" weight="semibold">
-          Color Filter
+          {t('filters.colorTitle')}
         </PraxisText>
         {filters.colorHex && (
           <PraxisButton label="Clear" variant="ghost" onClick={() => onChange({ colorHex: null })} />
@@ -358,7 +360,7 @@ export const ColorFilterControl: React.FC<{
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <PraxisText size="xs" weight="semibold" color="muted">
-          COMMON COLORS
+          {t('filters.commonColors')}
         </PraxisText>
         <div {...stylex.props(styles.commonGrid)}>
           {commonColors.map((hex) => {
@@ -383,7 +385,7 @@ export const ColorFilterControl: React.FC<{
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
         <PraxisSlider
-          label="Match Strictness"
+          label={t('filters.strictness')}
           min={1}
           max={100}
           step={1}
@@ -395,10 +397,10 @@ export const ColorFilterControl: React.FC<{
         />
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <PraxisText size="xs" color="muted">
-            Broad (Similar) · {strictnessPct}%
+            {t('filters.broad')} · {strictnessPct}%
           </PraxisText>
           <PraxisText size="xs" color="muted">
-            Exact
+            {t('filters.exact')}
           </PraxisText>
         </div>
       </div>
@@ -412,6 +414,7 @@ export const TagsFilterControl: React.FC<{
   tagGroups: TagGroupDto[];
   onChange: (patch: Partial<ActiveFiltersState>) => void;
 }> = ({ filters, tags, tagGroups, onChange }) => {
+  const { t } = useI18n();
   const [q, setQ] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
@@ -436,7 +439,7 @@ export const TagsFilterControl: React.FC<{
         type="search"
         value={q}
         onChange={setQ}
-        placeholder="Search tags..."
+        placeholder={t('filters.searchTags')}
         ariaLabel="Filter tags"
       />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 300, overflowY: 'auto' }}>
@@ -528,30 +531,34 @@ export const FoldersFilterControl: React.FC<{
 export const ShapeFilterControl: React.FC<{
   filters: ActiveFiltersState;
   onChange: (patch: Partial<ActiveFiltersState>) => void;
-}> = ({ filters, onChange }) => (
+}> = ({ filters, onChange }) => {
+  const { t } = useI18n();
+  return (
   <div {...stylex.props(styles.col)}>
     <PraxisText size="xs" weight="semibold" color="muted">
-      ASPECT RATIO / SHAPE
+      {t('filters.aspectRatio')}
     </PraxisText>
     <PraxisSegmented<ShapeFilter>
-      ariaLabel="Shape filter"
+      ariaLabel={t('filters.shape')}
       value={filters.shape}
       onChange={(shape) => onChange({ shape })}
       options={[
-        { value: 'any', label: 'Any' },
-        { value: 'horizontal', label: 'Horizontal' },
-        { value: 'vertical', label: 'Vertical' },
-        { value: 'square', label: 'Square' },
+        { value: 'any', label: t('common.any') },
+        { value: 'horizontal', label: t('filters.shape.wide') },
+        { value: 'vertical', label: t('filters.shape.tall') },
+        { value: 'square', label: t('filters.shape.square') },
       ]}
     />
   </div>
-);
+  );
+};
 
 export const FileTypeFilterControl: React.FC<{
   filters: ActiveFiltersState;
   facets: SearchFacetsDto | null;
   onChange: (patch: Partial<ActiveFiltersState>) => void;
 }> = ({ filters, facets, onChange }) => {
+  const { t } = useI18n();
   const [q, setQ] = useState('');
   const list = (facets?.file_types ?? []).filter((ft) =>
     q.trim() ? ft.ext.toLowerCase().includes(q.trim().toLowerCase()) : true,
@@ -569,7 +576,7 @@ export const FileTypeFilterControl: React.FC<{
         type="search"
         value={q}
         onChange={setQ}
-        placeholder="Search extensions..."
+        placeholder={t('filters.searchExtensions')}
         ariaLabel="Filter extensions"
       />
       <div {...stylex.props(styles.twoColGrid)}>
@@ -600,11 +607,13 @@ export const FileTypeFilterControl: React.FC<{
 export const DimensionsFilterControl: React.FC<{
   filters: ActiveFiltersState;
   onChange: (patch: Partial<ActiveFiltersState>) => void;
-}> = ({ filters, onChange }) => (
+}> = ({ filters, onChange }) => {
+  const { t } = useI18n();
+  return (
   <div {...stylex.props(styles.col)}>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <PraxisText size="xs" color="secondary">
-        Width (px)
+        {t('filters.widthPx')}
       </PraxisText>
       <div {...stylex.props(styles.numRow)}>
         <input
@@ -626,7 +635,7 @@ export const DimensionsFilterControl: React.FC<{
     </div>
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <PraxisText size="xs" color="secondary">
-        Height (px)
+        {t('filters.heightPx')}
       </PraxisText>
       <div {...stylex.props(styles.numRow)}>
         <input
@@ -647,7 +656,8 @@ export const DimensionsFilterControl: React.FC<{
       </div>
     </div>
   </div>
-);
+  );
+};
 
 type SizeUnit = 'B' | 'KB' | 'MB' | 'GB';
 const UNIT_MULT: Record<SizeUnit, number> = {
@@ -661,6 +671,7 @@ export const SizeFilterControl: React.FC<{
   filters: ActiveFiltersState;
   onChange: (patch: Partial<ActiveFiltersState>) => void;
 }> = ({ filters, onChange }) => {
+  const { t } = useI18n();
   const [unit, setUnit] = useState<SizeUnit>('KB');
   const mult = UNIT_MULT[unit];
 
@@ -668,7 +679,7 @@ export const SizeFilterControl: React.FC<{
     <div {...stylex.props(styles.col)}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <PraxisText size="xs" color="secondary">
-          File Size Range
+          {t('filters.fileSizeRange')}
         </PraxisText>
         <PraxisSelect<SizeUnit>
           size="sm"
@@ -747,11 +758,13 @@ const TRI_OPTIONS: ReadonlyArray<{ value: TriFlag; label: string }> = [
 export const ContentFilterControl: React.FC<{
   filters: ActiveFiltersState;
   onChange: (patch: Partial<ActiveFiltersState>) => void;
-}> = ({ filters, onChange }) => (
+}> = ({ filters, onChange }) => {
+  const { t } = useI18n();
+  return (
   <div {...stylex.props(styles.col)}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
       <PraxisText size="xs" color="secondary">
-        Has Note
+        {t('filters.hasNote')}
       </PraxisText>
       <PraxisSegmented<TriFlag>
         ariaLabel="Has note"
@@ -762,7 +775,7 @@ export const ContentFilterControl: React.FC<{
     </div>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
       <PraxisText size="xs" color="secondary">
-        Has Links
+        {t('filters.hasLinks')}
       </PraxisText>
       <PraxisSegmented<TriFlag>
         ariaLabel="Has links"
@@ -773,7 +786,7 @@ export const ContentFilterControl: React.FC<{
     </div>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
       <PraxisText size="xs" color="secondary">
-        Has Comments
+        {t('filters.hasComments')}
       </PraxisText>
       <PraxisSegmented<TriFlag>
         ariaLabel="Has comments"
@@ -784,7 +797,7 @@ export const ContentFilterControl: React.FC<{
     </div>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
       <PraxisText size="xs" color="secondary">
-        Has Relations
+        {t('filters.hasRelations')}
       </PraxisText>
       <PraxisSegmented<TriFlag>
         ariaLabel="Has relations"
@@ -794,13 +807,15 @@ export const ContentFilterControl: React.FC<{
       />
     </div>
   </div>
-);
+  );
+};
 
 export const CustomFieldsFilterControl: React.FC<{
   filters: ActiveFiltersState;
   fieldDefs: CustomFieldDefDto[];
   onChange: (patch: Partial<ActiveFiltersState>) => void;
 }> = ({ filters, fieldDefs, onChange }) => {
+  const { t } = useI18n();
   const [selectedKey, setSelectedKey] = useState(fieldDefs[0]?.key ?? '');
   const [op, setOp] = useState<'contains' | 'eq' | 'gte' | 'lte' | 'exists'>('contains');
   const [val, setVal] = useState('');
@@ -812,7 +827,7 @@ export const CustomFieldsFilterControl: React.FC<{
   if (fieldDefs.length === 0) {
     return (
       <PraxisText size="xs" color="secondary">
-        No custom fields defined yet. Create fields from the Inspector Relations &amp; Fields tab.
+        {t('filters.noFields')}
       </PraxisText>
     );
   }

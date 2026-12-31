@@ -4,6 +4,7 @@ import { Clock, FileText, Film, Flame, Image as ImageIcon, RotateCcw, ShieldOff,
 import {
   PraxisBadge,
   PraxisButton,
+  PraxisIconButton,
   PraxisSelect,
   PraxisText,
 } from '@praxis/core';
@@ -14,6 +15,7 @@ import {
   type VaultQuickAction,
 } from '../components/VaultContextMenu';
 import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
+import { useI18n } from '../i18n/i18nStore';
 import { useVaultStore } from '../store/vaultStore';
 import { useAppPreferences } from '../store/preferencesStore';
 import { sharedStyles } from '../styles/shared';
@@ -342,6 +344,7 @@ const TrashEntryPreview: React.FC<{ entry: TrashEntryDto }> = ({ entry }) => {
 };
 
 export const TrashView: React.FC = () => {
+  const { t } = useI18n();
   const trashData = useVaultStore((s) => s.trashData);
   const loadTrash = useVaultStore((s) => s.loadTrash);
   const setTrashPolicy = useVaultStore((s) => s.setTrashPolicy);
@@ -735,7 +738,7 @@ export const TrashView: React.FC = () => {
           <span {...stylex.props(styles.pulseDot)} />
           <Trash2 size={16} color="#fca5a5" />
           <PraxisText size="sm" weight="bold">
-            Retention Trash
+            {t('views.trash.title')}
           </PraxisText>
           <PraxisBadge
             label={`Default: ${POLICY_META[trashDefaultPolicy]?.label ?? trashDefaultPolicy}`}
@@ -752,7 +755,7 @@ export const TrashView: React.FC = () => {
             <>
               <PraxisBadge label={`${totalSelected} Selected`} variant="warning" />
               <PraxisButton
-                label="Restore Selected"
+                label={t('views.trash.restoreSelected')}
                 variant="secondary"
                 icon={<RotateCcw size={12} />}
                 onClick={() => {
@@ -762,7 +765,7 @@ export const TrashView: React.FC = () => {
                 }}
               />
               <PraxisButton
-                label="Incinerate Selected"
+                label={t('views.trash.incinerateSelected')}
                 variant="primary"
                 icon={<Flame size={12} />}
                 onClick={() => {
@@ -920,7 +923,7 @@ export const TrashView: React.FC = () => {
                           <PraxisText size="sm" weight="semibold" maxLines={1}>
                             Folder: {folder.name}
                           </PraxisText>
-                          <PraxisBadge label="FOLDER" variant="info" />
+                          <PraxisBadge label={t('views.trash.folderBadge')} variant="info" />
                         </div>
                         <div {...stylex.props(sharedStyles.rowCompact)}>
                           <PraxisSelect
@@ -933,9 +936,16 @@ export const TrashView: React.FC = () => {
                             }
                           />
                           <PraxisButton
-                            label="Restore"
+                            label={t('common.restore')}
                             variant="ghost"
                             onClick={() => beginRestore([], [folder.id])}
+                          />
+                          <PraxisIconButton
+                            size="sm"
+                            variant="ghost"
+                            icon={<Flame size={12} />}
+                            ariaLabel={`Incinerate folder ${folder.name}`}
+                            onClick={() => void purgeFromTrash([], [folder.id])}
                           />
                         </div>
                       </div>

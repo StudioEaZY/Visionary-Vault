@@ -61,9 +61,9 @@ import { THUMBNAILABLE_EXTS } from '../components/GalleryCard';
 import { PaletteEyedropperModal } from '../components/PaletteEyedropperModal';
 import { RevealTargetsModal, smartRevealEntry } from '../components/RevealTargetsModal';
 import { useManagedMediaRef } from '../media/playbackCoordinator';
+import { isRichThumbnailExt, RichFileThumbnail } from '../components/RichFileThumbnail';
 
-const FONT_EXTS = new Set(['ttf', 'otf', 'woff', 'woff2']);
-const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
+const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
 const MULTI_DETAIL_LIMIT = 200;
 
@@ -816,7 +816,6 @@ export const InspectorPanelView: React.FC = () => {
   const [hoverTick, setHoverTick] = useState(0);
   const [editingLinkUrl, setEditingLinkUrl] = useState<string | null>(null);
   const [editingLinkDraft, setEditingLinkDraft] = useState('');
-  const [textSnippet, setTextSnippet] = useState<string | null>(null);
 
   const [lastTabAnchor, setLastTabAnchor] = useState<InspectorTab>('details');
   const dragTabAnchorRef = useRef<InspectorTab | null>(null);
@@ -941,33 +940,6 @@ export const InspectorPanelView: React.FC = () => {
       alive = false;
     };
   }, [selectedIds]);
-
-  // Load synced text/code preview snippet for non-image text entries in Inspector Details
-  const activeTextExt =
-    selectedIds.length === 1 && selectedDetail
-      ? selectedDetail.ext.toLowerCase()
-      : '';
-  useEffect(() => {
-    const isText = ['txt', 'md', 'json', 'js', 'ts', 'tsx', 'jsx', 'rs', 'py', 'css', 'html', 'toml', 'yaml', 'yml', 'xml', 'csv', 'log'].includes(
-      activeTextExt,
-    );
-    if (!isText || !selectedDetail) {
-      setTextSnippet(null);
-      return;
-    }
-    let alive = true;
-    fetch(vaultTransport.resolveAssetUrl(selectedDetail.id))
-      .then((r) => (r.ok ? r.text() : ''))
-      .then((txt) => {
-        if (alive) setTextSnippet(txt ? txt.slice(0, 480) : null);
-      })
-      .catch(() => {
-        if (alive) setTextSnippet(null);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [selectedDetail?.id, activeTextExt]);
 
   const isMulti = selectedIds.length > 1;
   const d = !isMulti ? selectedDetail : null;
@@ -1259,7 +1231,7 @@ export const InspectorPanelView: React.FC = () => {
         <div {...stylex.props(styles.scroll)}>
           <div {...stylex.props(styles.section)}>
             <div {...stylex.props(styles.sectionHead)}>
-              <span {...stylex.props(styles.sectionTitle)}>Vault Telemetry</span>
+              <span {...stylex.props(styles.sectionTitle)}>{t('inspector.vaultTelemetry')}</span>
               <PraxisBadge label={vaultTransport.runtimeKind.toUpperCase()} variant="info" />
             </div>
             <div {...stylex.props(styles.recessedInset)}>
@@ -1500,7 +1472,7 @@ export const InspectorPanelView: React.FC = () => {
   const renderOrganization = () => (
     <div {...stylex.props(styles.section)}>
       <div {...stylex.props(styles.sectionHead)}>
-        <span {...stylex.props(styles.sectionTitle)}>Organization</span>
+        <span {...stylex.props(styles.sectionTitle)}>{t('inspector.tab.organization')}</span>
       </div>
 
       {/* Folders row */}
@@ -1524,7 +1496,7 @@ export const InspectorPanelView: React.FC = () => {
             </span>
           ))}
           {folderList.length === 0 && (
-            <span {...stylex.props(styles.emptyHint)}>No folders</span>
+            <span {...stylex.props(styles.emptyHint)}>{t('inspector.noFolders')}</span>
           )}
         </div>
         <button
@@ -1568,7 +1540,7 @@ export const InspectorPanelView: React.FC = () => {
             </span>
           ))}
           {tags.length === 0 && (
-            <span {...stylex.props(styles.emptyHint)}>No tags</span>
+            <span {...stylex.props(styles.emptyHint)}>{t('inspector.noTags')}</span>
           )}
         </div>
         <button
@@ -1647,7 +1619,7 @@ export const InspectorPanelView: React.FC = () => {
           {...stylex.props(styles.aiActionBtn)}
         >
           <Cpu size={12} />
-          <span>Describe</span>
+          <span>{t('inspector.describe')}</span>
         </button>
         <button
           type="button"
@@ -1690,7 +1662,7 @@ export const InspectorPanelView: React.FC = () => {
           {...stylex.props(styles.aiActionBtn)}
         >
           <Tag size={12} />
-          <span>Suggest tags</span>
+          <span>{t('inspector.suggestTags')}</span>
         </button>
         <button
           type="button"
@@ -1737,7 +1709,7 @@ export const InspectorPanelView: React.FC = () => {
           {...stylex.props(styles.aiActionBtn)}
         >
           <Folder size={12} />
-          <span>Suggest folders</span>
+          <span>{t('inspector.suggestFolders')}</span>
         </button>
       </div>
 
@@ -2240,7 +2212,7 @@ export const InspectorPanelView: React.FC = () => {
         </div>
       ))}
       {links.length === 0 && !showAddLink && (
-        <span {...stylex.props(styles.emptyHint)}>No links attached</span>
+        <span {...stylex.props(styles.emptyHint)}>{t('inspector.noLinks')}</span>
       )}
       {showAddLink && (
         <div {...stylex.props(sharedStyles.rowCompact)}>
@@ -2532,26 +2504,14 @@ export const InspectorPanelView: React.FC = () => {
               onError={() => setImgErr(true)}
               {...stylex.props(styles.previewImg)}
             />
-          ) : textSnippet ? (
-            <div
-              style={{
-                width: '100%',
-                height: '100%',
-                padding: '32px 12px 12px',
-                overflow: 'hidden',
-                fontFamily: praxisVars.fontMono,
-                fontSize: 10.5,
-                lineHeight: 1.45,
-                whiteSpace: 'pre-wrap',
-                color: praxisVars.textSecondary,
-                backgroundColor: praxisVars.surfaceInset,
-                textAlign: 'left',
-              }}
-            >
-              {textSnippet}
-            </div>
-          ) : FONT_EXTS.has(d.ext.toLowerCase()) ? (
-            <span style={{ fontSize: 44, fontWeight: 700 }}>Aa</span>
+          ) : isRichThumbnailExt(d.ext) ? (
+            <RichFileThumbnail
+              entryId={d.id}
+              ext={d.ext}
+              name={displayName}
+              cacheKey={`${d.id}-${d.modified_at}`}
+              variant="inspector"
+            />
           ) : (
             <PraxisText size="lg" weight="semibold">
               .{d.ext.toUpperCase()}
@@ -2707,7 +2667,7 @@ export const InspectorPanelView: React.FC = () => {
         <div {...stylex.props(styles.sectionHead)}>
           <span {...stylex.props(styles.sectionTitle)}>
             <ListPlus size={13} color={praxisVars.textMuted} />
-            Custom Fields
+            {t('inspector.customFields')}
           </span>
           <div {...stylex.props(sharedStyles.rowCompact)}>
             <button

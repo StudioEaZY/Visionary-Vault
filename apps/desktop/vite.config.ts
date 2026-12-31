@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
@@ -26,10 +27,15 @@ const praxisVite = getPraxisViteResolve([
   { find: '@', replacement: path.resolve(appRoot, 'src') },
 ]);
 
+const appPkg = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'),
+) as { version: string };
+
 export default defineConfig(({ mode }) => ({
   clearScreen: false,
   define: {
     __VVAULT_NIGHTLY__: JSON.stringify(mode === 'nightly'),
+    __APP_VERSION__: JSON.stringify(appPkg.version),
   },
   server: {
     port: 1420,

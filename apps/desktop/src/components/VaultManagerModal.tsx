@@ -494,7 +494,7 @@ export const VaultManagerModal: React.FC = () => {
             }}
           />
           <PraxisButton
-            label="Import Eagle Library"
+            label={t('modals.vaultManager.importEagle')}
             variant="secondary"
             icon={<FolderInput size={13} />}
             onClick={() => {
@@ -523,7 +523,7 @@ export const VaultManagerModal: React.FC = () => {
                 label={
                   stats?.vault_open
                     ? `${t('modals.vaultManager.activeVault')}: ${vaultInfo?.vault_name ?? 'Vault'}`
-                    : 'No Vault Open'
+                    : t('modals.vaultManager.noVault')
                 }
                 status={stats?.vault_open ? 'success' : 'warning'}
               />
@@ -557,7 +557,7 @@ export const VaultManagerModal: React.FC = () => {
                   />
                   <div {...stylex.props(styles.menuAnchor)} onClick={(e) => e.stopPropagation()}>
                     <PraxisButton
-                      label="Maintenance"
+                      label={t('modals.vaultManager.maintenance')}
                       variant="secondary"
                       icon={<Wrench size={13} />}
                       onClick={() => setMaintOpen((v) => !v)}
@@ -628,7 +628,7 @@ export const VaultManagerModal: React.FC = () => {
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 <Folder size={15} />
                 <PraxisText size="sm" weight="semibold">
-                  Monitored Folders ({roots.length})
+                  {t('modals.vaultManager.monitoredFolders')} ({roots.length})
                 </PraxisText>
               </div>
               <PraxisButton

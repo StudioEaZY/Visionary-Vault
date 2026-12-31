@@ -2,7 +2,7 @@
 
 > **Canonical work tracker - reconciled 2026-12-31**
 >
-> Target: **0.5.0 Beta** on the normal build and **0.5.0-dev** on Visionary Vault Dev nightly.
+> Target: **0.5.5** on the normal build and **0.5.5-dev** on Visionary Vault Dev nightly.
 > Status is maintained here only. `FEATURE_TRACKER.md` records delivered history; roadmap
 > documents are deep specifications and must link back to an item below instead of carrying a
 > second checklist.
@@ -75,6 +75,12 @@ pipeline for bulk enrichment and Inspector selection descriptions:
 | F8 | P1 | Done | **Privacy, analytics, and data-sharing settings.** | Desktop-only privacy panel defaults fresh installs to local-only `Remind` mode with a 30-day monthly cadence (corrupt JSON fails closed to `Off`, and day-1 launches initialize the 30-day snooze). Includes Manual/Remind/Automatic modes, opt-in category counters, exact local payload preview/copy/clear, direct GitHub link to `privacy.rs`, and Copy AI verification prompt button. No collector is configured in this build, so zero network traffic is sent. |
 | F9 | P2 | Done | **Smart video frame indexing (keyframe + PDQ dedup + jump-to-moment).** | Added schema v10 `entry_video_frames (entry_id, timestamp_ms, rabitq_bits, vec_int8, pdq_hash, ocr_text)` and `video_frames.rs` using `ffprobe`/`ffmpeg` keyframe sampling, PDQ Hamming deduplication (<=28), adaptive caps (12/30/60, opt-in 1 fps per folder/entry capped at 300), background embedding via warm `embed-worker`, semantic frame search fusion returning `matched_timestamp_ms`, Gallery timestamp chip, and Lightbox seek-to-moment on open. |
 | F10 | P2 | Done | **Watched folder rules (ignores, inclusions, and per-root policy UI).** | Upgraded `fs_engine::evaluate_ignore_rules` to support globs, `ext:`, `!ext:` allowlists, `min_size:`, and `max_size:` uniformly across scan, watcher, and Gallery reconcile. Added `root.update_rules` and read-only `root.preview_rules`, exposed `roots.ignore_globs` in `root.list`, and added inline **Folder Rules...** / **Vault Ignore Rules** editors with preset toggle chips and live impact preview in `VaultManagerModal`. |
+| F11 | P1 | Done | **Updater version, arch-matching, and MSIX release notes fixes (0.5.5).** | `vvault-desktop` inherits workspace version, `vvault_check_update` reads runtime `app.package_info().version`, `updater.rs` picks highest semver matching channel + target architecture (`x64` vs `arm64` vs macOS/Linux) with prerelease-aware offline cache, and About auto-loads Markdown release notes. |
+| F12 | P1 | Done | **Instant trashed/missing file pruning from Search & AI tracking (0.5.5).** | Soft-deleting entries/folders deletes their queue/pipeline rows and notifies telemetry immediately; status/overview/failed-item queries, retry loops, heavy-thumb scheduler, and cloud vision handoff strictly exclude trashed and missing files; Restore re-queues missing stages. |
+| F13 | P1 | Done | **Zero-AI low-confidence conceptual search fallback (0.5.5).** | Curated compile-time creative concept graph (`vvault-brain/src/concepts.rs`) covering anatomy/humanoids, locomotion, scenes, creatures, lighting/mood, styles/UI/materials, and props/vehicles. Only activates below result threshold, runs across all indexed metadata (notes, AI knowledge, OCR, tags, filenames), and marks fallback-only matches as `Low confidence`. |
+| F14 | P1 | Done | **Rich ZIP, Font, and All-Text thumbnails synced across Gallery & Inspector (0.5.5).** | Shared `RichFileThumbnail` renders live `FontFace` specimens on a drafting dot-grid, O(1) ZIP central-directory previews, styled Markdown/Prism-highlighted text/code cards (ranged 1.4KB fetch, bottom fade), and clean Office document cards (`.docx`/`.rtf`/`.odt` no longer dump raw bytes). |
+| F15 | P1 | Done | **Labs dual PSD engine pilot with `craft-psd` (0.5.5).** | Channel-scoped `Settings -> Labs` flag toggles between **Legacy** (`psd` crate) and **Craft PSD** (`storytold/craft-libs` `craft-psd`, PSD + PSB) with one-click PSD thumbnail rebuild for side-by-side comparison. |
+| F16 | P1 | Done | **PureRef-style Reference Canvas Mode behind Labs flag (0.5.5).** | Schema v11 `canvas_boards` linked 1-to-1 to special Canvas folders (`icon = 'canvas'`). Supports both full-app morph and separate transparent mini pop-out (`canvas-mini`), left asset/layer drawer with vault switching, Always on Top / Always on Top of Window, full window opacity, Overlay-Only (all or selected), click-through mouse transparency with 4-way recovery (Taskbar, Tray, `Ctrl+Alt+Shift+T`, main banner), right-click drag window move, editable Canvas shortcuts, grouping, notes, z-index layers, optimal packing, snap guides, grayscale/flip/lock, eyedropper, on-hover media controls, and shared `entry_annotations` markup. |
 
 ## Separate Branch
 
@@ -100,15 +106,17 @@ pipeline for bulk enrichment and Inspector selection descriptions:
   - Make every edge action undoable.
   - Make the graph file-first and neighborhood-first, with an overview instead of one big hairball.
 
-## Deferred / Later
+## Deferred / Later (Next Up TODO)
 
-- Cross-platform release work and non-Windows ONNX Runtime/Recycle Bin/OCR fixes.
-- Automatic 3D companion texture/material/MTL discovery (viewer parity only in 0.5.0).
-- Affinity `.afphoto`/`.afdesign`/`.afpub` pure-Rust decoders.
-- Infinite Canvas mode.
-- Browser extension.
-- Vault/folder locking and passkeys.
-- Hundreds-of-roots optimization (10s of roots is the practical target).
+- **Full `storytold/craft-libs` pure-Rust decoder suite (0.5.6 / 0.6.0):** Replace the legacy `psd` crate and expand native read-only decoders across `psd`/`psb`, `xcf` (GIMP), `pdn` (Paint.NET), `kra` (Krita), `ora` (OpenRaster), `cdr` (CorelDRAW), `indd` (InDesign), `fig` (Figma), `sketch`, `eps`/`ps`, `jxl`, `heif`, `exr`, and camera RAW (building directly on the `0.5.5` Labs `craft-psd` dual-engine pilot). See [future-photocraft-decoders.md](roadmap/future-photocraft-decoders.md).
+- **Affinity `.afphoto`/`.afdesign`/`.afpub` full layer/composite decoders** (beyond O(1) embedded `THMB` PNG preview already shipped in `0.5.5`).
+- **Translations expansion:** Extend localized UI coverage beyond English/Spanish to additional languages and any remaining untranslated modal/error strings.
+- **Cross-platform release polish:** Non-Windows ONNX Runtime, Recycle Bin, OCR, and tray/click-through parity on macOS and Linux.
+- **Automatic 3D companion texture/material/MTL discovery** (viewer parity and orbit scrubbing already shipped).
+- **Browser extension:** Collect web images, screenshots, and source URLs directly into vVault folders.
+- **Vault & folder password locking / passkey support.**
+- **Hundreds-of-roots optimization** (10s of roots is the practical current target).
+- **Canvas follow-ups (post-Labs feedback):** Multi-board tabs inside mini canvas, canvas export to PNG/PDF, cloud/snapshot sync refinements for `canvas_boards`.
 
 ## Closed / Verified
 

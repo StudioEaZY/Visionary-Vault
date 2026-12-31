@@ -50,88 +50,124 @@ fn ocr_worker_slot() -> &'static Mutex<Option<PersistentOcrWorker>> {
 /// can never wedge the background Asset Brain thread.
 pub struct WinRtOcrEngine;
 
-impl OcrEngine for WinRtOcrEngine {
-    fn engine_id(&self) -> &str {
-        "winrt"
+fn mean_luma_of_rgb(rgb: &image::RgbImage) -> f32 {
+    if rgb.is_empty() {
+        return 255.0;
     }
+    let step = ((rgb.width() * rgb.height()) / 4096).max(1) as usize;
+    let mut sum = 0f64;
+    let mut count = 0u64;
+    for (i, px) in rgb.pixels().enumerate() {
+        if i % step == 0 {
+            sum += 0.2126 * px[0] as f64 + 0.7152 * px[1] as f64 + 0.0722 * px[2] as f64;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        255.0
+    } else {
+        (sum / count as f64) as f32
+    }
+}
 
-    #[cfg(windows)]
-    fn extract_text(&self, path: &Path, max_edge_px: u32) -> Result<String, BrainError> {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-        let clean = crate::storage::strip_windows_verbatim(path).replace('/', "\\");
-        let ext = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let needs_rasterize = matches!(
-            ext.as_str(),
-            "webp" | "psd" | "psb" | "afphoto" | "afdesign" | "af" | "ai" | "svg" | "pdf" | "tif" | "tiff"
-        );
-        let temp_png = std::env::temp_dir().join(format!(
-            "vvault_ocr_{}_{}.png",
-            std::process::id(),
-            uuid::Uuid::new_v4()
-        ));
-        let ocr_input_path = if !needs_rasterize && max_edge_px == 0 {
-            clean
+/// Alpha-aware compositing, 10% solid border padding, and optional contrast-stretched inversion
+/// so white-on-transparent and light-on-dark logos (like stylized wordmarks) read cleanly.
+fn prepare_ocr_image(img: &image::DynamicImage, max_edge_px: u32, invert: bool) -> (image::RgbImage, f32) {
+    let target = max_edge_px.max(1600);
+    let scaled = if img.width().max(img.height()) > target {
+        img.resize(target, target, image::imageops::FilterType::Triangle)
+    } else if img.width().max(img.height()) < 900 && img.width() > 0 && img.height() > 0 {
+        let up = (900.0 / img.width().max(img.height()) as f32).min(2.5);
+        img.resize(
+            (img.width() as f32 * up) as u32,
+            (img.height() as f32 * up) as u32,
+            image::imageops::FilterType::CatmullRom,
+        )
+    } else {
+        img.clone()
+    };
+    let rgba = scaled.to_rgba8();
+    // Estimate opaque pixel luminance so transparent PNGs with white text composite onto dark.
+    let mut op_sum = 0f64;
+    let mut op_count = 0u64;
+    let mut has_transparent = false;
+    for px in rgba.pixels() {
+        if px[3] < 245 {
+            has_transparent = true;
+        }
+        if px[3] >= 128 {
+            op_sum += 0.2126 * px[0] as f64 + 0.7152 * px[1] as f64 + 0.0722 * px[2] as f64;
+            op_count += 1;
+        }
+    }
+    let bg_val: f32 = if has_transparent && op_count > 0 && (op_sum / op_count as f64) > 170.0 {
+        24.0
+    } else {
+        255.0
+    };
+    let (w, h) = (rgba.width(), rgba.height());
+    let mut raw_rgb = image::RgbImage::new(w, h);
+    for (x, y, px) in rgba.enumerate_pixels() {
+        let a = px[3] as f32 / 255.0;
+        let r = (px[0] as f32 * a + bg_val * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+        let g = (px[1] as f32 * a + bg_val * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+        let b = (px[2] as f32 * a + bg_val * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+        raw_rgb.put_pixel(x, y, image::Rgb([r, g, b]));
+    }
+    let luma = mean_luma_of_rgb(&raw_rgb);
+    let pad = (w.max(h) / 10).clamp(16, 80);
+    let border_rgb = if luma < 110.0 {
+        if invert { image::Rgb([255, 255, 255]) } else { image::Rgb([18, 18, 18]) }
+    } else if invert {
+        image::Rgb([18, 18, 18])
+    } else {
+        image::Rgb([255, 255, 255])
+    };
+    let mut out = image::RgbImage::from_pixel(w + pad * 2, h + pad * 2, border_rgb);
+    for (x, y, px) in raw_rgb.enumerate_pixels() {
+        let p = if invert {
+            let l = 0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32;
+            let inv = 255.0 - l;
+            // Gentle contrast stretch to sharpen glowing/metallic text against dark backdrops.
+            let stretched = ((inv - 32.0) * (255.0 / 192.0)).round().clamp(0.0, 255.0) as u8;
+            image::Rgb([stretched, stretched, stretched])
         } else {
-            let decoded = match ext.as_str() {
-                "psd" | "psb" => {
-                    match crate::media::extract_psd_preview_png(path, &temp_png, max_edge_px.max(1800)) {
-                        Ok(true) => image::open(&temp_png),
-                        _ => Err(image::ImageError::Unsupported(
-                            image::error::UnsupportedError::from_format_and_kind(
-                                image::error::ImageFormatHint::Unknown,
-                                image::error::UnsupportedErrorKind::GenericFeature("psd preview unavailable".into()),
-                            ),
-                        )),
-                    }
-                }
-                _ => crate::media::open_image_sniffed(path),
-            };
-            match decoded {
-                Ok(img) => {
-                    let target = max_edge_px.max(1600);
-                    let scaled = if img.width().max(img.height()) > target {
-                        img.resize(target, target, image::imageops::FilterType::Triangle)
-                    } else if img.width().max(img.height()) < 900 && img.width() > 0 && img.height() > 0 {
-                        let up = (900.0 / img.width().max(img.height()) as f32).min(2.5);
-                        img.resize(
-                            (img.width() as f32 * up) as u32,
-                            (img.height() as f32 * up) as u32,
-                            image::imageops::FilterType::CatmullRom,
-                        )
-                    } else {
-                        img
-                    };
-                    let rgba = scaled.to_rgba8();
-                    let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
-                    for (x, y, px) in rgba.enumerate_pixels() {
-                        let a = px[3] as f32 / 255.0;
-                        let r = (px[0] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
-                        let g = (px[1] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
-                        let b = (px[2] as f32 * a + 255.0 * (1.0 - a)).round() as u8;
-                        rgb.put_pixel(x, y, image::Rgb([r, g, b]));
-                    }
-                    if image::DynamicImage::ImageRgb8(rgb)
-                        .save_with_format(&temp_png, image::ImageFormat::Png)
-                        .is_ok()
-                    {
-                        crate::storage::strip_windows_verbatim(&temp_png).replace('/', "\\")
-                    } else {
-                        clean
-                    }
-                }
-                Err(_) => clean,
-            }
+            *px
         };
+        out.put_pixel(x + pad, y + pad, p);
+    }
+    (out, luma)
+}
 
-        let escaped = ocr_input_path.replace('\'', "''");
-        let ps_script = format!(
-            r#"$ErrorActionPreference = 'Stop';
+fn ocr_alnum_len(s: &str) -> usize {
+    s.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+fn decode_for_ocr(path: &Path, max_edge_px: u32, temp_png: &Path) -> Option<image::DynamicImage> {
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "psd" | "psb" => {
+            if crate::media::extract_psd_preview_png(path, temp_png, max_edge_px.max(1800)).ok() == Some(true) {
+                image::open(temp_png).ok()
+            } else {
+                None
+            }
+        }
+        _ => crate::media::open_image_sniffed(path).ok(),
+    }
+}
+
+#[cfg(windows)]
+fn run_winrt_ps(ocr_input_path: &str) -> Result<String, BrainError> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let escaped = ocr_input_path.replace('\'', "''");
+    let ps_script = format!(
+        r#"$ErrorActionPreference = 'Stop';
 Add-Type -AssemblyName System.Runtime.WindowsRuntime;
 $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime];
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType=WindowsRuntime];
@@ -162,53 +198,88 @@ $result = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult]);
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8;
 Write-Output $result.Text;
 $stream.Dispose();"#
-        );
+    );
+    let mut child = Command::new("powershell.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| BrainError::Ocr(e.to_string()))?;
 
-        let mut child = match Command::new("powershell.exe")
-            .creation_flags(CREATE_NO_WINDOW)
-            .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = std::fs::remove_file(&temp_png);
-                return Err(BrainError::Ocr(e.to_string()));
-            }
-        };
-
-        let deadline = Instant::now() + OCR_TIMEOUT;
-        let timed_out = loop {
-            match child.try_wait() {
-                Ok(Some(_)) => break false,
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break true;
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
+    let deadline = Instant::now() + OCR_TIMEOUT;
+    let timed_out = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break false,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break true;
                 }
-                Err(_) => break true,
+                std::thread::sleep(Duration::from_millis(50));
             }
+            Err(_) => break true,
+        }
+    };
+    if timed_out {
+        return Err(BrainError::Ocr("Windows OCR timed out after 15s".into()));
+    }
+    let out = child.wait_with_output();
+    match out {
+        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
+        Ok(o) => Err(BrainError::Ocr(String::from_utf8_lossy(&o.stderr).trim().to_string())),
+        Err(e) => Err(BrainError::Ocr(e.to_string())),
+    }
+}
+
+impl OcrEngine for WinRtOcrEngine {
+    fn engine_id(&self) -> &str {
+        "winrt"
+    }
+
+    #[cfg(windows)]
+    fn extract_text(&self, path: &Path, max_edge_px: u32) -> Result<String, BrainError> {
+        let clean = crate::storage::strip_windows_verbatim(path).replace('/', "\\");
+        let temp_png = std::env::temp_dir().join(format!(
+            "vvault_ocr_{}_{}.png",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let decoded = decode_for_ocr(path, max_edge_px, &temp_png);
+        let (primary_path, luma) = if let Some(ref img) = decoded {
+            let (rgb, l) = prepare_ocr_image(img, max_edge_px, false);
+            if image::DynamicImage::ImageRgb8(rgb)
+                .save_with_format(&temp_png, image::ImageFormat::Png)
+                .is_ok()
+            {
+                (crate::storage::strip_windows_verbatim(&temp_png).replace('/', "\\"), l)
+            } else {
+                (clean.clone(), l)
+            }
+        } else {
+            (clean.clone(), 255.0)
         };
-
-        if timed_out {
-            let _ = std::fs::remove_file(&temp_png);
-            return Err(BrainError::Ocr("Windows OCR timed out after 15s".into()));
+        let mut best = run_winrt_ps(&primary_path)?;
+        if ocr_alnum_len(&best) < 4 && luma < 110.0 {
+            if let Some(ref img) = decoded {
+                let (inv_rgb, _) = prepare_ocr_image(img, max_edge_px, true);
+                if image::DynamicImage::ImageRgb8(inv_rgb)
+                    .save_with_format(&temp_png, image::ImageFormat::Png)
+                    .is_ok()
+                {
+                    let inv_path = crate::storage::strip_windows_verbatim(&temp_png).replace('/', "\\");
+                    if let Ok(alt) = run_winrt_ps(&inv_path) {
+                        if ocr_alnum_len(&alt) > ocr_alnum_len(&best) {
+                            best = alt;
+                        }
+                    }
+                }
+            }
         }
-
-        let out = child.wait_with_output();
         let _ = std::fs::remove_file(&temp_png);
-        match out {
-            Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
-            Ok(o) => Err(BrainError::Ocr(
-                String::from_utf8_lossy(&o.stderr).trim().to_string(),
-            )),
-            Err(e) => Err(BrainError::Ocr(e.to_string())),
-        }
+        Ok(best)
     }
 
     #[cfg(not(windows))]
@@ -317,6 +388,48 @@ impl PaddleOcrOnnxEngine {
                 "PaddleOCR pack incomplete (needs det, rec, and ppocr_keys_v1.txt)".into(),
             ));
         }
+        let temp_png = std::env::temp_dir().join(format!(
+            "vvault_pocr_{}_{}.png",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let decoded = decode_for_ocr(path, max_edge_px, &temp_png);
+        let (target_path, luma) = if let Some(ref img) = decoded {
+            let (rgb, l) = prepare_ocr_image(img, max_edge_px, false);
+            if image::DynamicImage::ImageRgb8(rgb)
+                .save_with_format(&temp_png, image::ImageFormat::Png)
+                .is_ok()
+            {
+                (temp_png.clone(), l)
+            } else {
+                (path.to_path_buf(), l)
+            }
+        } else {
+            (path.to_path_buf(), 255.0)
+        };
+        let mut best = self.run_worker_once(&target_path, max_edge_px);
+        if let Ok(ref txt) = best {
+            if ocr_alnum_len(txt) < 4 && luma < 110.0 {
+                if let Some(ref img) = decoded {
+                    let (inv_rgb, _) = prepare_ocr_image(img, max_edge_px, true);
+                    if image::DynamicImage::ImageRgb8(inv_rgb)
+                        .save_with_format(&temp_png, image::ImageFormat::Png)
+                        .is_ok()
+                    {
+                        if let Ok(alt) = self.run_worker_once(&temp_png, max_edge_px) {
+                            if ocr_alnum_len(&alt) > ocr_alnum_len(txt) {
+                                best = Ok(alt);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&temp_png);
+        best
+    }
+
+    fn run_worker_once(&self, path: &Path, max_edge_px: u32) -> Result<String, BrainError> {
         let mut slot = ocr_worker_slot()
             .lock()
             .map_err(|_| BrainError::Ocr("OCR worker mutex poisoned".into()))?;
@@ -395,9 +508,11 @@ impl OcrEngine for PaddleOcrOnnxEngine {
 
     fn extract_text(&self, path: &Path, max_edge_px: u32) -> Result<String, BrainError> {
         if let Ok(text) = self.try_extract_paddle(path, max_edge_px) {
-            return Ok(text);
+            if !text.trim().is_empty() {
+                return Ok(text);
+            }
         }
-        // Clean fallback to zero-download built-in Windows OCR when PaddleOCR pack is not ready.
+        // Clean fallback to zero-download built-in Windows OCR when PaddleOCR is missing or empty.
         WinRtOcrEngine.extract_text(path, max_edge_px)
     }
 }

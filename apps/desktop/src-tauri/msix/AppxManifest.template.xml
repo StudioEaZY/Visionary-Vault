@@ -8,7 +8,7 @@
   <Identity
     Name="StudioEaZY.VisionaryVault"
     Publisher="CN=2F2D5E60-CB87-4C52-8FF6-18644E38D8F7"
-    Version="0.5.0.0"
+    Version="0.5.5.0"
     ProcessorArchitecture="{{ARCH}}" />
 
   <Properties>

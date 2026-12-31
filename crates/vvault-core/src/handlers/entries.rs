@@ -735,6 +735,7 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                      FROM entries e
                      JOIN roots r ON r.id = e.root_id
                      WHERE e.deletion_date IS NULL AND e.rel_path IS NOT NULL
+                       AND COALESCE(e.link_status, 'ok') != 'missing'
                      ORDER BY e.id",
                 )?;
                 let rows: Vec<RegenRow> = stmt
@@ -866,6 +867,7 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                      FROM entries e
                      LEFT JOIN roots r ON r.id = e.root_id
                      WHERE e.deletion_date IS NULL
+                       AND COALESCE(e.link_status, 'ok') != 'missing'
                      ORDER BY e.id",
                 )?
                 .query_map([], |r| {
@@ -968,8 +970,9 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
                     "SELECT e.id, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)), lower(e.ext)
                      FROM entries e
                      WHERE e.deletion_date IS NULL
+                       AND COALESCE(e.link_status, 'ok') != 'missing'
                        AND (?1 = 1 OR COALESCE(e.ocr_text, '') = '')
-                       AND lower(e.ext) IN ('png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff', 'psd', 'psb', 'afphoto', 'afdesign', 'af', 'ai', 'svg', 'pdf')
+                       AND lower(e.ext) IN ('png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff', 'avif', 'psd', 'psb', 'afphoto', 'afdesign', 'afpub', 'af', 'ai', 'fig', 'sketch', 'kra', 'ora', 'procreate', 'svg', 'pdf', 'mp4', 'mov', 'webm', 'mkv', 'avi', 'ogv', 'm4v')
                      ORDER BY e.id",
                 )?;
                 let explicit = i64::from(!id_filter.is_empty());
@@ -1043,35 +1046,102 @@ pub fn handle_entry_action(db: &mut Option<VaultDb>, action: EntryAction) -> Han
             };
             let mut updated_ids = Vec::new();
             for (eid, thumb_key, ext) in targets {
-                let direct_ok = matches!(
-                    ext.as_str(),
-                    "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" | "psd" | "psb"
-                );
-                let resolved_src = if direct_ok {
-                    crate::dispatcher::resolve_asset_file_for_db(vault, eid)
-                        .ok()
-                        .flatten()
-                        .map(|(p, _)| p)
-                        .or_else(|| crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key))
-                } else {
-                    crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key)
-                };
-                let Some(src) = resolved_src else {
-                    failed += 1;
-                    last_error = Some(format!("no image or preview available for entry {eid}"));
-                    continue;
-                };
-                processed += 1;
-                let res = if use_paddle {
-                    match paddle_engine.try_extract_paddle(&src, max_edge_px) {
-                        Ok(t) => Ok(t),
-                        Err(perr) => {
-                            used_engine = format!("winrt (fallback: {perr})");
-                            crate::ocr::WinRtOcrEngine.extract_text(&src, max_edge_px)
+                let is_video = crate::video_frames::is_video_ext(&ext);
+                let res: Result<String, vvault_brain::BrainError> = if is_video {
+                    let frame_dir = std::env::temp_dir().join(format!(
+                        "vvault_vocr_{}_{}",
+                        std::process::id(),
+                        eid
+                    ));
+                    let mut ocr_sources: Vec<std::path::PathBuf> = Vec::new();
+                    if let Ok(Some((src_path, _))) = crate::dispatcher::resolve_asset_file_for_db(vault, eid) {
+                        if let Ok(frames) = crate::video_frames::extract_deduped_keyframes(&src_path, &frame_dir, false) {
+                            for (_, fp, _) in frames.into_iter().take(6) {
+                                ocr_sources.push(fp);
+                            }
                         }
                     }
+                    if ocr_sources.is_empty() {
+                        if let Some(tp) = crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key) {
+                            ocr_sources.push(tp);
+                        }
+                    }
+                    if ocr_sources.is_empty() {
+                        failed += 1;
+                        last_error = Some(format!("no video frames or thumbnail available for entry {eid}"));
+                        let _ = std::fs::remove_dir_all(&frame_dir);
+                        continue;
+                    }
+                    processed += 1;
+                    let mut seen_lines = std::collections::HashSet::<String>::new();
+                    let mut combined = Vec::<String>::new();
+                    let mut any_ok = false;
+                    let mut last_frame_err: Option<vvault_brain::BrainError> = None;
+                    for src in &ocr_sources {
+                        let r = if use_paddle {
+                            match paddle_engine.try_extract_paddle(src, max_edge_px) {
+                                Ok(t) if !t.trim().is_empty() => Ok(t),
+                                Ok(_) => crate::ocr::WinRtOcrEngine.extract_text(src, max_edge_px),
+                                Err(perr) => {
+                                    used_engine = format!("winrt (fallback: {perr})");
+                                    crate::ocr::WinRtOcrEngine.extract_text(src, max_edge_px)
+                                }
+                            }
+                        } else {
+                            crate::ocr::WinRtOcrEngine.extract_text(src, max_edge_px)
+                        };
+                        match r {
+                            Ok(txt) => {
+                                any_ok = true;
+                                for line in txt.lines() {
+                                    let lt = line.trim();
+                                    let lk = lt.to_ascii_lowercase();
+                                    if !lt.is_empty() && seen_lines.insert(lk) {
+                                        combined.push(lt.to_string());
+                                    }
+                                }
+                            }
+                            Err(e) => last_frame_err = Some(e),
+                        }
+                    }
+                    let _ = std::fs::remove_dir_all(&frame_dir);
+                    if any_ok {
+                        Ok(combined.join("\n"))
+                    } else {
+                        Err(last_frame_err.unwrap_or_else(|| vvault_brain::BrainError::Ocr("video OCR failed".into())))
+                    }
                 } else {
-                    crate::ocr::WinRtOcrEngine.extract_text(&src, max_edge_px)
+                    let direct_ok = matches!(
+                        ext.as_str(),
+                        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" | "avif" | "psd" | "psb"
+                    );
+                    let resolved_src = if direct_ok {
+                        crate::dispatcher::resolve_asset_file_for_db(vault, eid)
+                            .ok()
+                            .flatten()
+                            .map(|(p, _)| p)
+                            .or_else(|| crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key))
+                    } else {
+                        crate::storage::resolve_existing_thumb(&vault.vault_dir, &thumb_key)
+                    };
+                    let Some(src) = resolved_src else {
+                        failed += 1;
+                        last_error = Some(format!("no image or preview available for entry {eid}"));
+                        continue;
+                    };
+                    processed += 1;
+                    if use_paddle {
+                        match paddle_engine.try_extract_paddle(&src, max_edge_px) {
+                            Ok(t) if !t.trim().is_empty() => Ok(t),
+                            Ok(_) => crate::ocr::WinRtOcrEngine.extract_text(&src, max_edge_px),
+                            Err(perr) => {
+                                used_engine = format!("winrt (fallback: {perr})");
+                                crate::ocr::WinRtOcrEngine.extract_text(&src, max_edge_px)
+                            }
+                        }
+                    } else {
+                        crate::ocr::WinRtOcrEngine.extract_text(&src, max_edge_px)
+                    }
                 };
                 match res {
                     Ok(text) => {
@@ -1182,6 +1252,7 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
                         primary_folder_id: r.get(12)?,
                         duplicate_count: 0,
                         matched_timestamp_ms: None,
+                        match_confidence: None,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1199,6 +1270,42 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
         }
         EntryQuery::PendingDeletionReviews => {
             Ok(Value::Array(crate::mass_deletion::list_pending_reviews(vault)?))
+        }
+        EntryQuery::ArchivePreview { entry_id } => {
+            let (path, _) = crate::resolve_asset_file_for_db(vault, entry_id)?
+                .ok_or_else(|| CoreError::NotFound(format!("archive file missing for entry {entry_id}")))?;
+            let file = std::fs::File::open(&path)?;
+            let mut archive = zip::ZipArchive::new(file)
+                .map_err(|e| CoreError::Validation(format!("archive open failed: {e}")))?;
+            let mut file_count: usize = 0;
+            let mut folder_count: usize = 0;
+            let mut total_bytes: u64 = 0;
+            let mut sample_names: Vec<String> = Vec::new();
+            let total_entries = archive.len().min(4096);
+            for i in 0..total_entries {
+                if let Ok(entry) = archive.by_index_raw(i) {
+                    let name = entry.name().to_string();
+                    if entry.is_dir() || name.ends_with('/') {
+                        folder_count += 1;
+                    } else {
+                        file_count += 1;
+                        total_bytes = total_bytes.saturating_add(entry.size());
+                        if sample_names.len() < 4 {
+                            let base = name.rsplit('/').next().unwrap_or(&name);
+                            if !base.is_empty() && !base.starts_with('.') && !name.contains("__MACOSX/") {
+                                sample_names.push(base.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(json!({
+                "file_count": file_count,
+                "folder_count": folder_count,
+                "total_uncompressed_bytes": total_bytes,
+                "sample_names": sample_names,
+                "truncated": archive.len() > total_entries,
+            }))
         }
     }
 }
@@ -1813,6 +1920,7 @@ pub fn attach_duplicate_counts(
     let mut stmt = conn.prepare_cached(
         "SELECT COUNT(*) FROM entries
          WHERE deletion_date IS NULL
+           AND COALESCE(link_status, 'ok') != 'missing'
            AND quick_hash_blake3 = ?1
            AND size_bytes = ?2",
     )?;

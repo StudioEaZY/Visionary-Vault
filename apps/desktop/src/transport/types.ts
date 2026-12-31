@@ -59,6 +59,7 @@ export interface EntryCardDto {
   primary_folder_id: string | null;
   duplicate_count?: number;
   matched_timestamp_ms?: number | null;
+  match_confidence?: 'low' | string;
 }
 
 export interface TagSummaryDto {
@@ -359,6 +360,10 @@ export interface SearchWindowResult {
   group_headers?: GroupHeaderDto[];
   route_profile?: string;
   fuzzy_rescued?: boolean;
+  auto_blended?: boolean;
+  semantic_fused?: boolean;
+  low_confidence_count?: number;
+  expanded_concepts?: string[];
 }
 
 export interface ReverseImageResultDto {

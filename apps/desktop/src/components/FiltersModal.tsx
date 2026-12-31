@@ -233,7 +233,7 @@ export const FiltersModal: React.FC = () => {
       isOpen={isOpen}
       onOpenChange={setOpen}
       title={t('filters.title')}
-      subtitle="Combine visual color, tag, folder, dimension, and metadata queries."
+      subtitle={t('filters.subtitle')}
       width="min(780px, 92vw)"
       footer={
         <div {...stylex.props(styles.footerRow)}>

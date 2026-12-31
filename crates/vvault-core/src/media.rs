@@ -332,10 +332,58 @@ pub fn extract_palette_from_rgba(rgba: &[u8], max_colors: usize) -> Vec<String> 
 
 /// Extracts a fast flattened PNG preview from a PSD/PSB file for OCR or fallback inspection.
 /// Prefers embedded 8BIM thumbnails and Windows shell previews before falling back to
+/// Experimental read-only PSD/PSB decoder powered by `storytold/craft-libs` (`craft-psd`),
+/// gated behind `Settings -> Labs -> PSD Decoder Engine`.
+pub(crate) fn decode_psd_with_craft(path: &Path, max_dim: u32) -> Option<DynamicImage> {
+    let source = craft_psd::FileSource::open(path).ok().map(craft_psd::Source::new)?;
+    // Fast O(1) header/resource path: use embedded thumbnail if it is reasonably sharp.
+    if let Ok(head) = craft_psd::Head::from_source(&source) {
+        if let Some(res) = head.resource(1036).or_else(|| head.resource(1033)) {
+            if let Some(Ok(craft_psd::ResourceData::Thumbnail(thumb))) = res.parsed() {
+                if let Ok(img) = image::load_from_memory(thumb) {
+                    if img.width() >= 128 || img.height() >= 128 {
+                        return Some(img);
+                    }
+                }
+            }
+        }
+    }
+    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let psd = craft_psd::PsdFile::from_source(source).ok()?;
+        let w = psd.header.width;
+        let h = psd.header.height;
+        if w == 0 || h == 0 || (w as u64 * h as u64) > 64_000_000 {
+            return None;
+        }
+        if let Ok(rgba) = psd.composite_rgba8() {
+            return RgbaImage::from_raw(rgba.width, rgba.height, rgba.data)
+                .map(DynamicImage::ImageRgba8);
+        }
+        if let Ok(flt) = psd.composite_f32() {
+            let mut out = Vec::with_capacity(flt.data.len() * 4);
+            for px in &flt.data {
+                for &c in px {
+                    out.push((c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                }
+            }
+            return RgbaImage::from_raw(flt.width, flt.height, out).map(DynamicImage::ImageRgba8);
+        }
+        None
+    }))
+    .ok()
+    .flatten();
+    decoded.or_else(|| extract_windows_shell_thumbnail(path, max_dim))
+}
+
 /// size-guarded, panic-safe `psd` crate decoding (avoiding known slice-OOB panics in psd 0.3.5).
 pub fn extract_psd_preview_png(path: &Path, dest_png: &Path, max_edge_px: u32) -> Result<bool, CoreError> {
     let target = max_edge_px.clamp(640, 2400);
-    let dyn_img: Option<DynamicImage> = extract_psd_embedded_thumbnail(path)
+    let dyn_img: Option<DynamicImage> = if crate::labs::active_psd_engine() == crate::labs::PsdEngine::CraftPsd {
+        decode_psd_with_craft(path, target)
+    } else {
+        None
+    }
+    .or_else(|| extract_psd_embedded_thumbnail(path))
         .or_else(|| extract_windows_shell_thumbnail(path, target))
         .or_else(|| {
             let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
@@ -857,6 +905,141 @@ pub fn extract_embedded_png_thumbnail(path: &Path) -> Option<DynamicImage> {
     best.map(|(_, img)| img)
 }
 
+/// O(1) seek reader for Affinity v1/v2/v3 (`\x00\xffKA`, `nsrP`, `#Inf`, `Thmb`) embedded preview PNG.
+pub fn extract_affinity_thmb_png(path: &Path) -> Option<DynamicImage> {
+    use std::io::{Read, Seek, SeekFrom};
+    const HEADER_LEN: usize = 72;
+    const RECORD_LEN: usize = 29;
+    const MAX_PREVIEW_BYTES: usize = 16 << 20;
+
+    let mut f = std::fs::File::open(path).ok()?;
+    let file_len = f.metadata().ok()?.len();
+    if file_len < HEADER_LEN as u64 {
+        return None;
+    }
+    let mut head = [0u8; HEADER_LEN];
+    f.read_exact(&mut head).ok()?;
+    if &head[0..4] != b"\x00\xffKA" {
+        return None;
+    }
+    let version = u16::from_le_bytes([head[4], head[5]]);
+    let flags = u16::from_le_bytes([head[6], head[7]]);
+    if !(8..=12).contains(&version) || (flags & 3) != 0 {
+        return None;
+    }
+    if &head[8..12] != b"nsrP" || &head[12..16] != b"#Inf" || &head[68..72] != b"Prot" {
+        return None;
+    }
+    let thumb_offset = u64::from_le_bytes(head[24..32].try_into().ok()?);
+    if thumb_offset < HEADER_LEN as u64 || thumb_offset.checked_add(RECORD_LEN as u64)? > file_len {
+        return None;
+    }
+    f.seek(SeekFrom::Start(thumb_offset)).ok()?;
+    let mut rec = [0u8; RECORD_LEN];
+    f.read_exact(&mut rec).ok()?;
+    if &rec[0..8] != b"\xff\xff\xff\xffThmb" {
+        return None;
+    }
+    let rec_ver = u32::from_le_bytes(rec[8..12].try_into().ok()?);
+    let rec_enc = rec[28];
+    if rec_ver != 1 || rec_enc != 1 {
+        return None;
+    }
+    let png_size = u32::from_le_bytes(rec[24..28].try_into().ok()?) as usize;
+    if png_size == 0 || png_size > MAX_PREVIEW_BYTES {
+        return None;
+    }
+    if thumb_offset.checked_add(RECORD_LEN as u64 + png_size as u64)? > file_len {
+        return None;
+    }
+    let mut png = vec![0u8; png_size];
+    f.read_exact(&mut png).ok()?;
+    image::load_from_memory_with_format(&png, ImageFormat::Png).ok()
+}
+
+/// Reads an embedded preview image from ZIP-based design archives (`.fig`, `.sketch`, `.kra`, `.ora`, `.procreate`).
+pub fn extract_zip_preview_image(
+    path: &Path,
+    candidates: &[&str],
+    fallback_largest_in_prefix: Option<&str>,
+) -> Option<DynamicImage> {
+    use std::io::Read;
+    const MAX_MEMBER_BYTES: u64 = 24 << 20;
+
+    let file = std::fs::File::open(path).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    for name in candidates {
+        let idx_opt = (0..archive.len()).find(|&i| {
+            archive
+                .by_index(i)
+                .ok()
+                .is_some_and(|e| e.name().replace('\\', "/").eq_ignore_ascii_case(name))
+        });
+        if let Some(i) = idx_opt {
+            if let Ok(mut entry) = archive.by_index(i) {
+                if entry.size() > 0 && entry.size() <= MAX_MEMBER_BYTES {
+                    let mut buf = Vec::with_capacity(entry.size() as usize);
+                    if entry.read_to_end(&mut buf).is_ok() {
+                        if let Ok(img) = image::load_from_memory(&buf) {
+                            return Some(img);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(prefix) = fallback_largest_in_prefix {
+        let mut best_idx: Option<(usize, u64)> = None;
+        for i in 0..archive.len() {
+            if let Ok(entry) = archive.by_index(i) {
+                let n = entry.name().replace('\\', "/").to_ascii_lowercase();
+                if n.starts_with(prefix)
+                    && entry.size() > 4096
+                    && entry.size() <= MAX_MEMBER_BYTES
+                    && best_idx.is_none_or(|(_, s)| entry.size() > s)
+                {
+                    best_idx = Some((i, entry.size()));
+                }
+            }
+        }
+        if let Some((i, _)) = best_idx {
+            if let Ok(mut entry) = archive.by_index(i) {
+                let mut buf = Vec::with_capacity(entry.size() as usize);
+                if entry.read_to_end(&mut buf).is_ok() {
+                    return image::load_from_memory(&buf).ok();
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Fast single-frame FFmpeg fallback thumbnail for videos when Windows Shell returns none.
+fn extract_ffmpeg_single_frame(path: &Path) -> Option<DynamicImage> {
+    let ffmpeg = crate::ffmpeg_manager::resolve_ffmpeg()?;
+    let tmp = std::env::temp_dir().join(format!(
+        "vvault_vthumb_{}_{}.jpg",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let mut cmd = std::process::Command::new(ffmpeg);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let ok = cmd
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-ss", "0.5", "-i"])
+        .arg(path)
+        .args(["-frames:v", "1", "-vf", "scale=640:-2"])
+        .arg(&tmp)
+        .status()
+        .is_ok_and(|s| s.success());
+    let img = if ok { image::open(&tmp).ok() } else { None };
+    let _ = std::fs::remove_file(&tmp);
+    img
+}
+
 fn scan_png_candidates(buf: &[u8], best: &mut Option<(u64, DynamicImage)>) {
     const PNG_SIG: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     const PNG_IEND: [u8; 8] = [0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
@@ -1067,7 +1250,13 @@ fn generate_thumbnail_and_palette_inner(
 
     let dyn_img: Option<DynamicImage> = match ext_lc.as_str() {
         "psd" | "psb" => {
-            extract_psd_embedded_thumbnail(path)
+            let craft_first = if crate::labs::active_psd_engine() == crate::labs::PsdEngine::CraftPsd {
+                decode_psd_with_craft(path, max_dim)
+            } else {
+                None
+            };
+            craft_first
+                .or_else(|| extract_psd_embedded_thumbnail(path))
                 .or_else(|| extract_windows_shell_thumbnail(path, max_dim))
                 .or_else(|| {
                     let file_size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
@@ -1086,12 +1275,27 @@ fn generate_thumbnail_and_palette_inner(
                     .flatten()
                 })
         }
-        "afphoto" | "afdesign" | "afpub" | "af" => extract_windows_shell_thumbnail(path, max_dim)
-            .or_else(|| extract_embedded_png_thumbnail(path)),
-        "mp4" | "mov" | "webm" | "mkv" | "avi" | "ogv" | "ai" | "pdf" | "svg" | "eps" | "fig" => {
+        "afphoto" | "afdesign" | "afpub" | "af" => extract_affinity_thmb_png(path)
+            .or_else(|| extract_embedded_png_thumbnail(path))
+            .or_else(|| extract_windows_shell_thumbnail(path, max_dim)),
+        "fig" => extract_zip_preview_image(path, &["thumbnail.png"], Some("images/"))
+            .or_else(|| extract_windows_shell_thumbnail(path, max_dim)),
+        "sketch" => extract_zip_preview_image(path, &["previews/preview.png", "preview.png"], None)
+            .or_else(|| extract_windows_shell_thumbnail(path, max_dim)),
+        "kra" | "ora" => extract_zip_preview_image(
+            path,
+            &["mergedimage.png", "preview.png", "Thumbnails/thumbnail.png"],
+            None,
+        )
+        .or_else(|| extract_windows_shell_thumbnail(path, max_dim)),
+        "procreate" => extract_zip_preview_image(path, &["QuickLook/Thumbnail.png"], None)
+            .or_else(|| extract_windows_shell_thumbnail(path, max_dim)),
+        "mp4" | "mov" | "webm" | "mkv" | "avi" | "ogv" | "m4v" => {
             extract_windows_shell_thumbnail(path, max_dim)
+                .or_else(|| extract_ffmpeg_single_frame(path))
         }
-        "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" => {
+        "ai" | "pdf" | "svg" | "eps" => extract_windows_shell_thumbnail(path, max_dim),
+        "jpg" | "jpeg" | "png" | "apng" | "webp" | "gif" | "bmp" | "ico" | "tiff" | "tif" | "avif" => {
             static HUGE_RASTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let dims = probe_dimensions(path, &ext_lc);
             let pixels = dims.map(|(w, h)| w as u64 * h as u64).unwrap_or(0);
@@ -1473,5 +1677,79 @@ mod tests {
         assert!(!res.palette.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn affinity_thmb_png_extracts_from_synthetic_header() {
+        let mut png_bytes = Vec::new();
+        let mut rgb = image::RgbImage::new(16, 12);
+        for px in rgb.pixels_mut() {
+            *px = image::Rgb([40, 180, 220]);
+        }
+        DynamicImage::ImageRgb8(rgb)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), ImageFormat::Png)
+            .unwrap();
+
+        let mut buf = vec![0u8; 72];
+        buf[0..4].copy_from_slice(b"\x00\xffKA");
+        buf[4..6].copy_from_slice(&12u16.to_le_bytes()); // v12 (Affinity 3)
+        buf[6..8].copy_from_slice(&0u16.to_le_bytes());
+        buf[8..12].copy_from_slice(b"nsrP");
+        buf[12..16].copy_from_slice(b"#Inf");
+        buf[24..32].copy_from_slice(&72u64.to_le_bytes()); // thumbnail_offset = 72
+        buf[68..72].copy_from_slice(b"Prot");
+
+        let mut rec = vec![0u8; 29];
+        rec[0..8].copy_from_slice(b"\xff\xff\xff\xffThmb");
+        rec[8..12].copy_from_slice(&1u32.to_le_bytes());
+        rec[12..16].copy_from_slice(&(png_bytes.len() as u32 + 13).to_le_bytes());
+        rec[16..20].copy_from_slice(&29u32.to_le_bytes());
+        rec[24..28].copy_from_slice(&(png_bytes.len() as u32).to_le_bytes());
+        rec[28] = 1;
+        buf.extend_from_slice(&rec);
+        buf.extend_from_slice(&png_bytes);
+
+        let path = std::env::temp_dir().join(format!("vvault_aff_{}.af", std::process::id()));
+        std::fs::write(&path, &buf).unwrap();
+        let img = extract_affinity_thmb_png(&path).expect("should extract Affinity Thmb PNG");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((img.width(), img.height()), (16, 12));
+    }
+
+    #[test]
+    fn zip_preview_image_extracts_from_synthetic_sketch() {
+        use std::io::Write;
+        let mut png_bytes = Vec::new();
+        let rgb = image::RgbImage::from_pixel(24, 18, image::Rgb([20, 120, 240]));
+        DynamicImage::ImageRgb8(rgb)
+            .write_to(&mut std::io::Cursor::new(&mut png_bytes), ImageFormat::Png)
+            .unwrap();
+
+        let path = std::env::temp_dir().join(format!("vvault_sketch_{}.sketch", std::process::id()));
+        {
+            let f = std::fs::File::create(&path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("previews/preview.png", opts).unwrap();
+            zw.write_all(&png_bytes).unwrap();
+            zw.finish().unwrap();
+        }
+        let img = extract_zip_preview_image(&path, &["previews/preview.png"], None)
+            .expect("should extract Sketch preview PNG");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((img.width(), img.height()), (24, 18));
+    }
+
+    #[test]
+    fn craft_psd_decodes_synthetic_rgb_psd() {
+        let mut builder = craft_psd::PsdBuilder::new(8, 6);
+        let pixels = vec![200u8; 8 * 6 * 4];
+        builder.composite(craft_psd::PixelData::Rgba8(pixels));
+        let bytes = builder.build().unwrap().to_bytes().unwrap();
+        let path = std::env::temp_dir().join(format!("vvault_craft_{}.psd", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let img = decode_psd_with_craft(&path, 320).expect("craft-psd should decode synthetic PSD");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((img.width(), img.height()), (8, 6));
     }
 }

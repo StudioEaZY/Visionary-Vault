@@ -394,3 +394,11 @@ CREATE TABLE IF NOT EXISTS entry_video_frames (
 );
 CREATE INDEX IF NOT EXISTS idx_video_frames_entry ON entry_video_frames(entry_id);
 CREATE INDEX IF NOT EXISTS idx_video_frames_model_dim ON entry_video_frames(model_id, dim);
+
+CREATE TABLE IF NOT EXISTS canvas_boards (
+    id TEXT PRIMARY KEY,
+    folder_id TEXT UNIQUE REFERENCES folders(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    board_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+);

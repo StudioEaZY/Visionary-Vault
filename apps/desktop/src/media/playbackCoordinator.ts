@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 
-type MediaOwner = 'gallery-hover' | 'inspector' | 'lightbox';
+type MediaOwner = 'gallery-hover' | 'inspector' | 'lightbox' | 'canvas';
 
 interface ManagedEntry {
   id: string;

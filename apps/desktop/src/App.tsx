@@ -91,6 +91,10 @@ const VaultManagerModal = lazy(() =>
 const OnboardingModal = lazy(() =>
   import('./components/OnboardingModal').then((m) => ({ default: m.OnboardingModal })),
 );
+import { canvasNative } from './canvas/canvasNative';
+const CanvasWorkspace = lazy(() =>
+  import('./canvas/CanvasWorkspace').then((m) => ({ default: m.CanvasWorkspace })),
+);
 
 const AWE_PRAXIS_THEME_VARS: React.CSSProperties = {
   '--awe-bg-canvas': praxisVars.surfaceCanvas,
@@ -269,6 +273,7 @@ function contrastTextForHex(hex: string): string {
 
 export default function App() {
   const bootstrap = useVaultStore((s) => s.bootstrap);
+  const stats = useVaultStore((s) => s.stats);
   const preferences = useAppPreferences((s) => s.preferences);
   const praxisPlatform = useVaultStore((s) => s.praxisPlatform);
   const colorMode = useVaultStore((s) => s.colorMode);
@@ -645,6 +650,17 @@ export default function App() {
           if (st.selectedIds.length !== 1 || st.lightboxEntryId) return false;
           st.openLightbox(st.selectedIds[0]);
           return true;
+        case 'canvas-toggle-morph':
+          if (!useAppPreferences.getState().preferences.labsCanvasMode) return false;
+          setMorphedCanvas((cur) => ({ open: !cur.open, entryIds: cur.open ? undefined : st.selectedIds }));
+          return true;
+        case 'canvas-open-mini':
+          if (!useAppPreferences.getState().preferences.labsCanvasMode) return false;
+          void canvasNative.openMiniWindow(null, st.selectedIds);
+          return true;
+        case 'canvas-toggle-click-through':
+          void canvasNative.restoreAllInput();
+          return true;
         default:
           return false;
       }
@@ -756,6 +772,44 @@ export default function App() {
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('paste', onPaste);
+
+    // Non-blocking once-daily update check on desktop startup.
+    if (vaultTransport.runtimeKind === 'tauri') {
+      const CHECK_KEY = 'vvault.lastUpdateCheckAt';
+      const nowMs = Date.now();
+      let lastMs = 0;
+      try {
+        lastMs = Number(localStorage.getItem(CHECK_KEY) ?? 0);
+      } catch {
+        // ignore storage errors
+      }
+      if (!Number.isFinite(lastMs) || nowMs - lastMs >= 24 * 60 * 60 * 1000) {
+        try {
+          localStorage.setItem(CHECK_KEY, String(nowMs));
+        } catch {
+          // ignore storage errors
+        }
+        window.setTimeout(() => {
+          void vaultTransport
+            .checkUpdate(__VVAULT_NIGHTLY__)
+            .then((res) => {
+              if (res?.update_available) {
+                useVaultStore
+                  .getState()
+                  .addToast(
+                    res.channel === 'ms_store'
+                      ? `Update ${res.latest_version} available in Microsoft Store (Settings > About).`
+                      : `Update ${res.latest_version} available on GitHub (Settings > About).`,
+                    'info',
+                    { durationMs: 12000 },
+                  );
+              }
+            })
+            .catch(() => {});
+        }, 6000);
+      }
+    }
+
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown);
@@ -883,6 +937,52 @@ export default function App() {
     };
   }, [atmosphereActive]);
 
+  const [morphedCanvas, setMorphedCanvas] = useState<{ open: boolean; boardId?: string | null; entryIds?: number[] }>({ open: false });
+  const [miniClickThroughActive, setMiniClickThroughActive] = useState(false);
+
+  // Sync Labs config from Rust channel-scoped config/labs.json once vault opens.
+  useEffect(() => {
+    if (!stats?.vault_open) return;
+    void vaultTransport
+      .query<Record<string, unknown>>('vault.settings', {})
+      .then((settings) => {
+        const labs = settings['labs.config'] as
+          | { psd_engine?: string; canvas_mode?: boolean }
+          | undefined;
+        if (labs && typeof labs === 'object') {
+          useAppPreferences.getState().update({
+            labsPsdEngine: labs.psd_engine === 'craft_psd' ? 'craft_psd' : 'legacy',
+            labsCanvasMode: labs.canvas_mode === true,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [stats?.vault_open]);
+
+  // Listen for canvas-open events & mini click-through recovery state.
+  useEffect(() => {
+    const onOpenMorphed = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ boardId?: string | null; entryIds?: number[] }>).detail;
+      if (!useAppPreferences.getState().preferences.labsCanvasMode) return;
+      setMorphedCanvas({ open: true, boardId: detail?.boardId ?? null, entryIds: detail?.entryIds });
+    };
+    window.addEventListener('vvault:open-morphed-canvas', onOpenMorphed);
+    let unlisten: (() => void) | null = null;
+    if (isTauriRuntime()) {
+      void listen<{ label: string; enabled: boolean }>('vvault://canvas-click-through-changed', (ev) => {
+        if (ev.payload?.label === 'canvas-mini') {
+          setMiniClickThroughActive(Boolean(ev.payload.enabled));
+        }
+      }).then((fn) => {
+        unlisten = fn;
+      });
+    }
+    return () => {
+      window.removeEventListener('vvault:open-morphed-canvas', onOpenMorphed);
+      unlisten?.();
+    };
+  }, []);
+
   const rootStyle = useMemo(
     () => ({
       ...AWE_PRAXIS_THEME_VARS,
@@ -910,6 +1010,54 @@ export default function App() {
         {atmosphereActive && (
           <AtmosphereCanvas intensity={preferences.atmosphereIntensity} />
         )}
+        {miniClickThroughActive && (
+          <div
+            style={{
+              position: 'fixed',
+              top: 10,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '7px 14px',
+              borderRadius: 10,
+              backgroundColor: 'rgba(180, 83, 9, 0.96)',
+              color: '#ffffff',
+              fontSize: 12,
+              boxShadow: '0 10px 28px rgba(0,0,0,0.45)',
+            }}
+          >
+            <span>Mini Canvas is in Click-Through mode (mouse events pass through).</span>
+            <button
+              type="button"
+              onClick={() => void canvasNative.restoreAllInput()}
+              style={{
+                border: '1px solid rgba(255,255,255,0.5)',
+                borderRadius: 6,
+                backgroundColor: 'rgba(0,0,0,0.22)',
+                color: '#ffffff',
+                padding: '4px 10px',
+                fontSize: 11.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Restore Mouse Input
+            </button>
+          </div>
+        )}
+        {morphedCanvas.open && preferences.labsCanvasMode ? (
+          <Suspense fallback={null}>
+            <CanvasWorkspace
+              mode="morphed"
+              initialBoardId={morphedCanvas.boardId}
+              initialEntryIds={morphedCanvas.entryIds}
+              onExitMorphed={() => setMorphedCanvas({ open: false })}
+            />
+          </Suspense>
+        ) : (
         <div style={{ position: 'relative', zIndex: 1, width: '100%', height: '100%' }}>
         <AweWorkspace
           initialPanels={INITIAL_PANELS}
@@ -943,6 +1091,7 @@ export default function App() {
           )}
         />
         </div>
+        )}
         <Suspense fallback={null}>
           {ghostActive && <EagleGhostHelper />}
           {onboardingOpen && <OnboardingModal />}

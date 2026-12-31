@@ -277,6 +277,20 @@ pub fn reconcile_vault_pipeline(
 
     let now = now_iso();
     let tx = vault.writer.transaction()?;
+    if entry_ids.is_none() {
+        let _ = tx.execute(
+            "DELETE FROM asset_pipeline_state WHERE entry_id NOT IN (SELECT id FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing')",
+            [],
+        );
+        let _ = tx.execute(
+            "DELETE FROM semantic_index_queue WHERE entry_id NOT IN (SELECT id FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing')",
+            [],
+        );
+        let _ = tx.execute(
+            "DELETE FROM heavy_thumb_queue WHERE entry_id NOT IN (SELECT id FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing')",
+            [],
+        );
+    }
     let mut upsert = tx.prepare(
         "INSERT INTO asset_pipeline_state (entry_id, stage, status, source_sig, attempts, last_error, updated_at)
          VALUES (?1, ?2, ?3, ?4, 0, NULL, ?5)
@@ -354,7 +368,9 @@ pub fn reconcile_vault_pipeline(
                     }
                 }
                 STAGE_SEMANTIC => {
-                    if !force_stage && embeddings_set.contains(&eid) {
+                    if !visual {
+                        "skipped"
+                    } else if !force_stage && embeddings_set.contains(&eid) {
                         "ready"
                     } else {
                         "pending"
@@ -393,14 +409,16 @@ pub fn retry_failed_stage(vault: &mut VaultDb, stage: Option<&str>) -> Result<us
         vault.writer.execute(
             "UPDATE asset_pipeline_state
              SET status = 'pending', attempts = 0, last_error = NULL, updated_at = ?1
-             WHERE stage = ?2 AND status = 'failed'",
+             WHERE stage = ?2 AND status = 'failed'
+               AND entry_id IN (SELECT id FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing')",
             params![now, st],
         )?
     } else {
         vault.writer.execute(
             "UPDATE asset_pipeline_state
              SET status = 'pending', attempts = 0, last_error = NULL, updated_at = ?1
-             WHERE status = 'failed'",
+             WHERE status = 'failed'
+               AND entry_id IN (SELECT id FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing')",
             params![now],
         )?
     };
@@ -408,7 +426,8 @@ pub fn retry_failed_stage(vault: &mut VaultDb, stage: Option<&str>) -> Result<us
         let _ = vault.writer.execute(
             "UPDATE semantic_index_queue
              SET status = 'pending', attempts = 0, last_error = NULL, updated_at = ?1
-             WHERE status = 'failed'",
+             WHERE status = 'failed'
+               AND entry_id IN (SELECT id FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing')",
             params![now],
         );
     }

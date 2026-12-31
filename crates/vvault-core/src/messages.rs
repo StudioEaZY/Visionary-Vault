@@ -26,8 +26,51 @@ pub enum VaultMessage {
     Shadow(ShadowAction),
     Eagle(EagleAction),
     Semantic(SemanticAction),
+    Ai(AiAction),
+    Canvas(CanvasAction),
     #[serde(skip)]
     Internal(InternalAction),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum CanvasAction {
+    Create {
+        name: String,
+        #[serde(default)]
+        entry_ids: Vec<i64>,
+    },
+    SaveState {
+        board_id: String,
+        board_json: Value,
+    },
+    AddEntries {
+        board_id: String,
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        drop_x: Option<f64>,
+        #[serde(default)]
+        drop_y: Option<f64>,
+    },
+    RemoveEntries {
+        board_id: String,
+        entry_ids: Vec<i64>,
+    },
+    Rename {
+        board_id: String,
+        name: String,
+    },
+    Delete {
+        board_id: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", content = "params", rename_all = "snake_case")]
+pub enum CanvasQuery {
+    List,
+    Get { board_id: String },
+    GetByFolder { folder_id: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -541,7 +584,7 @@ pub enum AiQuery {
     },
 }
 
-/// Retained internal heuristic helpers; no longer exposed as a VaultMessage.
+/// AI actions dispatched through the central sequential `Dispatcher`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum AiAction {
@@ -745,6 +788,7 @@ pub enum VaultQuery {
     Shadow(ShadowQuery),
     Eagle(EagleQuery),
     Semantic(SemanticQuery),
+    Canvas(CanvasQuery),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -898,6 +942,7 @@ pub enum EntryQuery {
     GetComments { entry_id: i64 },
     ListAnnotation { entry_id: i64 },
     PendingDeletionReviews,
+    ArchivePreview { entry_id: i64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1021,6 +1066,8 @@ pub struct EntryCardDto {
     pub duplicate_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matched_timestamp_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub match_confidence: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1284,6 +1331,16 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("ai.cloud_enrich_stop", OpKind::Message, "Stop background Vision Handoff batch enrichment runner", serde_json::json!({"type":"object"})),
         spec("trash.recycle_now", OpKind::Message, "Send trashed files immediately to the OS Recycle Bin", serde_json::json!({"type":"object"})),
         spec("trash.sweep_expired", OpKind::Message, "Send expired vault copies and scheduled recycle items to the OS Recycle Bin", serde_json::json!({"type":"object"})),
+        spec("canvas.list", OpKind::Query, "List PureRef-style Reference Canvas boards in the active vault", serde_json::json!({"type":"object"})),
+        spec("canvas.get", OpKind::Query, "Load a Reference Canvas board by ID", serde_json::json!({"type":"object","required":["board_id"]})),
+        spec("canvas.get_by_folder", OpKind::Query, "Load a Reference Canvas board linked to a special folder ID", serde_json::json!({"type":"object","required":["folder_id"]})),
+        spec("canvas.create", OpKind::Message, "Create a new Reference Canvas board linked to a special Canvas folder", serde_json::json!({"type":"object","required":["name"]})),
+        spec("canvas.save_state", OpKind::Message, "Persist Reference Canvas viewport, items, groups, and sticky notes", serde_json::json!({"type":"object","required":["board_id","board_json"]})),
+        spec("canvas.add_entries", OpKind::Message, "Add vault entries to a Reference Canvas board and its linked folder", serde_json::json!({"type":"object","required":["board_id","entry_ids"]})),
+        spec("canvas.remove_entries", OpKind::Message, "Remove vault entries from a Reference Canvas board and its linked folder", serde_json::json!({"type":"object","required":["board_id","entry_ids"]})),
+        spec("canvas.rename", OpKind::Message, "Rename a Reference Canvas board and its linked folder", serde_json::json!({"type":"object","required":["board_id","name"]})),
+        spec("canvas.delete", OpKind::Message, "Delete a Reference Canvas board and its linked folder", serde_json::json!({"type":"object","required":["board_id"]})),
+        spec("entry.archive_preview", OpKind::Query, "Read O(1) ZIP central-directory preview metadata", serde_json::json!({"type":"object","required":["entry_id"]})),
     ]
 }
 
@@ -1303,7 +1360,8 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
     let query_envelope = match (domain, action) {
         ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths" | "gallery_hygiene_conflicts")
         | ("search", "window" | "facets" | "reverse_image")
-        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments" | "list_annotation" | "pending_deletion_reviews")
+        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments" | "list_annotation" | "pending_deletion_reviews" | "archive_preview")
+        | ("canvas", "list" | "get" | "get_by_folder")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
         | ("tag", "list_all" | "list_groups")
         | ("relation", "list_for_subject" | "graph_neighborhood" | "graph_overview" | "detect_portable")
@@ -1333,6 +1391,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
             | ("tag", "list_all" | "list_groups")
             | ("field", "list_defs")
             | ("entry", "pending_deletion_reviews")
+            | ("canvas", "list")
             | ("trash", "list_by_policy")
             | ("ai", "status")
             | ("root", "list" | "relink_queue" | "preview_rules")

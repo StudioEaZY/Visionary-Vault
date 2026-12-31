@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 declare const __VVAULT_NIGHTLY__: boolean;
+declare const __APP_VERSION__: string;
 
 declare module 'prismjs/components/*';
 

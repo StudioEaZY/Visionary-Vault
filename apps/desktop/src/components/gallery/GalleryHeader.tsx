@@ -23,6 +23,7 @@ import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { togglePanelDeepCollapse } from '../../awe/controllerBridge';
 import type { SearchMode } from '../../transport';
 import { useVaultStore } from '../../store/vaultStore';
+import { useI18n } from '../../i18n/i18nStore';
 import { ViewOptionsPopover } from './ViewOptionsPopover';
 
 const styles = stylex.create({
@@ -108,6 +109,7 @@ function findFolderName(
 }
 
 export const GalleryHeader: React.FC = () => {
+  const { t } = useI18n();
   const activeView = useVaultStore((s) => s.activeView);
   const activeFolderId = useVaultStore((s) => s.activeFolderId);
   const selectedFolderIds = useVaultStore((s) => s.selectedFolderIds);
@@ -119,6 +121,8 @@ export const GalleryHeader: React.FC = () => {
   const searchMode = useVaultStore((s) => s.searchMode);
   const setSearchMode = useVaultStore((s) => s.setSearchMode);
   const searchRefining = useVaultStore((s) => s.searchRefining);
+  const lowConfidenceCount = useVaultStore((s) => s.lowConfidenceCount);
+  const expandedConcepts = useVaultStore((s) => s.expandedConcepts);
   const runReverseImageSearch = useVaultStore((s) => s.runReverseImageSearch);
   const showFilterBar = useVaultStore((s) => s.showFilterBar);
   const setShowFilterBar = useVaultStore((s) => s.setShowFilterBar);
@@ -170,23 +174,23 @@ export const GalleryHeader: React.FC = () => {
     }
     switch (activeView) {
       case 'all':
-        return 'All';
+        return t('common.all');
       case 'uncategorized':
-        return 'Uncategorized';
+        return t('sidebar.uncategorized');
       case 'untagged':
-        return 'Untagged';
+        return t('sidebar.untagged');
       case 'tags':
-        return 'Tag Manager';
+        return t('sidebar.tagManager');
       case 'relations':
-        return 'Relations Graph';
+        return t('sidebar.relationsGraph');
       case 'salvage':
-        return 'Salvage Yard';
+        return t('sidebar.salvageYard');
       case 'trash':
-        return 'Trash';
+        return t('sidebar.trash');
       case 'relink':
-        return 'Missing / Relink';
+        return t('sidebar.missingRelink');
       default:
-        return 'All';
+        return t('common.all');
     }
   })();
 
@@ -199,7 +203,7 @@ export const GalleryHeader: React.FC = () => {
           size="sm"
           variant="ghost"
           icon={<PanelLeft size={15} />}
-          ariaLabel="Toggle Left Sidebar"
+          ariaLabel={t('gallery.toggleLeftSidebar')}
           shortcut={['Ctrl', '[']}
           onClick={() => togglePanelDeepCollapse('vvault-sidebar')}
         />
@@ -216,25 +220,36 @@ export const GalleryHeader: React.FC = () => {
             type="search"
             value={draftSearch}
             onChange={setDraftSearch}
-            placeholder="Search"
-            ariaLabel="Search library"
+            placeholder={t('gallery.searchPlaceholder')}
+            ariaLabel={t('common.search')}
             leadingIcon={<Search size={13} />}
             clearable
           />
         </div>
-        {searchRefining && <PraxisBadge label="Semantic..." variant="info" />}
+        {searchRefining && <PraxisBadge label={t('gallery.semanticRefining')} variant="info" />}
+        {!searchRefining && lowConfidenceCount > 0 && searchText.trim().length > 0 && (
+          <span
+            title={
+              expandedConcepts.length > 0
+                ? `Broadened via creative concepts: ${expandedConcepts.join(', ')}`
+                : 'Low-confidence conceptual fallback matches appended'
+            }
+          >
+            <PraxisBadge label={`Low conf. +${lowConfidenceCount}`} variant="warning" />
+          </span>
+        )}
         <div {...stylex.props(styles.modeSelect)}>
           <PraxisSelect<SearchMode>
             size="sm"
-            ariaLabel="Search mode"
+            ariaLabel={t('common.search')}
             value={searchMode}
             onChange={(val) => void setSearchMode(val)}
             options={[
-              { value: 'auto', label: 'Auto' },
-              { value: 'hybrid', label: 'Hybrid' },
-              { value: 'exact', label: 'Exact' },
-              { value: 'fuzzy', label: 'Fuzzy' },
-              { value: 'semantic', label: 'Semantic' },
+              { value: 'auto', label: t('gallery.mode.auto') },
+              { value: 'hybrid', label: t('gallery.mode.hybrid') },
+              { value: 'exact', label: t('gallery.mode.exact') },
+              { value: 'fuzzy', label: t('gallery.mode.fuzzy') },
+              { value: 'semantic', label: t('gallery.mode.semantic') },
             ]}
             fullWidth
           />
@@ -250,7 +265,7 @@ export const GalleryHeader: React.FC = () => {
           size="sm"
           variant="ghost"
           icon={<ScanSearch size={14} />}
-          ariaLabel="Visual Reverse Image Search"
+          ariaLabel={t('gallery.reverseSearch')}
           onClick={() => visualInputRef.current?.click()}
         />
 
@@ -261,7 +276,7 @@ export const GalleryHeader: React.FC = () => {
             size="sm"
             variant={includeSubfolders ? 'primary' : 'ghost'}
             icon={<FolderTree size={14} />}
-            ariaLabel="Include Subfolders"
+            ariaLabel={t('gallery.includeSubfolders')}
             onClick={() => void setIncludeSubfolders(!includeSubfolders)}
           />
         )}
@@ -270,7 +285,7 @@ export const GalleryHeader: React.FC = () => {
           size="sm"
           variant={showFilterBar ? 'primary' : 'ghost'}
           icon={<Filter size={14} />}
-          ariaLabel="Toggle Inline Filter Bar"
+          ariaLabel={t('gallery.toggleFilterBar')}
           shortcut={['Ctrl', 'H']}
           onClick={() => setShowFilterBar(!showFilterBar)}
         />
@@ -284,7 +299,7 @@ export const GalleryHeader: React.FC = () => {
             size="sm"
             variant="ghost"
             icon={<ZoomOut size={13} />}
-            ariaLabel="Zoom out"
+            ariaLabel={t('gallery.zoomOut')}
             onClick={() => setThumbSize(thumbSize - 20)}
           />
           <div {...stylex.props(styles.zoomTrackWrap)}>
@@ -305,7 +320,7 @@ export const GalleryHeader: React.FC = () => {
             size="sm"
             variant="ghost"
             icon={<ZoomIn size={13} />}
-            ariaLabel="Zoom in"
+            ariaLabel={t('gallery.zoomIn')}
             onClick={() => setThumbSize(thumbSize + 20)}
           />
           {zoomHovered && (
@@ -325,7 +340,7 @@ export const GalleryHeader: React.FC = () => {
           size="sm"
           variant="ghost"
           icon={<PanelRight size={15} />}
-          ariaLabel="Toggle Right Inspector"
+          ariaLabel={t('gallery.toggleRightInspector')}
           shortcut={['Ctrl', ']']}
           onClick={() => togglePanelDeepCollapse('vvault-inspector')}
         />

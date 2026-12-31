@@ -14,6 +14,7 @@ pub mod fs_engine;
 pub mod git_sync;
 pub mod handlers;
 pub mod idle_scheduler;
+pub mod labs;
 pub mod mass_deletion;
 pub mod mass_deletion_scheduler;
 pub mod media;
@@ -58,13 +59,14 @@ pub use storage::{
     STORAGE_LAYOUT_VERSION,
 };
 pub use updater::{check_github_update, download_and_launch_installer, is_msix_packaged};
+pub use labs::{active_psd_engine, canvas_mode_enabled, get_labs_config, save_labs_config, LabsConfig, PsdEngine};
 pub use media::{
     extract_colors_from_text, extract_palette_from_rgba, generate_thumbnail_and_palette,
     is_animated_file, is_apng_bytes, is_apng_file, mime_type_for_ext, parse_http_range,
     prepare_os_drag_preview_png, probe_dimensions, read_file_range, ByteRange,
 };
 pub use messages::{
-    op_catalog, parse_dot_op, DispatchOutcome, EagleAction, EagleQuery, EntryAction, EntryCardDto,
+    op_catalog, parse_dot_op, CanvasAction, CanvasQuery, DispatchOutcome, EagleAction, EagleQuery, EntryAction, EntryCardDto,
     EntryQuery, FieldAction, FieldQuery, FolderAction, FolderQuery, HistoryAction, OpKind, OpSpec,
     PaletteAction, ParsedOp, RelationAction, RelationQuery, RootAction, RootQuery, SalvageAction,
     SalvageQuery, SearchQuery, SearchWindowParams, SettingsAction, ShadowAction, ShadowQuery,

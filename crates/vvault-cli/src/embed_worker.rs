@@ -449,20 +449,51 @@ impl OnnxEngineState {
                 if area >= 20 && max_x > min_x + 4 && max_y > min_y + 3 {
                     let sx = orig_w as f32 / det_w as f32;
                     let sy = orig_h as f32 / det_h as f32;
-                    let pad = 4u32;
-                    let x0 = ((min_x as f32 * sx) as u32).saturating_sub(pad);
-                    let y0 = ((min_y as f32 * sy) as u32).saturating_sub(pad);
-                    let x1 = (((max_x + 1) as f32 * sx) as u32 + pad).min(orig_w);
-                    let y1 = (((max_y + 1) as f32 * sy) as u32 + pad).min(orig_h);
+                    let raw_x0 = (min_x as f32 * sx) as u32;
+                    let raw_y0 = (min_y as f32 * sy) as u32;
+                    let raw_x1 = ((max_x + 1) as f32 * sx) as u32;
+                    let raw_y1 = ((max_y + 1) as f32 * sy) as u32;
+                    let pad_x = ((raw_x1 - raw_x0) as f32 * 0.08)
+                        .max((raw_y1 - raw_y0) as f32 * 0.25)
+                        .max(6.0) as u32;
+                    let pad_y = ((raw_y1 - raw_y0) as f32 * 0.18).max(4.0) as u32;
+                    let x0 = raw_x0.saturating_sub(pad_x);
+                    let y0 = raw_y0.saturating_sub(pad_y);
+                    let x1 = (raw_x1 + pad_x).min(orig_w);
+                    let y1 = (raw_y1 + pad_y).min(orig_h);
                     if x1 > x0 + 4 && y1 > y0 + 4 {
                         boxes.push((x0, y0, x1 - x0, y1 - y0));
                     }
                 }
             }
         }
-        boxes.sort_by_key(|b| (b.1 / 12, b.0));
+        // Group boxes into horizontal lines by vertical center overlap, then sort left-to-right.
+        boxes.sort_by_key(|b| b.1 + b.3 / 2);
+        let mut line_groups: Vec<Vec<(u32, u32, u32, u32)>> = Vec::new();
+        for b in boxes {
+            let cy = (b.1 + b.3 / 2) as f32;
+            let mut placed = false;
+            for line in &mut line_groups {
+                let ref_b = line[0];
+                let ref_cy = (ref_b.1 + ref_b.3 / 2) as f32;
+                let tol = 0.55 * (b.3.min(ref_b.3) as f32).max(12.0);
+                if (cy - ref_cy).abs() <= tol {
+                    line.push(b);
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                line_groups.push(vec![b]);
+            }
+        }
+        let mut ordered_boxes = Vec::new();
+        for mut line in line_groups {
+            line.sort_by_key(|b| b.0);
+            ordered_boxes.extend(line);
+        }
         let mut lines = Vec::new();
-        for (bx, by, bw, bh) in boxes.into_iter().take(64) {
+        for (bx, by, bw, bh) in ordered_boxes.into_iter().take(64) {
             let crop = scaled.crop_imm(bx, by, bw, bh);
             let rec_h = 48u32;
             let rec_w = ((bw as f32 / bh.max(1) as f32) * rec_h as f32)

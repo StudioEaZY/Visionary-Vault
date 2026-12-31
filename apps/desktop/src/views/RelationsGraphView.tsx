@@ -22,6 +22,7 @@ import {
   PraxisTextInput,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
+import { useI18n } from '../i18n/i18nStore';
 import { useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
 import {
@@ -182,6 +183,7 @@ export const RelationsGraphView: React.FC = () => {
   const selectedIds = useVaultStore((s) => s.selectedIds);
   const cardsByIndex = useVaultStore((s) => s.cardsByIndex);
   const addRelation = useVaultStore((s) => s.addRelation);
+  const { t } = useI18n();
   const removeRelation = useVaultStore((s) => s.removeRelation);
   const openLightbox = useVaultStore((s) => s.openLightbox);
   const selectEntry = useVaultStore((s) => s.selectEntry);
@@ -228,6 +230,7 @@ export const RelationsGraphView: React.FC = () => {
   const camRef = useRef({ x: 0, y: 0, k: 1 });
   const animStartRef = useRef<number>(performance.now());
   const alphaRef = useRef(1.0);
+  const wakeLoopRef = useRef<() => void>(() => {});
   const hoveredKeyRef = useRef<string | null>(null);
   const selectedKeyRef = useRef<string | null>(null);
   const dragRef = useRef<{
@@ -354,7 +357,7 @@ export const RelationsGraphView: React.FC = () => {
     return { nodes: filtered, edges };
   }, [mode, neighborhood, overview, degreeFilter, search, cardMap]);
 
-  // Seed simulation nodes with golden-angle spiral + hub-first birth order for chronological pop-in animation
+  // Seed simulation nodes partitioned into connected components so clusters separate cleanly.
   useEffect(() => {
     const existing = nodeMapRef.current;
     const sorted = [...activeGraph.nodes].sort((a, b) => {
@@ -362,6 +365,34 @@ export const RelationsGraphView: React.FC = () => {
       if (a.kind !== 'entry' && b.kind === 'entry') return 1;
       return b.degree - a.degree;
     });
+    const adj = new Map<string, string[]>();
+    for (const n of sorted) adj.set(n.key, []);
+    for (const e of activeGraph.edges) {
+      adj.get(e.subject)?.push(e.object);
+      adj.get(e.object)?.push(e.subject);
+    }
+    const compOf = new Map<string, number>();
+    const compSizes: number[] = [];
+    for (const n of sorted) {
+      if (compOf.has(n.key)) continue;
+      const cid = compSizes.length;
+      const queue = [n.key];
+      compOf.set(n.key, cid);
+      let count = 0;
+      while (queue.length > 0) {
+        const cur = queue.pop()!;
+        count += 1;
+        for (const nb of adj.get(cur) ?? []) {
+          if (!compOf.has(nb)) {
+            compOf.set(nb, cid);
+            queue.push(nb);
+          }
+        }
+      }
+      compSizes.push(count);
+    }
+    const multiCount = Math.max(1, compSizes.filter((c) => c > 1).length);
+    const compIndex = new Map<number, number>();
     const nextNodes: SimNode[] = sorted.map((n, idx) => {
       const prev = existing.get(n.key);
       const radius = n.kind === 'entry' ? Math.min(20, 10 + Math.sqrt(n.degree) * 2.2) : 8;
@@ -375,8 +406,25 @@ export const RelationsGraphView: React.FC = () => {
           birth: Math.min(0.95, idx / Math.max(1, sorted.length)),
         };
       }
-      const angle = idx * 2.3999632;
-      const dist = 36 + Math.sqrt(idx + 1) * 34;
+      const cid = compOf.get(n.key) ?? 0;
+      const csize = compSizes[cid] ?? 1;
+      const localIdx = compIndex.get(cid) ?? 0;
+      compIndex.set(cid, localIdx + 1);
+      let anchorX = 0;
+      let anchorY = 0;
+      if (csize === 1) {
+        const oa = idx * 2.3999632;
+        const od = 260 + Math.sqrt(idx + 1) * 42;
+        anchorX = Math.cos(oa) * od;
+        anchorY = Math.sin(oa) * od;
+      } else if (multiCount > 1) {
+        const ca = (cid / multiCount) * Math.PI * 2;
+        const cd = Math.min(340, 110 + multiCount * 28);
+        anchorX = Math.cos(ca) * cd;
+        anchorY = Math.sin(ca) * cd;
+      }
+      const angle = localIdx * 2.3999632;
+      const dist = csize === 1 ? 0 : 28 + Math.sqrt(localIdx + 1) * 28;
       return {
         key: n.key,
         kind: n.kind,
@@ -386,8 +434,8 @@ export const RelationsGraphView: React.FC = () => {
         thumbKey: n.thumb_key,
         color: n.color ?? KIND_COLOR[n.kind] ?? '#94a3b8',
         degree: n.degree,
-        x: Math.cos(angle) * dist,
-        y: Math.sin(angle) * dist,
+        x: anchorX + Math.cos(angle) * dist,
+        y: anchorY + Math.sin(angle) * dist,
         vx: 0,
         vy: 0,
         r: radius,
@@ -416,6 +464,10 @@ export const RelationsGraphView: React.FC = () => {
 
   const edgesRef = useRef(activeGraph.edges);
   edgesRef.current = activeGraph.edges;
+  useEffect(() => {
+    alphaRef.current = Math.max(alphaRef.current, 0.8);
+    wakeLoopRef.current();
+  }, [activeGraph.nodes, activeGraph.edges]);
 
   // 60 FPS Canvas 2D force simulation + render loop
   useEffect(() => {
@@ -451,7 +503,7 @@ export const RelationsGraphView: React.FC = () => {
       // Stabilized degree-normalized force-directed physics while alpha > 0.015.
       // Prevents high-degree tag hubs from overshooting to Infinity/NaN and crashing WebView2 GPU.
       if (alpha > 0.015 && nodes.length > 0) {
-        const repulsion = 3400;
+        const repulsion = 5200;
         const maxSpeed = 28;
         const maxCoord = 4000;
         for (let i = 0; i < nodes.length; i++) {
@@ -690,6 +742,7 @@ export const RelationsGraphView: React.FC = () => {
         rafId = requestAnimationFrame(step);
       }
     };
+    wakeLoopRef.current = wakeLoop;
     const onResize = () => {
       resize();
       wakeLoop();
@@ -702,6 +755,7 @@ export const RelationsGraphView: React.FC = () => {
 
     wakeLoop();
     return () => {
+      wakeLoopRef.current = () => {};
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
       canvas.removeEventListener('pointerdown', wakeLoop);
@@ -848,8 +902,46 @@ export const RelationsGraphView: React.FC = () => {
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    camRef.current.k = Math.max(0.25, Math.min(3.5, camRef.current.k * factor));
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const cam = camRef.current;
+    const factor = e.deltaY < 0 ? 1.14 : 0.88;
+    const nextK = Math.max(0.2, Math.min(4.0, cam.k * factor));
+    if (rect) {
+      const mx = e.clientX - (rect.left + rect.width / 2);
+      const my = e.clientY - (rect.top + rect.height / 2);
+      const wx = (mx - cam.x) / cam.k;
+      const wy = (my - cam.y) / cam.k;
+      cam.k = nextK;
+      cam.x = mx - wx * nextK;
+      cam.y = my - wy * nextK;
+    } else {
+      cam.k = nextK;
+    }
+    wakeLoopRef.current();
+  };
+
+  const fitGraphToView = () => {
+    const nodes = simNodesRef.current;
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect || nodes.length === 0) {
+      camRef.current = { x: 0, y: 0, k: 1 };
+      wakeLoopRef.current();
+      return;
+    }
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const n of nodes) {
+      minX = Math.min(minX, n.x - n.r);
+      maxX = Math.max(maxX, n.x + n.r);
+      minY = Math.min(minY, n.y - n.r);
+      maxY = Math.max(maxY, n.y + n.r);
+    }
+    const spanX = Math.max(120, maxX - minX);
+    const spanY = Math.max(120, maxY - minY);
+    const k = Math.max(0.25, Math.min(2.0, Math.min((rect.width - 80) / spanX, (rect.height - 80) / spanY)));
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    camRef.current = { x: -cx * k, y: -cy * k, k };
+    wakeLoopRef.current();
   };
 
   const handleAutoPort = async () => {
@@ -893,15 +985,15 @@ export const RelationsGraphView: React.FC = () => {
         <div {...stylex.props(sharedStyles.rowCompact)}>
           <GitFork size={15} />
           <PraxisHeading level={3}>
-            Relations Graph
+            {t('views.graph.title')}
           </PraxisHeading>
           <PraxisSegmented<GraphMode>
-            ariaLabel="Graph mode"
+            ariaLabel={t('views.graph.title')}
             value={mode}
             onChange={setMode}
             options={[
-              { value: 'overview', label: 'Vault' },
-              { value: 'focus', label: 'Focus' },
+              { value: 'overview', label: t('views.graph.vault') },
+              { value: 'focus', label: t('views.graph.focus') },
             ]}
           />
           <PraxisBadge label={`${activeGraph.nodes.length} nodes`} variant="neutral" />
@@ -918,10 +1010,15 @@ export const RelationsGraphView: React.FC = () => {
         </div>
         <div {...stylex.props(sharedStyles.rowCompact)}>
           <PraxisButton
-            label={connectMode ? 'Connecting...' : 'Wire Drag'}
+            label={connectMode ? 'Connecting...' : t('views.graph.wireDrag')}
             variant={connectMode ? 'primary' : 'ghost'}
             icon={<Link2 size={12} />}
             onClick={() => setConnectMode((v) => !v)}
+          />
+          <PraxisButton
+            label={t('common.fit')}
+            variant="ghost"
+            onClick={fitGraphToView}
           />
           <PraxisIconButton
             size="sm"
@@ -931,6 +1028,7 @@ export const RelationsGraphView: React.FC = () => {
             onClick={() => {
               animStartRef.current = performance.now();
               alphaRef.current = 0.85;
+              wakeLoopRef.current();
             }}
           />
           <PraxisIconButton
@@ -941,6 +1039,7 @@ export const RelationsGraphView: React.FC = () => {
             onClick={() => {
               camRef.current = { x: 0, y: 0, k: 1 };
               alphaRef.current = 0.7;
+              wakeLoopRef.current();
             }}
           />
           <PraxisIconButton
@@ -1032,36 +1131,42 @@ export const RelationsGraphView: React.FC = () => {
           />
           {loading && (
             <div style={{ position: 'absolute', top: 10, right: 12 }}>
-              <PraxisBadge label="Syncing..." variant="info" />
+              <PraxisBadge label={t('views.graph.syncing')} variant="info" />
             </div>
           )}
           <div {...stylex.props(styles.hintBar)}>
             Drag node to move · Wheel zoom · Drag canvas to pan · Alt+Drag (or Wire Drag) to connect · Double-click file to open Lightbox
           </div>
-          {hoveredInfo && (
-            <div
-              {...stylex.props(styles.hoverCard)}
-              style={{ left: hoveredInfo.sx, top: hoveredInfo.sy }}
-            >
-              <span
-                style={{
-                  width: 9,
-                  height: 9,
-                  borderRadius: 99,
-                  backgroundColor: hoveredInfo.node.color,
-                  flexShrink: 0,
-                }}
-              />
-              <div style={{ minWidth: 0 }}>
-                <PraxisText size="xs" weight="semibold" maxLines={1}>
-                  {hoveredInfo.node.label}
-                </PraxisText>
-                <PraxisText size="xs" color="secondary">
-                  {hoveredInfo.node.kind} · {hoveredInfo.node.degree} link(s)
-                </PraxisText>
+          {hoveredInfo && (() => {
+            const w = wrapRef.current?.clientWidth ?? 800;
+            const h = wrapRef.current?.clientHeight ?? 600;
+            const left = Math.max(10, Math.min(w - 230, hoveredInfo.sx + 12));
+            const top = Math.max(10, Math.min(h - 72, hoveredInfo.sy + 12));
+            return (
+              <div
+                {...stylex.props(styles.hoverCard)}
+                style={{ left, top }}
+              >
+                <span
+                  style={{
+                    width: 9,
+                    height: 9,
+                    borderRadius: 99,
+                    backgroundColor: hoveredInfo.node.color,
+                    flexShrink: 0,
+                  }}
+                />
+                <div style={{ minWidth: 0 }}>
+                  <PraxisText size="xs" weight="semibold" maxLines={1}>
+                    {hoveredInfo.node.label}
+                  </PraxisText>
+                  <PraxisText size="xs" color="secondary">
+                    {hoveredInfo.node.kind} · {hoveredInfo.node.degree} link(s)
+                  </PraxisText>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
 
         {drawerOpen && (
@@ -1069,7 +1174,7 @@ export const RelationsGraphView: React.FC = () => {
             <PraxisSurface variant="inset" padding="sm" noise={false}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <PraxisText size="xs" weight="semibold">
-                  Wire Predicate
+                  {t('views.graph.wirePredicate')}
                 </PraxisText>
                 <PraxisSelect
                   size="sm"

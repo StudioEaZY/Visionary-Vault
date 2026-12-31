@@ -18,6 +18,7 @@ import {
   Weight,
 } from 'lucide-react';
 import { Popover, PraxisButton, PraxisSegmented, PraxisTextInput } from '@praxis/core';
+import { useI18n } from '../i18n/i18nStore';
 import { StudioDialog } from './StudioDialog';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import {
@@ -142,6 +143,7 @@ const styles = stylex.create({
 });
 
 export const FilterBar: React.FC = () => {
+  const { t } = useI18n();
   const filters = useVaultStore((s) => s.filters);
   const facets = useVaultStore((s) => s.facets);
   const tags = useVaultStore((s) => s.tags);
@@ -220,7 +222,7 @@ export const FilterBar: React.FC = () => {
             ) : (
               <Palette size={12} />
             )}
-            <span>Color</span>
+            <span>{t('filters.color')}</span>
             <ChevronDown size={11} />
           </button>
         </Popover>
@@ -248,7 +250,7 @@ export const FilterBar: React.FC = () => {
             {...stylex.props(styles.pill, tagCount > 0 && styles.pillActive)}
           >
             <Tag size={12} />
-            <span>Tags</span>
+            <span>{t('filters.tags')}</span>
             {tagCount > 0 && <span {...stylex.props(styles.countPill)}>{tagCount}</span>}
             <ChevronDown size={11} />
           </button>
@@ -276,7 +278,7 @@ export const FilterBar: React.FC = () => {
             {...stylex.props(styles.pill, folderCount > 0 && styles.pillActive)}
           >
             <Folder size={12} />
-            <span>Folders</span>
+            <span>{t('filters.folders')}</span>
             {folderCount > 0 && <span {...stylex.props(styles.countPill)}>{folderCount}</span>}
             <ChevronDown size={11} />
           </button>
@@ -304,7 +306,7 @@ export const FilterBar: React.FC = () => {
             {...stylex.props(styles.pill, typeCount > 0 && styles.pillActive)}
           >
             <FileType size={12} />
-            <span>Type</span>
+            <span>{t('filters.typeShort')}</span>
             {typeCount > 0 && <span {...stylex.props(styles.countPill)}>{typeCount}</span>}
             <ChevronDown size={11} />
           </button>
@@ -331,7 +333,7 @@ export const FilterBar: React.FC = () => {
             {...stylex.props(styles.pill, hasDims && styles.pillActive)}
           >
             <Maximize2 size={12} />
-            <span>Dimensions</span>
+            <span>{t('filters.dimensions')}</span>
             <ChevronDown size={11} />
           </button>
         </Popover>
@@ -357,7 +359,7 @@ export const FilterBar: React.FC = () => {
             {...stylex.props(styles.pill, hasSize && styles.pillActive)}
           >
             <Weight size={12} />
-            <span>Size</span>
+            <span>{t('filters.sizeShort')}</span>
             <ChevronDown size={11} />
           </button>
         </Popover>
@@ -383,7 +385,7 @@ export const FilterBar: React.FC = () => {
             {...stylex.props(styles.pill, contentCount > 0 && styles.pillActive)}
           >
             <ToggleLeft size={12} />
-            <span>Content</span>
+            <span>{t('filters.content')}</span>
             {contentCount > 0 && <span {...stylex.props(styles.countPill)}>{contentCount}</span>}
             <ChevronDown size={11} />
           </button>
@@ -434,7 +436,7 @@ export const FilterBar: React.FC = () => {
               {...stylex.props(styles.pill, fieldCount > 0 && styles.pillActive)}
             >
               <ListPlus size={12} />
-              <span>Fields</span>
+              <span>{t('filters.fields')}</span>
               {fieldCount > 0 && <span {...stylex.props(styles.countPill)}>{fieldCount}</span>}
               <ChevronDown size={11} />
             </button>
@@ -448,10 +450,10 @@ export const FilterBar: React.FC = () => {
           value={filters.shape}
           onChange={(shape) => void updateFilters({ shape })}
           options={[
-            { value: 'any', label: 'All' },
-            { value: 'horizontal', label: 'Wide', icon: <RectangleHorizontal size={12} /> },
-            { value: 'vertical', label: 'Tall', icon: <RectangleVertical size={12} /> },
-            { value: 'square', label: 'Square', icon: <Square size={11} /> },
+            { value: 'any', label: t('common.all') },
+            { value: 'horizontal', label: t('filters.shape.wide'), icon: <RectangleHorizontal size={12} /> },
+            { value: 'vertical', label: t('filters.shape.tall'), icon: <RectangleVertical size={12} /> },
+            { value: 'square', label: t('filters.shape.square'), icon: <Square size={11} /> },
           ]}
         />
 
@@ -465,7 +467,7 @@ export const FilterBar: React.FC = () => {
           {...stylex.props(styles.pill)}
         >
           <BookmarkPlus size={12} />
-          <span>Save</span>
+          <span>{t('filters.saveSmart')}</span>
         </button>
 
         <button
@@ -475,7 +477,7 @@ export const FilterBar: React.FC = () => {
           {...stylex.props(styles.pill)}
         >
           <SlidersHorizontal size={12} />
-          <span>Modal</span>
+          <span>{t('filters.modal')}</span>
         </button>
 
         {saveOpen && (
@@ -484,14 +486,14 @@ export const FilterBar: React.FC = () => {
             onOpenChange={(open) => {
               if (!open) setSaveOpen(false);
             }}
-            title="Save Smart Folder"
-            subtitle="Re-run this search and filter set with one click from the sidebar."
+            title={t('filters.saveSmartTitle')}
+            subtitle={t('filters.saveSmartSubtitle')}
             width="min(400px, 92vw)"
             footer={
               <>
-                <PraxisButton label="Cancel" variant="ghost" onClick={() => setSaveOpen(false)} />
+                <PraxisButton label={t('common.cancel')} variant="ghost" onClick={() => setSaveOpen(false)} />
                 <PraxisButton
-                  label="Save Smart Folder"
+                  label={t('filters.saveSmartTitle')}
                   variant="primary"
                   isDisabled={!smartName.trim()}
                   onClick={() => {
@@ -505,7 +507,7 @@ export const FilterBar: React.FC = () => {
             }
           >
             <PraxisTextInput
-              placeholder="e.g. Dark UI References"
+              placeholder={t('filters.saveSmartPlaceholder')}
               value={smartName}
               onChange={setSmartName}
               onEnter={() => {
@@ -527,7 +529,7 @@ export const FilterBar: React.FC = () => {
             {...stylex.props(styles.clearBtn)}
           >
             <RotateCcw size={11} />
-            <span>Clear All</span>
+            <span>{t('common.clearAll')}</span>
           </button>
         )}
       </div>

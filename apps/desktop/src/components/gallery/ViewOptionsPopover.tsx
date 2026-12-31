@@ -26,6 +26,7 @@ import {
   PraxisText,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
+import { useI18n } from '../../i18n/i18nStore';
 import {
   isPanelCollapsed,
   togglePanelDeepCollapse,
@@ -110,6 +111,7 @@ const DISPLAY_MODES: Array<{
 ];
 
 export const ViewOptionsPopover: React.FC = () => {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [moreSortOpen, setMoreSortOpen] = useState(false);
   const [moreGroupOpen, setMoreGroupOpen] = useState(false);
@@ -131,18 +133,18 @@ export const ViewOptionsPopover: React.FC = () => {
   const rightOpen = !isPanelCollapsed('vvault-inspector');
 
   const sortPrimary: Array<{ value: SortField; label: string }> = [
-    { value: 'title', label: 'Name' },
-    { value: 'modified_at', label: 'Modified' },
-    { value: 'created_at', label: 'Created' },
-    { value: 'size_bytes', label: 'Size' },
-    { value: 'random', label: 'Random' },
+    { value: 'title', label: t('view.sort.name') },
+    { value: 'modified_at', label: t('view.sort.modified') },
+    { value: 'created_at', label: t('view.sort.created') },
+    { value: 'size_bytes', label: t('view.sort.size') },
+    { value: 'random', label: t('view.sort.random') },
   ];
 
   return (
     <Popover
       isOpen={open}
       onOpenChange={setOpen}
-      label="View options"
+      label={t('view.options')}
       placement="below"
       alignment="end"
       padding={3}
@@ -152,11 +154,11 @@ export const ViewOptionsPopover: React.FC = () => {
             <div {...stylex.props(styles.sectionHead)}>
               <LayoutGrid size={12} />
               <PraxisText size="xs" weight="semibold" color="muted">
-                Display
+                {t('view.display')}
               </PraxisText>
             </div>
             <PraxisSurface variant="inset" padding="none" noise={false}>
-              <div {...stylex.props(styles.insetPad)} role="menu" aria-label="Display mode">
+              <div {...stylex.props(styles.insetPad)} role="menu" aria-label={t('view.display')}>
                 {DISPLAY_MODES.map((m) => (
                   <PraxisDropdownMenuRadioItem
                     key={m.value}
@@ -166,7 +168,7 @@ export const ViewOptionsPopover: React.FC = () => {
                     label={
                       <span {...stylex.props(styles.inlineLabel)}>
                         {m.icon}
-                        <span>{m.label}</span>
+                        <span>{t(`view.display.${m.value}` as 'view.display.grid')}</span>
                       </span>
                     }
                   />
@@ -179,7 +181,7 @@ export const ViewOptionsPopover: React.FC = () => {
             <div {...stylex.props(styles.sectionHead)}>
               <ArrowDownUp size={12} />
               <PraxisText size="xs" weight="semibold" color="muted">
-                Sort By
+                {t('view.sortBy')}
               </PraxisText>
             </div>
             <PraxisSurface variant="inset" padding="none" noise={false}>
@@ -202,12 +204,12 @@ export const ViewOptionsPopover: React.FC = () => {
                 {moreSortOpen && (
                   <div {...stylex.props(styles.sortGrid)}>
                     <PraxisButton
-                      label="Type"
+                      label={t('view.sort.type')}
                       variant={sortField === 'ext' ? 'secondary' : 'ghost'}
                       onClick={() => void setSort('ext', sortOrder)}
                     />
                     <PraxisButton
-                      label="Width"
+                      label={t('view.sort.width')}
                       variant={sortField === 'width' ? 'secondary' : 'ghost'}
                       onClick={() => void setSort('width', sortOrder)}
                     />
@@ -235,13 +237,13 @@ export const ViewOptionsPopover: React.FC = () => {
             <div {...stylex.props(styles.sectionHead)}>
               <FolderTree size={12} />
               <PraxisText size="xs" weight="semibold" color="muted">
-                Group By
+                {t('view.groupBy')}
               </PraxisText>
             </div>
             <PraxisSurface variant="inset" padding="none" noise={false}>
               <div {...stylex.props(styles.insetPad)}>
                 <PraxisSegmented<GroupByMode>
-                  ariaLabel="Primary group by"
+                  ariaLabel={t('view.groupBy')}
                   value={
                     (['none', 'folder', 'fileType', 'dateModified'].includes(groupBy)
                       ? groupBy
@@ -249,10 +251,10 @@ export const ViewOptionsPopover: React.FC = () => {
                   }
                   onChange={setGroupBy}
                   options={[
-                    { value: 'none', label: 'None' },
-                    { value: 'folder', label: 'Folder' },
-                    { value: 'fileType', label: 'Type' },
-                    { value: 'dateModified', label: 'Mod' },
+                    { value: 'none', label: t('common.none') },
+                    { value: 'folder', label: t('filters.folders') },
+                    { value: 'fileType', label: t('filters.typeShort') },
+                    { value: 'dateModified', label: t('view.sort.modified') },
                   ]}
                 />
                 <PraxisButton
@@ -286,7 +288,7 @@ export const ViewOptionsPopover: React.FC = () => {
             <div {...stylex.props(styles.sectionHead)}>
               <Check size={12} />
               <PraxisText size="xs" weight="semibold" color="muted">
-                Show
+                {t('view.show')}
               </PraxisText>
             </div>
             <PraxisSurface variant="inset" padding="none" noise={false}>
@@ -294,14 +296,14 @@ export const ViewOptionsPopover: React.FC = () => {
                 <div {...stylex.props(styles.switchRow)}>
                   <span {...stylex.props(styles.inlineLabel)}>
                     <Eye size={13} />
-                    <PraxisText size="xs">Name</PraxisText>
+                    <PraxisText size="xs">{t('view.showName')}</PraxisText>
                   </span>
                   <PraxisSwitch label="" checked={showName} onChange={setShowName} />
                 </div>
 
                 <div style={{ padding: '4px 6px', display: 'flex', flexDirection: 'column', gap: 5 }}>
                   <PraxisText size="xs" color="secondary">
-                    Extension
+                    {t('view.showExtension')}
                   </PraxisText>
                   <PraxisSegmented<ExtensionDisplayMode>
                     ariaLabel="Extension label display"
@@ -319,7 +321,7 @@ export const ViewOptionsPopover: React.FC = () => {
                 <div {...stylex.props(styles.switchRow)}>
                   <span {...stylex.props(styles.inlineLabel)}>
                     <PanelLeft size={13} />
-                    <PraxisText size="xs">Left Sidebar</PraxisText>
+                    <PraxisText size="xs">{t('view.leftSidebar')}</PraxisText>
                   </span>
                   <PraxisSwitch
                     label=""
@@ -334,7 +336,7 @@ export const ViewOptionsPopover: React.FC = () => {
                 <div {...stylex.props(styles.switchRow)}>
                   <span {...stylex.props(styles.inlineLabel)}>
                     <PanelRight size={13} />
-                    <PraxisText size="xs">Right Sidebar</PraxisText>
+                    <PraxisText size="xs">{t('view.rightSidebar')}</PraxisText>
                   </span>
                   <PraxisSwitch
                     label=""
@@ -355,7 +357,7 @@ export const ViewOptionsPopover: React.FC = () => {
         size="sm"
         variant="ghost"
         icon={<LayoutGrid size={14} />}
-        ariaLabel="View options"
+        ariaLabel={t('view.options')}
       />
     </Popover>
   );

@@ -107,6 +107,15 @@ pub fn handle_settings_action(db: &mut Option<VaultDb>, action: SettingsAction) 
                     None,
                 ));
             }
+            if clean_key == crate::labs::LABS_CONFIG_KEY {
+                let saved = crate::labs::save_labs_config_value(&value)?;
+                return Ok((
+                    json!({ "key": clean_key, "value": saved, "scope": "user" }),
+                    StateDelta::default(),
+                    vec![],
+                    None,
+                ));
+            }
             if clean_key.starts_with("brain_tuning") && !cfg!(feature = "nightly") {
                 return Err(CoreError::Validation(
                     "search tuning is only available in Visionary Vault Dev nightly builds".into(),

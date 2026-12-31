@@ -669,6 +669,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                             primary_folder_id: r.get(12)?,
                             duplicate_count: 0,
                             matched_timestamp_ms: None,
+                            match_confidence: None,
                         },
                         r.get::<_, String>(13)?,
                         r.get::<_, String>(14)?,
@@ -709,11 +710,11 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 |r| r.get(0),
             )?;
 
-            // Auto/Fuzzy/Semantic routing: check whether local RaBitQ embeddings exist.
+            // Auto/Fuzzy/Semantic routing: check whether active local RaBitQ embeddings exist.
             let semantic_available: bool = vault
                 .reader
                 .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM entry_embeddings LIMIT 1)",
+                    "SELECT EXISTS(SELECT 1 FROM entry_embeddings emb JOIN entries e ON e.id = emb.entry_id WHERE e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing' LIMIT 1)",
                     [],
                     |r| r.get::<_, i64>(0),
                 )
@@ -913,25 +914,52 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                             fused.truncate(keep);
                         }
                         let h_total = fused.len() as i64;
-                        let start = (offset as usize).min(fused.len());
-                        let end = (start + capped_limit as usize).min(fused.len());
-                        let slice: Vec<i64> = fused[start..end].iter().map(|x| x.0).collect();
-                        let mut h_cards = fetch_cards_ordered(&vault.reader, &slice)?;
+                        let mut combined_ids: Vec<i64> = fused.iter().map(|x| x.0).collect();
+                        let mut extra_set: std::collections::HashSet<i64> =
+                            std::collections::HashSet::new();
+                        let mut low_conf_count = 0usize;
+                        let mut expanded_concepts: Vec<String> = Vec::new();
+                        if req_mode != "exact" && h_total < CONCEPTUAL_FALLBACK_THRESHOLD as i64 {
+                            let existing_ids: std::collections::HashSet<i64> =
+                                combined_ids.iter().copied().collect();
+                            let (extra_ids, terms) = run_conceptual_fallback(
+                                &vault.reader,
+                                raw_text,
+                                &existing_ids,
+                                allowed_ids.as_ref(),
+                                24,
+                            );
+                            if !extra_ids.is_empty() {
+                                low_conf_count = extra_ids.len();
+                                expanded_concepts = terms;
+                                extra_set.extend(extra_ids.iter().copied());
+                                combined_ids.extend(extra_ids);
+                            }
+                        }
+                        let start = (offset as usize).min(combined_ids.len());
+                        let end = (start + capped_limit as usize).min(combined_ids.len());
+                        let mut h_cards =
+                            fetch_cards_ordered(&vault.reader, &combined_ids[start..end])?;
                         for card in &mut h_cards {
                             if let Some(&ts_ms) = matched_ts_by_entry.get(&card.id) {
                                 card.matched_timestamp_ms = Some(ts_ms);
+                            }
+                            if extra_set.contains(&card.id) {
+                                card.match_confidence = Some("low".to_string());
                             }
                         }
                         attach_top_colors(&vault.reader, &mut h_cards)?;
                         attach_duplicate_counts(&vault.reader, &mut h_cards)?;
                         return Ok(json!({
-                            "total_count": h_total,
+                            "total_count": combined_ids.len() as i64,
                             "query_seq": query_seq,
                             "offset": offset,
                             "limit": capped_limit,
                             "window": h_cards,
                             "route_profile": route.profile,
                             "semantic_fused": true,
+                            "low_confidence_count": low_conf_count,
+                            "expanded_concepts": expanded_concepts,
                         }));
                     }
                 }
@@ -1000,20 +1028,49 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                         fused.truncate(keep);
                     }
                     let b_total = fused.len() as i64;
-                    let start = (offset as usize).min(fused.len());
-                    let end = (start + capped_limit as usize).min(fused.len());
-                    let slice: Vec<i64> = fused[start..end].iter().map(|x| x.0).collect();
-                    let mut b_cards = fetch_cards_ordered(&vault.reader, &slice)?;
+                    let mut combined_ids: Vec<i64> = fused.iter().map(|x| x.0).collect();
+                    let mut extra_set: std::collections::HashSet<i64> =
+                        std::collections::HashSet::new();
+                    let mut low_conf_count = 0usize;
+                    let mut expanded_concepts: Vec<String> = Vec::new();
+                    if req_mode != "exact" && b_total < CONCEPTUAL_FALLBACK_THRESHOLD as i64 {
+                        let existing_ids: std::collections::HashSet<i64> =
+                            combined_ids.iter().copied().collect();
+                        let (extra_ids, terms) = run_conceptual_fallback(
+                            &vault.reader,
+                            raw_text,
+                            &existing_ids,
+                            allowed_ids.as_ref(),
+                            24,
+                        );
+                        if !extra_ids.is_empty() {
+                            low_conf_count = extra_ids.len();
+                            expanded_concepts = terms;
+                            extra_set.extend(extra_ids.iter().copied());
+                            combined_ids.extend(extra_ids);
+                        }
+                    }
+                    let start = (offset as usize).min(combined_ids.len());
+                    let end = (start + capped_limit as usize).min(combined_ids.len());
+                    let mut b_cards =
+                        fetch_cards_ordered(&vault.reader, &combined_ids[start..end])?;
+                    for card in &mut b_cards {
+                        if extra_set.contains(&card.id) {
+                            card.match_confidence = Some("low".to_string());
+                        }
+                    }
                     attach_top_colors(&vault.reader, &mut b_cards)?;
                     attach_duplicate_counts(&vault.reader, &mut b_cards)?;
                     return Ok(json!({
-                        "total_count": b_total,
+                        "total_count": combined_ids.len() as i64,
                         "query_seq": query_seq,
                         "offset": offset,
                         "limit": capped_limit,
                         "window": b_cards,
                         "route_profile": route.profile,
                         "auto_blended": true,
+                        "low_confidence_count": low_conf_count,
+                        "expanded_concepts": expanded_concepts,
                     }));
                 }
             }
@@ -1036,20 +1093,87 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 }
                 if !fuzzy_ids.is_empty() {
                     let f_total = fuzzy_ids.len() as i64;
-                    let start = (offset as usize).min(fuzzy_ids.len());
-                    let end = (start + capped_limit as usize).min(fuzzy_ids.len());
-                    let slice = &fuzzy_ids[start..end];
-                    let mut f_cards = fetch_cards_ordered(&vault.reader, slice)?;
+                    let mut combined_ids = fuzzy_ids;
+                    let mut extra_set: std::collections::HashSet<i64> =
+                        std::collections::HashSet::new();
+                    let mut low_conf_count = 0usize;
+                    let mut expanded_concepts: Vec<String> = Vec::new();
+                    if f_total < CONCEPTUAL_FALLBACK_THRESHOLD as i64 {
+                        let existing_ids: std::collections::HashSet<i64> =
+                            combined_ids.iter().copied().collect();
+                        let (extra_ids, terms) = run_conceptual_fallback(
+                            &vault.reader,
+                            raw_text,
+                            &existing_ids,
+                            allowed_ids.as_ref(),
+                            24,
+                        );
+                        if !extra_ids.is_empty() {
+                            low_conf_count = extra_ids.len();
+                            expanded_concepts = terms;
+                            extra_set.extend(extra_ids.iter().copied());
+                            combined_ids.extend(extra_ids);
+                        }
+                    }
+                    let start = (offset as usize).min(combined_ids.len());
+                    let end = (start + capped_limit as usize).min(combined_ids.len());
+                    let mut f_cards =
+                        fetch_cards_ordered(&vault.reader, &combined_ids[start..end])?;
+                    for card in &mut f_cards {
+                        if extra_set.contains(&card.id) {
+                            card.match_confidence = Some("low".to_string());
+                        }
+                    }
                     attach_top_colors(&vault.reader, &mut f_cards)?;
                     attach_duplicate_counts(&vault.reader, &mut f_cards)?;
                     return Ok(json!({
-                        "total_count": f_total,
+                        "total_count": combined_ids.len() as i64,
                         "query_seq": query_seq,
                         "offset": offset,
                         "limit": capped_limit,
                         "window": f_cards,
                         "route_profile": route.profile,
                         "fuzzy_rescued": true,
+                        "low_confidence_count": low_conf_count,
+                        "expanded_concepts": expanded_concepts,
+                    }));
+                }
+            }
+
+            // Zero-hit last-resort conceptual fallback (e.g. searching "angel" when assets are tagged "humanoid"/"wings").
+            if total_count == 0
+                && !raw_text.is_empty()
+                && req_mode != "exact"
+                && group_expr.is_none()
+            {
+                let allowed_ids = load_allowed_ids();
+                let (extra_ids, terms) = run_conceptual_fallback(
+                    &vault.reader,
+                    raw_text,
+                    &std::collections::HashSet::new(),
+                    allowed_ids.as_ref(),
+                    24,
+                );
+                if !extra_ids.is_empty() {
+                    let e_total = extra_ids.len() as i64;
+                    let start = (offset as usize).min(extra_ids.len());
+                    let end = (start + capped_limit as usize).min(extra_ids.len());
+                    let mut e_cards = fetch_cards_ordered(&vault.reader, &extra_ids[start..end])?;
+                    for card in &mut e_cards {
+                        card.match_confidence = Some("low".to_string());
+                    }
+                    attach_top_colors(&vault.reader, &mut e_cards)?;
+                    attach_duplicate_counts(&vault.reader, &mut e_cards)?;
+                    return Ok(json!({
+                        "total_count": e_total,
+                        "query_seq": query_seq,
+                        "offset": offset,
+                        "limit": capped_limit,
+                        "window": e_cards,
+                        "route_profile": route.profile,
+                        "fuzzy_rescued": true,
+                        "low_confidence_count": extra_ids.len(),
+                        "expanded_concepts": terms,
                     }));
                 }
             }
@@ -1127,6 +1251,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                         primary_folder_id: r.get(12)?,
                         duplicate_count: 0,
                         matched_timestamp_ms: None,
+                        match_confidence: None,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1195,7 +1320,8 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                 "SELECT vh.entry_id, vh.pdq_hash, vh.tile_dhashes
                  FROM entry_visual_hashes vh
                  JOIN entries e ON e.id = vh.entry_id
-                 WHERE e.deletion_date IS NULL",
+                 WHERE e.deletion_date IS NULL
+                   AND COALESCE(e.link_status, 'ok') != 'missing'",
             )?;
             for row in stmt.query_map([], |r| {
                 Ok((
@@ -1459,7 +1585,11 @@ fn build_or_get_fuzzy_vocab(
 ) -> vvault_brain::FuzzyVocab {
     let vault_key = vault_dir.to_string_lossy().to_string();
     let e_cnt: i64 = conn
-        .query_row("SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap_or(0);
     let t_cnt: i64 = conn
         .query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0))
@@ -1650,12 +1780,6 @@ fn run_fuzzy_and_trigram_search(
                 expanded_terms.push(m.term);
             }
         }
-        for syn in vvault_brain::expand_synonyms(&lc) {
-            let s = syn.to_string();
-            if !expanded_terms.contains(&s) {
-                expanded_terms.push(s);
-            }
-        }
     }
 
     let mut color_ids: Vec<i64> = Vec::new();
@@ -1776,12 +1900,72 @@ fn fetch_cards_ordered(
                 primary_folder_id: r.get(12)?,
                 duplicate_count: 0,
                 matched_timestamp_ms: None,
+                match_confidence: None,
             })
         }) {
             out.push(card);
         }
     }
     Ok(out)
+}
+
+const CONCEPTUAL_FALLBACK_THRESHOLD: usize = 6;
+
+/// Zero-AI last-resort conceptual fallback across all FTS5-indexed sources
+/// (filename, path, tags, folders, notes, AI descriptions/keywords/visible_text, OCR, custom fields).
+/// Only called when primary search lanes return fewer than `CONCEPTUAL_FALLBACK_THRESHOLD` hits.
+fn run_conceptual_fallback(
+    conn: &rusqlite::Connection,
+    raw_query: &str,
+    existing_ids: &std::collections::HashSet<i64>,
+    allowed_ids: Option<&std::collections::HashSet<i64>>,
+    cap: usize,
+) -> (Vec<i64>, Vec<String>) {
+    let expansion = vvault_brain::expand_conceptual_terms(raw_query, 24);
+    if expansion.terms.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let fts_q = expansion
+        .terms
+        .iter()
+        .map(|t| format!("\"{}\"*", t.replace('"', "")))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let fetch_lim = (cap * 3).max(60) as i64;
+    let mut ids = Vec::new();
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT e.id
+         FROM entries_fts fts
+         JOIN entries e ON e.id = fts.entry_id
+         WHERE entries_fts MATCH ?1
+           AND e.deletion_date IS NULL
+           AND COALESCE(e.link_status, 'ok') != 'missing'
+         ORDER BY bm25(entries_fts) ASC
+         LIMIT ?2",
+    ) {
+        if let Ok(rows) = stmt.query_map(rusqlite::params![fts_q, fetch_lim], |r| r.get::<_, i64>(0))
+        {
+            for id in rows.flatten() {
+                if existing_ids.contains(&id) {
+                    continue;
+                }
+                if let Some(allowed) = allowed_ids {
+                    if !allowed.contains(&id) {
+                        continue;
+                    }
+                }
+                ids.push(id);
+                if ids.len() >= cap {
+                    break;
+                }
+            }
+        }
+    }
+    if ids.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let preview_terms = expansion.terms.into_iter().take(6).collect();
+    (ids, preview_terms)
 }
 
 /// Two-stage RaBitQ vector search over `entry_embeddings`:
@@ -2193,6 +2377,68 @@ mod tests {
             .map(|v| v["id"].as_i64().unwrap())
             .collect();
         assert_eq!(ids, vec![ok_id]);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn conceptual_fallback_activates_on_zero_hits_and_marks_low_confidence() {
+        let dir = std::env::temp_dir().join(format!("vvault_concept_test_{}", uuid::Uuid::new_v4()));
+        let db = crate::VaultDb::create(&dir, "Concept Test").unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        db.writer
+            .execute(
+                "INSERT INTO roots (label, abs_path, created_at) VALUES ('R', ?1, ?2)",
+                rusqlite::params![dir.to_string_lossy().to_string(), now],
+            )
+            .unwrap();
+        let rid = db.writer.last_insert_rowid();
+        db.writer
+            .execute(
+                "INSERT INTO entries (root_id, rel_path, filename, ext, title, note, size_bytes, created_at, modified_at, indexed_at)
+                 VALUES (?1, 'fig.png', 'fig.png', 'png', 'Humanoid Figure Study', 'winged celestial warrior', 100, ?2, ?2, ?2)",
+                rusqlite::params![rid, now],
+            )
+            .unwrap();
+        let eid = db.writer.last_insert_rowid();
+        crate::db::refresh_entry_fts(&db.writer, eid).unwrap();
+
+        let params = crate::SearchWindowParams {
+            text: Some("angel".into()),
+            folder_id: None,
+            folder_ids: vec![],
+            include_subfolders: true,
+            tags: vec![],
+            file_types: vec![],
+            color_hex: None,
+            color_tolerance: None,
+            shape: None,
+            min_width: None,
+            max_width: None,
+            min_height: None,
+            max_height: None,
+            min_size_bytes: None,
+            max_size_bytes: None,
+            has_note: None,
+            has_links: None,
+            has_comments: None,
+            has_relations: None,
+            special_view: None,
+            sort_field: None,
+            sort_order: None,
+            sort_seed: None,
+            offset: 0,
+            limit: 50,
+            query_seq: 1,
+            group_by: None,
+            search_mode: Some("auto".into()),
+            skip_semantic: Some(true),
+            custom_fields: None,
+        };
+        let val = super::query_search(Some(&db), crate::messages::SearchQuery::Window(Box::new(params))).unwrap();
+        assert_eq!(val["low_confidence_count"].as_u64(), Some(1));
+        assert_eq!(val["window"][0]["id"].as_i64(), Some(eid));
+        assert_eq!(val["window"][0]["match_confidence"].as_str(), Some("low"));
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }

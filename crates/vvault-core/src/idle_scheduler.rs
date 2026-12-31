@@ -368,6 +368,8 @@ impl IdleHeavyScheduler {
                                 s.vault_dir = vault_str;
                                 s.heavy_dirty = heavy_dirty;
                                 s.enrichment_dirty = enrich_dirty;
+                                s.stage = None;
+                                s.tool = None;
                                 s.current_entry_id = None;
                                 s.current_label = None;
                             },
@@ -415,25 +417,7 @@ impl IdleHeavyScheduler {
                         continue;
                     }
                     let avail_ram = available_ram_mb();
-                    let light_ram_mb = 256u64;
-                    if avail_ram < light_ram_mb {
-                        cached_db = None;
-                        crate::brain_telemetry::update_idle(
-                            |s| {
-                                s.state = "waiting_ram".to_string();
-                                s.avail_ram_mb = avail_ram;
-                                s.ram_gate_mb = light_ram_mb;
-                            },
-                            true,
-                        );
-                        let (lock, cvar) = idle_wake();
-                        if let Ok(guard) = lock.lock() {
-                            if let Ok((g, _)) = cvar.wait_timeout(guard, Duration::from_secs(10)) {
-                                last_seq = *g;
-                            }
-                        }
-                        continue;
-                    }
+                    let avail_commit = available_commit_mb();
                     let Some(vault_dir) = active_vault_dir.read().ok().and_then(|g| g.clone())
                     else {
                         cached_db = None;
@@ -450,8 +434,11 @@ impl IdleHeavyScheduler {
                         continue;
                     };
                     let heavy_idle = if immediate { 1 } else { idle_delay_secs.max(4) };
-                    let heavy_ram_mb = min_free_ram_mb.max(512);
-                    let allow_heavy = idle_for >= heavy_idle && avail_ram >= heavy_ram_mb;
+                    let _heavy_ram_mb = min_free_ram_mb;
+                    // Never stall lightweight stages on Windows standby RAM (`waiting_ram` hell).
+                    // Gate only giant >24 MP decodes when both physical and commit headroom are exhausted.
+                    let allow_heavy =
+                        idle_for >= heavy_idle && (avail_ram >= 256 || avail_commit >= 512);
                     if cached_db.as_ref().map(|(p, _)| p) != Some(&vault_dir) {
                         match VaultDb::open(&vault_dir) {
                             Ok(db) => {
@@ -583,6 +570,7 @@ fn process_one_heavy_job_with_db(
              JOIN entries e ON e.id = q.entry_id
              JOIN roots r ON r.id = e.root_id
              WHERE q.status = 'pending' AND e.deletion_date IS NULL
+               AND COALESCE(e.link_status, 'ok') != 'missing'
              ORDER BY q.pixel_count ASC, q.updated_at ASC
              LIMIT 1",
             [],
@@ -829,8 +817,13 @@ fn process_one_idle_enrichment_with_db(
              FROM entries e
              LEFT JOIN roots r ON r.id = e.root_id
              WHERE e.deletion_date IS NULL
-               AND lower(e.ext) IN ('png','jpg','jpeg','webp','gif','bmp','tif','tiff','psd','psb','afphoto','afdesign','af','ai','svg','pdf')
+               AND COALESCE(e.link_status, 'ok') != 'missing'
+               AND lower(e.ext) IN ('png','jpg','jpeg','webp','gif','bmp','tif','tiff','psd','psb','afphoto','afdesign','afpub','af','ai','fig','sketch','kra','ora','procreate','svg','pdf')
                AND NOT EXISTS (SELECT 1 FROM entry_palettes ep WHERE ep.entry_id = e.id)
+               AND NOT EXISTS (
+                 SELECT 1 FROM asset_pipeline_state p
+                 WHERE p.entry_id = e.id AND p.stage = 'oklab' AND p.status IN ('failed', 'skipped', 'ready')
+               )
              ORDER BY e.id DESC
              LIMIT 64",
         )

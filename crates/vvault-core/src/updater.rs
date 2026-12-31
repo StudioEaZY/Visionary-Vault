@@ -63,35 +63,178 @@ fn is_newer_version(latest: &str, current: &str) -> bool {
     }
 }
 
+fn update_cache_path() -> Option<PathBuf> {
+    Some(crate::app_paths::app_data_dir().join("update_cache.json"))
+}
+
+fn load_cached_update(current_version: &str, include_prerelease: bool) -> Option<Value> {
+    let path = update_cache_path()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    let mut val: Value = serde_json::from_str(&raw).ok()?;
+    let cached_pre = val
+        .get("is_prerelease")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if cached_pre && !include_prerelease {
+        return None;
+    }
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("offline_cached".into(), json!(true));
+        obj.insert("current_version".into(), json!(current_version));
+        if let Some(latest) = obj.get("latest_version").and_then(Value::as_str).map(String::from) {
+            obj.insert("update_available".into(), json!(is_newer_version(&latest, current_version)));
+        }
+    }
+    Some(val)
+}
+
+fn pick_best_release(releases: &[Value], include_prerelease: bool) -> Option<&Value> {
+    releases
+        .iter()
+        .filter(|rel| {
+            let draft = rel.get("draft").and_then(Value::as_bool).unwrap_or(false);
+            if draft {
+                return false;
+            }
+            let pre = rel
+                .get("prerelease")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            !pre || include_prerelease
+        })
+        .max_by(|a, b| {
+            let ta = a.get("tag_name").and_then(Value::as_str).unwrap_or("");
+            let tb = b.get("tag_name").and_then(Value::as_str).unwrap_or("");
+            let (amaj, amin, apat, apre, apre_s) = parse_semver_tuple(ta);
+            let (bmaj, bmin, bpat, bpre, bpre_s) = parse_semver_tuple(tb);
+            match (amaj, amin, apat).cmp(&(bmaj, bmin, bpat)) {
+                std::cmp::Ordering::Equal => match (apre, bpre) {
+                    (false, true) => std::cmp::Ordering::Greater,
+                    (true, false) => std::cmp::Ordering::Less,
+                    (true, true) => apre_s.cmp(&bpre_s),
+                    (false, false) => std::cmp::Ordering::Equal,
+                },
+                ord => ord,
+            }
+        })
+}
+
+fn pick_platform_installer_assets(
+    assets: &[Value],
+    target_os: &str,
+    target_arch: &str,
+) -> (Option<String>, Option<String>) {
+    let mut download_url: Option<String> = None;
+    let mut fallback_exe: Option<String> = None;
+    let mut sha256_url: Option<String> = None;
+
+    for asset in assets {
+        let name = asset
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let url = asset
+            .get("browser_download_url")
+            .and_then(Value::as_str)
+            .map(String::from);
+
+        if name.ends_with(".sha256") && sha256_url.is_none() {
+            sha256_url = url.clone();
+            continue;
+        }
+
+        match target_os {
+            "windows" => {
+                if !name.ends_with(".exe")
+                    || !(name.contains("setup") || name.contains("vvault") || name.contains("visionary"))
+                {
+                    continue;
+                }
+                let is_arm = name.contains("arm64") || name.contains("aarch64");
+                let is_x64 = name.contains("x64") || name.contains("x86_64") || name.contains("amd64");
+                if target_arch == "aarch64" {
+                    if is_arm && download_url.is_none() {
+                        download_url = url.clone();
+                    }
+                } else if !is_arm {
+                    if is_x64 && download_url.is_none() {
+                        download_url = url.clone();
+                    } else if fallback_exe.is_none() {
+                        fallback_exe = url.clone();
+                    }
+                }
+            }
+            "macos" => {
+                if name.ends_with(".dmg") && download_url.is_none() {
+                    download_url = url.clone();
+                }
+            }
+            "linux" => {
+                if name.ends_with(".appimage") && download_url.is_none() {
+                    download_url = url.clone();
+                } else if name.ends_with(".deb") && fallback_exe.is_none() {
+                    fallback_exe = url.clone();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    (download_url.or(fallback_exe), sha256_url)
+}
+
+fn save_cached_update(val: &Value) {
+    if let Some(path) = update_cache_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(raw) = serde_json::to_string_pretty(val) {
+            let _ = std::fs::write(path, raw);
+        }
+    }
+}
+
 pub fn check_github_update(
     current_version: &str,
     include_prerelease: bool,
 ) -> Result<Value, CoreError> {
-    if is_msix_packaged() {
-        return Ok(json!({
-            "channel": "ms_store",
-            "is_msix": true,
-            "update_available": false,
-            "current_version": current_version,
-            "latest_version": current_version,
-            "update_url": "ms-windows-store://downloadsandupdates",
-            "release_notes": "Managed by Microsoft Store. Open the Store updates page to check for newer builds.",
-        }));
-    }
-
+    let msix = is_msix_packaged();
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .user_agent(format!("VisionaryVault/{current_version}"))
         .build()
         .map_err(|e| CoreError::Io(std::io::Error::other(e.to_string())))?;
 
-    let resp = client
+    let resp = match client
         .get(GITHUB_RELEASES_URL)
         .header("Accept", "application/vnd.github+json")
         .send()
-        .map_err(|e| CoreError::Io(std::io::Error::other(format!("update check failed: {e}"))))?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            if let Some(cached) = load_cached_update(current_version, include_prerelease) {
+                return Ok(cached);
+            }
+            if msix {
+                return Ok(json!({
+                    "channel": "ms_store",
+                    "is_msix": true,
+                    "update_available": false,
+                    "current_version": current_version,
+                    "latest_version": current_version,
+                    "update_url": "ms-windows-store://downloadsandupdates",
+                    "release_notes": "Managed by Microsoft Store. Open the Store updates page to check for newer builds.",
+                }));
+            }
+            return Err(CoreError::Io(std::io::Error::other(format!("update check failed: {e}"))));
+        }
+    };
     let status = resp.status();
     if !status.is_success() {
+        if let Some(cached) = load_cached_update(current_version, include_prerelease) {
+            return Ok(cached);
+        }
         return Err(CoreError::Io(std::io::Error::other(format!(
             "GitHub Releases returned HTTP {status}"
         ))));
@@ -100,25 +243,16 @@ pub fn check_github_update(
         .json()
         .map_err(|e| CoreError::Validation(format!("invalid release feed JSON: {e}")))?;
 
-    let candidate = releases.into_iter().find(|rel| {
-        let draft = rel.get("draft").and_then(Value::as_bool).unwrap_or(false);
-        if draft {
-            return false;
-        }
-        let pre = rel
-            .get("prerelease")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        !pre || include_prerelease
-    });
+    let candidate = pick_best_release(&releases, include_prerelease);
 
     let Some(rel) = candidate else {
         return Ok(json!({
-            "channel": "github",
-            "is_msix": false,
+            "channel": if msix { "ms_store" } else { "github" },
+            "is_msix": msix,
             "update_available": false,
             "current_version": current_version,
             "latest_version": current_version,
+            "update_url": if msix { Some("ms-windows-store://downloadsandupdates") } else { None },
             "release_notes": "No matching releases published yet.",
             "html_url": "https://github.com/StudioEaZY/Visionary-Vault/releases",
         }));
@@ -144,44 +278,36 @@ pub fn check_github_update(
         .unwrap_or("https://github.com/StudioEaZY/Visionary-Vault/releases")
         .to_string();
 
-    let mut download_url: Option<String> = None;
-    let mut sha256_url: Option<String> = None;
-    if let Some(assets) = rel.get("assets").and_then(Value::as_array) {
-        for asset in assets {
-            let name = asset
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let url = asset
-                .get("browser_download_url")
-                .and_then(Value::as_str)
-                .map(String::from);
-            if name.ends_with(".exe")
-                && (name.contains("setup") || name.contains("vvault") || name.contains("visionary"))
-                && download_url.is_none()
-            {
-                download_url = url.clone();
-            } else if name.ends_with(".sha256") && sha256_url.is_none() {
-                sha256_url = url.clone();
-            }
+    let (download_url, sha256_url) = if !msix {
+        if let Some(assets) = rel.get("assets").and_then(Value::as_array) {
+            pick_platform_installer_assets(assets, std::env::consts::OS, std::env::consts::ARCH)
+        } else {
+            (None, None)
         }
-    }
+    } else {
+        (None, None)
+    };
 
     let update_available = is_newer_version(latest_version, current_version);
-    Ok(json!({
-        "channel": "github",
-        "is_msix": false,
+    let result = json!({
+        "channel": if msix { "ms_store" } else { "github" },
+        "is_msix": msix,
         "update_available": update_available,
         "current_version": current_version,
         "latest_version": latest_version,
         "tag_name": tag,
         "is_prerelease": is_prerelease,
+        "include_prerelease": include_prerelease,
         "release_notes": release_notes,
         "html_url": html_url,
+        "update_url": if msix { Some("ms-windows-store://downloadsandupdates") } else { None },
         "download_url": download_url,
         "sha256_url": sha256_url,
-    }))
+        "checked_at": chrono::Utc::now().to_rfc3339(),
+        "offline_cached": false,
+    });
+    save_cached_update(&result);
+    Ok(result)
 }
 
 pub fn download_and_launch_installer(
@@ -195,7 +321,7 @@ pub fn download_and_launch_installer(
     }
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(300))
-        .user_agent("VisionaryVault-Updater/0.1.0")
+        .user_agent(format!("VisionaryVault-Updater/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| CoreError::Io(std::io::Error::other(e.to_string())))?;
 
@@ -254,4 +380,50 @@ pub fn download_and_launch_installer(
         "bytes": total_bytes,
         "sha256": actual_sha,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_ordering_handles_prereleases() {
+        assert!(is_newer_version("0.5.5", "0.5.0"));
+        assert!(is_newer_version("0.5.5", "0.5.5-dev"));
+        assert!(is_newer_version("0.5.0", "0.5.0-dev"));
+        assert!(!is_newer_version("0.5.0-dev", "0.5.0"));
+        assert!(!is_newer_version("0.5.5", "0.5.5"));
+    }
+
+    #[test]
+    fn picks_highest_semver_regardless_of_api_order() {
+        let releases = vec![
+            json!({ "tag_name": "v0.5.0", "draft": false, "prerelease": false }),
+            json!({ "tag_name": "v0.5.5", "draft": false, "prerelease": false }),
+            json!({ "tag_name": "v0.5.6-dev", "draft": false, "prerelease": true }),
+            json!({ "tag_name": "v0.6.0", "draft": true, "prerelease": false }),
+        ];
+        let stable = pick_best_release(&releases, false).unwrap();
+        assert_eq!(stable.get("tag_name").and_then(Value::as_str), Some("v0.5.5"));
+        let with_pre = pick_best_release(&releases, true).unwrap();
+        assert_eq!(with_pre.get("tag_name").and_then(Value::as_str), Some("v0.5.6-dev"));
+    }
+
+    #[test]
+    fn selects_correct_windows_arch_installer() {
+        let assets = vec![
+            json!({
+                "name": "Visionary.Vault_0.5.5_arm64-setup.exe",
+                "browser_download_url": "https://example.com/arm64.exe"
+            }),
+            json!({
+                "name": "Visionary.Vault_0.5.5_x64-setup.exe",
+                "browser_download_url": "https://example.com/x64.exe"
+            }),
+        ];
+        let (x64, _) = pick_platform_installer_assets(&assets, "windows", "x86_64");
+        assert_eq!(x64.as_deref(), Some("https://example.com/x64.exe"));
+        let (arm64, _) = pick_platform_installer_assets(&assets, "windows", "aarch64");
+        assert_eq!(arm64.as_deref(), Some("https://example.com/arm64.exe"));
+    }
 }

@@ -1001,7 +1001,7 @@ pub fn query_vault(
                     let entries: i64 = v
                         .reader
                         .query_row(
-                            "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL",
+                            "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing'",
                             [],
                             |r| r.get(0),
                         )
@@ -1088,6 +1088,10 @@ pub fn query_vault(
             }
             let ai_config = crate::app_config::load_or_migrate_ai_config(vault)?;
             map.insert(crate::app_config::AI_CONFIG_KEY.to_string(), ai_config);
+            map.insert(
+                crate::labs::LABS_CONFIG_KEY.to_string(),
+                crate::labs::get_labs_config_value(),
+            );
             Ok(Value::Object(map))
         }
         VaultQueryOp::Themes => {
@@ -1125,7 +1129,7 @@ pub fn query_vault(
                         let entry_count: i64 = vdb
                             .reader
                             .query_row(
-                                "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL",
+                                "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing'",
                                 [],
                                 |r| r.get(0),
                             )

@@ -9,6 +9,7 @@ import {
   PraxisSurface,
   PraxisText,
 } from '@praxis/core';
+import { useI18n } from '../i18n/i18nStore';
 import { useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
 import {
@@ -32,6 +33,7 @@ const styles = stylex.create({
 });
 
 export const FolderDeleteModal: React.FC = () => {
+  const { t } = useI18n();
   const modal = useVaultStore((s) => s.folderDeleteModal);
   const setModal = useVaultStore((s) => s.setFolderDeleteModal);
   const softDeleteFolder = useVaultStore((s) => s.softDeleteFolder);
@@ -95,7 +97,7 @@ export const FolderDeleteModal: React.FC = () => {
         <div {...stylex.props(sharedStyles.rowCompact)}>
           <AlertTriangle size={16} color="#f59e0b" />
           <PraxisText size="sm">
-            Virtual folder deletion never deletes files on disk — assets move to Trash according to retention policy.
+            Virtual folder deletion never deletes files on disk - assets move to Trash according to retention policy.
           </PraxisText>
         </div>
 
@@ -160,7 +162,7 @@ export const FolderDeleteModal: React.FC = () => {
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <PraxisButton
-            label="Cancel"
+            label={t('common.cancel')}
             variant="ghost"
             onClick={() => setModal({ open: false, folderId: null, folderIds: [], folderName: '' })}
           />

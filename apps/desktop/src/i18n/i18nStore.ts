@@ -17,6 +17,7 @@ export type MessageCategoryId =
   | 'filters'
   | 'menu'
   | 'modals'
+  | 'views'
   | 'settings'
   | 'onboarding'
   | 'language'
@@ -30,6 +31,7 @@ export const MESSAGE_CATEGORIES: ReadonlyArray<{ id: MessageCategoryId; label: s
   { id: 'filters', label: 'Filters' },
   { id: 'menu', label: 'Menus' },
   { id: 'modals', label: 'Modals' },
+  { id: 'views', label: 'Views' },
   { id: 'settings', label: 'Settings' },
   { id: 'onboarding', label: 'Onboarding' },
   { id: 'language', label: 'Language' },
@@ -38,6 +40,7 @@ export const MESSAGE_CATEGORIES: ReadonlyArray<{ id: MessageCategoryId; label: s
 
 export function messageCategoryOf(key: MessageKey): MessageCategoryId {
   const prefix = key.split('.')[0];
+  if (prefix === 'view') return 'gallery';
   if (
     prefix === 'sidebar' ||
     prefix === 'gallery' ||
@@ -45,6 +48,7 @@ export function messageCategoryOf(key: MessageKey): MessageCategoryId {
     prefix === 'filters' ||
     prefix === 'menu' ||
     prefix === 'modals' ||
+    prefix === 'views' ||
     prefix === 'settings' ||
     prefix === 'onboarding' ||
     prefix === 'language' ||

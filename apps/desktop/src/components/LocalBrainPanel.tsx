@@ -58,17 +58,33 @@ interface ModelPackStatus {
   missing_files: string[];
 }
 
+interface CloudEnrichLastReportDto {
+  finished_at?: string;
+  total?: number;
+  enriched?: number;
+  failed?: number;
+  sheets_sent?: number;
+  tokens?: number;
+  elapsed_ms?: number;
+  stopped_by_user?: boolean;
+  fatal_error?: string | null;
+  failed_items?: Array<{ entry_id: number; title?: string; error?: string }>;
+}
+
 interface CloudEnrichLiveStatusDto {
   running: boolean;
   vault_dir?: string | null;
   total: number;
   total_sheets: number;
   enriched: number;
+  failed?: number;
   sheets_sent: number;
   tokens: number;
   elapsed_ms: number;
   last_error?: string | null;
   feed?: CloudEnrichPreview[];
+  failed_items?: Array<{ entry_id: number; title?: string; error?: string }>;
+  last_report?: CloudEnrichLastReportDto | null;
 }
 
 interface FfmpegStatusDto {
@@ -1490,6 +1506,47 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
             ))}
           </div>
         )}
+        {!cloudBusy && !status?.cloud_enrich?.running && status?.cloud_enrich?.last_report && (() => {
+          const rep = status.cloud_enrich.last_report;
+          const failList = rep.failed_items ?? [];
+          return (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                padding: '8px 10px',
+                borderRadius: 8,
+                border: `1px solid ${rep.fatal_error || (rep.failed ?? 0) > 0 ? 'rgba(245, 158, 11, 0.45)' : praxisVars.borderSubtle}`,
+                backgroundColor: praxisVars.surfaceInset,
+              }}
+            >
+              <div {...stylex.props(styles.rowBetween)}>
+                <PraxisText size="xs" weight="semibold">
+                  Last Batch Report
+                  {rep.stopped_by_user ? ' (Stopped)' : ''}
+                </PraxisText>
+                <PraxisText size="xs" color="secondary" tabularNums>
+                  {rep.enriched ?? 0} enriched · {rep.failed ?? 0} failed · {rep.sheets_sent ?? 0} sheets · ~{(rep.tokens ?? 0).toLocaleString()} tok
+                </PraxisText>
+              </div>
+              {rep.fatal_error && (
+                <PraxisText size="xs" color="secondary">
+                  Stopped on error: {rep.fatal_error}
+                </PraxisText>
+              )}
+              {failList.length > 0 && (
+                <div style={{ maxHeight: 110, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {failList.slice(0, 40).map((it, i) => (
+                    <PraxisText key={`${it.entry_id}-${i}`} type="code" size="xs" color="secondary">
+                      #{it.entry_id} {it.title ?? 'Untitled'}: {it.error ?? 'failed'}
+                    </PraxisText>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
         );
       })()}

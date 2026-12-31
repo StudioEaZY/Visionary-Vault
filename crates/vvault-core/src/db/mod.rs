@@ -58,7 +58,14 @@ fn ensure_perf_indexes(conn: &Connection) -> Result<(), CoreError> {
             UNIQUE(entry_id, timestamp_ms, model_id)
          );
          CREATE INDEX IF NOT EXISTS idx_video_frames_entry ON entry_video_frames(entry_id);
-         CREATE INDEX IF NOT EXISTS idx_video_frames_model_dim ON entry_video_frames(model_id, dim);",
+         CREATE INDEX IF NOT EXISTS idx_video_frames_model_dim ON entry_video_frames(model_id, dim);
+         CREATE TABLE IF NOT EXISTS canvas_boards (
+            id TEXT PRIMARY KEY,
+            folder_id TEXT UNIQUE REFERENCES folders(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            board_json TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL
+         );",
     )?;
     Ok(())
 }
@@ -84,8 +91,8 @@ fn ensure_vault_subdirs_once(vault_dir: &Path) -> Result<(), CoreError> {
 }
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "10";
-const USER_VERSION: i64 = 10;
+pub const SCHEMA_VERSION: &str = "11";
+const USER_VERSION: i64 = 11;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -465,7 +472,14 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
             UNIQUE(entry_id, timestamp_ms, model_id)
          );
          CREATE INDEX IF NOT EXISTS idx_video_frames_entry ON entry_video_frames(entry_id);
-         CREATE INDEX IF NOT EXISTS idx_video_frames_model_dim ON entry_video_frames(model_id, dim);",
+         CREATE INDEX IF NOT EXISTS idx_video_frames_model_dim ON entry_video_frames(model_id, dim);
+         CREATE TABLE IF NOT EXISTS canvas_boards (
+            id TEXT PRIMARY KEY,
+            folder_id TEXT UNIQUE REFERENCES folders(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            board_json TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL
+         );",
     )?;
     conn.execute_batch(
         "INSERT OR IGNORE INTO entry_annotations (

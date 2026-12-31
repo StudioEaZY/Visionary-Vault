@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -702,15 +702,48 @@ struct CloudEnrichLiveStatus {
     total: usize,
     total_sheets: usize,
     enriched: usize,
+    failed: usize,
     sheets_sent: usize,
     tokens: usize,
     elapsed_ms: u64,
     last_error: Option<String>,
     feed: Vec<Value>,
+    failed_items: Vec<Value>,
+    last_report: Option<Value>,
 }
 
 fn cloud_enrich_slot() -> &'static Mutex<CloudEnrichLiveStatus> {
     CLOUD_ENRICH_STATUS.get_or_init(|| Mutex::new(CloudEnrichLiveStatus::default()))
+}
+
+fn load_persisted_cloud_report(vault_dir: &Path) -> Option<Value> {
+    let conn = rusqlite::Connection::open_with_flags(
+        vault_dir.join("vault.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .ok()?;
+    let raw: String = conn
+        .query_row(
+            "SELECT value_json FROM settings WHERE key = 'cloud_vision_last_report'",
+            [],
+            |r| r.get(0),
+        )
+        .ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn persist_cloud_report(vault_dir: &Path, report: &Value) {
+    if let Ok(conn) = rusqlite::Connection::open(vault_dir.join("vault.sqlite")) {
+        let _ = conn.busy_timeout(Duration::from_secs(3));
+        if let Ok(raw) = serde_json::to_string(report) {
+            let now = crate::db::now_iso();
+            let _ = conn.execute(
+                "INSERT INTO settings (key, value_json, updated_at) VALUES ('cloud_vision_last_report', ?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                rusqlite::params![raw, now],
+            );
+        }
+    }
 }
 
 pub fn cloud_enrich_live_status() -> Value {
@@ -720,6 +753,51 @@ pub fn cloud_enrich_live_status() -> Value {
         .map(|g| g.clone())
         .unwrap_or_default();
     serde_json::to_value(snap).unwrap_or_else(|_| json!({ "running": false }))
+}
+
+pub fn cloud_enrich_live_status_for_vault(vault_dir: &Path) -> Value {
+    let mut snap = cloud_enrich_slot()
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let vdir_str = vault_dir.to_string_lossy().to_string();
+    if (snap.last_report.is_none() || snap.vault_dir.as_deref() != Some(vdir_str.as_str()))
+        && !snap.running
+    {
+        snap.last_report = load_persisted_cloud_report(vault_dir);
+        if snap.vault_dir.as_deref() != Some(vdir_str.as_str()) {
+            snap.vault_dir = Some(vdir_str);
+        }
+    }
+    serde_json::to_value(snap).unwrap_or_else(|_| json!({ "running": false }))
+}
+
+fn is_fatal_vision_error(msg: &str) -> bool {
+    let low = msg.to_ascii_lowercase();
+    low.contains("401")
+        || low.contains("403")
+        || low.contains("unauthorized")
+        || low.contains("invalid api key")
+        || low.contains("requires a configured")
+        || low.contains("no vision")
+}
+
+fn mark_cloud_vision_failed(vault_dir: &Path, entry_id: i64, err: &str) {
+    if let Ok(conn) = rusqlite::Connection::open(vault_dir.join("vault.sqlite")) {
+        let _ = conn.busy_timeout(Duration::from_secs(3));
+        if let Some(sig) = crate::pipeline_brain::entry_source_sig(&conn, entry_id) {
+            let truncated: String = err.chars().take(240).collect();
+            let _ = crate::pipeline_brain::mark_stage(
+                &conn,
+                entry_id,
+                crate::pipeline_brain::STAGE_CLOUD_VISION,
+                "failed",
+                &sig,
+                Some(&truncated),
+            );
+        }
+    }
 }
 
 pub fn stop_cloud_enrich_background() -> Value {
@@ -741,7 +819,7 @@ pub fn start_cloud_enrich_background(
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Ok(cloud_enrich_live_status());
+        return Ok(cloud_enrich_live_status_for_vault(&vault_dir));
     }
     CLOUD_ENRICH_CANCEL.store(false, Ordering::SeqCst);
     let vdir_str = vault_dir.to_string_lossy().to_string();
@@ -754,6 +832,7 @@ pub fn start_cloud_enrich_background(
     }
     crate::brain_telemetry::notify_status_changed(true);
 
+    let vault_dir_ret = vault_dir.clone();
     let spawned = std::thread::Builder::new()
         .name("vvault-cloud-enrich".into())
         .spawn(move || {
@@ -772,33 +851,63 @@ pub fn start_cloud_enrich_background(
             let db = match VaultDb::open(&vault_dir) {
                 Ok(d) => d,
                 Err(e) => {
+                    let msg = e.to_string();
+                    let report = json!({
+                        "finished_at": crate::db::now_iso(),
+                        "enriched": 0,
+                        "failed": 0,
+                        "sheets_sent": 0,
+                        "tokens": 0,
+                        "elapsed_ms": 0,
+                        "stopped_by_user": false,
+                        "fatal_error": msg,
+                        "failed_items": [],
+                    });
+                    persist_cloud_report(&vault_dir, &report);
                     if let Ok(mut g) = cloud_enrich_slot().lock() {
-                        g.last_error = Some(e.to_string());
+                        g.last_error = Some(msg);
+                        g.last_report = Some(report);
                     }
                     return;
                 }
             };
-            let est = match handle_ai_query(
-                Some(&db),
-                AiQuery::CloudEnrichEstimate {
-                    entry_ids: vec![],
-                    max_images: Some(max_images),
-                    only_sparse: Some(false),
-                    detail_tier: Some(detail_tier.clone()),
-                    upgrade_lower_tier: Some(upgrade_lower_tier),
-                },
+            let tier = parse_vision_tier(Some(&detail_tier));
+            let per_sheet = (tier.grid * tier.grid) as usize;
+            let cap = max_images.clamp(1, 50_000) as usize;
+            let token_cap = max_tokens.clamp(500, 50_000_000) as usize;
+            let all_candidates = match select_cloud_enrich_candidates(
+                &db,
+                &[],
+                false,
+                cap,
+                tier,
+                upgrade_lower_tier,
             ) {
-                Ok(v) => v,
+                Ok(c) => c,
                 Err(e) => {
+                    let msg = e.to_string();
+                    let report = json!({
+                        "finished_at": crate::db::now_iso(),
+                        "enriched": 0,
+                        "failed": 0,
+                        "sheets_sent": 0,
+                        "tokens": 0,
+                        "elapsed_ms": 0,
+                        "stopped_by_user": false,
+                        "fatal_error": msg,
+                        "failed_items": [],
+                    });
+                    persist_cloud_report(&vault_dir, &report);
                     if let Ok(mut g) = cloud_enrich_slot().lock() {
-                        g.last_error = Some(e.to_string());
+                        g.last_error = Some(msg.clone());
+                        g.last_report = Some(report);
                     }
-                    crate::brain_telemetry::record_event("cloud_vision", "error", "estimate.failed", e.to_string());
+                    crate::brain_telemetry::record_event("cloud_vision", "error", "estimate.failed", msg);
                     return;
                 }
             };
-            let total = est.get("candidate_count").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let total_sheets = est.get("sheet_count").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let total = all_candidates.len();
+            let total_sheets = (total + per_sheet - 1) / per_sheet.max(1);
             let started = Instant::now();
             if let Ok(mut g) = cloud_enrich_slot().lock() {
                 g.total = total;
@@ -813,19 +922,24 @@ pub fn start_cloud_enrich_background(
             crate::brain_telemetry::notify_status_changed(true);
 
             let mut enriched = 0usize;
+            let mut failed_count = 0usize;
             let mut sheets_sent = 0usize;
             let mut tokens = 0usize;
-            let mut failures = 0usize;
             let mut feed: Vec<Value> = Vec::new();
-            let token_cap = max_tokens.clamp(500, 50_000_000) as usize;
+            let mut failed_items: Vec<Value> = Vec::new();
+            let mut fatal_error: Option<String> = None;
 
-            while !CLOUD_ENRICH_CANCEL.load(Ordering::Relaxed) && enriched < total {
+            for chunk in all_candidates.chunks(per_sheet.max(1)) {
+                if CLOUD_ENRICH_CANCEL.load(Ordering::Relaxed) || tokens >= token_cap {
+                    break;
+                }
                 let remaining_budget = token_cap.saturating_sub(tokens).max(500) as u32;
+                let chunk_ids: Vec<i64> = chunk.iter().map(|(eid, _, _, _)| *eid).collect();
                 match handle_ai_query(
                     Some(&db),
                     AiQuery::CloudEnrichBatch {
-                        entry_ids: vec![],
-                        max_images: Some(max_images.clamp(1, 50_000)),
+                        entry_ids: chunk_ids.clone(),
+                        max_images: Some(chunk_ids.len() as u32),
                         max_tokens: Some(remaining_budget),
                         only_sparse: Some(false),
                         provider_id: None,
@@ -839,10 +953,29 @@ pub fn start_cloud_enrich_background(
                         let got = res.get("enriched_count").and_then(Value::as_u64).unwrap_or(0) as usize;
                         let sent = res.get("sheets_sent").and_then(Value::as_u64).unwrap_or(0) as usize;
                         let used = res.get("estimated_tokens_used").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let ok_set: HashSet<i64> = res
+                            .get("enriched_entry_ids")
+                            .and_then(Value::as_array)
+                            .map(|arr| arr.iter().filter_map(Value::as_i64).collect())
+                            .unwrap_or_default();
                         tokens += used;
                         enriched += got;
                         sheets_sent += sent;
-                        failures = 0;
+                        // Flag any item in this chunk that the model omitted or returned empty so it never stalls the turn.
+                        for (eid, title, _, _) in chunk {
+                            if !ok_set.contains(eid) {
+                                failed_count += 1;
+                                let reason = "Model omitted or returned empty summary for this tile";
+                                mark_cloud_vision_failed(&vault_dir, *eid, reason);
+                                if failed_items.len() < 120 {
+                                    failed_items.push(json!({
+                                        "entry_id": eid,
+                                        "title": title,
+                                        "error": reason,
+                                    }));
+                                }
+                            }
+                        }
                         if let Some(items) = res.get("enriched_items").and_then(Value::as_array) {
                             for item in items.iter().rev() {
                                 feed.insert(0, item.clone());
@@ -851,38 +984,75 @@ pub fn start_cloud_enrich_background(
                         }
                         if let Ok(mut g) = cloud_enrich_slot().lock() {
                             g.enriched = enriched;
+                            g.failed = failed_count;
                             g.sheets_sent = sheets_sent;
                             g.tokens = tokens;
                             g.elapsed_ms = started.elapsed().as_millis() as u64;
                             g.feed = feed.clone();
+                            g.failed_items = failed_items.clone();
                             g.last_error = None;
                         }
                         crate::brain_telemetry::notify_status_changed(true);
-                        if sent == 0 || got == 0 || tokens >= token_cap {
-                            break;
-                        }
                     }
                     Err(e) => {
-                        failures += 1;
                         let msg = e.to_string();
-                        if let Ok(mut g) = cloud_enrich_slot().lock() {
-                            g.elapsed_ms = started.elapsed().as_millis() as u64;
-                            g.last_error = Some(msg.clone());
-                        }
-                        crate::brain_telemetry::record_event("cloud_vision", "warn", "sheet.error", msg);
-                        crate::brain_telemetry::notify_status_changed(true);
-                        if failures >= 3 {
+                        sheets_sent += 1;
+                        if is_fatal_vision_error(&msg) {
+                            fatal_error = Some(msg.clone());
+                            if let Ok(mut g) = cloud_enrich_slot().lock() {
+                                g.elapsed_ms = started.elapsed().as_millis() as u64;
+                                g.last_error = Some(msg.clone());
+                            }
+                            crate::brain_telemetry::record_event("cloud_vision", "error", "sheet.fatal", msg);
                             break;
                         }
-                        std::thread::sleep(Duration::from_secs(2));
+                        for (eid, title, _, _) in chunk {
+                            failed_count += 1;
+                            mark_cloud_vision_failed(&vault_dir, *eid, &msg);
+                            if failed_items.len() < 120 {
+                                failed_items.push(json!({
+                                    "entry_id": eid,
+                                    "title": title,
+                                    "error": msg,
+                                }));
+                            }
+                        }
+                        if let Ok(mut g) = cloud_enrich_slot().lock() {
+                            g.failed = failed_count;
+                            g.sheets_sent = sheets_sent;
+                            g.elapsed_ms = started.elapsed().as_millis() as u64;
+                            g.failed_items = failed_items.clone();
+                            g.last_error = Some(msg.clone());
+                        }
+                        crate::brain_telemetry::record_event("cloud_vision", "warn", "sheet.error_skipped", msg);
+                        crate::brain_telemetry::notify_status_changed(true);
                     }
                 }
+            }
+            let stopped_by_user = CLOUD_ENRICH_CANCEL.load(Ordering::Relaxed);
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            let report = json!({
+                "finished_at": crate::db::now_iso(),
+                "total": total,
+                "enriched": enriched,
+                "failed": failed_count,
+                "sheets_sent": sheets_sent,
+                "tokens": tokens,
+                "elapsed_ms": elapsed_ms,
+                "stopped_by_user": stopped_by_user,
+                "fatal_error": fatal_error,
+                "failed_items": failed_items,
+            });
+            persist_cloud_report(&vault_dir, &report);
+            if let Ok(mut g) = cloud_enrich_slot().lock() {
+                g.elapsed_ms = elapsed_ms;
+                g.last_report = Some(report);
             }
             crate::brain_telemetry::record_event(
                 "cloud_vision",
                 "info",
                 "run.done",
-                format!("enriched {enriched}/{total} ({sheets_sent} sheets, ~{tokens} tok)"),
+                format!("enriched {enriched}/{total}, failed {failed_count} ({sheets_sent} sheets, ~{tokens} tok)"),
             );
         });
 
@@ -890,7 +1060,7 @@ pub fn start_cloud_enrich_background(
         CLOUD_ENRICH_RUNNING.store(false, Ordering::SeqCst);
         return Err(CoreError::Validation("failed to spawn Vision Handoff thread".into()));
     }
-    Ok(cloud_enrich_live_status())
+    Ok(cloud_enrich_live_status_for_vault(&vault_dir_ret))
 }
 
 fn shared_http_client() -> Result<&'static Client, CoreError> {
@@ -1668,6 +1838,7 @@ fn select_cloud_enrich_candidates(
          FROM entries e
          LEFT JOIN entry_ai_knowledge ak ON ak.entry_id = e.id
          WHERE e.deletion_date IS NULL
+           AND COALESCE(e.link_status, 'ok') != 'missing'
          ORDER BY e.id DESC",
     )?;
     let mut out = Vec::new();

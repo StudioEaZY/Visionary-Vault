@@ -1,10 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CloudDownload,
   ExternalLink,
+  File as FileIcon,
+  Folder,
+  FolderOpen,
   Layers,
   Pause,
   Play,
@@ -133,15 +137,38 @@ export function classifyViewerMode(ext: string, isAnimated = false): ViewerInter
     e === 'odt' ||
     e === 'docx' ||
     e === 'zip' ||
-    e === 'url'
+    e === 'url' ||
+    e === 'colour'
   ) {
     return 'document-native';
   }
-  return 'spatial-raster';
+  if (
+    RASTER_EXTS.has(e) ||
+    e === 'gif' ||
+    e === 'webp' ||
+    e === 'psd' ||
+    e === 'psb' ||
+    e === 'ai' ||
+    e === 'afphoto' ||
+    e === 'afdesign' ||
+    e === 'afpub' ||
+    e === 'af' ||
+    e === 'fig' ||
+    e === 'sketch' ||
+    e === 'kra' ||
+    e === 'ora' ||
+    e === 'procreate' ||
+    MODEL3D_EXTS.has(e) ||
+    OBJ_FBX_EXTS.has(e) ||
+    FONT_EXTS.has(e)
+  ) {
+    return 'spatial-raster';
+  }
+  return 'document-native';
 }
 
-const RASTER_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg']);
-const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
+const RASTER_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg', 'avif', 'tif', 'tiff']);
+const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv', 'm4v']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']);
 const MODEL3D_EXTS = new Set(['glb', 'gltf']);
 const OBJ_FBX_EXTS = new Set(['obj', 'fbx']);
@@ -155,6 +182,8 @@ const CODE_EXTS = new Set([
   'rs',
   'json',
   'css',
+  'scss',
+  'less',
   'html',
   'htm',
   'toml',
@@ -164,8 +193,24 @@ const CODE_EXTS = new Set([
   'py',
   'cpp',
   'c',
+  'h',
+  'hpp',
   'cs',
   'java',
+  'go',
+  'rb',
+  'php',
+  'swift',
+  'kt',
+  'lua',
+  'graphql',
+  'gql',
+  'diff',
+  'patch',
+  'dockerfile',
+  'makefile',
+  'vue',
+  'svelte',
   'xml',
   'sh',
   'ps1',
@@ -173,6 +218,7 @@ const CODE_EXTS = new Set([
   'cmd',
   'csv',
   'ini',
+  'env',
   'log',
 ]);
 
@@ -185,22 +231,44 @@ const PRISM_LANGUAGE_BY_EXT: Record<string, string> = {
   rs: 'rust',
   json: 'json',
   css: 'css',
+  scss: 'scss',
+  less: 'less',
   html: 'markup',
   htm: 'markup',
+  vue: 'markup',
+  svelte: 'markup',
   toml: 'toml',
   sql: 'sql',
   yaml: 'yaml',
   yml: 'yaml',
   py: 'python',
   cpp: 'cpp',
+  hpp: 'cpp',
   c: 'c',
+  h: 'c',
   cs: 'csharp',
   java: 'java',
+  go: 'go',
+  rb: 'ruby',
+  php: 'php',
+  swift: 'swift',
+  kt: 'kotlin',
+  lua: 'lua',
+  graphql: 'graphql',
+  gql: 'graphql',
+  diff: 'diff',
+  patch: 'diff',
+  dockerfile: 'docker',
+  makefile: 'makefile',
   xml: 'markup',
   sh: 'bash',
   ps1: 'powershell',
   bat: 'batch',
   cmd: 'batch',
+  csv: 'csv',
+  ini: 'ini',
+  env: 'ini',
+  log: 'log',
 };
 
 const PRISM_LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
@@ -217,13 +285,31 @@ const PRISM_LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
   sql: () => import('prismjs/components/prism-sql'),
   yaml: () => import('prismjs/components/prism-yaml'),
   python: () => import('prismjs/components/prism-python'),
-  cpp: () => import('prismjs/components/prism-cpp'),
+  cpp: async () => {
+    await import('prismjs/components/prism-c');
+    await import('prismjs/components/prism-cpp');
+  },
   c: () => import('prismjs/components/prism-c'),
   csharp: () => import('prismjs/components/prism-csharp'),
   java: () => import('prismjs/components/prism-java'),
   bash: () => import('prismjs/components/prism-bash'),
   powershell: () => import('prismjs/components/prism-powershell'),
   batch: () => import('prismjs/components/prism-batch'),
+  ini: () => import('prismjs/components/prism-ini'),
+  csv: () => import('prismjs/components/prism-csv'),
+  log: () => import('prismjs/components/prism-log'),
+  go: () => import('prismjs/components/prism-go'),
+  ruby: () => import('prismjs/components/prism-ruby'),
+  php: () => import('prismjs/components/prism-php'),
+  swift: () => import('prismjs/components/prism-swift'),
+  kotlin: () => import('prismjs/components/prism-kotlin'),
+  lua: () => import('prismjs/components/prism-lua'),
+  scss: () => import('prismjs/components/prism-scss'),
+  less: () => import('prismjs/components/prism-less'),
+  graphql: () => import('prismjs/components/prism-graphql'),
+  diff: () => import('prismjs/components/prism-diff'),
+  docker: () => import('prismjs/components/prism-docker'),
+  makefile: () => import('prismjs/components/prism-makefile'),
 };
 
 interface PsdLayerInfo {
@@ -329,6 +415,10 @@ export const OfflineAssetViewer: React.FC<{
   const assetUrl = vaultTransport.resolveAssetUrl(detail.id);
   const isVirtual = detail.root_id === null;
 
+  if (detail.link_status === 'cloud_offline') {
+    return <CloudOfflineCard detail={detail} />;
+  }
+
   if (ext === 'colour') {
     return <ColourViewer detail={detail} onToast={onToast} />;
   }
@@ -392,10 +482,6 @@ export const OfflineAssetViewer: React.FC<{
     return <Model3DViewer assetUrl={assetUrl} title={detail.title} />;
   }
 
-  if (detail.link_status === 'cloud_offline') {
-    return <CloudOfflineCard detail={detail} />;
-  }
-
   if (VIDEO_EXTS.has(ext)) {
     return <VideoAssetViewer entryId={detail.id} assetUrl={assetUrl} ext={ext} filename={detail.filename} />;
   }
@@ -433,35 +519,109 @@ export const OfflineAssetViewer: React.FC<{
   }
 
   if (RASTER_EXTS.has(ext)) {
-    return (
-      <div {...stylex.props(styles.stage)}>
-        <img
-          src={assetUrl}
-          alt={detail.title}
-          crossOrigin="anonymous"
-          draggable={false}
-          {...stylex.props(styles.media)}
-        />
-      </div>
-    );
+    return <SafeRasterViewer assetUrl={assetUrl} detail={detail} />;
   }
 
+  return <UnsupportedPreviewCard detail={detail} ext={ext} />;
+});
+
+const SafeRasterViewer: React.FC<{ assetUrl: string; detail: EntryDetailDto }> = ({
+  assetUrl,
+  detail,
+}) => {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [assetUrl]);
+  if (failed) {
+    return <UnsupportedPreviewCard detail={detail} ext={detail.ext.toLowerCase()} reason="Browser could not decode this image directly." />;
+  }
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <img
+        src={assetUrl}
+        alt={detail.title}
+        crossOrigin="anonymous"
+        draggable={false}
+        onError={() => setFailed(true)}
+        {...stylex.props(styles.media)}
+      />
+    </div>
+  );
+};
+
+const UnsupportedPreviewCard: React.FC<{
+  detail: EntryDetailDto;
+  ext: string;
+  reason?: string;
+}> = ({ detail, ext, reason }) => {
+  const [thumbOk, setThumbOk] = useState(true);
+  useEffect(() => setThumbOk(true), [detail.id]);
   return (
     <div {...stylex.props(styles.stage)}>
       <PraxisSurface variant="panel" padding="lg">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
-          <PraxisBadge label={`.${ext.toUpperCase()}`} variant="info" />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', maxWidth: 520, textAlign: 'center' }}>
+          {thumbOk ? (
+            <img
+              src={vaultTransport.resolveThumbUrl(detail.id)}
+              alt={`Cached preview of ${detail.filename}`}
+              draggable={false}
+              onError={() => setThumbOk(false)}
+              style={{
+                maxWidth: '100%',
+                maxHeight: 280,
+                objectFit: 'contain',
+                borderRadius: 8,
+                border: `1px solid ${praxisVars.borderSubtle}`,
+              }}
+            />
+          ) : (
+            <div
+              style={{
+                width: 64,
+                height: 64,
+                borderRadius: 14,
+                border: `1px solid ${praxisVars.borderSubtle}`,
+                backgroundColor: praxisVars.surfaceInset,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: praxisVars.textMuted,
+              }}
+            >
+              <FileIcon size={28} />
+            </div>
+          )}
+          <PraxisBadge label={ext ? `.${ext.toUpperCase()}` : 'FILE'} variant="info" />
           <PraxisText size="md" weight="semibold">
             {detail.filename}
           </PraxisText>
           <PraxisText size="sm" color="secondary">
-            {formatBytes(detail.size_bytes)} · Direct stream available via OS or Open Source.
+            {reason ?? `Preview is not available for .${ext.toUpperCase() || 'unknown'} files yet.`}
           </PraxisText>
+          <PraxisText size="xs" color="secondary">
+            {formatBytes(detail.size_bytes)}
+            {detail.rel_path ? ` · ${detail.rel_path}` : ''}
+          </PraxisText>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <PraxisButton
+              label="Open in OS"
+              variant="primary"
+              icon={<ExternalLink size={13} />}
+              onClick={() => void vaultTransport.openInOs(detail.id)}
+            />
+            {vaultTransport.runtimeKind === 'tauri' && (
+              <PraxisButton
+                label="Reveal in Explorer"
+                variant="secondary"
+                icon={<FolderOpen size={13} />}
+                onClick={() => void vaultTransport.revealInOs(detail.id)}
+              />
+            )}
+          </div>
         </div>
       </PraxisSurface>
     </div>
   );
-});
+};
 
 const ColourViewer: React.FC<{
   detail: EntryDetailDto;
@@ -899,79 +1059,138 @@ const PdfViewer: React.FC<{ assetUrl: string; entryId: number; ext: string }> = 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pageNum, setPageNum] = useState(1);
   const [numPages, setNumPages] = useState(1);
+  const [docVersion, setDocVersion] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const pdfDocRef = useRef<any>(null);
 
   useEffect(() => {
     let alive = true;
+    setError(null);
+    setLoading(true);
+    setNumPages(1);
+    setPageNum(1);
+    if (pdfDocRef.current) {
+      try {
+        void pdfDocRef.current.destroy?.();
+      } catch {
+        // ignore cleanup error
+      }
+      pdfDocRef.current = null;
+    }
     (async () => {
       try {
-        const pdfjs = await import('pdfjs-dist');
+        const [pdfjs, resp] = await Promise.all([
+          import('pdfjs-dist/legacy/build/pdf.mjs'),
+          fetch(assetUrl),
+        ]);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} loading ${ext.toUpperCase()}`);
         pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-          'pdfjs-dist/build/pdf.worker.min.mjs',
+          'pdfjs-dist/legacy/build/pdf.worker.min.mjs',
           import.meta.url,
         ).toString();
-        const doc = await pdfjs.getDocument({ url: assetUrl }).promise;
-        if (!alive) return;
+        const bytes = new Uint8Array(await resp.arrayBuffer());
+        const doc = await pdfjs.getDocument({ data: bytes }).promise;
+        if (!alive) {
+          void (doc as { destroy?: () => Promise<void> }).destroy?.();
+          return;
+        }
         pdfDocRef.current = doc;
-        setNumPages(doc.numPages);
+        setNumPages(Math.max(1, doc.numPages));
         setPageNum(1);
+        setDocVersion((v) => v + 1);
       } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
+        if (alive) {
+          setError(e instanceof Error ? e.message : String(e));
+        }
+      } finally {
+        if (alive) setLoading(false);
       }
     })();
     return () => {
       alive = false;
+      if (pdfDocRef.current) {
+        try {
+          void pdfDocRef.current.destroy?.();
+        } catch {
+          // ignore cleanup error
+        }
+        pdfDocRef.current = null;
+      }
     };
-  }, [assetUrl]);
+  }, [assetUrl, ext]);
 
   useEffect(() => {
     const doc = pdfDocRef.current;
     const canvas = canvasRef.current;
-    if (!doc || !canvas) return;
+    if (!doc || !canvas || docVersion === 0) return;
     let cancelled = false;
+    let renderTask: { cancel?: () => void; promise: Promise<unknown> } | null = null;
     (async () => {
-      const page = await doc.getPage(pageNum);
-      if (cancelled) return;
-      const vp = page.getViewport({ scale: 1.4 });
-      canvas.width = vp.width;
-      canvas.height = vp.height;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      try {
+        const page = await doc.getPage(pageNum);
+        if (cancelled) return;
+        const vp = page.getViewport({ scale: 1.4 });
+        canvas.width = vp.width;
+        canvas.height = vp.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        renderTask = page.render({ canvas, canvasContext: ctx, viewport: vp });
+        await renderTask?.promise;
+      } catch (e) {
+        const name = (e as { name?: string })?.name;
+        if (!cancelled && name !== 'RenderingCancelledException') {
+          setError(e instanceof Error ? e.message : String(e));
+        }
       }
     })();
     return () => {
       cancelled = true;
+      try {
+        renderTask?.cancel?.();
+      } catch {
+        // ignore cancel error
+      }
     };
-  }, [pageNum, numPages]);
+  }, [pageNum, docVersion]);
 
   if (error) {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-        {ext === 'ai' ? (
-          <img
-            src={vaultTransport.resolveThumbUrl(entryId)}
-            alt="Illustrator preview"
-            style={{ maxWidth: '75%', maxHeight: '70vh', objectFit: 'contain', borderRadius: 8 }}
+      <div {...stylex.props(styles.stage)}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, maxWidth: 520, textAlign: 'center' }}>
+          {ext === 'ai' ? (
+            <img
+              src={vaultTransport.resolveThumbUrl(entryId)}
+              alt="Illustrator preview"
+              style={{ maxWidth: '75%', maxHeight: '65vh', objectFit: 'contain', borderRadius: 8 }}
+            />
+          ) : null}
+          <PraxisText size="xs" color="secondary">
+            {ext.toUpperCase()} preview unavailable: {error}
+          </PraxisText>
+          <PraxisButton
+            label="Open in OS"
+            variant="secondary"
+            icon={<ExternalLink size={13} />}
+            onClick={() => void vaultTransport.openInOs(entryId)}
           />
-        ) : null}
-        <PraxisText size="xs" color="secondary">
-          {ext.toUpperCase()} preview note: {error}
-        </PraxisText>
-        <PraxisButton
-          label="Open in OS"
-          variant="secondary"
-          icon={<ExternalLink size={13} />}
-          onClick={() => void vaultTransport.openInOs(entryId)}
-        />
+        </div>
       </div>
     );
   }
 
   return (
     <div {...stylex.props(styles.stage)}>
-      <canvas ref={canvasRef} {...stylex.props(styles.media)} />
+      {loading && (
+        <PraxisText size="xs" color="secondary">
+          Loading {ext.toUpperCase()}...
+        </PraxisText>
+      )}
+      <canvas
+        ref={canvasRef}
+        {...stylex.props(styles.media)}
+        style={{ display: loading ? 'none' : 'block' }}
+      />
       <div {...stylex.props(styles.controlBar)}>
         <PraxisSurface variant="elevated" padding="sm">
           <div {...stylex.props(sharedStyles.rowCompact)}>
@@ -1164,21 +1383,63 @@ const CodeViewer: React.FC<{ assetUrl: string; ext: string }> = ({ assetUrl, ext
   );
 };
 
+interface ZipTreeNode {
+  name: string;
+  path: string;
+  dir: boolean;
+  size: number;
+  children: ZipTreeNode[];
+}
+
+function buildZipTree(items: Array<{ name: string; dir: boolean; size: number }>): ZipTreeNode[] {
+  const root: ZipTreeNode = { name: '', path: '', dir: true, size: 0, children: [] };
+  for (const item of items) {
+    const clean = item.name.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (!clean) continue;
+    const parts = clean.split('/');
+    let cur = root;
+    let acc = '';
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
+      const isLast = i === parts.length - 1;
+      acc = acc ? `${acc}/${part}` : part;
+      const isDir = !isLast || item.dir;
+      let next = cur.children.find((c) => c.name === part && c.dir === isDir);
+      if (!next) {
+        next = { name: part, path: acc, dir: isDir, size: isLast ? item.size : 0, children: [] };
+        cur.children.push(next);
+      }
+      cur = next;
+    }
+  }
+  const sortNode = (node: ZipTreeNode) => {
+    node.children.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1));
+    for (const c of node.children) sortNode(c);
+  };
+  sortNode(root);
+  return root.children;
+}
+
 const ZipViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
-  const [entries, setEntries] = useState<Array<{ name: string; dir: boolean }>>([]);
+  const [entries, setEntries] = useState<Array<{ name: string; dir: boolean; size: number }>>([]);
+  const [query, setQuery] = useState('');
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
+    setError(null);
     (async () => {
       try {
         const [jsZipMod, resp] = await Promise.all([import('jszip'), fetch(assetUrl)]);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const zip = await jsZipMod.default.loadAsync(await resp.arrayBuffer());
         if (!alive) return;
-        const list = Object.values(zip.files)
-          .slice(0, 250)
-          .map((f) => ({ name: f.name, dir: f.dir }));
+        const list = Object.values(zip.files).map((f) => ({
+          name: f.name,
+          dir: f.dir,
+          size: Number((f as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0),
+        }));
         setEntries(list);
       } catch (e) {
         if (alive) setError(e instanceof Error ? e.message : String(e));
@@ -1189,24 +1450,93 @@ const ZipViewer: React.FC<{ assetUrl: string }> = ({ assetUrl }) => {
     };
   }, [assetUrl]);
 
-  if (error) return <PraxisText size="sm">ZIP Error: {error}</PraxisText>;
+  const filtered = query.trim()
+    ? entries.filter((e) => e.name.toLowerCase().includes(query.trim().toLowerCase()))
+    : entries;
+  const tree = buildZipTree(filtered.slice(0, 600));
+  const totalBytes = entries.reduce((sum, e) => sum + (e.dir ? 0 : e.size), 0);
+
+  if (error) {
+    return (
+      <div {...stylex.props(styles.stage)}>
+        <PraxisText size="sm">ZIP Error: {error}</PraxisText>
+      </div>
+    );
+  }
+
+  const renderNodes = (nodes: ZipTreeNode[], depth: number): React.ReactNode =>
+    nodes.map((node) => {
+      const isCollapsed = Boolean(collapsed[node.path]);
+      return (
+        <React.Fragment key={node.path}>
+          <div
+            {...stylex.props(styles.zipRow)}
+            style={{
+              paddingLeft: depth * 18 + 6,
+              cursor: node.dir ? 'pointer' : 'default',
+            }}
+            onClick={() => {
+              if (node.dir) {
+                setCollapsed((prev) => ({ ...prev, [node.path]: !prev[node.path] }));
+              }
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              {node.dir ? (
+                <>
+                  {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                  <Folder size={13} />
+                </>
+              ) : (
+                <>
+                  <span style={{ width: 13 }} />
+                  <FileIcon size={12} />
+                </>
+              )}
+              <PraxisText type="code" size="xs" maxLines={1}>
+                {node.name}
+              </PraxisText>
+            </div>
+            <PraxisText type="code" size="xs" color="secondary">
+              {node.dir ? `${node.children.length}` : node.size > 0 ? formatBytes(node.size) : '-'}
+            </PraxisText>
+          </div>
+          {node.dir && !isCollapsed && node.children.length > 0 && renderNodes(node.children, depth + 1)}
+        </React.Fragment>
+      );
+    });
 
   return (
     <div {...stylex.props(styles.stage)}>
       <div {...stylex.props(styles.docCard)}>
         <PraxisSurface variant="panel" padding="md">
-          <PraxisText size="sm" weight="semibold">
-            Archive Contents ({entries.length})
-          </PraxisText>
-          <div style={{ marginTop: 10 }}>
-            {entries.map((item) => (
-              <div key={item.name} {...stylex.props(styles.zipRow)}>
-                <PraxisText type="code" size="xs">
-                  {item.dir ? `📁 ${item.name}` : item.name}
-                </PraxisText>
-                <PraxisBadge label={item.dir ? 'DIR' : 'FILE'} />
-              </div>
-            ))}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+            <PraxisText size="sm" weight="semibold">
+              Archive Contents ({entries.filter((e) => !e.dir).length} files · {formatBytes(totalBytes)})
+            </PraxisText>
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter archive..."
+              style={{
+                padding: '4px 8px',
+                borderRadius: 6,
+                border: `1px solid ${praxisVars.borderSubtle}`,
+                backgroundColor: praxisVars.surfaceInset,
+                color: praxisVars.textPrimary,
+                fontSize: 12,
+                fontFamily: praxisVars.fontUi,
+              }}
+            />
+          </div>
+          <div style={{ maxHeight: '62vh', overflowY: 'auto' }}>
+            {renderNodes(tree, 0)}
+            {filtered.length > 600 && (
+              <PraxisText size="xs" color="secondary">
+                Showing first 600 of {filtered.length} matching entries.
+              </PraxisText>
+            )}
           </div>
         </PraxisSurface>
       </div>

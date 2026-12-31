@@ -1,3 +1,5 @@
+mod canvas_win;
+
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -8,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{http::Response, Emitter, State};
+use tauri::{http::Response, Emitter, Manager, State};
 use vvault_core::{
     ai_secret_status, clipboard_dir, delete_ai_secret, file_hardlink_count, is_cloud_placeholder,
     library_dir, mime_type_for_ext, op_catalog, parse_dot_op, parse_http_range,
@@ -782,10 +784,13 @@ async fn vvault_bootstrap(state: State<'_, AppEngineState>) -> Result<Value, Str
 }
 
 #[tauri::command]
-async fn vvault_check_update(include_prerelease: Option<bool>) -> Result<Value, String> {
+async fn vvault_check_update(
+    app: tauri::AppHandle,
+    include_prerelease: Option<bool>,
+) -> Result<Value, String> {
     // Normal builds always track stable releases; only Visionary Vault Dev may opt into prereleases.
     let pre = cfg!(feature = "nightly") && include_prerelease.unwrap_or(true);
-    let ver = env!("CARGO_PKG_VERSION").to_string();
+    let ver = app.package_info().version.to_string();
     tauri::async_runtime::spawn_blocking(move || {
         check_github_update(&ver, pre).map_err(|e| e.to_string())
     })
@@ -804,6 +809,199 @@ async fn vvault_download_install_update(
     })
     .await
     .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn vvault_open_canvas_window(
+    app: tauri::AppHandle,
+    board_id: Option<String>,
+    entry_ids: Option<Vec<i64>>,
+) -> Result<Value, String> {
+    if let Some(existing) = app.get_webview_window("canvas-mini") {
+        let _ = existing.show();
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        if let Some(bid) = board_id.clone() {
+            let _ = existing.emit("vvault://canvas-load-board", json!({ "board_id": bid }));
+        }
+        if let Some(ids) = entry_ids {
+            if !ids.is_empty() {
+                let _ = existing.emit(
+                    "vvault://canvas-add-entries",
+                    json!({ "board_id": board_id, "entry_ids": ids }),
+                );
+            }
+        }
+        return Ok(json!({ "label": "canvas-mini", "reused": true }));
+    }
+
+    let mut url = "index.html?mode=canvas".to_string();
+    if let Some(ref bid) = board_id {
+        url.push_str("&boardId=");
+        url.push_str(&bid.replace(['&', '='], ""));
+    }
+    if let Some(ref ids) = entry_ids {
+        if !ids.is_empty() {
+            let csv = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+            url.push_str("&entryIds=");
+            url.push_str(&csv);
+        }
+    }
+
+    let win = tauri::WebviewWindowBuilder::new(
+        &app,
+        "canvas-mini",
+        tauri::WebviewUrl::App(url.into()),
+    )
+    .title("Visionary Vault Canvas")
+    .inner_size(860.0, 580.0)
+    .min_inner_size(320.0, 220.0)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(false)
+    .build()
+    .map_err(|e| format!("failed to open mini canvas window: {e}"))?;
+    let _ = win.set_focus();
+    Ok(json!({ "label": "canvas-mini", "reused": false }))
+}
+
+#[tauri::command]
+fn vvault_canvas_set_opacity(
+    app: tauri::AppHandle,
+    cstate: State<'_, canvas_win::CanvasWinState>,
+    label: String,
+    opacity: f32,
+) -> Result<(), String> {
+    let clamped = opacity.clamp(0.15, 1.0);
+    cstate.update(&label, |e| e.opacity = clamped);
+    if let Some(win) = app.get_webview_window(&label) {
+        canvas_win::apply_window_opacity(&win, clamped)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn vvault_canvas_set_always_on_top(
+    app: tauri::AppHandle,
+    cstate: State<'_, canvas_win::CanvasWinState>,
+    label: String,
+    enabled: bool,
+) -> Result<(), String> {
+    cstate.update(&label, |e| {
+        e.always_on_top = enabled;
+        if enabled {
+            e.pin_target_hwnd = None;
+        }
+    });
+    if let Some(win) = app.get_webview_window(&label) {
+        win.set_always_on_top(enabled).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn vvault_canvas_list_windows(app: tauri::AppHandle) -> Vec<canvas_win::OpenOsWindowInfo> {
+    canvas_win::list_open_os_windows(&app)
+}
+
+#[tauri::command]
+fn vvault_canvas_set_pin_target(
+    app: tauri::AppHandle,
+    cstate: State<'_, canvas_win::CanvasWinState>,
+    label: String,
+    target_hwnd: Option<isize>,
+) -> Result<(), String> {
+    cstate.update(&label, |e| {
+        e.pin_target_hwnd = target_hwnd;
+        if target_hwnd.is_some() {
+            e.always_on_top = false;
+        }
+    });
+    if target_hwnd.is_none() {
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.set_always_on_top(false);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn vvault_canvas_set_click_through(
+    app: tauri::AppHandle,
+    cstate: State<'_, canvas_win::CanvasWinState>,
+    label: String,
+    enabled: bool,
+) -> Result<(), String> {
+    cstate.update(&label, |e| e.click_through = enabled);
+    if let Some(win) = app.get_webview_window(&label) {
+        win.set_ignore_cursor_events(enabled)
+            .map_err(|e| e.to_string())?;
+    }
+    let _ = app.emit(
+        "vvault://canvas-click-through-changed",
+        json!({ "label": label, "enabled": enabled, "reason": "user" }),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn vvault_canvas_restore_all_input(
+    app: tauri::AppHandle,
+    cstate: State<'_, canvas_win::CanvasWinState>,
+) -> Vec<String> {
+    cstate.clear_all_click_through(&app, "main_banner")
+}
+
+#[tauri::command]
+fn vvault_canvas_set_overlay_only(
+    app: tauri::AppHandle,
+    cstate: State<'_, canvas_win::CanvasWinState>,
+    label: String,
+    enabled: bool,
+) -> Result<(), String> {
+    cstate.update(&label, |e| e.overlay_only = enabled);
+    if let Some(win) = app.get_webview_window(&label) {
+        let _ = win.set_shadow(!enabled);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn vvault_canvas_set_window_pos(
+    app: tauri::AppHandle,
+    label: String,
+    x: i32,
+    y: i32,
+) -> Result<(), String> {
+    let win = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("window {label} not found"))?;
+    canvas_win::apply_window_pos(&win, x, y)
+}
+
+#[tauri::command]
+fn vvault_canvas_get_window_pos(
+    app: tauri::AppHandle,
+    label: String,
+) -> Result<(i32, i32), String> {
+    let win = app
+        .get_webview_window(&label)
+        .ok_or_else(|| format!("window {label} not found"))?;
+    canvas_win::read_window_pos(&win)
+}
+
+#[tauri::command]
+fn vvault_canvas_send_entries(
+    app: tauri::AppHandle,
+    board_id: Option<String>,
+    entry_ids: Vec<i64>,
+) -> Result<(), String> {
+    let _ = app.emit(
+        "vvault://canvas-add-entries",
+        json!({ "board_id": board_id, "entry_ids": entry_ids }),
+    );
+    Ok(())
 }
 
 #[tauri::command]
@@ -1307,8 +1505,11 @@ fn vvault_write_text_file(path: String, content: String) -> Result<(), String> {
 #[tauri::command]
 fn vvault_open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
-        return Err("Only http:// and https:// URLs are allowed".to_string());
+    if !(trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("ms-windows-store://"))
+    {
+        return Err("Only http://, https://, and ms-windows-store:// URLs are allowed".to_string());
     }
     #[cfg(target_os = "windows")]
     {
@@ -1877,13 +2078,100 @@ pub fn run() {
             }
         });
     }
+    let canvas_win_state = canvas_win::CanvasWinState::default();
+    let canvas_win_event = canvas_win_state.clone();
+    let canvas_win_setup = canvas_win_state.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(privacy_runtime)
+        .manage(canvas_win_state)
+        .on_window_event(move |window, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                let label = window.label().to_string();
+                if canvas_win_event.is_click_through(&label) {
+                    canvas_win_event.update(&label, |e| e.click_through = false);
+                    let _ = window.set_ignore_cursor_events(false);
+                    let _ = window.app_handle().emit(
+                        "vvault://canvas-click-through-changed",
+                        json!({ "label": label, "enabled": false, "reason": "taskbar_focus" }),
+                    );
+                }
+            }
+        })
         .setup(move |app| {
             let app_handle = app.handle().clone();
             if let Ok(mut slot) = idle_handle_slot.lock() {
                 *slot = Some(app_handle.clone());
+            }
+            canvas_win::start_background_helpers(app_handle.clone(), canvas_win_setup.clone());
+            {
+                use tauri::menu::{Menu, MenuItem};
+                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+                if let (Ok(restore_i), Ok(opacity_i), Ok(show_i), Ok(mini_i), Ok(quit_i)) = (
+                    MenuItem::with_id(app, "tray_restore_input", "Disable Click-Through (Restore Mouse)", true, None::<&str>),
+                    MenuItem::with_id(app, "tray_reset_opacity", "Reset Canvas Opacity (100%)", true, None::<&str>),
+                    MenuItem::with_id(app, "tray_show_main", "Show Visionary Vault", true, None::<&str>),
+                    MenuItem::with_id(app, "tray_open_mini", "Open Mini Canvas", true, None::<&str>),
+                    MenuItem::with_id(app, "tray_quit", "Quit Visionary Vault", true, None::<&str>),
+                ) {
+                    if let Ok(menu) = Menu::with_items(
+                        app,
+                        &[&restore_i, &opacity_i, &show_i, &mini_i, &quit_i],
+                    ) {
+                        let tray_state = canvas_win_setup.clone();
+                        let tray_state_click = canvas_win_setup.clone();
+                        let mut builder = TrayIconBuilder::with_id("vvault-tray")
+                            .menu(&menu)
+                            .tooltip("Visionary Vault")
+                            .on_menu_event(move |app_h, ev| match ev.id.as_ref() {
+                                "tray_restore_input" => {
+                                    tray_state.clear_all_click_through(app_h, "tray_menu");
+                                }
+                                "tray_reset_opacity" => {
+                                    tray_state.reset_all_opacity(app_h);
+                                }
+                                "tray_show_main" => {
+                                    tray_state.clear_all_click_through(app_h, "tray_show");
+                                    if let Some(w) = app_h.get_webview_window("main") {
+                                        let _ = w.show();
+                                        let _ = w.unminimize();
+                                        let _ = w.set_focus();
+                                    }
+                                }
+                                "tray_open_mini" => {
+                                    let ah = app_h.clone();
+                                    tauri::async_runtime::spawn(async move {
+                                        let _ = vvault_open_canvas_window(ah, None, None).await;
+                                    });
+                                }
+                                "tray_quit" => {
+                                    app_h.exit(0);
+                                }
+                                _ => {}
+                            })
+                            .on_tray_icon_event(move |tray, ev| {
+                                if let TrayIconEvent::Click {
+                                    button: MouseButton::Left,
+                                    button_state: MouseButtonState::Up,
+                                    ..
+                                } = ev
+                                {
+                                    let ah = tray.app_handle();
+                                    if tray_state_click.any_click_through() {
+                                        tray_state_click.clear_all_click_through(ah, "tray_click");
+                                    } else if let Some(w) = ah.get_webview_window("main") {
+                                        let _ = w.show();
+                                        let _ = w.unminimize();
+                                        let _ = w.set_focus();
+                                    }
+                                }
+                            });
+                        if let Some(icon) = app.default_window_icon().cloned() {
+                            builder = builder.icon(icon);
+                        }
+                        let _ = builder.build(app);
+                    }
+                }
             }
             let notify_handle = app_handle.clone();
             vvault_core::brain_telemetry::set_status_notifier(Arc::new(move || {
@@ -2307,6 +2595,17 @@ pub fn run() {
             vvault_export_entries,
             vvault_check_update,
             vvault_download_install_update,
+            vvault_open_canvas_window,
+            vvault_canvas_set_opacity,
+            vvault_canvas_set_always_on_top,
+            vvault_canvas_list_windows,
+            vvault_canvas_set_pin_target,
+            vvault_canvas_set_click_through,
+            vvault_canvas_restore_all_input,
+            vvault_canvas_set_overlay_only,
+            vvault_canvas_set_window_pos,
+            vvault_canvas_get_window_pos,
+            vvault_canvas_send_entries,
             copy_files_to_os_clipboard
         ])
         .run(tauri::generate_context!())

@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { marked } from 'marked';
+import DOMPurify from 'dompurify';
 import { listen } from '@tauri-apps/api/event';
 import * as stylex from '@stylexjs/stylex';
 import {
@@ -6,6 +8,7 @@ import {
   Cpu,
   Download,
   FileWarning,
+  FlaskConical,
   FolderOpen,
   GitCompare,
   Keyboard,
@@ -109,6 +112,7 @@ type SettingsTab =
   | 'shortcuts'
   | 'workspace'
   | 'privacy'
+  | 'labs'
   | 'about';
 
 const NAV_ITEMS: Array<{ id: SettingsTab; labelKey: MessageKey; icon: React.ReactNode }> = [
@@ -119,6 +123,7 @@ const NAV_ITEMS: Array<{ id: SettingsTab; labelKey: MessageKey; icon: React.Reac
   { id: 'shortcuts', labelKey: 'settings.nav.shortcuts', icon: <Keyboard size={14} /> },
   { id: 'workspace', labelKey: 'settings.nav.workspace', icon: <LayoutGrid size={14} /> },
   { id: 'privacy', labelKey: 'settings.nav.privacy', icon: <ShieldCheck size={14} /> },
+  { id: 'labs', labelKey: 'settings.nav.labs', icon: <FlaskConical size={14} /> },
   { id: 'about', labelKey: 'settings.nav.about', icon: <FileWarning size={14} /> },
 ];
 
@@ -330,6 +335,8 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const [includePrerelease, setIncludePrerelease] = useState(__VVAULT_NIGHTLY__);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResultDto | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [labsRebuildBusy, setLabsRebuildBusy] = useState(false);
+  const aboutAutoCheckedRef = useRef(false);
   const [massDeleteReviewEnabled, setMassDeleteReviewEnabled] = useState(true);
   const [massDeleteThresholdMode, setMassDeleteThresholdMode] = useState<'10' | '100' | 'custom'>(
     '10',
@@ -358,6 +365,42 @@ export const SettingsSnapshotsModal: React.FC = () => {
     setTab(settingsRequestedTab);
     setSettingsRequestedTab(null);
   }, [open, settingsRequestedTab, setSettingsRequestedTab]);
+
+  useEffect(() => {
+    if (!open || tab !== 'about' || aboutAutoCheckedRef.current || updateResult || updateBusy) {
+      return;
+    }
+    aboutAutoCheckedRef.current = true;
+    setUpdateBusy(true);
+    void vaultTransport
+      .checkUpdate(includePrerelease)
+      .then((res) => setUpdateResult(res))
+      .catch(() => {})
+      .finally(() => setUpdateBusy(false));
+  }, [open, tab, includePrerelease, updateResult, updateBusy]);
+
+  useEffect(() => {
+    if (!open || !stats?.vault_open || tab !== 'labs') return;
+    let alive = true;
+    void vaultTransport
+      .query<Record<string, unknown>>('vault.settings', {})
+      .then((settings) => {
+        if (!alive) return;
+        const labs = settings['labs.config'] as
+          | { psd_engine?: string; canvas_mode?: boolean }
+          | undefined;
+        if (labs && typeof labs === 'object') {
+          updatePreferences({
+            labsPsdEngine: labs.psd_engine === 'craft_psd' ? 'craft_psd' : 'legacy',
+            labsCanvasMode: labs.canvas_mode === true,
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [open, stats?.vault_open, tab, updatePreferences]);
 
   useEffect(() => {
     if (!open || !stats?.vault_open || tab !== 'ai') return;
@@ -2429,6 +2472,141 @@ export const SettingsSnapshotsModal: React.FC = () => {
 
           {tab === 'privacy' && <PrivacySettingsPanel />}
 
+          {tab === 'labs' && (
+            <>
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <div {...stylex.props(sharedStyles.rowCompact)}>
+                    <FlaskConical size={14} />
+                    <PraxisText size="xs" weight="semibold">
+                      Experimental Labs
+                    </PraxisText>
+                    <PraxisBadge label="Opt-in" variant="warning" />
+                  </div>
+                </div>
+                <PraxisText size="xs" color="secondary">
+                  Test upcoming engines and workflows before they become default. Changes apply
+                  across all vaults in this channel.
+                </PraxisText>
+              </div>
+
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <PraxisText size="xs" weight="semibold">
+                      PSD Decoder Engine
+                    </PraxisText>
+                    <PraxisText size="xs" color="secondary">
+                      Compare the legacy PSD decoder against pure-Rust craft-psd from
+                      storytold/craft-libs (PSD + PSB, read-only).
+                    </PraxisText>
+                  </div>
+                  <PraxisSegmented<'legacy' | 'craft_psd'>
+                    ariaLabel="PSD decoder engine"
+                    value={preferences.labsPsdEngine}
+                    options={[
+                      { value: 'legacy', label: 'Legacy' },
+                      { value: 'craft_psd', label: 'Craft PSD' },
+                    ]}
+                    onChange={(next) => {
+                      updatePreferences({ labsPsdEngine: next });
+                      void vaultTransport
+                        .dispatch('settings.set', {
+                          key: 'labs.config',
+                          value: {
+                            psd_engine: next,
+                            canvas_mode: preferences.labsCanvasMode,
+                          },
+                        })
+                        .then(() =>
+                          addToast(
+                            `PSD engine switched to ${next === 'craft_psd' ? 'Craft PSD' : 'Legacy'}`,
+                            'success',
+                          ),
+                        )
+                        .catch((err) =>
+                          addToast(err instanceof Error ? err.message : String(err), 'error'),
+                        );
+                    }}
+                  />
+                </div>
+                <div {...stylex.props(styles.rowItem)}>
+                  <PraxisText size="xs" color="secondary">
+                    Rebuild PSD/PSB thumbnails in the active vault to compare output side by side.
+                  </PraxisText>
+                  <PraxisButton
+                    label={labsRebuildBusy ? 'Rebuilding...' : 'Rebuild PSD Thumbnails'}
+                    variant="secondary"
+                    isDisabled={labsRebuildBusy || !stats?.vault_open}
+                    onClick={() => {
+                      setLabsRebuildBusy(true);
+                      void vaultTransport
+                        .dispatch<{ regenerated?: number }>('entry.regen_thumbs', {
+                          exts: ['psd', 'psb'],
+                          entry_ids: [],
+                        })
+                        .then((res) =>
+                          addToast(
+                            `Rebuilt ${res?.payload?.regenerated ?? 0} PSD/PSB thumbnail(s)`,
+                            'success',
+                          ),
+                        )
+                        .catch((err) =>
+                          addToast(err instanceof Error ? err.message : String(err), 'error'),
+                        )
+                        .finally(() => setLabsRebuildBusy(false));
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <PraxisText size="xs" weight="semibold">
+                      Reference Canvas Mode (PureRef-style)
+                    </PraxisText>
+                    <PraxisText size="xs" color="secondary">
+                      Enables morphed full-app canvas mode, mini pop-out transparent window,
+                      Always on Top / Top of Window, opacity, overlay-only floating refs,
+                      click-through with 4-way recovery, grouping, notes, and shared markup.
+                    </PraxisText>
+                  </div>
+                  <PraxisSwitch
+                    label={preferences.labsCanvasMode ? 'Enabled' : 'Off'}
+                    checked={preferences.labsCanvasMode}
+                    onChange={(enabled) => {
+                      updatePreferences({ labsCanvasMode: enabled });
+                      void vaultTransport
+                        .dispatch('settings.set', {
+                          key: 'labs.config',
+                          value: {
+                            psd_engine: preferences.labsPsdEngine,
+                            canvas_mode: enabled,
+                          },
+                        })
+                        .then(() =>
+                          addToast(
+                            enabled
+                              ? 'Reference Canvas Mode enabled in Labs'
+                              : 'Reference Canvas Mode disabled',
+                            'info',
+                          ),
+                        )
+                        .catch((err) =>
+                          addToast(err instanceof Error ? err.message : String(err), 'error'),
+                        );
+                    }}
+                  />
+                </div>
+                <PraxisText size="xs" color="secondary">
+                  Shortcuts: Alt+Shift+C (Morph Canvas), Alt+Shift+M (Mini Canvas),
+                  Ctrl+Alt+Shift+T (Disable Click-Through recovery). Editable under Shortcuts.
+                </PraxisText>
+              </div>
+            </>
+          )}
+
           {tab === 'about' && (
             <>
               <div {...stylex.props(styles.card)}>
@@ -2439,7 +2617,10 @@ export const SettingsSnapshotsModal: React.FC = () => {
                       App Updates
                     </PraxisText>
                     <PraxisBadge
-                      label={__VVAULT_NIGHTLY__ ? '0.5.0-dev' : '0.5.0-beta'}
+                      label={
+                        updateResult?.current_version ??
+                        (__VVAULT_NIGHTLY__ ? `${__APP_VERSION__}-dev` : __APP_VERSION__)
+                      }
                       variant="neutral"
                     />
                   </div>
@@ -2499,9 +2680,24 @@ export const SettingsSnapshotsModal: React.FC = () => {
                       </PraxisText>
                       {updateResult.channel === 'ms_store' && updateResult.update_url && (
                         <PraxisButton
-                          label="Open Store Updates"
+                          label={t('settings.about.openStore')}
                           variant="secondary"
-                          onClick={() => window.open(updateResult.update_url, '_blank')}
+                          onClick={() => {
+                            void vaultTransport
+                              .openExternalUrl(updateResult.update_url as string)
+                              .catch((err) => addToast(String(err), 'error'));
+                          }}
+                        />
+                      )}
+                      {updateResult.html_url && (
+                        <PraxisButton
+                          label={t('settings.about.viewGithub')}
+                          variant="ghost"
+                          onClick={() => {
+                            void vaultTransport
+                              .openExternalUrl(updateResult.html_url as string)
+                              .catch((err) => addToast(String(err), 'error'));
+                          }}
                         />
                       )}
                       {updateResult.update_available && updateResult.download_url && (
@@ -2522,9 +2718,33 @@ export const SettingsSnapshotsModal: React.FC = () => {
                         />
                       )}
                     </div>
-                    {updateResult.release_notes && (
-                      <PraxisText size="xs" color="secondary" maxLines={4}>
-                        {updateResult.release_notes}
+                    {updateResult.release_notes ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <PraxisText size="xs" weight="semibold">
+                          Release Notes ({updateResult.tag_name ?? updateResult.latest_version})
+                        </PraxisText>
+                        <div
+                          style={{
+                            maxHeight: 210,
+                            overflowY: 'auto',
+                            padding: '8px 10px',
+                            borderRadius: 7,
+                            border: `1px solid ${praxisVars.borderSubtle}`,
+                            backgroundColor: praxisVars.surfacePanel,
+                            fontSize: 12,
+                            lineHeight: 1.5,
+                            color: praxisVars.textSecondary,
+                          }}
+                          dangerouslySetInnerHTML={{
+                            __html: DOMPurify.sanitize(
+                              String(marked.parse(updateResult.release_notes, { async: false })),
+                            ),
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <PraxisText size="xs" color="secondary">
+                        No release notes attached to this build.
                       </PraxisText>
                     )}
                   </div>
@@ -2536,11 +2756,11 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   <div {...stylex.props(sharedStyles.rowCompact)}>
                     <FileWarning size={14} />
                     <PraxisText size="xs" weight="semibold">
-                      Diagnostics, Crashes &amp; Performance Logs
+                      {t('settings.about.logsTitle')}
                     </PraxisText>
                   </div>
                   <PraxisButton
-                    label="Open Logs Folder"
+                    label={t('settings.about.openLogs')}
                     variant="secondary"
                     isDisabled={vaultTransport.runtimeKind !== 'tauri'}
                     onClick={() => void vaultTransport.openCrashLog()}
@@ -2561,7 +2781,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
               <div {...stylex.props(styles.card)}>
                 <div {...stylex.props(styles.rowItem)}>
                   <PraxisText size="xs" weight="semibold">
-                    Uninstalling Visionary Vault
+                    {t('settings.about.uninstallTitle')}
                   </PraxisText>
                   <PraxisBadge label="Handled in Uninstaller" variant="info" />
                 </div>

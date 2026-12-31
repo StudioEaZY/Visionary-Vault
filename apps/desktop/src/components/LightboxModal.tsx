@@ -565,13 +565,13 @@ export const LightboxModal: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [lightboxEntryId, closeLightbox, stepAdjacent, applyZoomAt, resetZoom, markupOpen]);
 
+  const isDocNativeRef = useRef(false);
   useEffect(() => {
     if (lightboxEntryId === null) return;
     const el = viewportRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (selectionMode) {
-        e.stopPropagation();
+      if (selectionMode || isDocNativeRef.current) {
         return;
       }
       e.preventDefault();
@@ -619,6 +619,7 @@ export const LightboxModal: React.FC = () => {
     ? classifyViewerMode(detail.ext, detail.is_animated)
     : 'spatial-raster';
   const isDocNative = interactionMode === 'document-native';
+  isDocNativeRef.current = isDocNative;
   const isTimelineMedia = interactionMode === 'timeline-media';
   const isRasterImage = Boolean(
     detail &&

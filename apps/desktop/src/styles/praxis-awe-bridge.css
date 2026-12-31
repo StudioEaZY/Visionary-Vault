@@ -17,6 +17,14 @@ body,
   padding: 0;
   overflow: hidden;
   overscroll-behavior: none;
+  background-color: var(--praxis-surface-canvas, #111318);
+}
+
+html[data-canvas-overlay="1"],
+html[data-canvas-overlay="1"] body,
+html[data-canvas-overlay="1"] #root {
+  background-color: transparent !important;
+  background-image: none !important;
 }
 
 :root,
@@ -405,4 +413,97 @@ html[data-vvault-atmosphere='true'] .awe-app-frame {
 [role="listbox"][data-praxis-platform] {
   z-index: 10001 !important;
   pointer-events: auto !important;
+}
+
+/* Prism syntax highlighting tokens (theme-aware dark + light) */
+.token.comment,
+.token.prolog,
+.token.doctype,
+.token.cdata {
+  color: #6b7280;
+  font-style: italic;
+}
+.token.punctuation {
+  color: #94a3b8;
+}
+.token.property,
+.token.tag,
+.token.boolean,
+.token.number,
+.token.constant,
+.token.symbol,
+.token.deleted {
+  color: #f472b6;
+}
+.token.selector,
+.token.attr-name,
+.token.string,
+.token.char,
+.token.builtin,
+.token.inserted {
+  color: #34d399;
+}
+.token.operator,
+.token.entity,
+.token.url {
+  color: #60a5fa;
+}
+.token.atrule,
+.token.attr-value,
+.token.keyword {
+  color: #c084fc;
+}
+.token.function,
+.token.class-name {
+  color: #fbbf24;
+}
+.token.regex,
+.token.important,
+.token.variable {
+  color: #fb923c;
+}
+html[data-color-mode='light'] .token.comment,
+html[data-color-mode='light'] .token.prolog,
+html[data-color-mode='light'] .token.doctype,
+html[data-color-mode='light'] .token.cdata {
+  color: #64748b;
+}
+html[data-color-mode='light'] .token.punctuation {
+  color: #475569;
+}
+html[data-color-mode='light'] .token.property,
+html[data-color-mode='light'] .token.tag,
+html[data-color-mode='light'] .token.boolean,
+html[data-color-mode='light'] .token.number,
+html[data-color-mode='light'] .token.constant,
+html[data-color-mode='light'] .token.symbol,
+html[data-color-mode='light'] .token.deleted {
+  color: #be185d;
+}
+html[data-color-mode='light'] .token.selector,
+html[data-color-mode='light'] .token.attr-name,
+html[data-color-mode='light'] .token.string,
+html[data-color-mode='light'] .token.char,
+html[data-color-mode='light'] .token.builtin,
+html[data-color-mode='light'] .token.inserted {
+  color: #047857;
+}
+html[data-color-mode='light'] .token.operator,
+html[data-color-mode='light'] .token.entity,
+html[data-color-mode='light'] .token.url {
+  color: #1d4ed8;
+}
+html[data-color-mode='light'] .token.atrule,
+html[data-color-mode='light'] .token.attr-value,
+html[data-color-mode='light'] .token.keyword {
+  color: #7e22ce;
+}
+html[data-color-mode='light'] .token.function,
+html[data-color-mode='light'] .token.class-name {
+  color: #b45309;
+}
+html[data-color-mode='light'] .token.regex,
+html[data-color-mode='light'] .token.important,
+html[data-color-mode='light'] .token.variable {
+  color: #c2410c;
 }

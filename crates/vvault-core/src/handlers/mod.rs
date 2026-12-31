@@ -1,3 +1,4 @@
+pub mod canvas;
 pub mod clipboard_ai;
 pub mod entries;
 pub mod folders;

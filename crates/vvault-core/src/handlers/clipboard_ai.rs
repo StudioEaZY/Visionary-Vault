@@ -246,9 +246,26 @@ pub fn handle_clipboard_action(db: &mut Option<VaultDb>, action: ClipboardAction
                     .trim()
                     .trim_start_matches('.')
                     .to_ascii_lowercase();
-                let safe_ext = match ext.as_str() {
-                    "jpg" | "jpeg" | "webp" | "gif" | "bmp" => ext,
-                    _ => "png".to_string(),
+                // Keep transparent clipboard images as PNG; re-encode opaque PNG/BMP pastes as compact JPG.
+                let (bytes, safe_ext) = if matches!(ext.as_str(), "gif" | "webp" | "jpg" | "jpeg") {
+                    (bytes, if ext == "jpeg" { "jpg".to_string() } else { ext })
+                } else if let Ok(img) = image::load_from_memory(&bytes) {
+                    let rgba = img.to_rgba8();
+                    let has_alpha = rgba.pixels().any(|p| p[3] < 255);
+                    if has_alpha {
+                        (bytes, "png".to_string())
+                    } else {
+                        let mut jpg_out = Vec::new();
+                        let rgb = image::DynamicImage::ImageRgba8(rgba).to_rgb8();
+                        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg_out, 92);
+                        if rgb.write_with_encoder(enc).is_ok() && !jpg_out.is_empty() {
+                            (jpg_out, "jpg".to_string())
+                        } else {
+                            (bytes, "png".to_string())
+                        }
+                    }
+                } else {
+                    (bytes, "png".to_string())
                 };
                 let clipboard_root = crate::storage::clipboard_dir(&vault.vault_dir);
                 std::fs::create_dir_all(&clipboard_root)?;

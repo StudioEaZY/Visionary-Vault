@@ -9,6 +9,7 @@ import '@praxis/themes/textures.css';
 import '@awe/dom/styles.css';
 import './styles/praxis-awe-bridge.css';
 import App from './App';
+import { CanvasMiniApp } from './canvas/CanvasMiniApp';
 import { vaultTransport } from './transport';
 
 if (isTauriRuntime()) {
@@ -161,10 +162,14 @@ class AppErrorBoundary extends React.Component<
   }
 }
 
+const isMiniCanvasWindow =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('mode') === 'canvas';
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <AppErrorBoundary>
-      <App />
+      {isMiniCanvasWindow ? <CanvasMiniApp /> : <App />}
     </AppErrorBoundary>
   </React.StrictMode>,
 );

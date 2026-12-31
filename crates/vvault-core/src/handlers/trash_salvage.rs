@@ -9,6 +9,18 @@ use crate::CoreError;
 const VALID_POLICIES: [&str; 6] = ["today", "7d", "14d", "30d", "60d", "forever"];
 const VALID_TRASH_MODES: [&str; 3] = ["graveyard", "expire_vault_copy", "recycle_bin"];
 
+fn purge_entries_from_ai_queues(
+    tx: &rusqlite::Transaction<'_>,
+    entry_ids: &[i64],
+) -> Result<(), CoreError> {
+    for &eid in entry_ids {
+        let _ = tx.execute("DELETE FROM semantic_index_queue WHERE entry_id = ?1", params![eid]);
+        let _ = tx.execute("DELETE FROM heavy_thumb_queue WHERE entry_id = ?1", params![eid]);
+        let _ = tx.execute("DELETE FROM asset_pipeline_state WHERE entry_id = ?1", params![eid]);
+    }
+    Ok(())
+}
+
 fn validate_policy(policy: &str) -> Result<String, CoreError> {
     let clean = policy.trim().to_ascii_lowercase();
     if !VALID_POLICIES.contains(&clean.as_str()) {
@@ -171,7 +183,9 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                     + 1;
                 mode_counts.insert(eff_mode.to_string(), Value::from(c));
             }
+            purge_entries_from_ai_queues(&tx, &entry_ids)?;
             tx.commit()?;
+            crate::brain_telemetry::notify_status_changed(true);
             let undo = UndoRecord {
                 label: "Soft delete entries".into(),
                 undo_msg: VaultMessage::Trash(TrashAction::Restore {
@@ -258,7 +272,9 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                 )?;
                 capture_salvage_if_palette(&tx, eid, &now)?;
             }
+            purge_entries_from_ai_queues(&tx, &orphan_entries)?;
             tx.commit()?;
+            crate::brain_telemetry::notify_status_changed(true);
 
             Ok((
                 json!({
@@ -343,6 +359,15 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                 }
             }
             tx.commit()?;
+            if !restored_entries.is_empty() {
+                let _ = crate::pipeline_brain::reconcile_vault_pipeline(
+                    vault,
+                    Some(&restored_entries),
+                    false,
+                    false,
+                );
+                crate::brain_telemetry::notify_status_changed(true);
+            }
 
             Ok((
                 json!({
@@ -424,6 +449,7 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                 )?;
             }
             tx.commit()?;
+            crate::brain_telemetry::notify_status_changed(true);
 
             let shadow_root = vault.vault_dir.join("shadow");
             for rel in shadow_rels {
@@ -497,6 +523,7 @@ pub fn handle_trash_action(db: &mut Option<VaultDb>, action: TrashAction) -> Han
                     let _ = tx.execute("DELETE FROM entries WHERE id = ?1", params![eid]);
                 }
                 tx.commit()?;
+                crate::brain_telemetry::notify_status_changed(true);
             }
             Ok((
                 json!({ "recycled_count": recycled.len(), "recycled_ids": recycled, "failed": failed }),
@@ -739,5 +766,78 @@ pub fn query_salvage(db: Option<&VaultDb>, q: SalvageQuery) -> Result<Value, Cor
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(json!({ "total_count": total_count, "window": window }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn soft_delete_purges_ai_queues_and_excludes_from_overview() {
+        let tmp = std::env::temp_dir().join(format!("vvault_trash_ai_test_{}", uuid::Uuid::new_v4()));
+        let mut db = Some(VaultDb::create(&tmp, "Trash AI Test").unwrap());
+        let now = now_iso();
+        let entry_id = {
+            let v = db.as_mut().unwrap();
+            v.writer
+                .execute(
+                    "INSERT INTO roots (label, abs_path, created_at) VALUES ('R', ?1, ?2)",
+                    params![tmp.to_string_lossy().to_string(), now],
+                )
+                .unwrap();
+            let rid = v.writer.last_insert_rowid();
+            v.writer
+                .execute(
+                    "INSERT INTO entries (root_id, rel_path, filename, ext, title, size_bytes, created_at, modified_at, indexed_at)
+                     VALUES (?1, 'cat.png', 'cat.png', 'png', 'Cat', 100, ?2, ?2, ?2)",
+                    params![rid, now],
+                )
+                .unwrap();
+            let eid = v.writer.last_insert_rowid();
+            v.writer
+                .execute(
+                    "INSERT INTO semantic_index_queue (entry_id, payload_hash, status, attempts, last_error, updated_at)
+                     VALUES (?1, 'h1', 'failed', 2, 'boom', ?2)",
+                    params![eid, now],
+                )
+                .unwrap();
+            v.writer
+                .execute(
+                    "INSERT INTO asset_pipeline_state (entry_id, stage, status, source_sig, attempts, updated_at)
+                     VALUES (?1, 'ocr', 'failed', 's1', 2, ?2)",
+                    params![eid, now],
+                )
+                .unwrap();
+            eid
+        };
+
+        let _ = handle_trash_action(
+            &mut db,
+            TrashAction::SoftDeleteEntries {
+                entry_ids: vec![entry_id],
+                policy: "14d".into(),
+                trash_mode: None,
+            },
+        )
+        .unwrap();
+
+        let v = db.as_ref().unwrap();
+        let q_left: i64 = v
+            .reader
+            .query_row("SELECT COUNT(*) FROM semantic_index_queue", [], |r| r.get(0))
+            .unwrap();
+        let p_left: i64 = v
+            .reader
+            .query_row("SELECT COUNT(*) FROM asset_pipeline_state", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(q_left, 0);
+        assert_eq!(p_left, 0);
+
+        let overview = crate::pipeline_brain::build_pipeline_overview(v);
+        assert_eq!(overview.get("total_active").and_then(Value::as_i64), Some(0));
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

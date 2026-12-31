@@ -15,6 +15,7 @@ import {
   FolderTree,
   GitFork,
   Layers,
+  LayoutGrid,
   Palette,
   Pencil,
   Plus,
@@ -1060,7 +1061,26 @@ export const SidebarPanel: React.FC = () => {
             }
             const ids = extractDraggedIds(e);
             if (ids.length > 0) {
-              void assignEntriesToFolder(node.id, ids);
+              if (node.icon === 'canvas') {
+                void vaultTransport
+                  .query<{ id: string }>('canvas.get_by_folder', { folder_id: node.id })
+                  .then((board) =>
+                    vaultTransport.dispatch('canvas.add_entries', {
+                      board_id: board.id,
+                      entry_ids: ids,
+                    }),
+                  )
+                  .then(() => {
+                    useVaultStore
+                      .getState()
+                      .addToast(`Added ${ids.length} asset(s) to Canvas "${node.name}"`, 'success');
+                  })
+                  .catch(() => {
+                    void assignEntriesToFolder(node.id, ids);
+                  });
+              } else {
+                void assignEntriesToFolder(node.id, ids);
+              }
             }
           }}
           onClick={(e) => handleFolderClick(e, node)}
@@ -1102,15 +1122,22 @@ export const SidebarPanel: React.FC = () => {
               ) : null}
             </button>
 
-            <FolderIcon
-              name={node.icon}
-              size={13}
-              color={
-                isActive || isCollapsedAncestor || isExpandedAncestor
-                  ? praxisVars.accentPrimary
-                  : node.color ?? undefined
-              }
-            />
+            {node.icon === 'canvas' ? (
+              <LayoutGrid
+                size={13}
+                color={isActive ? praxisVars.accentPrimary : node.color ?? '#60a5fa'}
+              />
+            ) : (
+              <FolderIcon
+                name={node.icon}
+                size={13}
+                color={
+                  isActive || isCollapsedAncestor || isExpandedAncestor
+                    ? praxisVars.accentPrimary
+                    : node.color ?? undefined
+                }
+              />
+            )}
             <span
               {...stylex.props(sharedStyles.truncate)}
               style={{

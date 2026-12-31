@@ -311,6 +311,7 @@ pub fn evaluate_ignore_rules(
         fname_lower.as_str(),
         "desktop.ini"
             | "folder.ini"
+            | "folders.ini"
             | "thumbs.db"
             | "ehthumbs.db"
             | ".ds_store"
@@ -1070,6 +1071,7 @@ pub fn scan_roots_with_progress(
                         &tx,
                         root_id,
                         &root_folder_id,
+                        &root_path,
                         &sf.rel_path,
                         new_eid,
                         &mut ensured_dirs,
@@ -1160,10 +1162,74 @@ pub fn scan_roots_with_progress(
     ))
 }
 
+fn read_ini_text_lossy(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+        let u16s: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return Some(String::from_utf16_lossy(&u16s));
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Reads optional folder color hints from Windows `desktop.ini`, `folder.ini`, or `folders.ini`.
+/// Never overrides user-selected vVault folder colors.
+pub fn read_windows_folder_ini_color(dir: &Path) -> Option<String> {
+    for name in ["folder.ini", "folders.ini", "desktop.ini"] {
+        let candidate = dir.join(name);
+        if !candidate.is_file() {
+            continue;
+        }
+        let Some(text) = read_ini_text_lossy(&candidate) else {
+            continue;
+        };
+        for raw_line in text.lines() {
+            let line = raw_line.trim();
+            if let Some((k, v)) = line.split_once('=') {
+                let key = k.trim().to_ascii_lowercase();
+                let val = v.trim().trim_matches('"');
+                if matches!(key.as_str(), "color" | "iconcolor" | "foldercolor") {
+                    let clean = val.trim_start_matches('#');
+                    if clean.len() == 6 && clean.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        return Some(format!("#{}", clean.to_ascii_uppercase()));
+                    }
+                }
+                if key == "iconresource" || key == "iconfile" {
+                    let low = val.to_ascii_lowercase();
+                    for (word, hex) in [
+                        ("red", "#EF4444"),
+                        ("orange", "#F97316"),
+                        ("yellow", "#EAB308"),
+                        ("green", "#22C55E"),
+                        ("teal", "#14B8A6"),
+                        ("cyan", "#06B6D4"),
+                        ("blue", "#3B82F6"),
+                        ("purple", "#A855F7"),
+                        ("violet", "#8B5CF6"),
+                        ("pink", "#EC4899"),
+                        ("gray", "#64748B"),
+                        ("grey", "#64748B"),
+                    ] {
+                        if low.contains(word) {
+                            return Some(hex.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn ensure_and_assign_mirrored_folder(
     tx: &rusqlite::Transaction<'_>,
     root_id: i64,
     root_folder_id: &str,
+    root_path: &Path,
     rel_path: &str,
     entry_id: i64,
     cache: &mut HashMap<String, String>,
@@ -1200,12 +1266,18 @@ fn ensure_and_assign_mirrored_folder(
         }
         let h = blake3::hash(format!("{root_id}:{accum}").as_bytes());
         let fid = format!("src_{root_id}_{}", &h.to_hex()[..12]);
+        let ini_color = read_windows_folder_ini_color(&root_path.join(&accum));
         let ins = tx.execute(
-            "INSERT OR IGNORE INTO folders (id, name, parent_id, icon) VALUES (?1, ?2, ?3, 'folder')",
-            params![fid, seg, parent_id],
+            "INSERT OR IGNORE INTO folders (id, name, parent_id, icon, color) VALUES (?1, ?2, ?3, 'folder', ?4)",
+            params![fid, seg, parent_id, ini_color],
         )?;
         if ins > 0 {
             created_any = true;
+        } else if let Some(ref c) = ini_color {
+            let _ = tx.execute(
+                "UPDATE folders SET color = ?1 WHERE id = ?2 AND (color IS NULL OR color = '')",
+                params![c, fid],
+            );
         }
         cache.insert(accum.clone(), fid.clone());
         parent_id = fid;

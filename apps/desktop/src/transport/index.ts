@@ -509,8 +509,8 @@ class HttpVaultTransport implements VaultTransport {
       channel: 'github',
       is_msix: false,
       update_available: false,
-      current_version: '0.5.0',
-      latest_version: '0.5.0',
+      current_version: __APP_VERSION__,
+      latest_version: __APP_VERSION__,
       release_notes: 'Update checks run in Desktop mode.',
       html_url: 'https://github.com/StudioEaZY/Visionary-Vault/releases',
     };

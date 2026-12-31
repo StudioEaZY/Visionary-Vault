@@ -593,7 +593,7 @@ fn build_model_status(vault: &VaultDb) -> Value {
     let heavy_thumbs_pending: i64 = vault
         .reader
         .query_row(
-            "SELECT COUNT(*) FROM heavy_thumb_queue WHERE status = 'pending'",
+            "SELECT COUNT(*) FROM heavy_thumb_queue q JOIN entries e ON e.id = q.entry_id WHERE q.status = 'pending' AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
             [],
             |r| r.get(0),
         )
@@ -601,19 +601,23 @@ fn build_model_status(vault: &VaultDb) -> Value {
     let heavy_thumbs_failed: i64 = vault
         .reader
         .query_row(
-            "SELECT COUNT(*) FROM heavy_thumb_queue WHERE status = 'failed'",
+            "SELECT COUNT(*) FROM heavy_thumb_queue q JOIN entries e ON e.id = q.entry_id WHERE q.status = 'failed' AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
             [],
             |r| r.get(0),
         )
         .unwrap_or(0);
     let total_embeddings: i64 = vault
         .reader
-        .query_row("SELECT COUNT(*) FROM entry_embeddings", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM entry_embeddings emb JOIN entries e ON e.id = emb.entry_id WHERE e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap_or(0);
     let pending: i64 = vault
         .reader
         .query_row(
-            "SELECT COUNT(*) FROM semantic_index_queue WHERE status = 'pending'",
+            "SELECT COUNT(*) FROM semantic_index_queue q JOIN entries e ON e.id = q.entry_id WHERE q.status = 'pending' AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
             [],
             |r| r.get(0),
         )
@@ -621,7 +625,7 @@ fn build_model_status(vault: &VaultDb) -> Value {
     let done: i64 = vault
         .reader
         .query_row(
-            "SELECT COUNT(*) FROM semantic_index_queue WHERE status = 'done'",
+            "SELECT COUNT(*) FROM semantic_index_queue q JOIN entries e ON e.id = q.entry_id WHERE q.status = 'done' AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
             [],
             |r| r.get(0),
         )
@@ -629,7 +633,7 @@ fn build_model_status(vault: &VaultDb) -> Value {
     let failed: i64 = vault
         .reader
         .query_row(
-            "SELECT COUNT(*) FROM semantic_index_queue WHERE status = 'failed'",
+            "SELECT COUNT(*) FROM semantic_index_queue q JOIN entries e ON e.id = q.entry_id WHERE q.status = 'failed' AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
             [],
             |r| r.get(0),
         )
@@ -691,7 +695,7 @@ fn build_model_status(vault: &VaultDb) -> Value {
         },
         "pipeline_stages": crate::pipeline_brain::build_pipeline_overview(vault),
         "telemetry": crate::brain_telemetry::snapshot_json(),
-        "cloud_enrich": crate::ai::cloud_enrich_live_status(),
+        "cloud_enrich": crate::ai::cloud_enrich_live_status_for_vault(&vault.vault_dir),
         "ffmpeg": crate::ffmpeg_manager::ffmpeg_status_json(),
         "ram_preset": ram_preset,
         "ocr_engine": ocr_engine,
@@ -1756,19 +1760,23 @@ fn enqueue_dirty_entries(
     let now = now_iso();
     let rows: Vec<(i64, Option<String>, String, String)> = {
         let mut stmt = vault.reader.prepare(
-            "SELECT id, quick_hash_blake3, title, note
+            "SELECT id, quick_hash_blake3, title, note, ext
              FROM entries
              WHERE deletion_date IS NULL
                AND COALESCE(link_status, 'ok') != 'missing'
              ORDER BY id",
         )?;
-        let collected: Vec<(i64, Option<String>, String, String)> = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .filter(|(id, _, _, _)| filter_set.is_empty() || filter_set.contains(id))
-            .collect();
+        let collected: Vec<(i64, Option<String>, String, String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
         collected
+            .into_iter()
+            .filter(|(id, _, _, _, ext)| {
+                (filter_set.is_empty() || filter_set.contains(id))
+                    && crate::pipeline_brain::is_visual_ext(ext)
+            })
+            .map(|(id, qh, t, n, _)| (id, qh, t, n))
+            .collect()
     };
 
     let mut enqueued = 0usize;
@@ -2200,9 +2208,11 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
                 }
                 tx.commit()?;
             } else {
-                // Re-queue failed heavy thumbs cleanly on incremental global reindex.
+                // Re-queue failed heavy thumbs cleanly on incremental global reindex (active files only).
                 let _ = vault.writer.execute(
-                    "UPDATE heavy_thumb_queue SET status = 'pending', attempts = 0, last_error = NULL WHERE status = 'failed'",
+                    "UPDATE heavy_thumb_queue SET status = 'pending', attempts = 0, last_error = NULL
+                     WHERE status = 'failed'
+                       AND entry_id IN (SELECT id FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing')",
                     [],
                 );
             }
@@ -2480,8 +2490,10 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
             let mut stmt = vault.reader.prepare(
                 "SELECT q.entry_id, e.title, e.filename, q.attempts, q.last_error, q.updated_at
                  FROM semantic_index_queue q
-                 LEFT JOIN entries e ON e.id = q.entry_id
+                 JOIN entries e ON e.id = q.entry_id
                  WHERE q.status = 'failed'
+                   AND e.deletion_date IS NULL
+                   AND COALESCE(e.link_status, 'ok') != 'missing'
                  ORDER BY q.updated_at DESC
                  LIMIT ?1",
             )?;
@@ -2521,7 +2533,7 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
             let total_entries: i64 = vault
                 .reader
                 .query_row(
-                    "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL",
+                    "SELECT COUNT(*) FROM entries WHERE deletion_date IS NULL AND COALESCE(link_status, 'ok') != 'missing'",
                     [],
                     |r| r.get(0),
                 )
@@ -2532,7 +2544,13 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
             let mut failed = 0i64;
             let mut stmt = vault
                 .reader
-                .prepare("SELECT status, COUNT(*) FROM semantic_index_queue GROUP BY status")?;
+                .prepare(
+                    "SELECT q.status, COUNT(*)
+                     FROM semantic_index_queue q
+                     JOIN entries e ON e.id = q.entry_id
+                     WHERE e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'
+                     GROUP BY q.status",
+                )?;
             for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
                 let (st, cnt) = row?;
                 match st.as_str() {
@@ -2551,7 +2569,11 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
                 .collect::<Result<Vec<_>, _>>()?;
             let total_embeddings: i64 = vault
                 .reader
-                .query_row("SELECT COUNT(*) FROM entry_embeddings", [], |r| r.get(0))
+                .query_row(
+                    "SELECT COUNT(*) FROM entry_embeddings emb JOIN entries e ON e.id = emb.entry_id WHERE e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
+                    [],
+                    |r| r.get(0),
+                )
                 .unwrap_or(0);
             Ok(json!({
                 "total_entries": total_entries,
@@ -2577,6 +2599,7 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
                  FROM semantic_index_queue q
                  JOIN entries e ON e.id = q.entry_id
                  WHERE q.status = 'pending' AND e.deletion_date IS NULL
+                   AND COALESCE(e.link_status, 'ok') != 'missing'
                    AND (?1 IS NULL OR q.model_id IS NULL OR q.model_id = ?1)
                  ORDER BY q.updated_at ASC, q.entry_id ASC
                  LIMIT ?2",
