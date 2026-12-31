@@ -21,8 +21,9 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
     match action {
         VaultAction::Create { vault_dir, name } => {
             let path = Path::new(&vault_dir);
-            let new_db = VaultDb::create(path, &name)?;
+            let mut new_db = VaultDb::create(path, &name)?;
             let dir_str = new_db.vault_dir.to_string_lossy().to_string();
+            crate::handlers::semantic::on_vault_switched(&mut new_db);
             *db = Some(new_db);
             Ok((
                 json!({
@@ -46,14 +47,8 @@ pub fn handle_vault_action(db: &mut Option<VaultDb>, action: VaultAction) -> Han
             let dir_str = opened.vault_dir.to_string_lossy().to_string();
             let (pruned_count, hygiene_conflicts) =
                 crate::fs_engine::reconcile_gallery_standards(&mut opened).unwrap_or((0, vec![]));
-            // Backfill centralized Asset Brain once on open if empty so Overview and Local Brain stay in sync.
-            let has_brain_rows: i64 = opened
-                .reader
-                .query_row("SELECT COUNT(*) FROM asset_pipeline_state", [], |r| r.get(0))
-                .unwrap_or(0);
-            if has_brain_rows == 0 {
-                let _ = crate::pipeline_brain::reconcile_vault_pipeline(&mut opened, None, false, false);
-            }
+            // Hand off both background engines (sync per-vault pause state, reconcile drift, auto-start if active).
+            crate::handlers::semantic::on_vault_switched(&mut opened);
             let is_gallery = crate::fs_engine::is_gallery_vault(&opened.reader);
             *db = Some(opened);
             Ok((
@@ -884,6 +879,30 @@ pub fn handle_root_action(db: &mut Option<VaultDb>, action: RootAction) -> Handl
                 None,
             ))
         }
+        RootAction::UpdateRules {
+            root_id,
+            ignore_globs,
+        } => {
+            let cleaned: Vec<String> = ignore_globs
+                .into_iter()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let json_str = serde_json::to_string(&cleaned).unwrap_or_else(|_| "[]".into());
+            let changed = vault.writer.execute(
+                "UPDATE roots SET ignore_globs = ?1 WHERE id = ?2",
+                rusqlite::params![json_str, root_id],
+            )?;
+            if changed == 0 {
+                return Err(CoreError::NotFound(format!("root {root_id} not found")));
+            }
+            Ok((
+                json!({ "updated": true, "root_id": root_id, "ignore_globs": cleaned }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
         RootAction::Remove { root_id } => {
             let tx = vault.writer.transaction()?;
             let mut stmt = tx.prepare("SELECT id FROM entries WHERE root_id = ?1")?;
@@ -1495,7 +1514,7 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
             let shadow_dir = vault.vault_dir.join("shadow");
             let mut stmt = vault.reader.prepare(
                 "SELECT r.id, r.label, r.abs_path, r.watch_enabled, r.shadow_enabled, r.mirror_folders, r.status, r.created_at,
-                        r.cloud_provider,
+                        r.cloud_provider, COALESCE(r.ignore_globs, '[]'),
                         (SELECT COUNT(*) FROM entries e WHERE e.root_id = r.id AND e.deletion_date IS NULL)
                  FROM roots r
                  ORDER BY r.id",
@@ -1505,6 +1524,8 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
                     let abs_path: String = r.get(2)?;
                     let vol = shadow::check_same_volume(Path::new(&abs_path), &shadow_dir);
                     let stored_provider: Option<String> = r.get(8)?;
+                    let raw_globs: String = r.get(9)?;
+                    let ignore_globs: Vec<String> = serde_json::from_str(&raw_globs).unwrap_or_default();
                     let cloud_provider = stored_provider
                         .as_deref()
                         .and_then(crate::cloud_hydration::CloudProvider::from_id)
@@ -1522,9 +1543,10 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
                         "volume_reason": vol.reason,
                         "status": r.get::<_, String>(6)?,
                         "created_at": r.get::<_, String>(7)?,
-                        "entry_count": r.get::<_, i64>(9)?,
+                        "entry_count": r.get::<_, i64>(10)?,
                         "cloud_provider": cloud_provider.map(|provider| provider.id()),
                         "cloud_provider_label": cloud_provider.map(|provider| provider.label()),
+                        "ignore_globs": ignore_globs,
                     }))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1658,5 +1680,17 @@ pub fn query_root(db: Option<&VaultDb>, q: RootQuery) -> Result<Value, CoreError
             }
             Ok(Value::Array(rows))
         }
+        RootQuery::PreviewRules {
+            root_id,
+            ignore_globs,
+            vault_rules,
+            limit,
+        } => crate::fs_engine::preview_root_rules(
+            vault,
+            root_id,
+            &ignore_globs,
+            vault_rules.as_deref(),
+            limit.unwrap_or(2000),
+        ),
     }
 }

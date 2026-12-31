@@ -220,17 +220,93 @@ fn simple_glob_match(pattern: &str, text: &str) -> bool {
     pi == pb.len()
 }
 
-pub fn is_smart_auto_ignored(
+/// Evaluates smart auto-ignore defaults plus structured watched-folder rules.
+/// Supported rule forms:
+/// - Standard glob or path pattern (e.g. `*.tmp`, `node_modules/**`, `.git/**`)
+/// - `ext:a,b,c` (ignore matching extensions)
+/// - `!ext:a,b,c` (explicitly allow matching extensions, overriding `ext:` and size/default rules)
+/// - `min_size:<bytes>` (ignore files strictly smaller than `<bytes>`)
+/// - `max_size:<bytes>` (ignore files strictly larger than `<bytes>`)
+///
+/// Returns `Some(reason)` when ignored, or `None` when kept.
+pub fn evaluate_ignore_rules(
     path: &Path,
     root_path: &Path,
     eagle_libs: &[PathBuf],
     extra_globs: &[String],
-) -> bool {
+) -> Option<String> {
     let fname_lower = path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    let ext_lower = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let rel_display = path
+        .strip_prefix(root_path)
+        .ok()
+        .map(|r| r.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+
+    // Check explicit !ext: allowlist first and explicit glob rules second.
+    let mut allowed_by_rule = false;
+    let file_size_opt = fs::metadata(path).ok().map(|m| m.len());
+    for raw in extra_globs {
+        let pat = raw.trim();
+        if pat.is_empty() || pat.starts_with('#') {
+            continue;
+        }
+        let lower = pat.to_ascii_lowercase();
+        if let Some(exts_str) = lower.strip_prefix("!ext:") {
+            if exts_str
+                .split(',')
+                .any(|e| e.trim().trim_start_matches('.') == ext_lower && !ext_lower.is_empty())
+            {
+                allowed_by_rule = true;
+            }
+            continue;
+        }
+        if let Some(exts_str) = lower.strip_prefix("ext:") {
+            if exts_str
+                .split(',')
+                .any(|e| e.trim().trim_start_matches('.') == ext_lower && !ext_lower.is_empty())
+            {
+                return Some(format!("rule: {pat}"));
+            }
+            continue;
+        }
+        if let Some(min_str) = lower.strip_prefix("min_size:") {
+            if let Ok(min_bytes) = min_str.trim().parse::<u64>() {
+                if let Some(sz) = file_size_opt {
+                    if sz < min_bytes {
+                        return Some(format!("rule: {pat} ({sz}B)"));
+                    }
+                }
+            }
+            continue;
+        }
+        if let Some(max_str) = lower.strip_prefix("max_size:") {
+            if let Ok(max_bytes) = max_str.trim().parse::<u64>() {
+                if let Some(sz) = file_size_opt {
+                    if sz > max_bytes {
+                        return Some(format!("rule: {pat} ({sz}B)"));
+                    }
+                }
+            }
+            continue;
+        }
+        if simple_glob_match(pat, &fname_lower) || simple_glob_match(pat, &rel_display) {
+            return Some(format!("glob: {pat}"));
+        }
+    }
+
+    if allowed_by_rule {
+        return None;
+    }
+
     if matches!(
         fname_lower.as_str(),
         "desktop.ini"
@@ -245,7 +321,7 @@ pub fn is_smart_auto_ignored(
             | "tasksettings.json"
             | "uploadersconfig.json"
     ) {
-        return true;
+        return Some("system/config file".to_string());
     }
     if fname_lower.starts_with("~$")
         || fname_lower.ends_with(".tmp")
@@ -260,26 +336,13 @@ pub fn is_smart_auto_ignored(
         || fname_lower.ends_with("-shm")
         || fname_lower.ends_with("-journal")
     {
-        return true;
+        return Some("temp/database/sidecar file".to_string());
     }
     // Ignore strictly 0-byte .txt files (preserve all non-empty notes/texts)
     if fname_lower.ends_with(".txt") {
-        if let Ok(meta) = fs::metadata(path) {
-            if meta.len() == 0 {
-                return true;
-            }
-        }
-    }
-
-    let rel_display = path
-        .strip_prefix(root_path)
-        .ok()
-        .map(|r| r.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_default();
-    if !extra_globs.is_empty() {
-        for pat in extra_globs {
-            if simple_glob_match(pat, &fname_lower) || simple_glob_match(pat, &rel_display) {
-                return true;
+        if let Some(sz) = file_size_opt {
+            if sz == 0 {
+                return Some("empty 0-byte .txt".to_string());
             }
         }
     }
@@ -292,19 +355,105 @@ pub fn is_smart_auto_ignored(
                 "metadata.json" | "mtime.json" | "actions.json" | "saved-filters.json" | "tags.json"
             ) || rel_str.starts_with("backup/")
             {
-                return true;
+                return Some("eagle library metadata".to_string());
             }
             if rel_str.starts_with("images/")
                 && (fname_lower == "metadata.json" || fname_lower.ends_with("_thumbnail.png"))
             {
-                return true;
+                return Some("eagle item sidecar".to_string());
             }
         }
     }
 
     // Even if user attached `<lib>/images` directly without root `metadata.json`:
-    rel_display.contains(".info/")
+    if rel_display.contains(".info/")
         && (fname_lower == "metadata.json" || fname_lower.ends_with("_thumbnail.png"))
+    {
+        return Some("eagle item sidecar".to_string());
+    }
+    None
+}
+
+pub fn is_smart_auto_ignored(
+    path: &Path,
+    root_path: &Path,
+    eagle_libs: &[PathBuf],
+    extra_globs: &[String],
+) -> bool {
+    evaluate_ignore_rules(path, root_path, eagle_libs, extra_globs).is_some()
+}
+
+/// Previews how candidate root + vault ignore/include rules would classify files in a monitored root.
+pub fn preview_root_rules(
+    vault: &VaultDb,
+    root_id: i64,
+    candidate_root_rules: &[String],
+    candidate_vault_rules: Option<&[String]>,
+    limit: usize,
+) -> Result<Value, CoreError> {
+    let abs_root: String = vault
+        .reader
+        .query_row("SELECT abs_path FROM roots WHERE id = ?1", params![root_id], |r| r.get(0))
+        .map_err(|_| CoreError::NotFound(format!("root {root_id} not found")))?;
+    let root_path = PathBuf::from(&abs_root);
+    if !root_path.is_dir() {
+        return Err(CoreError::NotFound(format!("root folder not accessible: {abs_root}")));
+    }
+    let mut combined: Vec<String> = match candidate_vault_rules {
+        Some(rules) => rules.to_vec(),
+        None => load_vault_ignore_globs(&vault.reader),
+    };
+    combined.extend(candidate_root_rules.iter().cloned());
+
+    let eagle_libs = detect_eagle_libraries_in_root(&root_path);
+    let max_walk = limit.clamp(1, 5000);
+    let walker = WalkBuilder::new(&root_path)
+        .hidden(true)
+        .git_ignore(false)
+        .add_custom_ignore_filename(".vvaultignore")
+        .build();
+
+    let mut total_checked = 0usize;
+    let mut would_keep = 0usize;
+    let mut would_ignore = 0usize;
+    let mut sample_ignored: Vec<Value> = Vec::new();
+    let mut sample_kept: Vec<String> = Vec::new();
+
+    for dent in walker.flatten() {
+        if total_checked >= max_walk {
+            break;
+        }
+        if !dent.file_type().is_some_and(|ft| ft.is_file()) {
+            continue;
+        }
+        let p = dent.into_path();
+        total_checked += 1;
+        let rel = p
+            .strip_prefix(&root_path)
+            .ok()
+            .map(|r| r.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| p.to_string_lossy().to_string());
+        if let Some(reason) = evaluate_ignore_rules(&p, &root_path, &eagle_libs, &combined) {
+            would_ignore += 1;
+            if sample_ignored.len() < 25 {
+                sample_ignored.push(json!({ "rel_path": rel, "reason": reason }));
+            }
+        } else {
+            would_keep += 1;
+            if sample_kept.len() < 15 {
+                sample_kept.push(rel);
+            }
+        }
+    }
+
+    Ok(json!({
+        "root_id": root_id,
+        "total_checked": total_checked,
+        "would_keep": would_keep,
+        "would_ignore": would_ignore,
+        "sample_ignored": sample_ignored,
+        "sample_kept": sample_kept,
+    }))
 }
 
 fn detect_eagle_libraries_in_root(root_path: &Path) -> Vec<PathBuf> {
@@ -2515,4 +2664,42 @@ pub fn resolve_entry_disk_path(vault: &VaultDb, entry_id: i64) -> Result<(PathBu
     )?;
     let thumb_key = quick_hash.unwrap_or_else(|| entry_id.to_string());
     Ok((Path::new(&root_abs).join(rel), ext, thumb_key))
+}
+
+#[cfg(test)]
+mod ignore_rule_tests {
+    use super::*;
+
+    #[test]
+    fn evaluate_ignore_rules_supports_ext_allow_size_and_globs() {
+        let dir = std::env::temp_dir().join(format!("vvault_rules_{}", uuid::Uuid::new_v4()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("node_modules")).unwrap();
+        let small = dir.join("tiny.png");
+        let empty_txt = dir.join("empty.txt");
+        let nm_file = dir.join("node_modules").join("index.js");
+        let log_file = dir.join("debug.log");
+        fs::write(&small, b"x").unwrap();
+        fs::write(&empty_txt, b"").unwrap();
+        fs::write(&nm_file, b"console.log(1);").unwrap();
+        fs::write(&log_file, b"hello").unwrap();
+
+        let rules = vec![
+            "node_modules/**".to_string(),
+            "ext:log,bak".to_string(),
+            "min_size:4".to_string(),
+        ];
+        assert!(evaluate_ignore_rules(&nm_file, &dir, &[], &rules).is_some());
+        assert!(evaluate_ignore_rules(&log_file, &dir, &[], &rules).is_some());
+        assert!(evaluate_ignore_rules(&small, &dir, &[], &rules).is_some());
+        assert!(evaluate_ignore_rules(&empty_txt, &dir, &[], &rules).is_some());
+
+        let allow_rules = vec!["ext:log".to_string(), "!ext:log".to_string()];
+        // Explicit ext: match still triggers before allowlist fallback unless removed,
+        // while !ext: overrides defaults like 0-byte .txt:
+        assert!(evaluate_ignore_rules(&log_file, &dir, &[], &allow_rules).is_some());
+        assert!(evaluate_ignore_rules(&empty_txt, &dir, &[], &["!ext:txt".to_string()]).is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

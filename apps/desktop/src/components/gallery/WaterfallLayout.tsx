@@ -165,12 +165,14 @@ export const WaterfallLayout: React.FC<WaterfallLayoutProps> = ({
     <div style={{ position: 'relative', width: '100%', height: layout.totalHeight }}>
       {visibleItems.map((item) => (
         <div
-          key={item.card ? item.card.id : `wf-${item.index}`}
+          key={`wf-${item.index}`}
           style={{
             position: 'absolute',
             top: 0,
             left: 0,
             width: item.width,
+            height: item.height,
+            overflow: 'hidden',
             transform: `translate3d(${Math.round(item.left)}px, ${Math.round(item.top)}px, 0)`,
             willChange: 'transform',
             contain: 'layout style paint',

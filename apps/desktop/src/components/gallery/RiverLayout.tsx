@@ -133,7 +133,8 @@ export const RiverLayout: React.FC<RiverLayoutProps> = ({
       for (let i = rowStart; i < endIndex; i += 1) {
         const card = cardsByIndex[i];
         const aspect = aspectFor(card);
-        const itemWidth = mediaHeight * aspect;
+        const itemWidth = Math.max(48, Math.floor(mediaHeight * aspect));
+        const safeMediaHeight = Math.max(80, mediaHeight);
         const item: PlacedItem = {
           index: i,
           card,
@@ -141,8 +142,8 @@ export const RiverLayout: React.FC<RiverLayoutProps> = ({
           left,
           top,
           width: itemWidth,
-          mediaHeight,
-          height: mediaHeight + footerOverhead,
+          mediaHeight: safeMediaHeight,
+          height: safeMediaHeight + footerOverhead,
         };
         placed[i] = item;
         items.push(item);
@@ -197,12 +198,14 @@ export const RiverLayout: React.FC<RiverLayoutProps> = ({
     <div style={{ position: 'relative', width: '100%', height: layout.totalHeight }}>
       {visibleItems.map((item) => (
         <div
-          key={item.card ? item.card.id : `river-${item.index}`}
+          key={`river-${item.index}`}
           style={{
             position: 'absolute',
             top: 0,
             left: 0,
             width: item.width,
+            height: item.height,
+            overflow: 'hidden',
             transform: `translate3d(${Math.round(item.left)}px, ${Math.round(item.top)}px, 0)`,
             willChange: 'transform',
             contain: 'layout style paint',

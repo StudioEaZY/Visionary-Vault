@@ -307,6 +307,8 @@ const styles = stylex.create({
 
 export const LightboxModal: React.FC = () => {
   const lightboxEntryId = useVaultStore((s) => s.lightboxEntryId);
+  const lightboxInitialTimestampMs = useVaultStore((s) => s.lightboxInitialTimestampMs);
+  const clearLightboxInitialTimestamp = useVaultStore((s) => s.clearLightboxInitialTimestamp);
   const lightboxDetail = useVaultStore((s) => s.lightboxDetail);
   const selectedDetail = useVaultStore((s) => s.selectedDetail);
   const cardsByIndex = useVaultStore((s) => s.cardsByIndex);
@@ -592,16 +594,22 @@ export const LightboxModal: React.FC = () => {
     setLiveMediaDurationMs(0);
     const isTimedMedia = ['mp4', 'mov', 'webm', 'mkv', 'avi', 'ogv', 'mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac'].includes(activeMediaExt);
     if (!isTimedMedia) return;
+    let seekApplied = false;
     const timer = window.setInterval(() => {
       const media = viewportRef.current?.querySelector('video, audio') as HTMLMediaElement | null;
       if (!media) return;
+      if (!seekApplied && lightboxInitialTimestampMs !== null && media.readyState >= 1) {
+        seekApplied = true;
+        media.currentTime = Math.max(0, lightboxInitialTimestampMs / 1000);
+        clearLightboxInitialTimestamp();
+      }
       if (Number.isFinite(media.duration) && media.duration > 0) {
         setLiveMediaDurationMs(Math.round(media.duration * 1000));
       }
       setLiveMediaMs(Math.round(media.currentTime * 1000));
     }, 120);
     return () => window.clearInterval(timer);
-  }, [lightboxEntryId, activeMediaExt]);
+  }, [lightboxEntryId, activeMediaExt, lightboxInitialTimestampMs, clearLightboxInitialTimestamp]);
 
   if (lightboxEntryId === null) return null;
   const detail =

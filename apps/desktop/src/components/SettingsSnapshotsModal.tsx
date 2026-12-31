@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import * as stylex from '@stylexjs/stylex';
 import {
   CloudUpload,
@@ -84,10 +85,17 @@ import { LanguageSettingsPanel } from './LanguageSettingsPanel';
 import { ShortcutSettings } from './ShortcutSettings';
 import { StudioDialog } from './StudioDialog';
 import { ThemeEditorPanel } from './ThemeEditorPanel';
+import type { BrainTelemetryDto } from './BrainLiveDiagnostics';
 
 const BrainTuningLab = __VVAULT_NIGHTLY__
   ? React.lazy(() =>
       import('./BrainTuningLab').then((module) => ({ default: module.BrainTuningLab })),
+    )
+  : null;
+
+const BrainLiveDiagnostics = __VVAULT_NIGHTLY__
+  ? React.lazy(() =>
+      import('./BrainLiveDiagnostics').then((module) => ({ default: module.BrainLiveDiagnostics })),
     )
   : null;
 
@@ -229,6 +237,7 @@ const styles = stylex.create({
 export const SettingsSnapshotsModal: React.FC = () => {
   const { t } = useI18n();
   const open = useVaultStore((s) => s.settingsModalOpen);
+  const vaultInfo = useVaultStore((s) => s.vaultInfo);
   const settingsRequestedTab = useVaultStore((s) => s.settingsRequestedTab);
   const setSettingsRequestedTab = useVaultStore((s) => s.setSettingsRequestedTab);
   const setOpen = useVaultStore((s) => s.setSettingsModalOpen);
@@ -283,7 +292,9 @@ export const SettingsSnapshotsModal: React.FC = () => {
         skipped: number;
       }>;
     };
+    telemetry?: BrainTelemetryDto;
   } | null>(null);
+  const pollGlobalRef = useRef<(() => void) | null>(null);
   const [selectedFailedStage, setSelectedFailedStage] = useState<string | null>(null);
   const [globalFailed, setGlobalFailed] = useState<
     Array<{ entry_id: number; stage?: string; title: string | null; filename?: string | null; last_error: string | null; attempts: number }>
@@ -367,6 +378,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
               skipped: number;
             }>;
           };
+          telemetry?: BrainTelemetryDto;
         }>('semantic.model_status')
         .then((res) => {
           if (!alive) return;
@@ -390,10 +402,37 @@ export const SettingsSnapshotsModal: React.FC = () => {
         })
         .catch(() => {});
     };
+    pollGlobalRef.current = poll;
     poll();
-    const timer = window.setInterval(poll, 1600);
+
+    let debounceTimer: number | null = null;
+    let unlisten: (() => void) | null = null;
+    if (vaultTransport.runtimeKind === 'tauri') {
+      void listen('vvault://brain-status', () => {
+        if (!alive || document.hidden) return;
+        if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(() => {
+          debounceTimer = null;
+          poll();
+        }, 250);
+      }).then((fn) => {
+        if (alive) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      });
+    }
+
+    // Gentle fallback heartbeat while Settings > Search & AI is open.
+    const timer = window.setInterval(() => {
+      if (!document.hidden) poll();
+    }, 4000);
     return () => {
       alive = false;
+      pollGlobalRef.current = null;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      unlisten?.();
       window.clearInterval(timer);
     };
   }, [open, stats?.vault_open, tab, selectedFailedStage]);
@@ -1590,31 +1629,56 @@ export const SettingsSnapshotsModal: React.FC = () => {
                       <PraxisText size="sm" weight="semibold">
                         Search & AI Asset Brain
                       </PraxisText>
-                      <PraxisBadge
-                        label={
-                          globalStatus?.pipeline_stages?.paused
-                            ? 'Paused'
-                            : globalStatus?.index_state.running
-                              ? 'Running in background'
-                              : (globalStatus?.pipeline_stages?.stages.some(
-                                    (st) =>
-                                      st.pending > 0 &&
-                                      (st.stage !== 'cloud_vision' ||
-                                        globalStatus.pipeline_stages?.cloud_vision_mode === 'automatic'),
-                                  ) ?? false)
-                                ? 'Catching up'
-                                : 'Up to Date'
+                      {(() => {
+                        const paused = Boolean(globalStatus?.pipeline_stages?.paused);
+                        const summary = globalStatus?.telemetry?.summary;
+                        const hasLocalPending =
+                          globalStatus?.pipeline_stages?.stages.some(
+                            (st) =>
+                              st.pending > 0 &&
+                              (st.stage !== 'cloud_vision' ||
+                                globalStatus.pipeline_stages?.cloud_vision_mode === 'automatic'),
+                          ) ?? false;
+                        let label = 'Up to Date';
+                        let variant: 'info' | 'success' | 'warning' | 'error' = 'success';
+                        if (paused) {
+                          label = 'Paused';
+                          variant = 'warning';
+                        } else if (summary?.state === 'error') {
+                          label = 'Error';
+                          variant = 'error';
+                        } else if (summary?.active || globalStatus?.index_state.running) {
+                          label = summary?.active_stage
+                            ? `Running: ${summary.active_stage}`
+                            : 'Running';
+                          variant = 'info';
+                        } else if (summary?.wait_reason) {
+                          label = `Waiting (${summary.wait_reason})`;
+                          variant = 'warning';
+                        } else if (hasLocalPending) {
+                          label = 'Catching up';
+                          variant = 'info';
                         }
-                        variant={
-                          globalStatus?.pipeline_stages?.paused
-                            ? 'warning'
-                            : globalStatus?.index_state.running
-                              ? 'info'
-                              : 'success'
-                        }
-                      />
+                        return <PraxisBadge label={label} variant={variant} />;
+                      })()}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {globalStatus?.telemetry?.summary?.state === 'error' && !globalStatus?.pipeline_stages?.paused && (
+                        <PraxisButton
+                          label="Recover"
+                          variant="secondary"
+                          isDisabled={!stats?.vault_open}
+                          onClick={() => {
+                            void vaultTransport
+                              .dispatch('semantic.index_start', {})
+                              .then(() => {
+                                addToast('Recovery started for Asset Brain workers', 'info');
+                                pollGlobalRef.current?.();
+                              })
+                              .catch((err) => addToast(String(err), 'error'));
+                          }}
+                        />
+                      )}
                       <PraxisButton
                         label={globalStatus?.pipeline_stages?.paused ? 'Resume Brain' : 'Pause Brain'}
                         variant="secondary"
@@ -1624,6 +1688,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
                           void vaultTransport
                             .dispatch(pausing ? 'semantic.index_pause' : 'semantic.index_start', {})
                             .then(() => {
+                              pollGlobalRef.current?.();
                               addToast(
                                 pausing
                                   ? 'Asset Brain paused (persisted across restarts)'
@@ -1646,6 +1711,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
                               include_visual_hashes: force,
                             })
                             .then((res) => {
+                              pollGlobalRef.current?.();
                               addToast(
                                 force
                                   ? `Force rebuild queued (${res.payload.brain_marked_pending ?? res.payload.enqueued_count ?? 0} stage tasks)`
@@ -1675,11 +1741,26 @@ export const SettingsSnapshotsModal: React.FC = () => {
                       const denom = Math.max(1, st.total - st.skipped);
                       const pct = Math.min(100, Math.round((st.ready / denom) * 100));
                       const isSelected = selectedFailedStage === st.stage;
+                      const isManualCloud =
+                        st.stage === 'cloud_vision' &&
+                        globalStatus?.pipeline_stages?.cloud_vision_mode !== 'automatic';
+                      const isPaused = Boolean(globalStatus?.pipeline_stages?.paused);
+                      const pendingLabel =
+                        st.pending > 0
+                          ? isManualCloud
+                            ? ` · ${st.pending} unenriched (manual)`
+                            : isPaused
+                              ? ` · ${st.pending} paused`
+                              : ` · ${st.pending} pending`
+                          : '';
                       return (
                         <PraxisSurface key={st.stage} variant="inset" padding="sm" noise={false}>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                              <PraxisText size="xs" weight="semibold">{st.label}</PraxisText>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                <PraxisText size="xs" weight="semibold">{st.label}</PraxisText>
+                                {isManualCloud && <PraxisBadge label="Manual" variant="neutral" />}
+                              </div>
                               <PraxisText size="xs" color="secondary" tabularNums>{pct}%</PraxisText>
                             </div>
                             <div style={{ height: 5, borderRadius: 999, backgroundColor: praxisVars.surfaceElevated, overflow: 'hidden' }}>
@@ -1694,7 +1775,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
                             </div>
                             <PraxisText size="xs" color="secondary" tabularNums>
                               {st.ready} / {st.total - st.skipped} ready
-                              {st.pending > 0 ? ` · ${st.pending} pending` : ''}
+                              {pendingLabel}
                               {st.skipped > 0 ? ` · ${st.skipped} n/a` : ''}
                             </PraxisText>
                             {st.failed > 0 && (
@@ -1767,6 +1848,26 @@ export const SettingsSnapshotsModal: React.FC = () => {
                         </PraxisText>
                       ))}
                     </div>
+                  )}
+                  {__VVAULT_NIGHTLY__ && BrainLiveDiagnostics && (
+                    <React.Suspense fallback={null}>
+                      <BrainLiveDiagnostics
+                        telemetry={globalStatus?.telemetry}
+                        vaultName={vaultInfo?.vault_name ?? null}
+                        stages={globalStatus?.pipeline_stages?.stages}
+                        onRefresh={() => pollGlobalRef.current?.()}
+                        onWake={() => {
+                          void vaultTransport
+                            .dispatch('semantic.index_start', {})
+                            .then(() => {
+                              pollGlobalRef.current?.();
+                              addToast('Woke Asset Brain workers', 'info');
+                            })
+                            .catch((err) => addToast(String(err), 'error'));
+                        }}
+                        onCopied={(msg) => addToast(msg, 'info')}
+                      />
+                    </React.Suspense>
                   )}
                 </div>
               )}

@@ -804,7 +804,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
           </span>
           <PraxisBadge label={card.ext.toUpperCase()} />
           <span {...stylex.props(styles.metaRow)} style={{ width: 92, justifyContent: 'flex-end' }}>
-            {card.w > 0 && card.h > 0 ? `${card.w}×${card.h}` : '—'}
+            {card.w > 0 && card.h > 0 ? `${card.w}×${card.h}` : '-'}
           </span>
           <span {...stylex.props(styles.metaRow)} style={{ width: 68, justifyContent: 'flex-end' }}>
             {formatBytes(card.size_bytes)}
@@ -1132,6 +1132,31 @@ export const GalleryCard = React.memo<GalleryCardProps>(
               )}
             </div>
           )}
+          {isVideo && !videoHover && card.matched_timestamp_ms != null && (
+            <div
+              style={{
+                position: 'absolute',
+                left: 6,
+                bottom: 6,
+                padding: '2px 6px',
+                borderRadius: 5,
+                backgroundColor: 'rgba(10, 12, 16, 0.82)',
+                border: '1px solid rgba(255, 255, 255, 0.16)',
+                color: '#ffffff',
+                fontSize: 10,
+                fontFamily: praxisVars.fontMono,
+                pointerEvents: 'none',
+              }}
+              title="Matched video moment"
+            >
+              {(() => {
+                const totalSec = Math.max(0, Math.floor(card.matched_timestamp_ms / 1000));
+                const mins = Math.floor(totalSec / 60);
+                const secs = totalSec % 60;
+                return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+              })()}
+            </div>
+          )}
           {isVideo && !videoHover && (
             <div {...stylex.props(styles.playPill)}>
               <Play size={12} fill="currentColor" />
@@ -1143,7 +1168,7 @@ export const GalleryCard = React.memo<GalleryCardProps>(
             </div>
           )}
           {isModel && (
-            <div {...stylex.props(styles.modelBadge)} title="3D model — open in Lightbox for the full viewer">
+            <div {...stylex.props(styles.modelBadge)} title="3D model - open in Lightbox for the full viewer">
               <PraxisBadge label="3D" variant="info" />
             </div>
           )}

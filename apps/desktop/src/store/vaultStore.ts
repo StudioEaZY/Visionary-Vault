@@ -602,6 +602,7 @@ export interface VaultStoreState {
   folderDeleteModal: { open: boolean; folderId: string | null; folderIds: string[]; folderName: string };
   lightboxEntryId: number | null;
   lightboxDetail: EntryDetailDto | null;
+  lightboxInitialTimestampMs: number | null;
   praxisPlatform: 'desktop' | 'web' | 'mobile';
   colorMode: 'dark' | 'light';
   aweVisualizer: DomVisualizerId;
@@ -673,8 +674,9 @@ export interface VaultStoreState {
   commitEagleGhostToVault: (targetVaultDir?: string, newVaultName?: string) => Promise<void>;
   exitEagleGhostMode: () => Promise<void>;
   notifyDocumentEdit: () => void;
-  openLightbox: (entryId: number) => void;
+  openLightbox: (entryId: number, initialTimestampMs?: number | null) => void;
   closeLightbox: () => void;
+  clearLightboxInitialTimestamp: () => void;
   setPraxisPlatform: (platform: 'desktop' | 'web' | 'mobile') => void;
   setColorMode: (mode: 'dark' | 'light') => void;
   setAweVisualizer: (visualizer: DomVisualizerId) => void;
@@ -1148,6 +1150,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   folderDeleteModal: { open: false, folderId: null, folderIds: [], folderName: '' },
   lightboxEntryId: null,
   lightboxDetail: null,
+  lightboxInitialTimestampMs: null,
   praxisPlatform:
     INITIAL_SESSION.praxisPlatform ??
     (vaultTransport.runtimeKind === 'tauri' ? 'desktop' : 'web'),
@@ -1290,13 +1293,23 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     set((s) => ({ docUndoDepth: s.docUndoDepth + 1, docRedoDepth: 0 }));
     notifyAweDocumentChange();
   },
-  openLightbox: (entryId) => {
+  openLightbox: (entryId, initialTimestampMs) => {
     const sel = get().selectedDetail;
     const seeded = sel && sel.id === entryId ? sel : null;
-    set({ lightboxEntryId: entryId, lightboxDetail: seeded });
+    let resolvedTs = initialTimestampMs ?? null;
+    if (resolvedTs === null) {
+      for (const card of Object.values(get().cardsByIndex)) {
+        if (card.id === entryId && card.matched_timestamp_ms != null) {
+          resolvedTs = card.matched_timestamp_ms;
+          break;
+        }
+      }
+    }
+    set({ lightboxEntryId: entryId, lightboxDetail: seeded, lightboxInitialTimestampMs: resolvedTs });
     void get().loadEntryDetail(entryId);
   },
-  closeLightbox: () => set({ lightboxEntryId: null, lightboxDetail: null }),
+  closeLightbox: () => set({ lightboxEntryId: null, lightboxDetail: null, lightboxInitialTimestampMs: null }),
+  clearLightboxInitialTimestamp: () => set({ lightboxInitialTimestampMs: null }),
   setPraxisPlatform: (praxisPlatform) => {
     set({ praxisPlatform });
     persistSessionStateFromStore(get());
@@ -1808,17 +1821,23 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
               return;
             }
             const nextCards: Record<number, EntryCardDto> = {};
-            semRes.window.forEach((card, i) => {
-              nextCards[semRes.offset + i] = card;
-            });
-            set({
+            const seenIds = new Set<number>();
+            let writeIdx = semRes.offset;
+            for (const card of semRes.window) {
+              if (seenIds.has(card.id)) continue;
+              seenIds.add(card.id);
+              nextCards[writeIdx] = card;
+              writeIdx += 1;
+            }
+            set((cur) => ({
+              querySeq: cur.querySeq + 1,
               totalCount: semRes.total_count,
               cardsByIndex: nextCards,
               loadedPages: { 0: true },
               loadingPages: {},
               lastRouteProfile: semRes.route_profile ?? null,
               searchRefining: false,
-            });
+            }));
           })
           .catch(() => {
             if (nextSeq === get().querySeq) set({ searchRefining: false });
@@ -1837,6 +1856,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   ensureRangeLoaded: (startIndex, endIndex) => {
     const s = get();
     if (!s.stats?.vault_open || s.totalCount === 0) return;
+    if (s.searchRefining && startIndex > 0) return;
     const clampedEnd = Math.min(s.totalCount - 1, Math.max(0, endIndex));
     const startPage = Math.max(0, Math.floor(startIndex / PAGE_SIZE));
     const endPage = Math.max(startPage, Math.floor(clampedEnd / PAGE_SIZE));
@@ -2128,6 +2148,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         selectedDetail: null,
         lightboxEntryId: null,
         lightboxDetail: null,
+        lightboxInitialTimestampMs: null,
         settingsModalOpen: false,
         busy: false,
       });

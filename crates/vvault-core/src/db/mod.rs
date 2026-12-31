@@ -40,7 +40,25 @@ fn ensure_perf_indexes(conn: &Connection) -> Result<(), CoreError> {
             updated_at TEXT NOT NULL,
             PRIMARY KEY (entry_id, stage)
          );
-         CREATE INDEX IF NOT EXISTS idx_pipeline_stage_status ON asset_pipeline_state(stage, status, entry_id);",
+         CREATE INDEX IF NOT EXISTS idx_pipeline_stage_status ON asset_pipeline_state(stage, status, entry_id);
+         CREATE TABLE IF NOT EXISTS entry_video_frames (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            timestamp_ms INTEGER NOT NULL,
+            model_id TEXT NOT NULL,
+            dim INTEGER NOT NULL,
+            rabitq_bits BLOB NOT NULL,
+            rabitq_norm REAL NOT NULL,
+            rabitq_corr REAL NOT NULL,
+            vec_int8 BLOB NOT NULL,
+            vec_scale REAL NOT NULL,
+            pdq_hash BLOB,
+            ocr_text TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL,
+            UNIQUE(entry_id, timestamp_ms, model_id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_video_frames_entry ON entry_video_frames(entry_id);
+         CREATE INDEX IF NOT EXISTS idx_video_frames_model_dim ON entry_video_frames(model_id, dim);",
     )?;
     Ok(())
 }
@@ -66,8 +84,8 @@ fn ensure_vault_subdirs_once(vault_dir: &Path) -> Result<(), CoreError> {
 }
 
 const SCHEMA_SQL: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: &str = "9";
-const USER_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: &str = "10";
+const USER_VERSION: i64 = 10;
 
 pub struct VaultDb {
     pub vault_dir: PathBuf,
@@ -429,7 +447,25 @@ fn apply_migrations(conn: &Connection) -> Result<(), CoreError> {
             updated_at TEXT NOT NULL,
             PRIMARY KEY (entry_id, stage)
          );
-         CREATE INDEX IF NOT EXISTS idx_pipeline_stage_status ON asset_pipeline_state(stage, status, entry_id);",
+         CREATE INDEX IF NOT EXISTS idx_pipeline_stage_status ON asset_pipeline_state(stage, status, entry_id);
+         CREATE TABLE IF NOT EXISTS entry_video_frames (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            entry_id INTEGER NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+            timestamp_ms INTEGER NOT NULL,
+            model_id TEXT NOT NULL,
+            dim INTEGER NOT NULL,
+            rabitq_bits BLOB NOT NULL,
+            rabitq_norm REAL NOT NULL,
+            rabitq_corr REAL NOT NULL,
+            vec_int8 BLOB NOT NULL,
+            vec_scale REAL NOT NULL,
+            pdq_hash BLOB,
+            ocr_text TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL,
+            UNIQUE(entry_id, timestamp_ms, model_id)
+         );
+         CREATE INDEX IF NOT EXISTS idx_video_frames_entry ON entry_video_frames(entry_id);
+         CREATE INDEX IF NOT EXISTS idx_video_frames_model_dim ON entry_video_frames(model_id, dim);",
     )?;
     conn.execute_batch(
         "INSERT OR IGNORE INTO entry_annotations (

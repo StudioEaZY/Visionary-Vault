@@ -735,7 +735,12 @@ mod tests {
             .reader
             .query_row("PRAGMA user_version;", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(uv, 9);
+        assert!(uv >= 10);
+        let has_vf: i64 = reopened
+            .reader
+            .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'entry_video_frames'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(has_vf, 1);
         let rep = reconcile_vault_pipeline(&mut reopened, None, false, false).unwrap();
         assert_eq!(rep.scanned_entries, 1);
 

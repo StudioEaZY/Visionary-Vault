@@ -288,6 +288,111 @@ export const VaultManagerModal: React.FC = () => {
 
   const [preset, setPreset] = useState<PresetId>('documents');
   const [newVaultName, setNewVaultName] = useState('Studio Vault');
+  const [rulesTarget, setRulesTarget] = useState<{ kind: 'root'; rootId: number; label: string } | { kind: 'vault' } | null>(null);
+  const [rulesText, setRulesText] = useState('');
+  const [rulesBusy, setRulesBusy] = useState(false);
+  const [rulesPreview, setRulesPreview] = useState<{
+    total_checked: number;
+    would_keep: number;
+    would_ignore: number;
+    sample_ignored: Array<{ rel_path: string; reason: string }>;
+  } | null>(null);
+
+  const openRootRules = (rootId: number, label: string, existing: string[] = []) => {
+    setRootMenuId(null);
+    setRulesPreview(null);
+    setRulesText(existing.join('\n'));
+    setRulesTarget({ kind: 'root', rootId, label });
+  };
+
+  const openVaultRules = async () => {
+    setRulesPreview(null);
+    try {
+      const settings = await vaultTransport.query<Record<string, unknown>>('vault.settings');
+      const existing = Array.isArray(settings.vault_ignore_rules)
+        ? (settings.vault_ignore_rules as string[])
+        : [];
+      setRulesText(existing.join('\n'));
+    } catch {
+      setRulesText('');
+    }
+    setRulesTarget({ kind: 'vault' });
+  };
+
+  const parseRulesLines = () =>
+    rulesText
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && !s.startsWith('#'));
+
+  const toggleRulePreset = (presetRules: string[]) => {
+    const current = parseRulesLines();
+    const allPresent = presetRules.every((r) => current.includes(r));
+    const next = allPresent
+      ? current.filter((r) => !presetRules.includes(r))
+      : [...current, ...presetRules.filter((r) => !current.includes(r))];
+    setRulesText(next.join('\n'));
+    setRulesPreview(null);
+  };
+
+  const handlePreviewRules = async () => {
+    if (!rulesTarget) return;
+    const list = parseRulesLines();
+    const previewRootId = rulesTarget.kind === 'root' ? rulesTarget.rootId : roots[0]?.id;
+    if (!previewRootId) {
+      addToast('Attach a monitored folder first to preview rules', 'info');
+      return;
+    }
+    setRulesBusy(true);
+    try {
+      const res = await vaultTransport.query<{
+        total_checked: number;
+        would_keep: number;
+        would_ignore: number;
+        sample_ignored: Array<{ rel_path: string; reason: string }>;
+      }>('root.preview_rules', {
+        root_id: previewRootId,
+        ignore_globs: rulesTarget.kind === 'root' ? list : (roots.find((r) => r.id === previewRootId)?.ignore_globs ?? []),
+        vault_rules: rulesTarget.kind === 'vault' ? list : undefined,
+        limit: 2000,
+      });
+      setRulesPreview(res);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setRulesBusy(false);
+    }
+  };
+
+  const handleSaveRules = async (rescan: boolean) => {
+    if (!rulesTarget) return;
+    const list = parseRulesLines();
+    setRulesBusy(true);
+    try {
+      if (rulesTarget.kind === 'root') {
+        await vaultTransport.dispatch('root.update_rules', {
+          root_id: rulesTarget.rootId,
+          ignore_globs: list,
+        });
+        await useVaultStore.getState().refreshSidebarData();
+        if (rescan) await scanRoots(rulesTarget.rootId);
+        addToast(`Saved rules for ${rulesTarget.label}`, 'success');
+      } else {
+        await vaultTransport.dispatch('settings.set', {
+          key: 'vault_ignore_rules',
+          value: list,
+        });
+        if (rescan) await scanRoots();
+        addToast('Saved vault-wide ignore rules', 'success');
+      }
+      setRulesTarget(null);
+      setRulesPreview(null);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setRulesBusy(false);
+    }
+  };
   const [customVaultDir, setCustomVaultDir] = useState('');
   const [openDir, setOpenDir] = useState('');
   const [rootLabel, setRootLabel] = useState('Assets');
@@ -524,6 +629,12 @@ export const VaultManagerModal: React.FC = () => {
                   Monitored Folders ({roots.length})
                 </PraxisText>
               </div>
+              <PraxisButton
+                label="Vault Ignore Rules"
+                variant="ghost"
+                icon={<EyeOff size={12} />}
+                onClick={() => void openVaultRules()}
+              />
             </div>
 
             <div {...stylex.props(styles.summaryPills)}>
@@ -628,6 +739,14 @@ export const VaultManagerModal: React.FC = () => {
                               <button
                                 type="button"
                                 {...stylex.props(styles.menuItemBtn)}
+                                onClick={() => openRootRules(r.id, r.label, r.ignore_globs ?? [])}
+                              >
+                                <EyeOff size={12} />
+                                <span>Folder Rules...</span>
+                              </button>
+                              <button
+                                type="button"
+                                {...stylex.props(styles.menuItemBtn)}
                                 onClick={() => {
                                   setRootMenuId(null);
                                   void removeRoot(r.id);
@@ -710,6 +829,136 @@ export const VaultManagerModal: React.FC = () => {
                 Drag to expand ↕
               </span>
             </div>
+
+            {rulesTarget && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: '12px',
+                  borderRadius: 10,
+                  border: `1px solid ${praxisVars.borderStrong}`,
+                  backgroundColor: praxisVars.surfaceInset,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div {...stylex.props(sharedStyles.rowBetween)}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <EyeOff size={14} />
+                    <PraxisText size="xs" weight="semibold">
+                      {rulesTarget.kind === 'root'
+                        ? `Folder Rules: ${rulesTarget.label}`
+                        : 'Vault-Wide Ignore Rules'}
+                    </PraxisText>
+                  </div>
+                  <PraxisButton
+                    label="Close"
+                    variant="ghost"
+                    onClick={() => {
+                      setRulesTarget(null);
+                      setRulesPreview(null);
+                    }}
+                  />
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {[
+                    { label: 'Temp & Cache', rules: ['*.tmp', '*.bak', 'Thumbs.db', '.DS_Store'] },
+                    { label: 'Dev Folders', rules: ['.git/**', 'node_modules/**', 'target/**'] },
+                    { label: 'Zero-Byte Files', rules: ['min_size:1'] },
+                    { label: 'Sidecars & Configs', rules: ['ext:ini,sxcu,xmp,aae'] },
+                    { label: 'Large Archives', rules: ['ext:zip,rar,7z,iso'] },
+                  ].map((presetItem) => {
+                    const current = parseRulesLines();
+                    const active = presetItem.rules.every((r) => current.includes(r));
+                    return (
+                      <button
+                        key={presetItem.label}
+                        type="button"
+                        onClick={() => toggleRulePreset(presetItem.rules)}
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: 999,
+                          fontSize: 11,
+                          fontFamily: praxisVars.fontUi,
+                          cursor: 'pointer',
+                          border: `1px solid ${active ? praxisVars.accentPrimary : praxisVars.borderSubtle}`,
+                          backgroundColor: active ? 'rgba(59,130,246,0.12)' : praxisVars.surfacePanel,
+                          color: active ? praxisVars.accentPrimary : praxisVars.textSecondary,
+                        }}
+                      >
+                        {presetItem.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <textarea
+                  value={rulesText}
+                  onChange={(e) => {
+                    setRulesText(e.target.value);
+                    setRulesPreview(null);
+                  }}
+                  rows={5}
+                  placeholder={'One rule per line:\n*.tmp\nnode_modules/**\next:log,bak\n!ext:png\nmin_size:1024\nmax_size:524288000'}
+                  style={{
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: `1px solid ${praxisVars.borderSubtle}`,
+                    backgroundColor: praxisVars.surfacePanel,
+                    color: praxisVars.textPrimary,
+                    fontFamily: praxisVars.fontMono,
+                    fontSize: 11.5,
+                    resize: 'vertical',
+                  }}
+                />
+                {rulesPreview && (
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: `1px solid ${praxisVars.borderSubtle}`,
+                      backgroundColor: praxisVars.surfacePanel,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      maxHeight: 150,
+                      overflowY: 'auto',
+                    }}
+                  >
+                    <PraxisText size="xs" weight="semibold" tabularNums>
+                      Checked {rulesPreview.total_checked} files · Would keep {rulesPreview.would_keep} · Would ignore {rulesPreview.would_ignore}
+                    </PraxisText>
+                    {rulesPreview.sample_ignored.map((it) => (
+                      <PraxisText key={it.rel_path} type="code" size="xs" color="secondary">
+                        IGNORE {it.rel_path} ({it.reason})
+                      </PraxisText>
+                    ))}
+                  </div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
+                  <PraxisButton
+                    label={rulesBusy ? 'Checking...' : 'Preview Impact'}
+                    variant="secondary"
+                    isDisabled={rulesBusy}
+                    onClick={() => void handlePreviewRules()}
+                  />
+                  <PraxisButton
+                    label="Save"
+                    variant="secondary"
+                    isDisabled={rulesBusy}
+                    onClick={() => void handleSaveRules(false)}
+                  />
+                  <PraxisButton
+                    label="Save & Rescan"
+                    variant="primary"
+                    isDisabled={rulesBusy}
+                    onClick={() => void handleSaveRules(true)}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
 

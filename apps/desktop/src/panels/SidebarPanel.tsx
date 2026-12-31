@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import * as stylex from '@stylexjs/stylex';
 import {
   AlertTriangle,
@@ -476,9 +477,29 @@ export const SidebarPanel: React.FC = () => {
         .catch(() => {});
     };
     poll();
+    let debounceTimer: number | null = null;
+    let unlisten: (() => void) | null = null;
+    if (vaultTransport.runtimeKind === 'tauri') {
+      void listen('vvault://brain-status', () => {
+        if (!alive || document.hidden) return;
+        if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+        debounceTimer = window.setTimeout(() => {
+          debounceTimer = null;
+          poll();
+        }, 500);
+      }).then((fn) => {
+        if (alive) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      });
+    }
     timer = window.setInterval(poll, bgBrainStatus?.running || (bgBrainStatus?.pending ?? 0) > 0 ? 4000 : 15000);
     return () => {
       alive = false;
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      unlisten?.();
       if (timer !== null) window.clearInterval(timer);
     };
   }, [stats?.vault_open, bgBrainStatus?.running, bgBrainStatus?.pending]);

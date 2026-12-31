@@ -1,6 +1,7 @@
 mod ai;
 pub mod app_config;
 pub mod app_paths;
+pub mod brain_telemetry;
 pub mod cloud_backup;
 pub mod cloud_hydration;
 pub mod db;
@@ -24,6 +25,7 @@ pub mod shadow;
 pub mod snapshot;
 pub mod storage;
 pub mod updater;
+pub mod video_frames;
 
 pub use ai::{ai_secret_status, delete_ai_secret, set_ai_secret};
 pub use db::{

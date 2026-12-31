@@ -668,6 +668,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                             modified_at: r.get(11)?,
                             primary_folder_id: r.get(12)?,
                             duplicate_count: 0,
+                            matched_timestamp_ms: None,
                         },
                         r.get::<_, String>(13)?,
                         r.get::<_, String>(14)?,
@@ -833,6 +834,22 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                         &tuning,
                         raw_sem_limit,
                     )?;
+                    let video_frame_hits = run_video_frame_rabitq_search(
+                        &vault.reader,
+                        &q_vec,
+                        model_id,
+                        &tuning,
+                        raw_sem_limit,
+                    )
+                    .unwrap_or_default();
+                    let mut matched_ts_by_entry: std::collections::HashMap<i64, i64> =
+                        std::collections::HashMap::new();
+                    for (eid, _score, ts_ms) in video_frame_hits {
+                        matched_ts_by_entry.entry(eid).or_insert(ts_ms);
+                        if !semantic_ids.contains(&eid) {
+                            semantic_ids.push(eid);
+                        }
+                    }
                     if let Some(ref allowed) = allowed_ids {
                         semantic_ids.retain(|id| allowed.contains(id));
                     }
@@ -900,6 +917,11 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                         let end = (start + capped_limit as usize).min(fused.len());
                         let slice: Vec<i64> = fused[start..end].iter().map(|x| x.0).collect();
                         let mut h_cards = fetch_cards_ordered(&vault.reader, &slice)?;
+                        for card in &mut h_cards {
+                            if let Some(&ts_ms) = matched_ts_by_entry.get(&card.id) {
+                                card.matched_timestamp_ms = Some(ts_ms);
+                            }
+                        }
                         attach_top_colors(&vault.reader, &mut h_cards)?;
                         attach_duplicate_counts(&vault.reader, &mut h_cards)?;
                         return Ok(json!({
@@ -1104,6 +1126,7 @@ pub fn query_search(db: Option<&VaultDb>, q: SearchQuery) -> Result<Value, CoreE
                         modified_at: r.get(11)?,
                         primary_folder_id: r.get(12)?,
                         duplicate_count: 0,
+                        matched_timestamp_ms: None,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1752,6 +1775,7 @@ fn fetch_cards_ordered(
                 modified_at: r.get(11)?,
                 primary_folder_id: r.get(12)?,
                 duplicate_count: 0,
+                matched_timestamp_ms: None,
             })
         }) {
             out.push(card);
@@ -1824,6 +1848,84 @@ fn run_rabitq_search(
     }
     rescored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     Ok(rescored.into_iter().take(limit).map(|x| x.0).collect())
+}
+
+/// Scans `entry_video_frames` for matching keyframe moments and returns best `(entry_id, score, timestamp_ms)` per video.
+fn run_video_frame_rabitq_search(
+    conn: &rusqlite::Connection,
+    query_vec: &[f32],
+    model_id: &str,
+    tuning: &vvault_brain::BrainTuningConfig,
+    limit: usize,
+) -> Result<Vec<(i64, f32, i64)>, CoreError> {
+    if query_vec.is_empty() || limit == 0 {
+        return Ok(vec![]);
+    }
+    let dim = query_vec.len();
+    let space = vvault_brain::RabitqSpace::from_model_id(dim, model_id);
+    let q = space.prepare_query(query_vec);
+
+    let mut stmt = conn.prepare(
+        "SELECT vf.id, vf.entry_id, vf.timestamp_ms, vf.rabitq_bits, vf.rabitq_corr
+         FROM entry_video_frames vf
+         JOIN entries e ON e.id = vf.entry_id
+         WHERE vf.model_id = ?1 AND vf.dim = ?2 AND e.deletion_date IS NULL AND COALESCE(e.link_status, 'ok') != 'missing'",
+    )?;
+    let mut frame_meta: std::collections::HashMap<i64, (i64, i64)> = std::collections::HashMap::new();
+    let mut ram_entries = Vec::new();
+    for row in stmt.query_map(rusqlite::params![model_id, dim as i64], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, Vec<u8>>(3)?,
+            r.get::<_, f64>(4)?,
+        ))
+    })? {
+        let (frame_id, eid, ts_ms, bits, corr) = row?;
+        frame_meta.insert(frame_id, (eid, ts_ms));
+        ram_entries.push(space.pack_ram_entry(frame_id, &bits, corr as f32));
+    }
+    if ram_entries.is_empty() {
+        return Ok(vec![]);
+    }
+    let oversample = tuning.oversample_k.max(limit * 4).min(ram_entries.len());
+    let stage1 = space.stage1_top_k(&q, &ram_entries, oversample);
+    let mut vec_stmt = conn.prepare(
+        "SELECT vec_int8, vec_scale FROM entry_video_frames WHERE id = ?1",
+    )?;
+    let mut best_by_entry: std::collections::HashMap<i64, (f32, i64)> = std::collections::HashMap::new();
+    for (frame_id, approx) in stage1 {
+        let Some(&(eid, ts_ms)) = frame_meta.get(&frame_id) else {
+            continue;
+        };
+        let score = if let Ok((raw_bytes, scale)) = vec_stmt.query_row(rusqlite::params![frame_id], |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, f64>(1)?))
+        }) {
+            let ints = vvault_brain::bytes_to_int8(&raw_bytes);
+            space.stage2_rescore_int8(&q.orig_unit, &ints, scale as f32)
+        } else {
+            approx
+        };
+        if score < tuning.min_semantic_cosine {
+            continue;
+        }
+        best_by_entry
+            .entry(eid)
+            .and_modify(|cur| {
+                if score > cur.0 {
+                    *cur = (score, ts_ms);
+                }
+            })
+            .or_insert((score, ts_ms));
+    }
+    let mut out: Vec<(i64, f32, i64)> = best_by_entry
+        .into_iter()
+        .map(|(eid, (score, ts))| (eid, score, ts))
+        .collect();
+    out.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    out.truncate(limit);
+    Ok(out)
 }
 
 fn load_entry_relation_neighbors(

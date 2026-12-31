@@ -119,6 +119,10 @@ pub enum RootAction {
         #[serde(default)]
         mode: Option<String>,
     },
+    UpdateRules {
+        root_id: i64,
+        ignore_globs: Vec<String>,
+    },
 }
 
 fn default_true() -> bool { true }
@@ -946,6 +950,15 @@ pub enum SalvageQuery {
 pub enum RootQuery {
     List,
     RelinkQueue,
+    PreviewRules {
+        root_id: i64,
+        #[serde(default)]
+        ignore_globs: Vec<String>,
+        #[serde(default)]
+        vault_rules: Option<Vec<String>>,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -991,6 +1004,8 @@ pub struct EntryCardDto {
     pub primary_folder_id: Option<String>,
     #[serde(default)]
     pub duplicate_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_timestamp_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1097,8 +1112,10 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("root.relink_manual_file", OpKind::Message, "Manually relink a missing entry to an absolute file path on disk", serde_json::json!({"type":"object","required":["entry_id","abs_path"]})),
         spec("root.relink_remap_prefix", OpKind::Message, "Batch-remap missing entries from an old folder prefix to a new folder prefix with dry-run support", serde_json::json!({"type":"object","required":["old_prefix","new_prefix"]})),
         spec("root.relink_purge_missing", OpKind::Message, "Move missing entries to Trash or permanently purge their metadata rows without touching disk", serde_json::json!({"type":"object","properties":{"entry_ids":{"type":"array","items":{"type":"integer"}},"mode":{"type":"string"}}})),
+        spec("root.update_rules", OpKind::Message, "Update per-root watched folder ignore/include rules", serde_json::json!({"type":"object","required":["root_id","ignore_globs"]})),
         spec("root.list", OpKind::Query, "List attached filesystem roots", serde_json::json!({"type":"object"})),
         spec("root.relink_queue", OpKind::Query, "List missing files and BLAKE3 rename candidates", serde_json::json!({"type":"object"})),
+        spec("root.preview_rules", OpKind::Query, "Preview watched folder ignore/include rules without modifying vault entries", serde_json::json!({"type":"object","required":["root_id"]})),
         // Entries
         spec("entry.create_virtual", OpKind::Message, "Create a virtual note/link/colour entry", serde_json::json!({"type":"object","required":["title","file_type"]})),
         spec("entry.update_meta", OpKind::Message, "Update entry title or Markdown note", serde_json::json!({"type":"object","required":["entry_id"]})),
@@ -1273,7 +1290,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("trash", "list_by_policy")
         | ("salvage", "list_window")
         | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "describe_batch" | "organize_batch" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt" | "translate_locale" | "cloud_enrich_estimate" | "cloud_enrich_batch")
-        | ("root", "list" | "relink_queue")
+        | ("root", "list" | "relink_queue" | "preview_rules")
         | ("snapshot", "diff" | "cloud_bundles")
         | ("shadow", "check_volume" | "reconcile_queue")
         | ("eagle", "inspect" | "cleanup_audit")
@@ -1297,7 +1314,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
             | ("entry", "pending_deletion_reviews")
             | ("trash", "list_by_policy")
             | ("ai", "status")
-            | ("root", "list" | "relink_queue")
+            | ("root", "list" | "relink_queue" | "preview_rules")
             | ("snapshot", "diff")
             | ("shadow", "reconcile_queue")
     );

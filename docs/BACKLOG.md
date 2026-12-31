@@ -1,6 +1,6 @@
 # Visionary Vault Backlog
 
-> **Canonical work tracker - reconciled 2026-12-30**
+> **Canonical work tracker - reconciled 2026-12-31**
 >
 > Target: **0.5.0 Beta** on the normal build and **0.5.0-dev** on Visionary Vault Dev nightly.
 > Status is maintained here only. `FEATURE_TRACKER.md` records delivered history; roadmap
@@ -73,6 +73,8 @@ pipeline for bulk enrichment and Inspector selection descriptions:
 | F6 | P0 | Done | **Reliable uninstall and optional local app-data cleanup.** | Normal uninstall keeps all user vaults and originals untouched. Optional local app-data cleanup (`%LOCALAPPDATA%\vVault`) lives in the NSIS uninstaller hook (`nsis-hooks.nsh`) rather than inside the app UI. |
 | F7 | P1 | Done | **Multi-language UI.** | Typed i18n catalog (English plus built-in Spanish) with safe English fallback, persisted locale, custom locales, per-key overrides, locale JSON import/export, and placeholder/key validation. Onboarding, Settings navigation, and the Language settings panel are localized; untranslated legacy surfaces remain English. Opt-in AI generation sends only the English UI catalog to the configured provider through `ai.translate_locale` and rejects empty/missing-placeholder results before merging. |
 | F8 | P1 | Done | **Privacy, analytics, and data-sharing settings.** | Desktop-only privacy panel defaults fresh installs to local-only `Remind` mode with a 30-day monthly cadence (corrupt JSON fails closed to `Off`, and day-1 launches initialize the 30-day snooze). Includes Manual/Remind/Automatic modes, opt-in category counters, exact local payload preview/copy/clear, direct GitHub link to `privacy.rs`, and Copy AI verification prompt button. No collector is configured in this build, so zero network traffic is sent. |
+| F9 | P2 | Done | **Smart video frame indexing (keyframe + PDQ dedup + jump-to-moment).** | Added schema v10 `entry_video_frames (entry_id, timestamp_ms, rabitq_bits, vec_int8, pdq_hash, ocr_text)` and `video_frames.rs` using `ffprobe`/`ffmpeg` keyframe sampling, PDQ Hamming deduplication (<=28), adaptive caps (12/30/60, opt-in 1 fps per folder/entry capped at 300), background embedding via warm `embed-worker`, semantic frame search fusion returning `matched_timestamp_ms`, Gallery timestamp chip, and Lightbox seek-to-moment on open. |
+| F10 | P2 | Done | **Watched folder rules (ignores, inclusions, and per-root policy UI).** | Upgraded `fs_engine::evaluate_ignore_rules` to support globs, `ext:`, `!ext:` allowlists, `min_size:`, and `max_size:` uniformly across scan, watcher, and Gallery reconcile. Added `root.update_rules` and read-only `root.preview_rules`, exposed `roots.ignore_globs` in `root.list`, and added inline **Folder Rules...** / **Vault Ignore Rules** editors with preset toggle chips and live impact preview in `VaultManagerModal`. |
 
 ## Separate Branch
 

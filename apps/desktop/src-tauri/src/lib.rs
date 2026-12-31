@@ -429,14 +429,25 @@ async fn vvault_dispatch(
     params: Option<Value>,
 ) -> Result<Value, String> {
     let clean_op = op.strip_prefix("vvault.").unwrap_or(&op);
+    let enable_auto_cloud = clean_op == "settings.set"
+        && params
+            .as_ref()
+            .and_then(|p| p.get("key").and_then(Value::as_str))
+            == Some("cloud_vision_mode")
+        && params
+            .as_ref()
+            .and_then(|p| p.get("value").and_then(Value::as_str))
+            == Some("automatic");
     if matches!(
         clean_op,
         "semantic.global_reindex" | "semantic.index_start" | "semantic.retry_failed"
-    ) {
+    ) || enable_auto_cloud
+    {
         state.idle_scheduler.wake_now();
-    } else {
+    } else if !matches!(clean_op, "vault.open" | "vault.create") {
         state.idle_scheduler.mark_activity();
     }
+    let idle_sched = Arc::clone(&state.idle_scheduler);
     let dispatcher = Arc::clone(&state.dispatcher);
     let active_vault_dir = Arc::clone(&state.active_vault_dir);
     let read_pool = Arc::clone(&state.read_pool);
@@ -497,7 +508,7 @@ async fn vvault_dispatch(
                                 rp.clear(next_dir.clone());
                             }
                             notify_watcher_wake();
-                            vvault_core::idle_scheduler::mark_heavy_queue_dirty();
+                            idle_sched.wake_now();
                             if matches!(op.as_str(), "vault.open" | "vault.create" | "vvault.vault.open" | "vvault.vault.create") {
                                 save_last_vault_dir(next_dir.as_deref());
                             }
@@ -509,6 +520,9 @@ async fn vvault_dispatch(
                             ROOTS_REVISION.fetch_add(1, Ordering::Relaxed);
                             notify_watcher_wake();
                             vvault_core::idle_scheduler::mark_heavy_queue_dirty();
+                        }
+                        if enable_auto_cloud {
+                            idle_sched.wake_now();
                         }
                         processed_messages.store(guard.processed_messages(), Ordering::Relaxed);
                         serde_json::to_value(outcome).map_err(|e| e.to_string())
@@ -1859,6 +1873,13 @@ pub fn run() {
             if let Ok(mut slot) = idle_handle_slot.lock() {
                 *slot = Some(app_handle.clone());
             }
+            let notify_handle = app_handle.clone();
+            vvault_core::brain_telemetry::set_status_notifier(Arc::new(move || {
+                let _ = notify_handle.emit(
+                    "vvault://brain-status",
+                    json!({ "ts": now_epoch_ms() }),
+                );
+            }));
             let w_wake = watcher_wake();
             std::thread::spawn(move || {
                 let mut watched_dir: Option<PathBuf> = None;

@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use rusqlite::params;
 use serde_json::{json, Value};
@@ -18,6 +18,215 @@ pub const PADDLE_OCR_PACK_ID: &str = "paddleocr-ppocrv4-mobile";
 
 static INDEX_PAUSED: AtomicBool = AtomicBool::new(false);
 static INDEX_RUNNING: AtomicBool = AtomicBool::new(false);
+static INDEX_GENERATION: AtomicU64 = AtomicU64::new(1);
+static RUNNING_GENERATION: AtomicU64 = AtomicU64::new(0);
+static ACTIVE_INDEX_VAULT: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+static WORKER_SERIAL: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn active_index_vault() -> &'static Mutex<Option<PathBuf>> {
+    ACTIVE_INDEX_VAULT.get_or_init(|| Mutex::new(None))
+}
+
+fn worker_serial() -> &'static Mutex<()> {
+    WORKER_SERIAL.get_or_init(|| Mutex::new(()))
+}
+
+fn read_vision_tuning(vault: &VaultDb) -> (usize, u64, usize) {
+    let eff_preset: String = vault
+        .reader
+        .query_row(
+            "SELECT value_json FROM settings WHERE key = 'semantic_ram_preset'",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|s| serde_json::from_str::<String>(&s).ok())
+        .unwrap_or_else(|| "balanced_8gb".into());
+    let tuning = {
+        #[cfg(feature = "nightly")]
+        {
+            vault
+                .reader
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key = 'brain_tuning_dev'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|raw| {
+                    serde_json::from_str::<vvault_brain::BrainTuningConfig>(&raw).ok()
+                })
+                .map(|c| c.sanitized())
+                .unwrap_or_default()
+        }
+        #[cfg(not(feature = "nightly"))]
+        {
+            vvault_brain::BrainTuningConfig::default()
+        }
+    };
+    let eff_batch = if eff_preset == "ultra_light_4gb" { 16 } else { 32 };
+    let eff_threads = if eff_preset == "ultra_light_4gb" {
+        1
+    } else {
+        tuning.ort_intra_threads.max(1)
+    };
+    (eff_batch, tuning.worker_idle_exit_secs.max(5), eff_threads)
+}
+
+/// Hands off both background engines to a newly opened or created vault.
+/// - Bumps generation so any worker still bound to the previous vault exits cleanly.
+/// - Syncs `INDEX_PAUSED` strictly to the newly opened vault's `brain_paused` setting.
+/// - Reconciles `asset_pipeline_state` non-destructively (backfills drift, preserves ready/failed).
+/// - If unpaused, resets retry caches, enqueues dirty semantic rows, and spawns the vision worker.
+pub fn on_vault_switched(vault: &mut VaultDb) {
+    let gen = INDEX_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Ok(mut g) = active_index_vault().lock() {
+        *g = Some(vault.vault_dir.clone());
+    }
+    let brain_paused = crate::pipeline_brain::is_brain_paused(&vault.reader);
+    INDEX_PAUSED.store(brain_paused, Ordering::SeqCst);
+
+    let _ = crate::pipeline_brain::reconcile_vault_pipeline(vault, None, false, false);
+    let vault_str = vault.vault_dir.to_string_lossy().to_string();
+
+    crate::brain_telemetry::record_event(
+        "brain",
+        "info",
+        "vault.switch",
+        format!("{vault_str} (gen={gen}, paused={brain_paused})"),
+    );
+
+    if brain_paused {
+        crate::brain_telemetry::update_idle(
+            |s| {
+                s.state = "paused_by_vault".to_string();
+                s.vault_dir = Some(vault_str.clone());
+                s.current_entry_id = None;
+                s.current_label = None;
+            },
+            false,
+        );
+        crate::brain_telemetry::update_vision(
+            |v| {
+                v.state = "paused_by_vault".to_string();
+                v.vault_dir = Some(vault_str);
+                v.generation = gen;
+                v.current_entry_id = None;
+                v.current_label = None;
+            },
+            true,
+        );
+        return;
+    }
+
+    crate::brain_telemetry::reset_session_errors();
+    crate::idle_scheduler::reset_idle_retry_caches();
+    crate::brain_telemetry::update_idle(
+        |s| {
+            s.state = "parked".to_string();
+            s.vault_dir = Some(vault_str.clone());
+            s.current_entry_id = None;
+            s.current_label = None;
+        },
+        false,
+    );
+    crate::brain_telemetry::update_vision(
+        |v| {
+            v.state = "idle".to_string();
+            v.vault_dir = Some(vault_str.clone());
+            v.generation = gen;
+            v.current_entry_id = None;
+            v.current_label = None;
+        },
+        false,
+    );
+
+    let _ = enqueue_dirty_entries(
+        vault,
+        vec![],
+        false,
+        Some(DEFAULT_SIGLIP_MODEL_ID.to_string()),
+    );
+    let has_pending: bool = vault
+        .reader
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM semantic_index_queue q
+                JOIN entries e ON e.id = q.entry_id
+                LEFT JOIN asset_pipeline_state pt ON pt.entry_id = q.entry_id AND pt.stage = 'thumbnail'
+                WHERE q.status = 'pending'
+                  AND e.deletion_date IS NULL
+                  AND COALESCE(e.link_status, 'ok') != 'missing'
+                  AND COALESCE(pt.status, 'ready') != 'pending'
+            )",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if has_pending {
+        let (batch_size, idle_exit, threads) = read_vision_tuning(vault);
+        let _ = maybe_spawn_vision_indexer(
+            vault.vault_dir.clone(),
+            DEFAULT_SIGLIP_MODEL_ID.into(),
+            batch_size,
+            idle_exit,
+            threads,
+        );
+    }
+    crate::brain_telemetry::notify_status_changed(true);
+}
+
+/// Nudges the vision indexer after `IdleHeavyScheduler` creates a fresh thumbnail.
+pub fn nudge_vision_indexer(vault_dir: &Path) {
+    if INDEX_PAUSED.load(Ordering::Relaxed) {
+        return;
+    }
+    let matches_active = active_index_vault()
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .is_some_and(|p| p == vault_dir);
+    if !matches_active {
+        return;
+    }
+    let my_gen = INDEX_GENERATION.load(Ordering::SeqCst);
+    if INDEX_RUNNING.load(Ordering::Relaxed) && RUNNING_GENERATION.load(Ordering::SeqCst) == my_gen {
+        return;
+    }
+    let Ok(ro) = VaultDb::open_readonly_fast(vault_dir) else {
+        return;
+    };
+    if crate::pipeline_brain::is_brain_paused(&ro.reader) {
+        return;
+    }
+    let has_ready_thumb_pending: bool = ro
+        .reader
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM semantic_index_queue q
+                JOIN entries e ON e.id = q.entry_id
+                LEFT JOIN asset_pipeline_state pt ON pt.entry_id = q.entry_id AND pt.stage = 'thumbnail'
+                WHERE q.status = 'pending'
+                  AND e.deletion_date IS NULL
+                  AND COALESCE(e.link_status, 'ok') != 'missing'
+                  AND COALESCE(pt.status, 'ready') != 'pending'
+            )",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(false);
+    if !has_ready_thumb_pending {
+        return;
+    }
+    let (batch_size, idle_exit, threads) = read_vision_tuning(&ro);
+    let _ = maybe_spawn_vision_indexer(
+        vault_dir.to_path_buf(),
+        DEFAULT_SIGLIP_MODEL_ID.into(),
+        batch_size,
+        idle_exit,
+        threads,
+    );
+}
 
 struct PackFileSpec {
     name: &'static str,
@@ -481,6 +690,7 @@ fn build_model_status(vault: &VaultDb) -> Value {
             "heavy_thumbs_failed": heavy_thumbs_failed,
         },
         "pipeline_stages": crate::pipeline_brain::build_pipeline_overview(vault),
+        "telemetry": crate::brain_telemetry::snapshot_json(),
         "ram_preset": ram_preset,
         "ocr_engine": ocr_engine,
     })
@@ -497,6 +707,8 @@ fn maybe_spawn_vision_indexer(
     idle_timeout_secs: u64,
     threads: usize,
 ) -> bool {
+    let my_gen = INDEX_GENERATION.load(Ordering::SeqCst);
+    let vault_str = vault_dir.to_string_lossy().to_string();
     let dir = pack_dir(&model_id);
     let dll_ok = if cfg!(windows) {
         dir.join("onnxruntime.dll").is_file()
@@ -506,17 +718,48 @@ fn maybe_spawn_vision_indexer(
     let vision_ok = dir.join("vision_model_quantized.onnx").is_file()
         || dir.join("vision_model.onnx").is_file();
     if !dll_ok || !vision_ok {
+        crate::brain_telemetry::update_vision(
+            |v| {
+                v.state = "models_missing".to_string();
+                v.vault_dir = Some(vault_str.clone());
+                v.generation = my_gen;
+                v.child_pid = None;
+                v.last_error = Some("SigLIP 2 vision model or onnxruntime.dll not installed".to_string());
+            },
+            true,
+        );
+        crate::brain_telemetry::record_event(
+            "vision",
+            "warn",
+            "models.missing",
+            "SigLIP 2 vision model or onnxruntime.dll missing",
+        );
         return false;
     }
     let Ok(cli_bin) = crate::ocr::find_vvault_cli_binary() else {
+        crate::brain_telemetry::update_vision(
+            |v| {
+                v.state = "error".to_string();
+                v.vault_dir = Some(vault_str.clone());
+                v.generation = my_gen;
+                v.child_pid = None;
+                v.last_error = Some("vvault.exe CLI binary not found next to app executable".to_string());
+            },
+            true,
+        );
+        crate::brain_telemetry::record_event(
+            "vision",
+            "error",
+            "binary.missing",
+            "vvault.exe not found next to executable",
+        );
         return false;
     };
-    if INDEX_RUNNING
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
+    if INDEX_RUNNING.load(Ordering::SeqCst) && RUNNING_GENERATION.load(Ordering::SeqCst) == my_gen {
         return true;
     }
+    RUNNING_GENERATION.store(my_gen, Ordering::SeqCst);
+    INDEX_RUNNING.store(true, Ordering::SeqCst);
 
     let spawned = std::thread::Builder::new()
         .name("vvault-vision-indexer".into())
@@ -524,215 +767,617 @@ fn maybe_spawn_vision_indexer(
             use std::io::{BufRead, BufReader};
             use std::process::{Command, Stdio};
 
-            struct RunningGuard;
+            // Serialize worker lifetimes across vault switches so the old child always exits first.
+            let _serial = worker_serial().lock().unwrap_or_else(|e| e.into_inner());
+
+            struct RunningGuard {
+                my_gen: u64,
+            }
             impl Drop for RunningGuard {
                 fn drop(&mut self) {
-                    INDEX_RUNNING.store(false, Ordering::Relaxed);
+                    if RUNNING_GENERATION.load(Ordering::SeqCst) == self.my_gen {
+                        INDEX_RUNNING.store(false, Ordering::SeqCst);
+                    }
                 }
             }
-            let _guard = RunningGuard;
+            let _guard = RunningGuard { my_gen };
+
+            if INDEX_PAUSED.load(Ordering::Relaxed)
+                || INDEX_GENERATION.load(Ordering::SeqCst) != my_gen
+            {
+                return;
+            }
 
             let Ok(mut db) = VaultDb::open(&vault_dir) else {
+                crate::brain_telemetry::update_vision(
+                    |v| {
+                        v.state = "error".to_string();
+                        v.vault_dir = Some(vault_str.clone());
+                        v.generation = my_gen;
+                        v.last_error = Some("Failed to open vault.sqlite for vision indexer".to_string());
+                    },
+                    true,
+                );
                 return;
             };
-            let mut cmd = Command::new(&cli_bin);
-            cmd.args([
-                "embed-worker",
-                "--model-dir",
-                &dir.to_string_lossy(),
-                "--mode",
-                "vision",
-                "--idle-timeout-secs",
-                &idle_timeout_secs.to_string(),
-                "--threads",
-                &threads.to_string(),
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x0800_0000);
-            }
-            let mut child = match cmd.spawn() {
-                Ok(c) => c,
-                Err(_) => return,
-            };
-
-            let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-                let _ = child.wait();
-                return;
-            };
-            let mut reader = BufReader::new(stdout);
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_err() {
-                let _ = child.wait();
-                return;
-            }
-            let ready_ok = serde_json::from_str::<Value>(line.trim())
-                .ok()
-                .and_then(|v| v.get("engine_ready").and_then(Value::as_bool))
-                .unwrap_or(false);
-            if !ready_ok {
-                let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
-                let _ = child.wait();
+            if crate::pipeline_brain::is_brain_paused(&db.reader) {
+                INDEX_PAUSED.store(true, Ordering::Relaxed);
+                crate::brain_telemetry::update_vision(
+                    |v| {
+                        v.state = "paused_by_vault".to_string();
+                        v.vault_dir = Some(vault_str.clone());
+                        v.generation = my_gen;
+                    },
+                    true,
+                );
                 return;
             }
 
-            while !INDEX_PAUSED.load(Ordering::Relaxed) {
-                let pending_rows: Vec<(i64, Option<String>, String)> = db
-                    .reader
-                    .prepare(
-                        "SELECT q.entry_id, q.thumb_path, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT))
-                         FROM semantic_index_queue q
-                         JOIN entries e ON e.id = q.entry_id
-                         WHERE q.status = 'pending' AND e.deletion_date IS NULL
-                         ORDER BY q.updated_at ASC, q.entry_id ASC
-                         LIMIT ?1",
-                    )
-                    .ok()
-                    .and_then(|mut stmt| {
-                        stmt.query_map(params![batch_size as i64], |r| {
-                            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-                        })
-                        .ok()
-                        .map(|rows| rows.flatten().collect())
-                    })
-                    .unwrap_or_default();
-                if pending_rows.is_empty() {
+            let backoffs = [2u64, 5, 15];
+            for attempt in 0..=3u32 {
+                if INDEX_PAUSED.load(Ordering::Relaxed)
+                    || INDEX_GENERATION.load(Ordering::SeqCst) != my_gen
+                {
                     break;
                 }
+                crate::brain_telemetry::update_vision(
+                    |v| {
+                        v.state = if attempt == 0 { "spawning" } else { "recovering" }.to_string();
+                        v.vault_dir = Some(vault_str.clone());
+                        v.generation = my_gen;
+                        v.retry_attempt = attempt;
+                        v.child_pid = None;
+                        v.tool = Some("vvault.exe embed-worker --mode vision".to_string());
+                    },
+                    true,
+                );
+                crate::brain_telemetry::record_event(
+                    "vision",
+                    if attempt == 0 { "info" } else { "warn" },
+                    if attempt == 0 { "worker.spawn" } else { "worker.recover" },
+                    format!("attempt {attempt} for {vault_str}"),
+                );
 
-                type PendingEmbedding = (i64, usize, Vec<u8>, f64, f64, Vec<u8>, f64, String);
-                let mut batch_embeddings: Vec<PendingEmbedding> = Vec::with_capacity(16);
-                let mut batch_failed: Vec<(i64, String, String)> = Vec::new();
-
-                let flush_batch = |db: &mut VaultDb,
-                                   model_id: &str,
-                                   embs: &mut Vec<PendingEmbedding>,
-                                   fails: &mut Vec<(i64, String, String)>| {
-                    if embs.is_empty() && fails.is_empty() {
-                        return;
-                    }
-                    if let Ok(tx) = db.writer.transaction() {
-                        for (eid, dim, bits, norm, corr, vec_bytes, scale, ts) in embs.drain(..) {
-                            let _ = tx.execute(
-                                "INSERT INTO entry_embeddings (entry_id, model_id, dim, rabitq_bits, rabitq_norm, rabitq_corr, vec_int8, vec_scale, updated_at)
-                                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-                                 ON CONFLICT(entry_id) DO UPDATE SET
-                                   model_id = excluded.model_id,
-                                   dim = excluded.dim,
-                                   rabitq_bits = excluded.rabitq_bits,
-                                   rabitq_norm = excluded.rabitq_norm,
-                                   rabitq_corr = excluded.rabitq_corr,
-                                   vec_int8 = excluded.vec_int8,
-                                   vec_scale = excluded.vec_scale,
-                                   updated_at = excluded.updated_at",
-                                params![eid, model_id, dim as i64, bits, norm, corr, vec_bytes, scale, ts],
-                            );
-                            let _ = tx.execute(
-                                "UPDATE semantic_index_queue SET status = 'done', model_id = ?1, last_error = NULL, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
-                                params![model_id, ts, eid],
-                            );
+                let mut cmd = Command::new(&cli_bin);
+                cmd.args([
+                    "embed-worker",
+                    "--model-dir",
+                    &dir.to_string_lossy(),
+                    "--mode",
+                    "vision",
+                    "--idle-timeout-secs",
+                    &idle_timeout_secs.to_string(),
+                    "--threads",
+                    &threads.to_string(),
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    cmd.creation_flags(0x0800_0000);
+                }
+                let mut child = match cmd.spawn() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let msg = format!("failed to spawn vvault.exe: {e}");
+                        crate::brain_telemetry::record_event("vision", "error", "spawn.failed", &msg);
+                        crate::brain_telemetry::update_vision(
+                            |v| {
+                                v.last_error = Some(msg);
+                                v.state = if attempt >= 3 { "error" } else { "recovering" }.to_string();
+                            },
+                            true,
+                        );
+                        if attempt < 3 {
+                            let secs = backoffs[attempt as usize];
+                            for _ in 0..(secs * 4) {
+                                if INDEX_PAUSED.load(Ordering::Relaxed)
+                                    || INDEX_GENERATION.load(Ordering::SeqCst) != my_gen
+                                {
+                                    break;
+                                }
+                                std::thread::sleep(std::time::Duration::from_millis(250));
+                            }
                         }
-                        for (eid, err_msg, ts) in fails.drain(..) {
-                            let _ = tx.execute(
-                                "UPDATE semantic_index_queue SET status = 'failed', last_error = ?1, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
-                                params![err_msg, ts, eid],
-                            );
-                        }
-                        let _ = tx.commit();
+                        continue;
                     }
                 };
 
-                for (eid, stored_thumb, thumb_key) in pending_rows {
-                    if INDEX_PAUSED.load(Ordering::Relaxed) {
+                let pid = child.id();
+                crate::brain_telemetry::update_vision(
+                    |v| {
+                        v.state = "loading_onnx".to_string();
+                        v.child_pid = Some(pid);
+                    },
+                    true,
+                );
+
+                let stderr_buf = std::sync::Arc::new(Mutex::new(String::new()));
+                let stderr_handle = child.stderr.take().map(|err_pipe| {
+                    let buf_clone = std::sync::Arc::clone(&stderr_buf);
+                    std::thread::spawn(move || {
+                        let er = BufReader::new(err_pipe);
+                        for line_res in er.lines().map_while(Result::ok) {
+                            let trimmed = line_res.trim();
+                            if trimmed.is_empty() {
+                                continue;
+                            }
+                            if let Ok(mut b) = buf_clone.lock() {
+                                if b.len() < 4096 {
+                                    if !b.is_empty() {
+                                        b.push('\n');
+                                    }
+                                    let take = (4096usize).saturating_sub(b.len());
+                                    b.push_str(&trimmed[..trimmed.len().min(take)]);
+                                }
+                            }
+                        }
+                    })
+                });
+
+                let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if let Some(h) = stderr_handle {
+                        let _ = h.join();
+                    }
+                    continue;
+                };
+
+                let mut reader = BufReader::new(stdout);
+                let mut line = String::new();
+                let ready_ok = if reader.read_line(&mut line).is_ok() {
+                    serde_json::from_str::<Value>(line.trim())
+                        .ok()
+                        .and_then(|v| v.get("engine_ready").and_then(Value::as_bool))
+                        .unwrap_or(false)
+                } else {
+                    false
+                };
+
+                if !ready_ok {
+                    let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+                    let _ = child.wait();
+                    if let Some(h) = stderr_handle {
+                        let _ = h.join();
+                    }
+                    let captured_err = stderr_buf.lock().map(|b| b.clone()).unwrap_or_default();
+                    let reason = if captured_err.is_empty() {
+                        format!("embed-worker did not report engine_ready (stdout: {})", line.trim())
+                    } else {
+                        captured_err.clone()
+                    };
+                    crate::brain_telemetry::record_event("vision", "error", "engine.not_ready", &reason);
+                    crate::brain_telemetry::update_vision(
+                        |v| {
+                            v.last_error = Some(reason);
+                            v.last_stderr = if captured_err.is_empty() { None } else { Some(captured_err) };
+                            v.child_pid = None;
+                            v.state = if attempt >= 3 { "error" } else { "recovering" }.to_string();
+                        },
+                        true,
+                    );
+                    if attempt < 3 {
+                        let secs = backoffs[attempt as usize];
+                        for _ in 0..(secs * 4) {
+                            if INDEX_PAUSED.load(Ordering::Relaxed)
+                                || INDEX_GENERATION.load(Ordering::SeqCst) != my_gen
+                            {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                        }
+                    }
+                    continue;
+                }
+
+                crate::brain_telemetry::update_vision(
+                    |v| {
+                        v.state = "embedding".to_string();
+                        v.last_error = None;
+                        v.last_stderr = None;
+                        v.retry_attempt = 0;
+                    },
+                    true,
+                );
+                crate::brain_telemetry::record_event(
+                    "vision",
+                    "info",
+                    "worker.ready",
+                    format!("PID {pid} ready for {vault_str}"),
+                );
+
+                let mut worker_crashed = false;
+                let mut crash_reason = String::new();
+                while !INDEX_PAUSED.load(Ordering::Relaxed)
+                    && INDEX_GENERATION.load(Ordering::SeqCst) == my_gen
+                {
+                    let pending_rows: Vec<(i64, Option<String>, String, String)> = db
+                        .reader
+                        .prepare(
+                            "SELECT q.entry_id, q.thumb_path, COALESCE(e.quick_hash_blake3, CAST(e.id AS TEXT)),
+                                    COALESCE(NULLIF(e.title, ''), e.filename)
+                             FROM semantic_index_queue q
+                             JOIN entries e ON e.id = q.entry_id
+                             LEFT JOIN asset_pipeline_state pt ON pt.entry_id = q.entry_id AND pt.stage = 'thumbnail'
+                             WHERE q.status = 'pending'
+                               AND e.deletion_date IS NULL
+                               AND COALESCE(e.link_status, 'ok') != 'missing'
+                               AND COALESCE(pt.status, 'ready') != 'pending'
+                             ORDER BY q.updated_at ASC, q.entry_id ASC
+                             LIMIT ?1",
+                        )
+                        .ok()
+                        .and_then(|mut stmt| {
+                            stmt.query_map(params![batch_size as i64], |r| {
+                                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                            })
+                            .ok()
+                            .map(|rows| rows.flatten().collect())
+                        })
+                        .unwrap_or_default();
+                    if pending_rows.is_empty() {
                         break;
                     }
-                    let img_path = stored_thumb
-                        .map(PathBuf::from)
-                        .filter(|p| p.is_file())
-                        .or_else(|| resolve_existing_thumb(&vault_dir, &thumb_key));
-                    let now = now_iso();
-                    let Some(target_path) = img_path else {
-                        batch_failed.push((eid, "missing thumbnail".into(), now));
+
+                    type PendingEmbedding = (i64, usize, Vec<u8>, f64, f64, Vec<u8>, f64, String);
+                    let mut batch_embeddings: Vec<PendingEmbedding> = Vec::with_capacity(16);
+                    let mut batch_failed: Vec<(i64, String, String)> = Vec::new();
+
+                    let flush_batch = |db: &mut VaultDb,
+                                       model_id: &str,
+                                       embs: &mut Vec<PendingEmbedding>,
+                                       fails: &mut Vec<(i64, String, String)>| {
+                        if embs.is_empty() && fails.is_empty() {
+                            return;
+                        }
+                        let ok_count = embs.len() as u64;
+                        let fail_count = fails.len() as u64;
+                        if let Ok(tx) = db.writer.transaction() {
+                            for (eid, dim, bits, norm, corr, vec_bytes, scale, ts) in embs.drain(..) {
+                                let _ = tx.execute(
+                                    "INSERT INTO entry_embeddings (entry_id, model_id, dim, rabitq_bits, rabitq_norm, rabitq_corr, vec_int8, vec_scale, updated_at)
+                                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                                     ON CONFLICT(entry_id) DO UPDATE SET
+                                       model_id = excluded.model_id,
+                                       dim = excluded.dim,
+                                       rabitq_bits = excluded.rabitq_bits,
+                                       rabitq_norm = excluded.rabitq_norm,
+                                       rabitq_corr = excluded.rabitq_corr,
+                                       vec_int8 = excluded.vec_int8,
+                                       vec_scale = excluded.vec_scale,
+                                       updated_at = excluded.updated_at",
+                                    params![eid, model_id, dim as i64, bits, norm, corr, vec_bytes, scale, ts],
+                                );
+                                let _ = tx.execute(
+                                    "UPDATE semantic_index_queue SET status = 'done', model_id = ?1, last_error = NULL, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
+                                    params![model_id, ts, eid],
+                                );
+                                let sig = crate::pipeline_brain::entry_source_sig(&tx, eid).unwrap_or_default();
+                                let _ = crate::pipeline_brain::mark_stage(
+                                    &tx,
+                                    eid,
+                                    crate::pipeline_brain::STAGE_SEMANTIC,
+                                    "ready",
+                                    &sig,
+                                    None,
+                                );
+                            }
+                            for (eid, err_msg, ts) in fails.drain(..) {
+                                let _ = tx.execute(
+                                    "UPDATE semantic_index_queue SET status = 'failed', last_error = ?1, attempts = attempts + 1, updated_at = ?2 WHERE entry_id = ?3",
+                                    params![err_msg, ts, eid],
+                                );
+                                let sig = crate::pipeline_brain::entry_source_sig(&tx, eid).unwrap_or_default();
+                                let _ = crate::pipeline_brain::mark_stage(
+                                    &tx,
+                                    eid,
+                                    crate::pipeline_brain::STAGE_SEMANTIC,
+                                    "failed",
+                                    &sig,
+                                    Some(&err_msg),
+                                );
+                            }
+                            let _ = tx.commit();
+                        }
+                        crate::brain_telemetry::update_vision(
+                            |v| {
+                                v.processed_session += ok_count;
+                                v.failed_session += fail_count;
+                            },
+                            false,
+                        );
+                    };
+
+                    for (eid, stored_thumb, thumb_key, label) in pending_rows {
+                        if INDEX_PAUSED.load(Ordering::Relaxed)
+                            || INDEX_GENERATION.load(Ordering::SeqCst) != my_gen
+                        {
+                            break;
+                        }
+                        crate::brain_telemetry::update_vision(
+                            |v| {
+                                v.current_entry_id = Some(eid);
+                                v.current_label = Some(label.clone());
+                            },
+                            false,
+                        );
+                        let img_path = stored_thumb
+                            .map(PathBuf::from)
+                            .filter(|p| p.is_file())
+                            .or_else(|| resolve_existing_thumb(&vault_dir, &thumb_key));
+                        let now = now_iso();
+                        let Some(target_path) = img_path else {
+                            batch_failed.push((eid, "missing thumbnail".into(), now));
+                            if batch_embeddings.len() + batch_failed.len() >= 16 {
+                                flush_batch(&mut db, &model_id, &mut batch_embeddings, &mut batch_failed);
+                            }
+                            continue;
+                        };
+
+                        let req = json!({
+                            "id": eid,
+                            "op": "embed_image",
+                            "path": target_path.to_string_lossy()
+                        });
+                        if writeln!(stdin, "{req}").is_err() || stdin.flush().is_err() {
+                            worker_crashed = true;
+                            crash_reason = "embed-worker stdin pipe closed unexpectedly".to_string();
+                            break;
+                        }
+                        line.clear();
+                        if reader.read_line(&mut line).is_err() || line.is_empty() {
+                            worker_crashed = true;
+                            crash_reason = "embed-worker stdout EOF unexpectedly".to_string();
+                            break;
+                        }
+                        let resp: Value = match serde_json::from_str(line.trim()) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                batch_failed.push((eid, e.to_string(), now));
+                                continue;
+                            }
+                        };
+                        if resp.get("ok").and_then(Value::as_bool) != Some(true) {
+                            let err_msg = resp
+                                .get("error")
+                                .and_then(Value::as_str)
+                                .unwrap_or("embed_image failed")
+                                .to_string();
+                            batch_failed.push((eid, err_msg, now));
+                            continue;
+                        }
+                        let vec: Vec<f32> = resp
+                            .get("vector")
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|v| v.as_f64().map(|f| f as f32))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if vec.is_empty() {
+                            batch_failed.push((eid, "empty vector".into(), now));
+                            continue;
+                        }
+                        let dim = vec.len();
+                        let space = vvault_brain::RabitqSpace::from_model_id(dim, &model_id);
+                        let enc = space.encode(&vec);
+                        let vec_int8_bytes: Vec<u8> = enc.vec_int8.iter().map(|&v| v as u8).collect();
+                        batch_embeddings.push((
+                            eid,
+                            dim,
+                            enc.bits,
+                            enc.norm as f64,
+                            enc.corr as f64,
+                            vec_int8_bytes,
+                            enc.vec_scale as f64,
+                            now,
+                        ));
                         if batch_embeddings.len() + batch_failed.len() >= 16 {
                             flush_batch(&mut db, &model_id, &mut batch_embeddings, &mut batch_failed);
                         }
-                        continue;
-                    };
 
-                    let req = json!({
-                        "id": eid,
-                        "op": "embed_image",
-                        "path": target_path.to_string_lossy()
-                    });
-                    if writeln!(stdin, "{req}").is_err() || stdin.flush().is_err() {
-                        INDEX_PAUSED.store(true, Ordering::Relaxed);
-                        break;
-                    }
-                    line.clear();
-                    if reader.read_line(&mut line).is_err() {
-                        INDEX_PAUSED.store(true, Ordering::Relaxed);
-                        break;
-                    }
-                    let resp: Value = match serde_json::from_str(line.trim()) {
-                        Ok(v) => v,
-                        Err(e) => {
-                            batch_failed.push((eid, e.to_string(), now));
-                            continue;
+                        // F9: Smart video keyframe indexing (PDQ-deduped, adaptive duration cap, optional 1 fps per root/entry).
+                        type EntryVideoMeta = (String, Option<i64>, Option<String>, Option<String>);
+                        let entry_meta: Option<EntryVideoMeta> = db
+                            .reader
+                            .query_row(
+                                "SELECT lower(e.ext), e.root_id, r.abs_path, e.rel_path
+                                 FROM entries e LEFT JOIN roots r ON r.id = e.root_id
+                                 WHERE e.id = ?1",
+                                params![eid],
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                            )
+                            .ok();
+                        if let Some((ext, root_id_opt, Some(ra), Some(rp))) = entry_meta {
+                            if crate::video_frames::is_video_ext(&ext) {
+                                let already_has_frames: bool = db
+                                    .reader
+                                    .query_row(
+                                        "SELECT EXISTS(SELECT 1 FROM entry_video_frames WHERE entry_id = ?1 AND model_id = ?2)",
+                                        params![eid, model_id],
+                                        |r| r.get(0),
+                                    )
+                                    .unwrap_or(false);
+                                if !already_has_frames {
+                                    let src_path = crate::storage::join_normalized_path(&ra, &rp);
+                                    if src_path.is_file() {
+                                        let dense_entries: Vec<i64> = db
+                                            .reader
+                                            .query_row(
+                                                "SELECT value_json FROM settings WHERE key = 'video_dense_1fps_entries'",
+                                                [],
+                                                |r| r.get::<_, String>(0),
+                                            )
+                                            .ok()
+                                            .and_then(|s| serde_json::from_str(&s).ok())
+                                            .unwrap_or_default();
+                                        let dense_roots: Vec<i64> = db
+                                            .reader
+                                            .query_row(
+                                                "SELECT value_json FROM settings WHERE key = 'video_dense_1fps_roots'",
+                                                [],
+                                                |r| r.get::<_, String>(0),
+                                            )
+                                            .ok()
+                                            .and_then(|s| serde_json::from_str(&s).ok())
+                                            .unwrap_or_default();
+                                        let dense = dense_entries.contains(&eid)
+                                            || root_id_opt.is_some_and(|rid| dense_roots.contains(&rid));
+                                        let tmp_dir = std::env::temp_dir().join(format!("vvault_vf_{eid}_{}", uuid::Uuid::new_v4()));
+                                        if let Ok(frames) = crate::video_frames::extract_deduped_keyframes(&src_path, &tmp_dir, dense) {
+                                            let mut frame_rows = Vec::new();
+                                            for (ts_ms, frame_path, pdq_bytes) in frames {
+                                                if INDEX_PAUSED.load(Ordering::Relaxed)
+                                                    || INDEX_GENERATION.load(Ordering::SeqCst) != my_gen
+                                                {
+                                                    break;
+                                                }
+                                                let freq = json!({
+                                                    "id": eid,
+                                                    "op": "embed_image",
+                                                    "path": frame_path.to_string_lossy()
+                                                });
+                                                if writeln!(stdin, "{freq}").is_err() || stdin.flush().is_err() {
+                                                    worker_crashed = true;
+                                                    crash_reason = "embed-worker stdin closed during video frame".to_string();
+                                                    break;
+                                                }
+                                                line.clear();
+                                                if reader.read_line(&mut line).is_err() || line.is_empty() {
+                                                    worker_crashed = true;
+                                                    crash_reason = "embed-worker stdout EOF during video frame".to_string();
+                                                    break;
+                                                }
+                                                if let Ok(fresp) = serde_json::from_str::<Value>(line.trim()) {
+                                                    if fresp.get("ok").and_then(Value::as_bool) == Some(true) {
+                                                        let fvec: Vec<f32> = fresp
+                                                            .get("vector")
+                                                            .and_then(Value::as_array)
+                                                            .map(|arr| {
+                                                                arr.iter().filter_map(|v| v.as_f64().map(|f| f as f32)).collect()
+                                                            })
+                                                            .unwrap_or_default();
+                                                        if !fvec.is_empty() {
+                                                            let fdim = fvec.len();
+                                                            let fspace = vvault_brain::RabitqSpace::from_model_id(fdim, &model_id);
+                                                            let fenc = fspace.encode(&fvec);
+                                                            let fbytes: Vec<u8> = fenc.vec_int8.iter().map(|&v| v as u8).collect();
+                                                            frame_rows.push((ts_ms, fdim, fenc.bits, fenc.norm as f64, fenc.corr as f64, fbytes, fenc.vec_scale as f64, pdq_bytes));
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if !frame_rows.is_empty() {
+                                                let fts = now_iso();
+                                                if let Ok(tx) = db.writer.transaction() {
+                                                    for (ts_ms, fdim, fbits, fnorm, fcorr, fbytes, fscale, pdq_bytes) in frame_rows {
+                                                        let _ = tx.execute(
+                                                            "INSERT OR REPLACE INTO entry_video_frames (entry_id, timestamp_ms, model_id, dim, rabitq_bits, rabitq_norm, rabitq_corr, vec_int8, vec_scale, pdq_hash, updated_at)
+                                                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                                            params![eid, ts_ms, model_id, fdim as i64, fbits, fnorm, fcorr, fbytes, fscale, pdq_bytes, fts],
+                                                        );
+                                                    }
+                                                    let _ = tx.commit();
+                                                }
+                                            }
+                                        }
+                                        let _ = std::fs::remove_dir_all(&tmp_dir);
+                                        if worker_crashed {
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    };
-                    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
-                        let err_msg = resp
-                            .get("error")
-                            .and_then(Value::as_str)
-                            .unwrap_or("embed_image failed")
-                            .to_string();
-                        batch_failed.push((eid, err_msg, now));
-                        continue;
                     }
-                    let vec: Vec<f32> = resp
-                        .get("vector")
-                        .and_then(Value::as_array)
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(|v| v.as_f64().map(|f| f as f32))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if vec.is_empty() {
-                        batch_failed.push((eid, "empty vector".into(), now));
-                        continue;
-                    }
-                    let dim = vec.len();
-                    let space = vvault_brain::RabitqSpace::from_model_id(dim, &model_id);
-                    let enc = space.encode(&vec);
-                    let vec_int8_bytes: Vec<u8> = enc.vec_int8.iter().map(|&v| v as u8).collect();
-                    batch_embeddings.push((
-                        eid,
-                        dim,
-                        enc.bits,
-                        enc.norm as f64,
-                        enc.corr as f64,
-                        vec_int8_bytes,
-                        enc.vec_scale as f64,
-                        now,
-                    ));
-                    if batch_embeddings.len() + batch_failed.len() >= 16 {
-                        flush_batch(&mut db, &model_id, &mut batch_embeddings, &mut batch_failed);
+                    flush_batch(&mut db, &model_id, &mut batch_embeddings, &mut batch_failed);
+                    if worker_crashed {
+                        break;
                     }
                 }
-                flush_batch(&mut db, &model_id, &mut batch_embeddings, &mut batch_failed);
-            }
 
-            let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
-            let _ = child.wait();
+                let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
+                let _ = child.wait();
+                if let Some(h) = stderr_handle {
+                    let _ = h.join();
+                }
+
+                if INDEX_PAUSED.load(Ordering::Relaxed)
+                    || INDEX_GENERATION.load(Ordering::SeqCst) != my_gen
+                {
+                    let paused_now = INDEX_PAUSED.load(Ordering::Relaxed);
+                    crate::brain_telemetry::update_vision(
+                        |v| {
+                            v.child_pid = None;
+                            v.current_entry_id = None;
+                            v.current_label = None;
+                            if paused_now {
+                                v.state = "paused_by_vault".to_string();
+                            } else {
+                                v.state = "idle".to_string();
+                            }
+                        },
+                        true,
+                    );
+                    break;
+                }
+
+                if worker_crashed {
+                    let captured_err = stderr_buf.lock().map(|b| b.clone()).unwrap_or_default();
+                    let detail = if captured_err.is_empty() {
+                        crash_reason.clone()
+                    } else {
+                        format!("{crash_reason}: {captured_err}")
+                    };
+                    crate::brain_telemetry::record_event("vision", "error", "worker.crash", &detail);
+                    crate::brain_telemetry::update_vision(
+                        |v| {
+                            v.child_pid = None;
+                            v.current_entry_id = None;
+                            v.current_label = None;
+                            v.last_error = Some(crash_reason.clone());
+                            v.last_stderr = if captured_err.is_empty() { None } else { Some(captured_err) };
+                            v.state = if attempt >= 3 { "error" } else { "recovering" }.to_string();
+                        },
+                        true,
+                    );
+                    if attempt < 3 {
+                        let secs = backoffs[attempt as usize];
+                        for _ in 0..(secs * 4) {
+                            if INDEX_PAUSED.load(Ordering::Relaxed)
+                                || INDEX_GENERATION.load(Ordering::SeqCst) != my_gen
+                            {
+                                break;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                        }
+                        continue;
+                    }
+                    break;
+                }
+
+                crate::brain_telemetry::update_vision(
+                    |v| {
+                        v.state = "idle".to_string();
+                        v.child_pid = None;
+                        v.current_entry_id = None;
+                        v.current_label = None;
+                    },
+                    true,
+                );
+                crate::brain_telemetry::record_event("vision", "info", "worker.done", "semantic queue drained");
+                break;
+            }
         });
 
     if spawned.is_err() {
-        INDEX_RUNNING.store(false, Ordering::Relaxed);
+        if RUNNING_GENERATION.load(Ordering::SeqCst) == my_gen {
+            INDEX_RUNNING.store(false, Ordering::SeqCst);
+        }
         false
     } else {
         true
@@ -1285,19 +1930,28 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
         SemanticAction::RetryFailed { stage } => {
             let retried = crate::pipeline_brain::retry_failed_stage(vault, stage.as_deref())?;
             let _ = crate::pipeline_brain::set_brain_paused(&vault.writer, false);
+            crate::brain_telemetry::reset_session_errors();
             crate::idle_scheduler::reset_idle_retry_caches();
             INDEX_PAUSED.store(false, Ordering::Relaxed);
+            crate::brain_telemetry::record_event(
+                "brain",
+                "info",
+                "retry.failed",
+                format!("stage={:?}, retried={retried}", stage),
+            );
             let worker_spawned = if stage.is_none() || stage.as_deref() == Some(crate::pipeline_brain::STAGE_SEMANTIC) {
+                let (batch_size, idle_exit, threads) = read_vision_tuning(vault);
                 maybe_spawn_vision_indexer(
                     vault.vault_dir.clone(),
                     DEFAULT_SIGLIP_MODEL_ID.into(),
-                    32,
-                    15,
-                    2,
+                    batch_size,
+                    idle_exit,
+                    threads,
                 )
             } else {
                 false
             };
+            crate::brain_telemetry::notify_status_changed(true);
             Ok((
                 json!({
                     "retried_count": retried,
@@ -1320,8 +1974,8 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
             let cloud_auto = crate::pipeline_brain::get_cloud_vision_mode(&vault.reader) == "automatic";
             let reset_cloud = clear_cloud_ai.unwrap_or(is_force && cloud_auto);
             if is_force {
+                INDEX_GENERATION.fetch_add(1, Ordering::SeqCst);
                 INDEX_PAUSED.store(true, Ordering::Relaxed);
-                INDEX_RUNNING.store(false, Ordering::Relaxed);
                 let tx = vault.writer.transaction()?;
                 tx.execute("DELETE FROM entry_embeddings", [])?;
                 tx.execute("DELETE FROM semantic_index_queue", [])?;
@@ -1345,6 +1999,7 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
 
             // Reconcile the centralized asset brain and unpause background engines.
             let _ = crate::pipeline_brain::set_brain_paused(&vault.writer, false);
+            crate::brain_telemetry::reset_session_errors();
             let brain_report = crate::pipeline_brain::reconcile_vault_pipeline(
                 vault,
                 None,
@@ -1359,26 +2014,21 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
             let (enqueued, unchanged) =
                 enqueue_dirty_entries(vault, vec![], is_force, Some(eff_model.clone()))?;
             INDEX_PAUSED.store(false, Ordering::Relaxed);
-
-            let eff_preset: String = vault
-                .reader
-                .query_row(
-                    "SELECT value_json FROM settings WHERE key = 'semantic_ram_preset'",
-                    [],
-                    |r| r.get::<_, String>(0),
-                )
-                .ok()
-                .and_then(|s| serde_json::from_str::<String>(&s).ok())
-                .unwrap_or_else(|| "balanced_8gb".into());
-            let eff_batch = if eff_preset == "ultra_light_4gb" { 16 } else { 32 };
-            let eff_threads = if eff_preset == "ultra_light_4gb" { 1 } else { 2 };
+            crate::brain_telemetry::record_event(
+                "brain",
+                "info",
+                "reindex.global",
+                format!("force={is_force}, marked_pending={}, preserved={}", brain_report.marked_pending, brain_report.preserved_ready),
+            );
+            let (eff_batch, idle_exit, eff_threads) = read_vision_tuning(vault);
             let worker_spawned = maybe_spawn_vision_indexer(
                 vault.vault_dir.clone(),
                 eff_model.clone(),
                 eff_batch,
-                15,
+                idle_exit,
                 eff_threads,
             );
+            crate::brain_telemetry::notify_status_changed(true);
 
             Ok((
                 json!({
@@ -1402,8 +2052,10 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
             ram_preset,
         } => {
             let _ = crate::pipeline_brain::set_brain_paused(&vault.writer, false);
+            crate::brain_telemetry::reset_session_errors();
             let _ = crate::pipeline_brain::reconcile_vault_pipeline(vault, None, false, false);
-            crate::idle_scheduler::mark_enrichment_dirty();
+            crate::idle_scheduler::reset_idle_retry_caches();
+            crate::brain_telemetry::record_event("brain", "info", "brain.resume", "IndexStart invoked");
             let eff_model = model_id
                 .clone()
                 .unwrap_or_else(|| DEFAULT_SIGLIP_MODEL_ID.to_string());
@@ -1483,9 +2135,29 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
             ))
         }
         SemanticAction::IndexPause => {
-            INDEX_PAUSED.store(true, Ordering::Relaxed);
-            INDEX_RUNNING.store(false, Ordering::Relaxed);
+            INDEX_GENERATION.fetch_add(1, Ordering::SeqCst);
+            INDEX_PAUSED.store(true, Ordering::SeqCst);
             let _ = crate::pipeline_brain::set_brain_paused(&vault.writer, true);
+            let vdir = vault.vault_dir.to_string_lossy().to_string();
+            crate::brain_telemetry::update_idle(
+                |s| {
+                    s.state = "paused_by_vault".to_string();
+                    s.vault_dir = Some(vdir.clone());
+                    s.current_entry_id = None;
+                    s.current_label = None;
+                },
+                false,
+            );
+            crate::brain_telemetry::update_vision(
+                |v| {
+                    v.state = "paused_by_vault".to_string();
+                    v.vault_dir = Some(vdir);
+                    v.current_entry_id = None;
+                    v.current_label = None;
+                },
+                true,
+            );
+            crate::brain_telemetry::record_event("brain", "info", "brain.pause", "Paused by user");
             Ok((
                 json!({
                     "paused": true,
@@ -1778,5 +2450,37 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
                 "items": items
             }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_vault_switched_syncs_per_vault_pause_state() {
+        let dir_a = std::env::temp_dir().join(format!("vvault_sw_a_{}", uuid::Uuid::new_v4()));
+        let dir_b = std::env::temp_dir().join(format!("vvault_sw_b_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
+
+        let mut vault_a = VaultDb::create(&dir_a, "Vault A").unwrap();
+        let mut vault_b = VaultDb::create(&dir_b, "Vault B").unwrap();
+
+        crate::pipeline_brain::set_brain_paused(&vault_a.writer, true).unwrap();
+        crate::pipeline_brain::set_brain_paused(&vault_b.writer, false).unwrap();
+
+        on_vault_switched(&mut vault_a);
+        assert!(INDEX_PAUSED.load(Ordering::SeqCst));
+        let snap_a = crate::brain_telemetry::snapshot_json();
+        assert_eq!(snap_a["vision"]["state"], "paused_by_vault");
+
+        on_vault_switched(&mut vault_b);
+        assert!(!INDEX_PAUSED.load(Ordering::SeqCst));
+        let snap_b = crate::brain_telemetry::snapshot_json();
+        assert_ne!(snap_b["vision"]["state"], "paused_by_vault");
+
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
     }
 }

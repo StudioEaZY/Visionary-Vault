@@ -58,6 +58,7 @@ export interface EntryCardDto {
   modified_at: string;
   primary_folder_id: string | null;
   duplicate_count?: number;
+  matched_timestamp_ms?: number | null;
 }
 
 export interface TagSummaryDto {
@@ -120,6 +121,7 @@ export interface RootDto {
   entry_count: number;
   cloud_provider?: string | null;
   cloud_provider_label?: string | null;
+  ignore_globs?: string[];
 }
 
 export interface SmartFolderDto {

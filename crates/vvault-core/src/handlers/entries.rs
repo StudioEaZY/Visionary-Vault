@@ -1181,6 +1181,7 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
                         modified_at: r.get(11)?,
                         primary_folder_id: r.get(12)?,
                         duplicate_count: 0,
+                        matched_timestamp_ms: None,
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
