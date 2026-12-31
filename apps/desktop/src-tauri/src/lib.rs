@@ -460,7 +460,10 @@ async fn vvault_dispatch(
         // Long-running IO ops (`semantic.download_model`, `shadow.reconcile`) execute on a
         // standalone WAL VaultDb handle so `Mutex<Dispatcher>` never blocks UI mutations.
         let clean_op = op.strip_prefix("vvault.").unwrap_or(&op);
-        if matches!(clean_op, "semantic.download_model" | "shadow.reconcile") {
+        if matches!(
+            clean_op,
+            "semantic.download_model" | "semantic.ffmpeg_install" | "shadow.reconcile"
+        ) {
             let vdir = active_vault_dir
                 .read()
                 .map_err(|_| "vault dir lock poisoned".to_string())?
@@ -1290,6 +1293,15 @@ async fn vvault_open_in_os(
         Command::new("xdg-open").arg(&arg).spawn().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+fn vvault_write_text_file(path: String, content: String) -> Result<(), String> {
+    let target = PathBuf::from(path.trim());
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2275,6 +2287,7 @@ pub fn run() {
             vvault_binary_query,
             vvault_open_in_os,
             vvault_open_external_url,
+            vvault_write_text_file,
             vvault_scan_async,
             vvault_scan_status,
             vvault_log_crash,

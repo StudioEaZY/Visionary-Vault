@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import * as stylex from '@stylexjs/stylex';
 import {
   Cpu,
   Download,
+  Film,
   HardDrive,
   HelpCircle,
   Pause,
@@ -57,6 +58,32 @@ interface ModelPackStatus {
   missing_files: string[];
 }
 
+interface CloudEnrichLiveStatusDto {
+  running: boolean;
+  vault_dir?: string | null;
+  total: number;
+  total_sheets: number;
+  enriched: number;
+  sheets_sent: number;
+  tokens: number;
+  elapsed_ms: number;
+  last_error?: string | null;
+  feed?: CloudEnrichPreview[];
+}
+
+interface FfmpegStatusDto {
+  installed: boolean;
+  source: 'system' | 'managed' | 'none';
+  ffmpeg_path?: string | null;
+  ffprobe_path?: string | null;
+  managed_dir: string;
+  in_user_path: boolean;
+  downloading: boolean;
+  bytes_done: number;
+  bytes_total: number;
+  last_error?: string | null;
+}
+
 interface SemanticModelStatusDto {
   models_dir: string;
   installed: boolean;
@@ -95,6 +122,8 @@ interface SemanticModelStatusDto {
       skipped: number;
     }>;
   };
+  cloud_enrich?: CloudEnrichLiveStatusDto;
+  ffmpeg?: FfmpegStatusDto;
   ram_preset: string;
   ocr_engine: string;
 }
@@ -202,8 +231,7 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
       return false;
     }
   });
-  const [cloudProgress, setCloudProgress] = useState<CloudEnrichProgress | null>(null);
-  const cloudCancelRef = useRef(false);
+  const [ffmpegBusy, setFfmpegBusy] = useState(false);
   const [cloudEstimate, setCloudEstimate] = useState<{
     candidate_count: number;
     sheet_count: number;
@@ -213,6 +241,7 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
     route?: { local: boolean; provider_id: string; provider_label: string; model: string } | null;
   } | null>(null);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudProgress, setCloudProgress] = useState<CloudEnrichProgress | null>(null);
   const [hygieneConflicts, setHygieneConflicts] = useState<
     Array<{ entry_id: number; title: string; filename: string; rel_path: string; reason: string }>
   >([]);
@@ -290,6 +319,22 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
       }
       if (res.pipeline_stages?.cloud_vision_mode === 'automatic' || res.pipeline_stages?.cloud_vision_mode === 'manual') {
         setCloudMode(res.pipeline_stages.cloud_vision_mode);
+      }
+      if (res.cloud_enrich) {
+        const ce = res.cloud_enrich;
+        setCloudBusy(Boolean(ce.running));
+        if (ce.running || ce.total > 0 || ce.enriched > 0 || ce.last_error) {
+          setCloudProgress({
+            total: ce.total ?? 0,
+            totalSheets: ce.total_sheets ?? 0,
+            enriched: ce.enriched ?? 0,
+            sheetsSent: ce.sheets_sent ?? 0,
+            tokens: ce.tokens ?? 0,
+            elapsedMs: ce.elapsed_ms ?? 0,
+            feed: Array.isArray(ce.feed) ? ce.feed.slice(0, 4) : [],
+            lastError: ce.last_error ?? null,
+          });
+        }
       }
       // Hydrate persisted Vision Handoff preferences from vault settings when available.
       void vaultTransport
@@ -381,10 +426,10 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
         ),
       );
     const timer =
-      isRunning || hasPendingWork || busyPack || cloudBusy
+      isRunning || hasPendingWork || busyPack || cloudBusy || status?.cloud_enrich?.running || status?.ffmpeg?.downloading || ffmpegBusy
         ? window.setInterval(() => {
             if (!document.hidden) void refresh();
-          }, 3000)
+          }, 2500)
         : null;
     return () => {
       alive = false;
@@ -399,8 +444,11 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
     status?.index_state.paused,
     status?.pipeline?.heavy_thumbs_pending,
     status?.pipeline_stages,
+    status?.cloud_enrich?.running,
+    status?.ffmpeg?.downloading,
     busyPack,
     cloudBusy,
+    ffmpegBusy,
     refresh,
   ]);
 
@@ -607,86 +655,83 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
 
   const handleCloudEnrich = async () => {
     setCloudBusy(true);
-    setCloudProgress(null);
-    cloudCancelRef.current = false;
     try {
-      const estimate = await vaultTransport.query<{
-        candidate_count: number;
-        sheet_count: number;
-        grid: string;
-        estimated_tokens: number;
-        tokens_per_image_est: number;
-      }>('ai.cloud_enrich_estimate', {
-        max_images: Math.max(1, Math.min(50000, cloudMaxImages)),
-        only_sparse: false,
-        detail_tier: cloudTier,
-        upgrade_lower_tier: cloudUpgradeLower,
-      });
-      setCloudEstimate({
-        ...estimate,
-      });
-      const total = estimate.candidate_count;
-      const started = Date.now();
-      let enriched = 0;
-      let sheetsSent = 0;
-      let tokens = 0;
-      let failures = 0;
-      let feed: CloudEnrichPreview[] = [];
-      const publish = (lastError: string | null = null) => {
-        setCloudProgress({
-          total,
-          totalSheets: estimate.sheet_count,
-          enriched,
-          sheetsSent,
-          tokens,
-          elapsedMs: Date.now() - started,
-          feed: [...feed].slice(0, 4),
-          lastError,
-        });
-      };
-      publish();
-      while (!cloudCancelRef.current && enriched < total) {
-        try {
-          const remainingBudget = Math.max(500, cloudMaxTokens - tokens);
-          const res = await vaultTransport.query<{
-            enriched_count?: number;
-            sheets_sent?: number;
-            estimated_tokens_used?: number;
-            enriched_items?: CloudEnrichPreview[];
-          }>('ai.cloud_enrich_batch', {
-            max_images: Math.max(1, Math.min(50000, cloudMaxImages)),
-            max_tokens: Math.min(50000000, remainingBudget),
-            only_sparse: false,
-            detail_tier: cloudTier,
-            upgrade_lower_tier: cloudUpgradeLower,
-            max_sheets: 1,
-          });
-          const got = res.enriched_count ?? 0;
-          const sent = res.sheets_sent ?? 0;
-          tokens += res.estimated_tokens_used ?? 0;
-          enriched += got;
-          sheetsSent += sent;
-          failures = 0;
-          if (res.enriched_items?.length) {
-            feed = [...res.enriched_items, ...feed].slice(0, 4);
-          }
-          publish();
-          if (sent === 0 || got === 0) break;
-        } catch (err) {
-          failures += 1;
-          publish(err instanceof Error ? err.message : String(err));
-          if (failures >= 3) break;
-        }
-      }
-      const paused = cloudCancelRef.current;
-      addToast(
-        `${paused ? 'Paused' : 'Finished'} after enriching ${enriched} asset(s) across ${sheetsSent} sheet(s) (~${tokens} tokens)`,
-        paused ? 'info' : 'success',
+      const out = await vaultTransport.dispatch<CloudEnrichLiveStatusDto>(
+        'ai.cloud_enrich_start',
+        {
+          max_images: Math.max(1, Math.min(50000, cloudMaxImages)),
+          max_tokens: Math.min(50000000, Math.max(500, cloudMaxTokens)),
+          detail_tier: cloudTier,
+          upgrade_lower_tier: cloudUpgradeLower,
+        },
       );
+      const ce = out.payload;
+      if (ce) {
+        setCloudProgress({
+          total: ce.total ?? 0,
+          totalSheets: ce.total_sheets ?? 0,
+          enriched: ce.enriched ?? 0,
+          sheetsSent: ce.sheets_sent ?? 0,
+          tokens: ce.tokens ?? 0,
+          elapsedMs: ce.elapsed_ms ?? 0,
+          feed: Array.isArray(ce.feed) ? ce.feed.slice(0, 4) : [],
+          lastError: ce.last_error ?? null,
+        });
+      }
+      addToast('Vision Handoff started in background. You can close Settings anytime.', 'info');
+      void refresh();
+    } catch (err) {
+      setCloudBusy(false);
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleCloudStop = async () => {
+    try {
+      await vaultTransport.dispatch('ai.cloud_enrich_stop', {});
+      addToast('Stopping Vision Handoff after current sheet...', 'info');
+      void refresh();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleInstallFfmpeg = async () => {
+    setFfmpegBusy(true);
+    try {
+      addToast('Downloading FFmpeg essentials in background...', 'info');
+      await vaultTransport.dispatch('semantic.ffmpeg_install', {});
+      addToast('FFmpeg installed for video frame indexing.', 'success');
+      void refresh();
     } catch (err) {
       addToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
-      setCloudBusy(false);
+      setFfmpegBusy(false);
+    }
+  };
+
+  const handleAddFfmpegToPath = async () => {
+    try {
+      const res = await vaultTransport.dispatch<{ added?: boolean }>('semantic.ffmpeg_add_to_path', {});
+      addToast(
+        res.payload.added
+          ? 'Added managed FFmpeg folder to User PATH.'
+          : 'Managed FFmpeg folder is already in User PATH.',
+        'success',
+      );
+      void refresh();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleIndexVideoFrames = async () => {
+    try {
+      await vaultTransport.dispatch('semantic.reindex_video_frames', {});
+      addToast('Video-only frame backfill started in background.', 'info');
+      void refresh();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
     }
   };
 
@@ -941,6 +986,73 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
             Include visual PDQ hashes when clearing/re-indexing
           </PraxisText>
         </label>
+      </div>
+
+      <div {...stylex.props(styles.packRow)}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div {...stylex.props(styles.rowCompact)}>
+            <Film size={13} />
+            <PraxisText size="xs" weight="semibold">
+              Video Frame Indexing &amp; FFmpeg
+            </PraxisText>
+            <PraxisBadge
+              label={
+                status?.ffmpeg?.downloading || ffmpegBusy
+                  ? 'Installing...'
+                  : status?.ffmpeg?.source === 'system'
+                    ? 'System FFmpeg'
+                    : status?.ffmpeg?.source === 'managed'
+                      ? 'Managed FFmpeg'
+                      : 'Not installed'
+              }
+              variant={
+                status?.ffmpeg?.installed
+                  ? 'success'
+                  : status?.ffmpeg?.downloading || ffmpegBusy
+                    ? 'info'
+                    : 'warning'
+              }
+            />
+          </div>
+          <PraxisText size="xs" color="secondary">
+            Fast-seeks videos to extract searchable keyframes without touching existing image embeddings, palettes, OCR, or Vision Handoff rows.
+          </PraxisText>
+          {status?.ffmpeg?.downloading && status.ffmpeg.bytes_total > 0 && (
+            <PraxisText type="code" size="xs" color="secondary">
+              Downloading FFmpeg: {formatBytes(status.ffmpeg.bytes_done)} / {formatBytes(status.ffmpeg.bytes_total)}
+            </PraxisText>
+          )}
+          {status?.ffmpeg?.last_error && (
+            <PraxisText size="xs" color="secondary">
+              FFmpeg error: {status.ffmpeg.last_error}
+            </PraxisText>
+          )}
+        </div>
+        <div {...stylex.props(styles.rowCompact)}>
+          {!status?.ffmpeg?.installed && (
+            <PraxisButton
+              label={status?.ffmpeg?.downloading || ffmpegBusy ? 'Installing...' : 'Install FFmpeg'}
+              variant="secondary"
+              icon={<Download size={12} />}
+              isDisabled={Boolean(status?.ffmpeg?.downloading || ffmpegBusy)}
+              onClick={() => void handleInstallFfmpeg()}
+            />
+          )}
+          {status?.ffmpeg?.source === 'managed' && !status.ffmpeg.in_user_path && (
+            <PraxisButton
+              label="Add to User PATH"
+              variant="ghost"
+              onClick={() => void handleAddFfmpegToPath()}
+            />
+          )}
+          <PraxisButton
+            label="Index Video Frames"
+            variant="secondary"
+            icon={<Play size={12} />}
+            isDisabled={!vaultOpen || !status?.ffmpeg?.installed}
+            onClick={() => void handleIndexVideoFrames()}
+          />
+        </div>
       </div>
 
       </>
@@ -1292,20 +1404,18 @@ export const LocalBrainPanel: React.FC<{ active: boolean; section?: 'all' | 'mod
               isDisabled={!vaultOpen || cloudBusy}
               onClick={() => void handleCloudEstimate()}
             />
-            {cloudBusy && cloudProgress ? (
+            {cloudBusy || status?.cloud_enrich?.running ? (
               <PraxisButton
                 label="Stop"
                 variant="secondary"
                 icon={<Pause size={12} />}
-                onClick={() => {
-                  cloudCancelRef.current = true;
-                }}
+                onClick={() => void handleCloudStop()}
               />
             ) : (
               <PraxisButton
                 label="Run Now"
                 variant="primary"
-                isDisabled={!vaultOpen || cloudBusy || (cloudEstimate !== null && cloudEstimate.candidate_count === 0)}
+                isDisabled={!vaultOpen || (cloudEstimate !== null && cloudEstimate.candidate_count === 0)}
                 onClick={() => void handleCloudEnrich()}
               />
             )}

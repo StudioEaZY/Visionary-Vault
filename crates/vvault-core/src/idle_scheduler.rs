@@ -95,6 +95,28 @@ pub fn available_ram_mb() -> u64 {
     }
 }
 
+/// Returns available OS commit memory (physical standby + pagefile) in megabytes.
+pub fn available_commit_mb() -> u64 {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut status = MEMORYSTATUSEX {
+            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+            ..Default::default()
+        };
+        unsafe {
+            if GlobalMemoryStatusEx(&mut status).is_ok() {
+                return status.ullAvailPageFile / (1024 * 1024);
+            }
+        }
+        4096
+    }
+    #[cfg(not(windows))]
+    {
+        4096
+    }
+}
+
 fn unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -220,28 +242,14 @@ impl IdleHeavyScheduler {
                         continue;
                     }
                     let avail_ram = available_ram_mb();
-                    let light_ram_mb = 256u64;
-                    if avail_ram < light_ram_mb {
-                        cached_db = None;
-                        crate::brain_telemetry::update_idle(
-                            |s| {
-                                s.state = "waiting_ram".to_string();
-                                s.avail_ram_mb = avail_ram;
-                                s.ram_gate_mb = light_ram_mb;
-                            },
-                            true,
-                        );
-                        let (lock, cvar) = idle_wake();
-                        if let Ok(guard) = lock.lock() {
-                            if let Ok((g, _)) = cvar.wait_timeout(guard, Duration::from_secs(10)) {
-                                last_seq = *g;
-                            }
-                        }
-                        continue;
-                    }
+                    let avail_commit = available_commit_mb();
                     let heavy_idle = if immediate { 1 } else { idle_delay_secs.max(4) };
-                    let heavy_ram_mb = min_free_ram_mb.max(512);
-                    let allow_heavy = idle_for >= heavy_idle && avail_ram >= heavy_ram_mb;
+                    let _heavy_ram_mb = min_free_ram_mb;
+                    // Never stall lightweight stages on Windows standby RAM (`waiting_ram` hell);
+                    // Windows trims standby memory automatically. Gate only giant >24 MP decodes
+                    // when both physical AND commit headroom are exhausted.
+                    let allow_heavy =
+                        idle_for >= heavy_idle && (avail_ram >= 256 || avail_commit >= 512);
                     if cached_db.as_ref().map(|(p, _)| p) != Some(&vault_dir) {
                         match VaultDb::open(&vault_dir) {
                             Ok(db) => {

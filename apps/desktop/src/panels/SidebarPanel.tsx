@@ -744,7 +744,7 @@ export const SidebarPanel: React.FC = () => {
       },
       folder: undefined,
     }),
-    [facets, stats?.total_entries, tagsCount, relinkQueue.length, salvageCount],
+    [facets, stats?.total_entries, tagsCount, relinkQueue.length, salvageCount, t],
   );
 
   const orderedSmartItems = useMemo(() => {

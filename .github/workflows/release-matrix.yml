@@ -75,12 +75,51 @@ jobs:
       - name: Build Visionary Vault Tauri bundle (${{ matrix.label }})
         working-directory: vVault/Tauri/apps/desktop
         run: pnpm tauri build --config src-tauri/tauri.msix.conf.json --target ${{ matrix.target }} --bundles msi,nsis
+      - name: Build Visionary Vault CLI (${{ matrix.label }})
+        shell: pwsh
+        run: |
+          cargo build --manifest-path vVault/Tauri/Cargo.toml -p vvault-cli --release --target ${{ matrix.target }}
+          $rel = "vVault/Tauri/target/${{ matrix.target }}/release"
+          Compress-Archive -Path "$rel/vvault.exe" -DestinationPath "$rel/vvault-cli-v0.5.0-windows-${{ matrix.label }}.zip" -Force
+      - name: Package Visionary Vault MSIX (${{ matrix.label }})
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rel = "vVault/Tauri/target/${{ matrix.target }}/release"
+          $stage = "$rel/msix-stage"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Path "$stage/Assets" -Force | Out-Null
+          Copy-Item "$rel/vvault-desktop.exe" "$stage/vvault-desktop.exe" -Force
+          Copy-Item "$rel/vvault.exe" "$stage/vvault.exe" -Force
+          $icons = "vVault/Tauri/apps/desktop/src-tauri/icons"
+          foreach ($name in @("StoreLogo.png", "Square150x150Logo.png", "Square44x44Logo.png", "Square310x310Logo.png", "Square71x71Logo.png", "Square89x89Logo.png", "Square107x107Logo.png", "Square142x142Logo.png", "Square284x284Logo.png", "Square30x30Logo.png")) {
+            if (Test-Path "$icons/$name") { Copy-Item "$icons/$name" "$stage/Assets/$name" -Force }
+          }
+          Add-Type -AssemblyName System.Drawing
+          $bmp = New-Object System.Drawing.Bitmap(310, 150)
+          $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+          $gfx.Clear([System.Drawing.ColorTranslator]::FromHtml("#111318"))
+          $src = [System.Drawing.Image]::FromFile((Resolve-Path "$icons/Square150x150Logo.png").Path)
+          $gfx.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+          $gfx.DrawImage($src, 80, 0, 150, 150)
+          $src.Dispose()
+          $gfx.Dispose()
+          $bmp.Save((Join-Path (Resolve-Path "$stage/Assets").Path "Wide310x150Logo.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+          $bmp.Dispose()
+          $tpl = Get-Content "vVault/Tauri/apps/desktop/src-tauri/msix/AppxManifest.template.xml" -Raw
+          $manifest = $tpl.Replace("{{ARCH}}", "${{ matrix.label }}")
+          Set-Content -Path "$stage/AppxManifest.xml" -Value $manifest -Encoding utf8
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Filter "makeappx.exe" -Recurse | Where-Object { $_.FullName -like "*\x64\makeappx.exe" } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $makeappx) { throw "makeappx.exe not found in Windows Kits" }
+          & $makeappx.FullName pack /d $stage /p "$rel/VisionaryVault_0.5.0.0_${{ matrix.label }}.msix" /o
       - uses: actions/upload-artifact@v4
         with:
           name: vvault-windows-${{ matrix.label }}
           path: |
             vVault/Tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
             vVault/Tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            vVault/Tauri/target/${{ matrix.target }}/release/*.msix
+            vVault/Tauri/target/${{ matrix.target }}/release/vvault-cli-*.zip
 
   build-macos:
     if: ${{ inputs.build_macos }}
@@ -245,7 +284,7 @@ jobs:
           TAG: ${{ inputs.release_tag }}
         run: |
           shopt -s nullglob globstar
-          files=(dist-artifacts/**/*.{msi,exe,dmg,AppImage,deb,zip})
+          files=(dist-artifacts/**/*.{msi,exe,msix,dmg,AppImage,deb,zip})
           if [ ${#files[@]} -eq 0 ]; then
             echo "No release artifacts found to upload."
             exit 0

@@ -293,6 +293,20 @@ export const SettingsSnapshotsModal: React.FC = () => {
       }>;
     };
     telemetry?: BrainTelemetryDto;
+    cloud_enrich?: {
+      running: boolean;
+      total: number;
+      total_sheets: number;
+      enriched: number;
+      sheets_sent: number;
+      tokens: number;
+      last_error?: string | null;
+    };
+    ffmpeg?: {
+      installed: boolean;
+      source: 'system' | 'managed' | 'none';
+      downloading: boolean;
+    };
   } | null>(null);
   const pollGlobalRef = useRef<(() => void) | null>(null);
   const [selectedFailedStage, setSelectedFailedStage] = useState<string | null>(null);
@@ -379,6 +393,20 @@ export const SettingsSnapshotsModal: React.FC = () => {
             }>;
           };
           telemetry?: BrainTelemetryDto;
+          cloud_enrich?: {
+            running: boolean;
+            total: number;
+            total_sheets: number;
+            enriched: number;
+            sheets_sent: number;
+            tokens: number;
+            last_error?: string | null;
+          };
+          ffmpeg?: {
+            installed: boolean;
+            source: 'system' | 'managed' | 'none';
+            downloading: boolean;
+          };
         }>('semantic.model_status')
         .then((res) => {
           if (!alive) return;
@@ -1612,11 +1640,11 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   value={searchAiSubTab}
                   onChange={setSearchAiSubTab}
                   options={[
-                    { value: 'overview', label: 'Overview' },
-                    { value: 'models', label: 'Local Brain & OCR' },
-                    { value: 'providers', label: 'Providers & Routing' },
+                    { value: 'overview', label: t('settings.ai.overview') },
+                    { value: 'models', label: t('settings.ai.models') },
+                    { value: 'providers', label: t('settings.ai.providers') },
                     ...( __VVAULT_NIGHTLY__ && BrainTuningLab
-                      ? [{ value: 'tuning' as const, label: 'Tuning' }]
+                      ? [{ value: 'tuning' as const, label: t('settings.ai.tuning') }]
                       : [] ),
                   ]}
                 />
@@ -1644,6 +1672,13 @@ export const SettingsSnapshotsModal: React.FC = () => {
                         if (paused) {
                           label = 'Paused';
                           variant = 'warning';
+                        } else if (globalStatus?.cloud_enrich?.running) {
+                          const ce = globalStatus.cloud_enrich;
+                          label =
+                            ce.total_sheets > 0
+                              ? `Running: cloud_vision (Sheet ${Math.min(ce.total_sheets, ce.sheets_sent)}/${ce.total_sheets})`
+                              : 'Running: cloud_vision';
+                          variant = 'info';
                         } else if (summary?.state === 'error') {
                           label = 'Error';
                           variant = 'error';

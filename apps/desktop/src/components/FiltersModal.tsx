@@ -19,6 +19,8 @@ import {
   DEFAULT_FILTERS,
   useVaultStore,
 } from '../store/vaultStore';
+import type { MessageKey } from '../i18n/catalog';
+import { useI18n } from '../i18n/i18nStore';
 import { StudioDialog } from './StudioDialog';
 import {
   ColorFilterControl,
@@ -43,16 +45,16 @@ type FilterTabId =
   | 'content'
   | 'fields';
 
-const TABS: ReadonlyArray<{ id: FilterTabId; label: string; icon: React.ReactNode }> = [
-  { id: 'color', label: 'Color', icon: <Palette size={14} /> },
-  { id: 'tags', label: 'Tags', icon: <Tag size={14} /> },
-  { id: 'folders', label: 'Folders', icon: <Folder size={14} /> },
-  { id: 'shape', label: 'Shape', icon: <Shapes size={14} /> },
-  { id: 'fileType', label: 'File Type', icon: <FileType size={14} /> },
-  { id: 'dimensions', label: 'Dimensions', icon: <Maximize2 size={14} /> },
-  { id: 'size', label: 'File Size', icon: <Weight size={14} /> },
-  { id: 'content', label: 'Content', icon: <ToggleLeft size={14} /> },
-  { id: 'fields', label: 'Fields', icon: <ListFilter size={14} /> },
+const TABS: ReadonlyArray<{ id: FilterTabId; labelKey: MessageKey; icon: React.ReactNode }> = [
+  { id: 'color', labelKey: 'filters.color', icon: <Palette size={14} /> },
+  { id: 'tags', labelKey: 'filters.tags', icon: <Tag size={14} /> },
+  { id: 'folders', labelKey: 'filters.folders', icon: <Folder size={14} /> },
+  { id: 'shape', labelKey: 'filters.shape', icon: <Shapes size={14} /> },
+  { id: 'fileType', labelKey: 'filters.fileType', icon: <FileType size={14} /> },
+  { id: 'dimensions', labelKey: 'filters.dimensions', icon: <Maximize2 size={14} /> },
+  { id: 'size', labelKey: 'filters.fileSize', icon: <Weight size={14} /> },
+  { id: 'content', labelKey: 'filters.content', icon: <ToggleLeft size={14} /> },
+  { id: 'fields', labelKey: 'filters.fields', icon: <ListFilter size={14} /> },
 ];
 
 const styles = stylex.create({
@@ -147,6 +149,7 @@ const styles = stylex.create({
 });
 
 export const FiltersModal: React.FC = () => {
+  const { t } = useI18n();
   const isOpen = useVaultStore((s) => s.filtersModalOpen);
   const setOpen = useVaultStore((s) => s.setFiltersModalOpen);
   const filters = useVaultStore((s) => s.filters);
@@ -195,7 +198,7 @@ export const FiltersModal: React.FC = () => {
     fields: draft.customFields.length > 0,
   };
 
-  const activeTitle = TABS.find((t) => t.id === activeTab)?.label ?? 'Filters';
+  const activeTabEntry = TABS.find((tab) => tab.id === activeTab) ?? TABS[0];
 
   const handleResetTab = () => {
     if (activeTab === 'color') patchDraft({ colorHex: null, colorTolerance: DEFAULT_FILTERS.colorTolerance });
@@ -229,13 +232,13 @@ export const FiltersModal: React.FC = () => {
     <StudioDialog
       isOpen={isOpen}
       onOpenChange={setOpen}
-      title="Filters"
+      title={t('filters.title')}
       subtitle="Combine visual color, tag, folder, dimension, and metadata queries."
       width="min(780px, 92vw)"
       footer={
         <div {...stylex.props(styles.footerRow)}>
           <PraxisButton
-            label="Reset All Filters"
+            label={t('filters.clearAll')}
             variant="ghost"
             icon={<RotateCcw size={13} />}
             onClick={() => {
@@ -245,8 +248,8 @@ export const FiltersModal: React.FC = () => {
             }}
           />
           <div style={{ display: 'flex', gap: 8 }}>
-            <PraxisButton label="Cancel" variant="secondary" onClick={() => setOpen(false)} />
-            <PraxisButton label="Apply Filters" variant="primary" onClick={() => void handleApply()} />
+            <PraxisButton label={t('common.cancel')} variant="secondary" onClick={() => setOpen(false)} />
+            <PraxisButton label={t('common.apply')} variant="primary" onClick={() => void handleApply()} />
           </div>
         </div>
       }
@@ -262,7 +265,7 @@ export const FiltersModal: React.FC = () => {
             >
               <span {...stylex.props(styles.railLabel)}>
                 {tab.icon}
-                <span>{tab.label}</span>
+                <span>{t(tab.labelKey)}</span>
               </span>
               {tabActiveMap[tab.id] && <span {...stylex.props(styles.activeDot)} />}
             </button>
@@ -272,10 +275,10 @@ export const FiltersModal: React.FC = () => {
         <div {...stylex.props(styles.contentPane)}>
           <div {...stylex.props(styles.paneHeader)}>
             <PraxisText size="sm" weight="semibold">
-              {activeTitle} Filter
+              {t(activeTabEntry.labelKey)}
             </PraxisText>
             {tabActiveMap[activeTab] && (
-              <PraxisButton label="Clear Section" variant="ghost" onClick={handleResetTab} />
+              <PraxisButton label={t('common.clear')} variant="ghost" onClick={handleResetTab} />
             )}
           </div>
 

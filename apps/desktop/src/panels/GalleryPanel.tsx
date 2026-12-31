@@ -424,7 +424,7 @@ export const GalleryPanel: React.FC = () => {
       },
     });
     return out;
-  }, [ctxMenu, cardsByIndex, addToast, targetEntryIds]);
+  }, [ctxMenu, cardsByIndex, addToast, targetEntryIds, t]);
 
   const ctxMenuItems = useMemo<VaultMenuItem[]>(() => {
     if (!ctxMenu) return [];
@@ -657,6 +657,7 @@ export const GalleryPanel: React.FC = () => {
     activeView,
     activeFolderId,
     addToast,
+    t,
   ]);
 
   const renderVirtualRowCards = (rowIdx: number) => {

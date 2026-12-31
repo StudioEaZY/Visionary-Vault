@@ -550,6 +550,17 @@ pub enum AiAction {
     SuggestFolders { entry_id: i64 },
     SalvageLore { salvage_id: i64 },
     GenerateTheme { prompt: String },
+    CloudEnrichStart {
+        #[serde(default)]
+        max_images: Option<u32>,
+        #[serde(default)]
+        max_tokens: Option<u32>,
+        #[serde(default)]
+        detail_tier: Option<String>,
+        #[serde(default)]
+        upgrade_lower_tier: Option<bool>,
+    },
+    CloudEnrichStop,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -676,6 +687,9 @@ pub enum SemanticAction {
         #[serde(default)]
         include_visual_hashes: Option<bool>,
     },
+    FfmpegInstall,
+    FfmpegAddToPath,
+    ReindexVideoFrames,
     StoreEmbeddings {
         model_id: String,
         items: Vec<SemanticEmbeddingItem>,
@@ -745,6 +759,7 @@ pub enum SemanticQuery {
     QueueStatus,
     ModelStatus,
     DownloadProgress,
+    FfmpegStatus,
     FailedItems {
         #[serde(default)]
         limit: Option<u32>,
@@ -1240,6 +1255,10 @@ pub fn op_catalog() -> Vec<OpSpec> {
         // Semantic Search Batch Queue & Local Brain Models
         spec("semantic.queue_status", OpKind::Query, "Return semantic indexing queue counts by status and models", serde_json::json!({"type":"object"})),
         spec("semantic.model_status", OpKind::Query, "Return installed local ONNX model packs, disk size, and indexing state", serde_json::json!({"type":"object"})),
+        spec("semantic.ffmpeg_status", OpKind::Query, "Return FFmpeg/FFprobe availability and managed download status", serde_json::json!({"type":"object"})),
+        spec("semantic.ffmpeg_install", OpKind::Message, "Download and install minimal FFmpeg + FFprobe into the shared user-writable folder", serde_json::json!({"type":"object"})),
+        spec("semantic.ffmpeg_add_to_path", OpKind::Message, "Add the managed FFmpeg bin folder to the current user PATH", serde_json::json!({"type":"object"})),
+        spec("semantic.reindex_video_frames", OpKind::Message, "Backfill missing video frame embeddings without touching existing image indexes", serde_json::json!({"type":"object"})),
         spec("semantic.download_progress", OpKind::Query, "Return live download progress bytes and current file for local ONNX packs", serde_json::json!({"type":"object"})),
         spec("semantic.failed_items", OpKind::Query, "Return failed semantic index items with error details for logging", serde_json::json!({"type":"object"})),
         spec("semantic.stage_failed_items", OpKind::Query, "Return failed items with exact error details for one or all asset brain stages", serde_json::json!({"type":"object"})),
@@ -1261,6 +1280,8 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("relation.port_implicit", OpKind::Message, "Port verifiable implicit connections into explicit typed relations", serde_json::json!({"type":"object"})),
         spec("ai.cloud_enrich_estimate", OpKind::Query, "Estimate candidate count and token cost for 4x4 contact-sheet cloud enrichment", serde_json::json!({"type":"object"})),
         spec("ai.cloud_enrich_batch", OpKind::Query, "Run optional budgeted 4x4 contact-sheet cloud enrichment into entry_ai_knowledge", serde_json::json!({"type":"object"})),
+        spec("ai.cloud_enrich_start", OpKind::Message, "Start background Vision Handoff batch enrichment runner", serde_json::json!({"type":"object"})),
+        spec("ai.cloud_enrich_stop", OpKind::Message, "Stop background Vision Handoff batch enrichment runner", serde_json::json!({"type":"object"})),
         spec("trash.recycle_now", OpKind::Message, "Send trashed files immediately to the OS Recycle Bin", serde_json::json!({"type":"object"})),
         spec("trash.sweep_expired", OpKind::Message, "Send expired vault copies and scheduled recycle items to the OS Recycle Bin", serde_json::json!({"type":"object"})),
     ]
@@ -1295,7 +1316,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("shadow", "check_volume" | "reconcile_queue")
         | ("eagle", "inspect" | "cleanup_audit")
         | ("smart_folder", "list")
-        | ("semantic", "queue_status" | "model_status" | "download_progress" | "failed_items" | "stage_failed_items" | "next_batch") => Some(serde_json::json!({
+        | ("semantic", "queue_status" | "model_status" | "download_progress" | "ffmpeg_status" | "failed_items" | "stage_failed_items" | "next_batch") => Some(serde_json::json!({
             "domain": domain,
             "query": { "op": action, "params": params_obj }
         })),
@@ -1308,7 +1329,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
             | ("search", "facets")
             | ("folder", "tree_with_counts")
             | ("smart_folder", "list")
-            | ("semantic", "queue_status" | "model_status" | "download_progress")
+            | ("semantic", "queue_status" | "model_status" | "download_progress" | "ffmpeg_status")
             | ("tag", "list_all" | "list_groups")
             | ("field", "list_defs")
             | ("entry", "pending_deletion_reviews")
@@ -1337,7 +1358,8 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         (domain, action),
         ("history", "undo" | "redo")
             | ("shadow", "reconcile")
-            | ("semantic", "index_pause")
+            | ("semantic", "index_pause" | "ffmpeg_install" | "ffmpeg_add_to_path" | "reindex_video_frames")
+            | ("ai", "cloud_enrich_stop")
             | ("trash", "sweep_expired")
     ) {
         serde_json::json!({

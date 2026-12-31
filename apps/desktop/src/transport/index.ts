@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import type {
   BootstrapDto,
   CrashReportDto,
@@ -72,6 +72,23 @@ class TauriTransport implements VaultTransport {
       return selected;
     }
     return null;
+  }
+
+  async saveTextFile(
+    defaultName: string,
+    content: string,
+    filterName = 'JSON',
+    extensions = ['json'],
+  ): Promise<string | null> {
+    const selected = await saveDialog({
+      defaultPath: defaultName,
+      filters: [{ name: filterName, extensions }],
+    });
+    if (typeof selected !== 'string' || !selected.trim()) {
+      return null;
+    }
+    await invoke<void>('vvault_write_text_file', { path: selected, content });
+    return selected;
   }
 
   revealInOs(entryId: number): Promise<void> {
@@ -341,6 +358,24 @@ class HttpVaultTransport implements VaultTransport {
 
   async pickDirectory(): Promise<string | null> {
     return null;
+  }
+
+  async saveTextFile(
+    defaultName: string,
+    content: string,
+    _filterName = 'JSON',
+    _extensions = ['json'],
+  ): Promise<string | null> {
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = defaultName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    return defaultName;
   }
 
   async revealInOs(entryId: number): Promise<void> {

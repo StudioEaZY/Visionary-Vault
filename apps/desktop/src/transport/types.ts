@@ -525,6 +525,12 @@ export interface VaultTransport {
   resolveThumbUrl(entryId: number, cacheKey?: string): string;
   resolveAssetUrl(entryId: number): string;
   pickDirectory(title?: string): Promise<string | null>;
+  saveTextFile(
+    defaultName: string,
+    content: string,
+    filterName?: string,
+    extensions?: string[],
+  ): Promise<string | null>;
   revealInOs(entryId: number): Promise<void>;
   revealTargets(entryId: number): Promise<RevealTargetDto>;
   revealPath(path: string): Promise<void>;

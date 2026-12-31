@@ -691,6 +691,8 @@ fn build_model_status(vault: &VaultDb) -> Value {
         },
         "pipeline_stages": crate::pipeline_brain::build_pipeline_overview(vault),
         "telemetry": crate::brain_telemetry::snapshot_json(),
+        "cloud_enrich": crate::ai::cloud_enrich_live_status(),
+        "ffmpeg": crate::ffmpeg_manager::ffmpeg_status_json(),
         "ram_preset": ram_preset,
         "ocr_engine": ocr_engine,
     })
@@ -1300,6 +1302,181 @@ fn maybe_spawn_vision_indexer(
                     }
                 }
 
+                // Safe video-only backfill: index missing `entry_video_frames` for already-embedded videos
+                // without touching existing image embeddings, palettes, OCR, or Vision Handoff rows.
+                if !worker_crashed
+                    && !INDEX_PAUSED.load(Ordering::Relaxed)
+                    && INDEX_GENERATION.load(Ordering::SeqCst) == my_gen
+                {
+                    let auto_ffmpeg: bool = db
+                        .reader
+                        .query_row(
+                            "SELECT value_json FROM settings WHERE key = 'ffmpeg_auto_install'",
+                            [],
+                            |r| r.get::<_, String>(0),
+                        )
+                        .ok()
+                        .and_then(|s| serde_json::from_str::<bool>(&s).ok())
+                        .unwrap_or(true);
+                    let mut ffmpeg_ready = crate::ffmpeg_manager::resolve_ffmpeg().is_some()
+                        && crate::ffmpeg_manager::resolve_ffprobe().is_some();
+                    if !ffmpeg_ready && auto_ffmpeg {
+                        type HasVideoRow = bool;
+                        let any_unindexed_video: HasVideoRow = db
+                            .reader
+                            .query_row(
+                                "SELECT EXISTS(
+                                    SELECT 1 FROM entries e
+                                    WHERE e.deletion_date IS NULL
+                                      AND COALESCE(e.link_status, 'ok') != 'missing'
+                                      AND lower(e.ext) IN ('mp4','mov','webm','mkv','avi','ogv','m4v')
+                                      AND NOT EXISTS (SELECT 1 FROM entry_video_frames vf WHERE vf.entry_id = e.id AND vf.model_id = ?1)
+                                )",
+                                params![model_id],
+                                |r| r.get(0),
+                            )
+                            .unwrap_or(false);
+                        if any_unindexed_video {
+                            let _ = crate::ffmpeg_manager::install_ffmpeg_managed();
+                            ffmpeg_ready = crate::ffmpeg_manager::resolve_ffmpeg().is_some()
+                                && crate::ffmpeg_manager::resolve_ffprobe().is_some();
+                        }
+                    }
+                    if ffmpeg_ready {
+                        type VideoBackfillRow = (i64, String, String, String, Option<i64>);
+                        let mut attempted_video_ids = std::collections::HashSet::<i64>::new();
+                        while !INDEX_PAUSED.load(Ordering::Relaxed)
+                            && INDEX_GENERATION.load(Ordering::SeqCst) == my_gen
+                        {
+                            let missing_videos: Vec<VideoBackfillRow> = db
+                                .reader
+                                .prepare(
+                                    "SELECT e.id, r.abs_path, e.rel_path, COALESCE(NULLIF(e.title, ''), e.filename), e.root_id
+                                     FROM entries e
+                                     JOIN roots r ON r.id = e.root_id
+                                     WHERE e.deletion_date IS NULL
+                                       AND COALESCE(e.link_status, 'ok') != 'missing'
+                                       AND lower(e.ext) IN ('mp4','mov','webm','mkv','avi','ogv','m4v')
+                                       AND NOT EXISTS (SELECT 1 FROM entry_video_frames vf WHERE vf.entry_id = e.id AND vf.model_id = ?1)
+                                     ORDER BY e.id DESC
+                                     LIMIT 16",
+                                )
+                                .ok()
+                                .and_then(|mut s| {
+                                    s.query_map(params![model_id], |r| {
+                                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                                    })
+                                    .ok()
+                                    .map(|rows| rows.flatten().filter(|row| !attempted_video_ids.contains(&row.0)).collect())
+                                })
+                                .unwrap_or_default();
+                            if missing_videos.is_empty() {
+                                break;
+                            }
+                            let dense_entries: Vec<i64> = db
+                                .reader
+                                .query_row("SELECT value_json FROM settings WHERE key = 'video_dense_1fps_entries'", [], |r| r.get::<_, String>(0))
+                                .ok()
+                                .and_then(|s| serde_json::from_str(&s).ok())
+                                .unwrap_or_default();
+                            let dense_roots: Vec<i64> = db
+                                .reader
+                                .query_row("SELECT value_json FROM settings WHERE key = 'video_dense_1fps_roots'", [], |r| r.get::<_, String>(0))
+                                .ok()
+                                .and_then(|s| serde_json::from_str(&s).ok())
+                                .unwrap_or_default();
+
+                            for (vid, ra, rp, label, root_id_opt) in missing_videos {
+                                if INDEX_PAUSED.load(Ordering::Relaxed)
+                                    || INDEX_GENERATION.load(Ordering::SeqCst) != my_gen
+                                {
+                                    break;
+                                }
+                                attempted_video_ids.insert(vid);
+                                let src_path = crate::storage::join_normalized_path(&ra, &rp);
+                                if !src_path.is_file() {
+                                    continue;
+                                }
+                                crate::brain_telemetry::update_vision(
+                                    |v| {
+                                        v.state = "embedding".to_string();
+                                        v.current_entry_id = Some(vid);
+                                        v.current_label = Some(format!("frames: {label}"));
+                                    },
+                                    false,
+                                );
+                                let dense = dense_entries.contains(&vid)
+                                    || root_id_opt.is_some_and(|rid| dense_roots.contains(&rid));
+                                let tmp_dir = std::env::temp_dir().join(format!("vvault_vf_bf_{vid}_{}", uuid::Uuid::new_v4()));
+                                if let Ok(frames) = crate::video_frames::extract_deduped_keyframes(&src_path, &tmp_dir, dense) {
+                                    let mut frame_rows = Vec::new();
+                                    for (ts_ms, frame_path, pdq_bytes) in frames {
+                                        if INDEX_PAUSED.load(Ordering::Relaxed)
+                                            || INDEX_GENERATION.load(Ordering::SeqCst) != my_gen
+                                        {
+                                            break;
+                                        }
+                                        let freq = json!({
+                                            "id": vid,
+                                            "op": "embed_image",
+                                            "path": frame_path.to_string_lossy()
+                                        });
+                                        if writeln!(stdin, "{freq}").is_err() || stdin.flush().is_err() {
+                                            worker_crashed = true;
+                                            crash_reason = "embed-worker stdin closed during video backfill".to_string();
+                                            break;
+                                        }
+                                        line.clear();
+                                        if reader.read_line(&mut line).is_err() || line.is_empty() {
+                                            worker_crashed = true;
+                                            crash_reason = "embed-worker stdout EOF during video backfill".to_string();
+                                            break;
+                                        }
+                                        if let Ok(fresp) = serde_json::from_str::<Value>(line.trim()) {
+                                            if fresp.get("ok").and_then(Value::as_bool) == Some(true) {
+                                                let fvec: Vec<f32> = fresp
+                                                    .get("vector")
+                                                    .and_then(Value::as_array)
+                                                    .map(|arr| {
+                                                        arr.iter().filter_map(|v| v.as_f64().map(|f| f as f32)).collect()
+                                                    })
+                                                    .unwrap_or_default();
+                                                if !fvec.is_empty() {
+                                                    let fdim = fvec.len();
+                                                    let fspace = vvault_brain::RabitqSpace::from_model_id(fdim, &model_id);
+                                                    let fenc = fspace.encode(&fvec);
+                                                    let fbytes: Vec<u8> = fenc.vec_int8.iter().map(|&v| v as u8).collect();
+                                                    frame_rows.push((ts_ms, fdim, fenc.bits, fenc.norm as f64, fenc.corr as f64, fbytes, fenc.vec_scale as f64, pdq_bytes));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if !frame_rows.is_empty() {
+                                        let fts = now_iso();
+                                        if let Ok(tx) = db.writer.transaction() {
+                                            for (ts_ms, fdim, fbits, fnorm, fcorr, fbytes, fscale, pdq_bytes) in frame_rows {
+                                                let _ = tx.execute(
+                                                    "INSERT OR REPLACE INTO entry_video_frames (entry_id, timestamp_ms, model_id, dim, rabitq_bits, rabitq_norm, rabitq_corr, vec_int8, vec_scale, pdq_hash, updated_at)
+                                                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                                    params![vid, ts_ms, model_id, fdim as i64, fbits, fnorm, fcorr, fbytes, fscale, pdq_bytes, fts],
+                                                );
+                                            }
+                                            let _ = tx.commit();
+                                        }
+                                    }
+                                }
+                                let _ = std::fs::remove_dir_all(&tmp_dir);
+                                if worker_crashed {
+                                    break;
+                                }
+                            }
+                            if worker_crashed {
+                                break;
+                            }
+                        }
+                    }
+                }
+
                 let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
                 let _ = child.wait();
                 if let Some(h) = stderr_handle {
@@ -1862,6 +2039,39 @@ pub fn handle_semantic_action(db: &mut Option<VaultDb>, action: SemanticAction) 
                 None,
             ))
         }
+        SemanticAction::FfmpegInstall => {
+            let status = crate::ffmpeg_manager::install_ffmpeg_managed()?;
+            Ok((status, StateDelta::default(), vec![], None))
+        }
+        SemanticAction::FfmpegAddToPath => {
+            let added = crate::ffmpeg_manager::add_managed_bin_to_user_path()?;
+            Ok((
+                json!({ "added": added, "ffmpeg": crate::ffmpeg_manager::ffmpeg_status_json() }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
+        SemanticAction::ReindexVideoFrames => {
+            let _ = crate::pipeline_brain::set_brain_paused(&vault.writer, false);
+            INDEX_PAUSED.store(false, Ordering::SeqCst);
+            let (batch_size, idle_exit, threads) = read_vision_tuning(vault);
+            let spawned = maybe_spawn_vision_indexer(
+                vault.vault_dir.clone(),
+                DEFAULT_SIGLIP_MODEL_ID.into(),
+                batch_size,
+                idle_exit,
+                threads,
+            );
+            crate::brain_telemetry::record_event("brain", "info", "video_frames.backfill", "Triggered video-only frame backfill");
+            crate::brain_telemetry::notify_status_changed(true);
+            Ok((
+                json!({ "started": spawned, "status": build_model_status(vault) }),
+                StateDelta::default(),
+                vec![],
+                None,
+            ))
+        }
         SemanticAction::ClearIndex {
             include_visual_hashes,
         } => {
@@ -2249,6 +2459,7 @@ pub fn query_semantic(db: Option<&VaultDb>, q: SemanticQuery) -> Result<Value, C
     let vault = db.ok_or(CoreError::VaultNotOpen)?;
     match q {
         SemanticQuery::ModelStatus => Ok(build_model_status(vault)),
+        SemanticQuery::FfmpegStatus => Ok(crate::ffmpeg_manager::ffmpeg_status_json()),
         SemanticQuery::DownloadProgress => {
             let st = dl_state()
                 .lock()

@@ -5,6 +5,9 @@ use std::process::Command;
 use crate::CoreError;
 
 const VIDEO_EXTS: &[&str] = &["mp4", "mov", "webm", "mkv", "avi", "ogv", "m4v"];
+const LONG_VIDEO_DURATION_SECS: f64 = 600.0;
+const LARGE_VIDEO_BYTES: u64 = 500 * 1024 * 1024;
+const FAST_SEEK_TARGET_FRAMES: usize = 24;
 
 /// Returns true if the extension is a video container eligible for keyframe indexing.
 pub fn is_video_ext(ext: &str) -> bool {
@@ -32,9 +35,16 @@ pub fn adaptive_frame_cap(duration_secs: f64, dense_1fps: bool) -> usize {
     }
 }
 
-/// Probes video duration in seconds via `ffprobe`. Returns `None` if unavailable or unreadable.
+/// Returns true if a video should use container-index fast-seek (`-ss` before `-i`)
+/// instead of sequential demuxing across the whole file.
+pub fn should_use_fast_seek(duration_secs: f64, file_size_bytes: u64) -> bool {
+    duration_secs > LONG_VIDEO_DURATION_SECS || file_size_bytes >= LARGE_VIDEO_BYTES
+}
+
+/// Probes video duration in seconds via managed or system `ffprobe`.
 pub fn probe_video_duration_secs(path: &Path) -> Option<f64> {
-    let mut cmd = Command::new("ffprobe");
+    let ffprobe_bin = crate::ffmpeg_manager::resolve_ffprobe()?;
+    let mut cmd = Command::new(ffprobe_bin);
     cmd.args([
         "-v",
         "error",
@@ -69,17 +79,99 @@ fn hamming_distance_bytes(a: &[u8], b: &[u8]) -> u32 {
         .sum()
 }
 
+fn dedup_frames(raw_frames: Vec<(i64, PathBuf)>, cap: usize) -> Vec<(i64, PathBuf, Vec<u8>)> {
+    let mut kept: Vec<(i64, PathBuf, Vec<u8>)> = Vec::new();
+    let mut prev_pdq: Option<Vec<u8>> = None;
+    for (timestamp_ms, frame_path) in raw_frames {
+        if kept.len() >= cap {
+            break;
+        }
+        let Ok(img) = crate::media::open_image_sniffed(&frame_path) else {
+            continue;
+        };
+        let fp = vvault_brain::compute_visual_fingerprint(&img);
+        let pdq_bytes = fp.pdq.0.to_vec();
+        if let Some(ref prev) = prev_pdq {
+            if hamming_distance_bytes(prev, &pdq_bytes) <= 28 {
+                continue;
+            }
+        }
+        prev_pdq = Some(pdq_bytes.clone());
+        kept.push((timestamp_ms, frame_path, pdq_bytes));
+    }
+    kept
+}
+
+fn extract_fast_seek_frames(
+    ffmpeg_bin: &Path,
+    path: &Path,
+    out_dir: &Path,
+    duration: f64,
+    target_count: usize,
+) -> Vec<(i64, PathBuf)> {
+    let mut out = Vec::new();
+    let safe_dur = duration.max(1.0);
+    let start = safe_dur * 0.03;
+    let span = (safe_dur * 0.94).max(0.5);
+    let count = target_count.max(1);
+    for i in 0..count {
+        let frac = if count == 1 {
+            0.5
+        } else {
+            i as f64 / (count - 1) as f64
+        };
+        let t_secs = start + span * frac;
+        let frame_path = out_dir.join(format!("seek_{i:04}.jpg"));
+        let mut cmd = Command::new(ffmpeg_bin);
+        cmd.args(["-y", "-v", "error", "-ss", &format!("{t_secs:.3}")])
+            .arg("-i")
+            .arg(path)
+            .args(["-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "5"])
+            .arg(&frame_path);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        if cmd.status().map(|s| s.success()).unwrap_or(false) && frame_path.is_file() {
+            out.push(((t_secs * 1000.0).round() as i64, frame_path));
+        }
+    }
+    out
+}
+
 /// Extracts keyframes / scene-sampled frames via `ffmpeg`, deduplicates consecutive frames
 /// using PDQ visual fingerprints (Hamming distance <= 28 skipped), and caps count adaptively.
-/// Returns `Vec<(timestamp_ms, frame_jpeg_path, pdq_hash_bytes)>`.
+/// Skips cloud-only placeholders and uses container-index fast-seek (`-ss` before `-i`) for
+/// long (>10 min) or large (>=500 MB) videos without ever running a full-decode fallback.
 pub fn extract_deduped_keyframes(
     path: &Path,
     out_dir: &Path,
     dense_1fps: bool,
 ) -> Result<Vec<(i64, PathBuf, Vec<u8>)>, CoreError> {
+    let meta = fs::metadata(path).ok();
+    if meta.as_ref().is_some_and(crate::fs_engine::is_cloud_placeholder) {
+        return Ok(vec![]);
+    }
+    let Some(ffmpeg_bin) = crate::ffmpeg_manager::resolve_ffmpeg() else {
+        return Ok(vec![]);
+    };
     fs::create_dir_all(out_dir)?;
+    let file_size = meta.map(|m| m.len()).unwrap_or(0);
     let duration = probe_video_duration_secs(path).unwrap_or(60.0);
     let cap = adaptive_frame_cap(duration, dense_1fps);
+
+    // Long (>10m) or large (>=500MB) videos always use fast container-index seeking.
+    if should_use_fast_seek(duration, file_size) {
+        let target = if dense_1fps {
+            cap.min(60)
+        } else {
+            FAST_SEEK_TARGET_FRAMES.min(cap)
+        };
+        let raw = extract_fast_seek_frames(&ffmpeg_bin, path, out_dir, duration, target);
+        return Ok(dedup_frames(raw, cap));
+    }
+
     let step_secs = if dense_1fps {
         1.0
     } else {
@@ -89,7 +181,7 @@ pub fn extract_deduped_keyframes(
     let pattern = out_dir.join("frame_%04d.jpg");
 
     let run_ffmpeg = |skip_nokey: bool| -> bool {
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = Command::new(&ffmpeg_bin);
         cmd.args(["-y", "-v", "error"]);
         if skip_nokey {
             cmd.args(["-skip_frame", "nokey"]);
@@ -114,8 +206,7 @@ pub fn extract_deduped_keyframes(
     };
 
     let mut files: Vec<PathBuf> = Vec::new();
-    let ok = run_ffmpeg(!dense_1fps);
-    if ok {
+    if run_ffmpeg(!dense_1fps) {
         if let Ok(rd) = fs::read_dir(out_dir) {
             for ent in rd.flatten() {
                 let p = ent.path();
@@ -125,40 +216,29 @@ pub fn extract_deduped_keyframes(
             }
         }
     }
-    if files.is_empty() && !dense_1fps && run_ffmpeg(false) {
-        if let Ok(rd) = fs::read_dir(out_dir) {
-            for ent in rd.flatten() {
-                let p = ent.path();
-                if p.extension().and_then(|e| e.to_str()) == Some("jpg") {
-                    files.push(p);
+    if files.is_empty() && !dense_1fps {
+        let raw = extract_fast_seek_frames(&ffmpeg_bin, path, out_dir, duration, cap.min(16));
+        if !raw.is_empty() {
+            return Ok(dedup_frames(raw, cap));
+        }
+        if run_ffmpeg(false) {
+            if let Ok(rd) = fs::read_dir(out_dir) {
+                for ent in rd.flatten() {
+                    let p = ent.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("jpg") {
+                        files.push(p);
+                    }
                 }
             }
         }
     }
     files.sort();
-
-    let mut kept: Vec<(i64, PathBuf, Vec<u8>)> = Vec::new();
-    let mut prev_pdq: Option<Vec<u8>> = None;
-    for (idx, frame_path) in files.into_iter().enumerate() {
-        if kept.len() >= cap {
-            break;
-        }
-        let Ok(img) = crate::media::open_image_sniffed(&frame_path) else {
-            continue;
-        };
-        let fp = vvault_brain::compute_visual_fingerprint(&img);
-        let pdq_bytes = fp.pdq.0.to_vec();
-        if let Some(ref prev) = prev_pdq {
-            if hamming_distance_bytes(prev, &pdq_bytes) <= 28 {
-                continue;
-            }
-        }
-        let timestamp_ms = (idx as f64 * step_secs * 1000.0).round() as i64;
-        prev_pdq = Some(pdq_bytes.clone());
-        kept.push((timestamp_ms, frame_path, pdq_bytes));
-    }
-
-    Ok(kept)
+    let raw = files
+        .into_iter()
+        .enumerate()
+        .map(|(idx, frame_path)| ((idx as f64 * step_secs * 1000.0).round() as i64, frame_path))
+        .collect();
+    Ok(dedup_frames(raw, cap))
 }
 
 #[cfg(test)]
@@ -172,6 +252,13 @@ mod tests {
         assert_eq!(adaptive_frame_cap(900.0, false), 60);
         assert_eq!(adaptive_frame_cap(18.5, true), 19);
         assert_eq!(adaptive_frame_cap(600.0, true), 300);
+    }
+
+    #[test]
+    fn fast_seek_guard_triggers_for_long_or_large_videos() {
+        assert!(!should_use_fast_seek(300.0, 100 * 1024 * 1024));
+        assert!(should_use_fast_seek(601.0, 50 * 1024 * 1024));
+        assert!(should_use_fast_seek(120.0, 500 * 1024 * 1024));
     }
 
     #[test]

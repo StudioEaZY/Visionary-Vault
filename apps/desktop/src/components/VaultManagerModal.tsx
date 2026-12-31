@@ -36,6 +36,7 @@ import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
 import { sharedStyles } from '../styles/shared';
+import { useI18n } from '../i18n/i18nStore';
 import { StudioDialog } from './StudioDialog';
 
 type PresetId = 'documents' | 'appdata' | 'user' | 'custom';
@@ -259,6 +260,7 @@ function formatCount(n: number | undefined): string {
 }
 
 export const VaultManagerModal: React.FC = () => {
+  const { t } = useI18n();
   const open = useVaultStore((s) => s.vaultModalOpen);
   const setOpen = useVaultStore((s) => s.setVaultModalOpen);
   const stats = useVaultStore((s) => s.stats);
@@ -475,10 +477,10 @@ export const VaultManagerModal: React.FC = () => {
       title={
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
           <Database size={18} />
-          <span>Vault & Monitored Folders</span>
+          <span>{t('modals.vaultManager.title')}</span>
         </span>
       }
-      subtitle="Manage libraries, monitor folders, and keep your assets in sync."
+      subtitle={t('modals.vaultManager.subtitle')}
       headerEnd={
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           <PraxisIconButton
@@ -520,7 +522,7 @@ export const VaultManagerModal: React.FC = () => {
               <PraxisStatusDot
                 label={
                   stats?.vault_open
-                    ? `Active Vault: ${vaultInfo?.vault_name ?? 'Vault'}`
+                    ? `${t('modals.vaultManager.activeVault')}: ${vaultInfo?.vault_name ?? 'Vault'}`
                     : 'No Vault Open'
                 }
                 status={stats?.vault_open ? 'success' : 'warning'}
@@ -536,7 +538,7 @@ export const VaultManagerModal: React.FC = () => {
               {stats?.vault_open && (
                 <div {...stylex.props(sharedStyles.rowWrap)} style={{ marginTop: 4 }}>
                   <PraxisButton
-                    label="Open Folder"
+                    label={t('modals.vaultManager.openFolder')}
                     variant="secondary"
                     icon={<FolderOpen size={13} />}
                     onClick={() => {
@@ -548,7 +550,7 @@ export const VaultManagerModal: React.FC = () => {
                     }}
                   />
                   <PraxisButton
-                    label="Backup Database"
+                    label={t('modals.vaultManager.backupDb')}
                     variant="secondary"
                     icon={<Database size={13} />}
                     onClick={() => void backupVault()}

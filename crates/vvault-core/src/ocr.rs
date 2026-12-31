@@ -1,10 +1,53 @@
-use std::path::Path;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use vvault_brain::{BrainError, OcrEngine};
 
-/// Sharp-resolution OCR engine using Windows built-in `Windows.Media.Ocr` (zero download).
-/// Always reads from the sharp source file scaled up to `max_edge_px` (default 1800px),
-/// never from blurry 320px thumbnails.
+const OCR_TIMEOUT: Duration = Duration::from_secs(15);
+const OCR_WORKER_IDLE_REUSE: Duration = Duration::from_secs(25);
+
+struct PersistentOcrWorker {
+    child: Child,
+    stdin: ChildStdin,
+    line_rx: Receiver<String>,
+    model_dir: PathBuf,
+    last_used: Instant,
+}
+
+impl PersistentOcrWorker {
+    fn shutdown(mut self) {
+        let _ = writeln!(self.stdin, r#"{{"op":"shutdown"}}"#);
+        let _ = self.stdin.flush();
+        let deadline = Instant::now() + Duration::from_millis(800);
+        while Instant::now() < deadline {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    fn kill_now(mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+static OCR_WORKER: OnceLock<Mutex<Option<PersistentOcrWorker>>> = OnceLock::new();
+
+fn ocr_worker_slot() -> &'static Mutex<Option<PersistentOcrWorker>> {
+    OCR_WORKER.get_or_init(|| Mutex::new(None))
+}
+
+/// Windows built-in WinRT OCR adapter (zero extra download, works offline on Windows 10/11).
+/// Uses an ephemeral hidden PowerShell call with a strict 15s timeout so a stalled file
+/// can never wedge the background Asset Brain thread.
 pub struct WinRtOcrEngine;
 
 impl OcrEngine for WinRtOcrEngine {
@@ -18,44 +61,52 @@ impl OcrEngine for WinRtOcrEngine {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
         let clean = crate::storage::strip_windows_verbatim(path).replace('/', "\\");
-        // Scale down only if image exceeds max_edge_px to preserve sharp text legibility.
         let ext = path
             .extension()
-            .and_then(|e| e.to_str())
+            .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
+        let needs_rasterize = matches!(
+            ext.as_str(),
+            "webp" | "psd" | "psb" | "afphoto" | "afdesign" | "af" | "ai" | "svg" | "pdf" | "tif" | "tiff"
+        );
         let temp_png = std::env::temp_dir().join(format!(
             "vvault_ocr_{}_{}.png",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
+            uuid::Uuid::new_v4()
         ));
-        let is_psd = matches!(ext.as_str(), "psd" | "psb");
-        let is_direct_raster = matches!(
-            ext.as_str(),
-            "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff"
-        );
-        if !is_direct_raster && !is_psd {
-            return Ok(String::new());
-        }
-
-        let ocr_input_path = if is_psd {
-            match crate::media::extract_psd_preview_png(path, &temp_png, max_edge_px) {
-                Ok(true) => crate::storage::strip_windows_verbatim(&temp_png).replace('/', "\\"),
-                _ => return Ok(String::new()),
-            }
+        let ocr_input_path = if !needs_rasterize && max_edge_px == 0 {
+            clean
         } else {
-            match crate::media::open_image_sniffed(path) {
+            let decoded = match ext.as_str() {
+                "psd" | "psb" => {
+                    match crate::media::extract_psd_preview_png(path, &temp_png, max_edge_px.max(1800)) {
+                        Ok(true) => image::open(&temp_png),
+                        _ => Err(image::ImageError::Unsupported(
+                            image::error::UnsupportedError::from_format_and_kind(
+                                image::error::ImageFormatHint::Unknown,
+                                image::error::UnsupportedErrorKind::GenericFeature("psd preview unavailable".into()),
+                            ),
+                        )),
+                    }
+                }
+                _ => crate::media::open_image_sniffed(path),
+            };
+            match decoded {
                 Ok(img) => {
-                    let target = max_edge_px.clamp(640, 3200);
+                    let target = max_edge_px.max(1600);
                     let scaled = if img.width().max(img.height()) > target {
                         img.resize(target, target, image::imageops::FilterType::Triangle)
+                    } else if img.width().max(img.height()) < 900 && img.width() > 0 && img.height() > 0 {
+                        let up = (900.0 / img.width().max(img.height()) as f32).min(2.5);
+                        img.resize(
+                            (img.width() as f32 * up) as u32,
+                            (img.height() as f32 * up) as u32,
+                            image::imageops::FilterType::CatmullRom,
+                        )
                     } else {
                         img
                     };
-                    // Flatten RGBA onto opaque white so transparent screenshots OCR crisply.
                     let rgba = scaled.to_rgba8();
                     let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
                     for (x, y, px) in rgba.enumerate_pixels() {
@@ -113,12 +164,44 @@ Write-Output $result.Text;
 $stream.Dispose();"#
         );
 
-        let out = std::process::Command::new("powershell.exe")
+        let mut child = match Command::new("powershell.exe")
             .creation_flags(CREATE_NO_WINDOW)
             .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
-            .output();
-        let _ = std::fs::remove_file(&temp_png);
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = std::fs::remove_file(&temp_png);
+                return Err(BrainError::Ocr(e.to_string()));
+            }
+        };
 
+        let deadline = Instant::now() + OCR_TIMEOUT;
+        let timed_out = loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break false,
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break true;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => break true,
+            }
+        };
+
+        if timed_out {
+            let _ = std::fs::remove_file(&temp_png);
+            return Err(BrainError::Ocr("Windows OCR timed out after 15s".into()));
+        }
+
+        let out = child.wait_with_output();
+        let _ = std::fs::remove_file(&temp_png);
         match out {
             Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
             Ok(o) => Err(BrainError::Ocr(
@@ -134,10 +217,10 @@ $stream.Dispose();"#
     }
 }
 
-/// Optional PaddleOCR PP-OCRv4 Mobile ONNX adapter invoking the ephemeral `vvault embed-worker`
-/// subprocess when installed, falling back cleanly to `WinRtOcrEngine` on Windows.
+/// Persistent 30s-idle PaddleOCR PP-OCRv4 Mobile ONNX adapter reusing a warm `vvault embed-worker`
+/// subprocess with a strict 15s per-image timeout watchdog, falling back cleanly to `WinRtOcrEngine`.
 pub struct PaddleOcrOnnxEngine {
-    pub model_dir: std::path::PathBuf,
+    pub model_dir: PathBuf,
 }
 
 impl PaddleOcrOnnxEngine {
@@ -147,15 +230,8 @@ impl PaddleOcrOnnxEngine {
             && self.model_dir.join("ppocr_keys_v1.txt").is_file()
     }
 
-    pub fn try_extract_paddle(&self, path: &Path, max_edge_px: u32) -> Result<String, BrainError> {
-        if !self.is_installed() {
-            return Err(BrainError::Ocr(
-                "PaddleOCR pack incomplete (needs det, rec, and ppocr_keys_v1.txt)".into(),
-            ));
-        }
+    fn spawn_worker(&self) -> Result<PersistentOcrWorker, BrainError> {
         let cli_bin = find_vvault_cli_binary()?;
-        use std::io::{BufRead, BufReader, Write};
-        use std::process::{Command, Stdio};
         let mut cmd = Command::new(cli_bin);
         cmd.args([
             "embed-worker",
@@ -164,7 +240,7 @@ impl PaddleOcrOnnxEngine {
             "--mode",
             "ocr",
             "--idle-timeout-secs",
-            "5",
+            "30",
             "--threads",
             "2",
         ])
@@ -179,42 +255,136 @@ impl PaddleOcrOnnxEngine {
         let mut child = cmd
             .spawn()
             .map_err(|e| BrainError::Ocr(e.to_string()))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| BrainError::Ocr("PaddleOCR worker stdin unavailable".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| BrainError::Ocr("PaddleOCR worker stdout unavailable".into()))?;
 
-        let mut out_err = String::from("PaddleOCR worker did not respond");
-        if let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) {
-            let mut reader = BufReader::new(stdout);
-            let mut line = String::new();
-            let _ = reader.read_line(&mut line);
-            let clean = crate::storage::strip_windows_verbatim(path).replace('/', "\\");
-            let req = serde_json::json!({
-                "op": "ocr",
-                "path": clean,
-                "max_edge_px": max_edge_px
-            });
-            let _ = writeln!(stdin, "{req}");
-            let _ = stdin.flush();
-            line.clear();
-            if reader.read_line(&mut line).is_ok() {
-                if let Ok(resp) = serde_json::from_str::<serde_json::Value>(&line) {
-                    if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                        let text = resp
-                            .get("text")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
-                        let _ = child.wait();
-                        return Ok(text);
-                    }
-                    if let Some(err) = resp.get("error").and_then(|v| v.as_str()) {
-                        out_err = err.to_string();
+        let (tx, line_rx) = mpsc::channel::<String>();
+        std::thread::Builder::new()
+            .name("vvault-ocr-stdout".into())
+            .spawn(move || {
+                let reader = BufReader::new(stdout);
+                for line_res in reader.lines() {
+                    match line_res {
+                        Ok(line) => {
+                            if tx.send(line).is_err() {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
                     }
                 }
+            })
+            .map_err(|e| BrainError::Ocr(e.to_string()))?;
+
+        let mut worker = PersistentOcrWorker {
+            child,
+            stdin,
+            line_rx,
+            model_dir: self.model_dir.clone(),
+            last_used: Instant::now(),
+        };
+
+        // Wait up to 15s for the worker ready banner.
+        match worker.line_rx.recv_timeout(OCR_TIMEOUT) {
+            Ok(ready_line) => {
+                let ready = serde_json::from_str::<serde_json::Value>(ready_line.trim())
+                    .ok()
+                    .and_then(|v| v.get("engine_ready").and_then(|b| b.as_bool()))
+                    .unwrap_or(true);
+                if !ready {
+                    worker.kill_now();
+                    return Err(BrainError::Ocr("PaddleOCR worker failed to initialize".into()));
+                }
+                worker.last_used = Instant::now();
+                Ok(worker)
             }
-            let _ = writeln!(stdin, r#"{{"op":"shutdown"}}"#);
-            let _ = child.wait();
+            Err(_) => {
+                worker.kill_now();
+                Err(BrainError::Ocr("PaddleOCR worker timed out on startup (15s)".into()))
+            }
         }
-        Err(BrainError::Ocr(out_err))
+    }
+
+    pub fn try_extract_paddle(&self, path: &Path, max_edge_px: u32) -> Result<String, BrainError> {
+        if !self.is_installed() {
+            return Err(BrainError::Ocr(
+                "PaddleOCR pack incomplete (needs det, rec, and ppocr_keys_v1.txt)".into(),
+            ));
+        }
+        let mut slot = ocr_worker_slot()
+            .lock()
+            .map_err(|_| BrainError::Ocr("OCR worker mutex poisoned".into()))?;
+
+        let needs_respawn = match slot.as_ref() {
+            Some(w) => w.model_dir != self.model_dir || w.last_used.elapsed() >= OCR_WORKER_IDLE_REUSE,
+            None => true,
+        };
+        if needs_respawn {
+            if let Some(old) = slot.take() {
+                old.shutdown();
+            }
+            *slot = Some(self.spawn_worker()?);
+        }
+
+        let clean = crate::storage::strip_windows_verbatim(path).replace('/', "\\");
+        let req = serde_json::json!({
+            "op": "ocr",
+            "path": clean,
+            "max_edge_px": max_edge_px
+        });
+
+        let send_ok = if let Some(ref mut w) = *slot {
+            writeln!(w.stdin, "{req}").is_ok() && w.stdin.flush().is_ok()
+        } else {
+            false
+        };
+        if !send_ok {
+            if let Some(old) = slot.take() {
+                old.kill_now();
+            }
+            return Err(BrainError::Ocr("PaddleOCR worker pipe closed".into()));
+        }
+
+        let resp_res = if let Some(ref mut w) = *slot {
+            w.line_rx.recv_timeout(OCR_TIMEOUT)
+        } else {
+            return Err(BrainError::Ocr("PaddleOCR worker unavailable".into()));
+        };
+
+        match resp_res {
+            Ok(line) => {
+                if let Some(ref mut w) = *slot {
+                    w.last_used = Instant::now();
+                }
+                let resp = serde_json::from_str::<serde_json::Value>(line.trim())
+                    .map_err(|e| BrainError::Ocr(e.to_string()))?;
+                if resp.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                    return Ok(resp
+                        .get("text")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string());
+                }
+                let err = resp
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("PaddleOCR error")
+                    .to_string();
+                Err(BrainError::Ocr(err))
+            }
+            Err(_) => {
+                if let Some(old) = slot.take() {
+                    old.kill_now();
+                }
+                Err(BrainError::Ocr("PaddleOCR worker timed out after 15s".into()))
+            }
+        }
     }
 }
 
@@ -232,7 +402,7 @@ impl OcrEngine for PaddleOcrOnnxEngine {
     }
 }
 
-pub fn find_vvault_cli_binary() -> Result<std::path::PathBuf, BrainError> {
+pub fn find_vvault_cli_binary() -> Result<PathBuf, BrainError> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let candidate = if cfg!(windows) {
@@ -246,4 +416,19 @@ pub fn find_vvault_cli_binary() -> Result<std::path::PathBuf, BrainError> {
         }
     }
     Err(BrainError::Ocr("vvault CLI binary not found next to executable".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paddle_is_not_installed_for_empty_dir_and_cli_lookup_safe() {
+        let dir = std::env::temp_dir().join(format!("vvault_ocr_empty_{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::create_dir_all(&dir);
+        let engine = PaddleOcrOnnxEngine { model_dir: dir.clone() };
+        assert!(!engine.is_installed());
+        let _ = find_vvault_cli_binary();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

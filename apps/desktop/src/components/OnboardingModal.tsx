@@ -388,6 +388,15 @@ async function runBackgroundLocalSetup(
       }
     }
     await vaultTransport.dispatch('settings.set', { key: 'ocr_auto_index', value: true }).catch(() => {});
+    const ffmpegStatus = await vaultTransport
+      .query<{ installed?: boolean }>('semantic.ffmpeg_status')
+      .catch(() => ({ installed: true }));
+    if (ffmpegStatus && ffmpegStatus.installed === false) {
+      addToast('Installing FFmpeg essentials in the background for video indexing...', 'info', {
+        durationMs: 6000,
+      });
+      await vaultTransport.dispatch('semantic.ffmpeg_install', {}).catch(() => {});
+    }
     const res = await vaultTransport.dispatch<{ brain_marked_pending?: number; enqueued_count?: number }>(
       'semantic.global_reindex',
       { force: false },
@@ -489,6 +498,21 @@ export const OnboardingModal: React.FC = () => {
     }
     setAiSavedLabel(null);
     void refreshKnownVaults();
+    if (vaultTransport.runtimeKind === 'tauri') {
+      void vaultTransport
+        .query<{
+          providers?: Array<{ id: string; label?: string; enabled?: boolean; key_present?: boolean }>;
+          configured?: boolean;
+        }>('ai.status')
+        .then((res) => {
+          const connected = (res.providers ?? []).filter((p) => p.enabled !== false && p.key_present);
+          if (connected.length > 0) {
+            const labels = connected.map((p) => p.label || p.id);
+            setAiSavedLabel(labels.join(', '));
+          }
+        })
+        .catch(() => {});
+    }
   }, [open, refreshKnownVaults]);
 
   // Step 2 mandatory 5-second reading timer.

@@ -7,6 +7,54 @@ import {
   type MessageKey,
 } from './catalog';
 
+export type LocaleSource = 'built-in' | 'ai' | 'imported' | 'custom';
+
+export type MessageCategoryId =
+  | 'all'
+  | 'sidebar'
+  | 'gallery'
+  | 'inspector'
+  | 'filters'
+  | 'menu'
+  | 'modals'
+  | 'settings'
+  | 'onboarding'
+  | 'language'
+  | 'common';
+
+export const MESSAGE_CATEGORIES: ReadonlyArray<{ id: MessageCategoryId; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'sidebar', label: 'Navigation' },
+  { id: 'gallery', label: 'Gallery' },
+  { id: 'inspector', label: 'Inspector' },
+  { id: 'filters', label: 'Filters' },
+  { id: 'menu', label: 'Menus' },
+  { id: 'modals', label: 'Modals' },
+  { id: 'settings', label: 'Settings' },
+  { id: 'onboarding', label: 'Onboarding' },
+  { id: 'language', label: 'Language' },
+  { id: 'common', label: 'Common' },
+];
+
+export function messageCategoryOf(key: MessageKey): MessageCategoryId {
+  const prefix = key.split('.')[0];
+  if (
+    prefix === 'sidebar' ||
+    prefix === 'gallery' ||
+    prefix === 'inspector' ||
+    prefix === 'filters' ||
+    prefix === 'menu' ||
+    prefix === 'modals' ||
+    prefix === 'settings' ||
+    prefix === 'onboarding' ||
+    prefix === 'language' ||
+    prefix === 'common'
+  ) {
+    return prefix;
+  }
+  return 'common';
+}
+
 interface CustomLocale {
   id: string;
   label: string;
@@ -32,14 +80,18 @@ interface PersistedI18n {
   locale: string;
   customLocales: CustomLocale[];
   overrides: Record<string, Partial<Record<MessageKey, string>>>;
+  localeSources: Record<string, LocaleSource>;
+  reviewedKeys: Record<string, string[]>;
 }
 
 interface I18nState extends PersistedI18n {
   setLocale: (locale: string) => void;
-  upsertCustomLocale: (locale: CustomLocale) => void;
+  upsertCustomLocale: (locale: CustomLocale, source?: LocaleSource) => void;
   removeCustomLocale: (id: string) => void;
   setOverride: (locale: string, key: MessageKey, value: string) => boolean;
   removeOverride: (locale: string, key: MessageKey) => void;
+  markReviewed: (locale: string, key: MessageKey, reviewed: boolean) => void;
+  setLocaleSource: (locale: string, source: LocaleSource) => void;
   importLocaleJson: (raw: string) => LocaleImportSummary;
   exportLocaleJson: () => string;
 }
@@ -51,7 +103,7 @@ function placeholders(value: string): string[] {
   return Array.from(value.matchAll(/\{[A-Za-z0-9_]+\}/g), (match) => match[0]).sort();
 }
 
-function isValidMessageValue(key: MessageKey, value: unknown): value is string {
+export function isValidMessageValue(key: MessageKey, value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const translated = value.trim();
   if (!translated) return false;
@@ -132,8 +184,37 @@ function sanitizeOverrides(input: unknown): Record<string, Partial<Record<Messag
   return result;
 }
 
+function sanitizeLocaleSources(input: unknown): Record<string, LocaleSource> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const result: Record<string, LocaleSource> = {};
+  for (const [locale, val] of Object.entries(input as Record<string, unknown>)) {
+    if (val === 'built-in' || val === 'ai' || val === 'imported' || val === 'custom') {
+      result[locale] = val;
+    }
+  }
+  return result;
+}
+
+function sanitizeReviewedKeys(input: unknown): Record<string, string[]> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+  const known = new Set<string>(messageKeys);
+  const result: Record<string, string[]> = {};
+  for (const [locale, val] of Object.entries(input as Record<string, unknown>)) {
+    if (!Array.isArray(val)) continue;
+    const clean = Array.from(new Set(val.filter((k): k is string => typeof k === 'string' && known.has(k))));
+    if (clean.length > 0) result[locale] = clean;
+  }
+  return result;
+}
+
 function loadI18n(): PersistedI18n {
-  const fallback: PersistedI18n = { locale: 'en', customLocales: [], overrides: {} };
+  const fallback: PersistedI18n = {
+    locale: 'en',
+    customLocales: [],
+    overrides: {},
+    localeSources: {},
+    reviewedKeys: {},
+  };
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
@@ -141,11 +222,15 @@ function loadI18n(): PersistedI18n {
     const locale = sanitizeLocale(parsed.locale);
     const customLocales = sanitizeCustomLocales(parsed.customLocales);
     const overrides = sanitizeOverrides(parsed.overrides);
+    const localeSources = sanitizeLocaleSources(parsed.localeSources);
+    const reviewedKeys = sanitizeReviewedKeys(parsed.reviewedKeys);
     const knownLocale = Boolean(builtInLocale(locale)) || customLocales.some((item) => item.id === locale);
     return {
       locale: knownLocale ? locale : 'en',
       customLocales,
       overrides,
+      localeSources,
+      reviewedKeys,
     };
   } catch {
     return fallback;
@@ -160,6 +245,8 @@ function saveI18n(state: PersistedI18n): void {
         locale: state.locale,
         customLocales: state.customLocales,
         overrides: state.overrides,
+        localeSources: state.localeSources,
+        reviewedKeys: state.reviewedKeys,
       }),
     );
   } catch {
@@ -199,7 +286,7 @@ export const useI18nStore = create<I18nState>((set, get) => ({
     set({ locale: next });
     saveI18n({ ...state, locale: next });
   },
-  upsertCustomLocale: (locale) => {
+  upsertCustomLocale: (locale, source = 'custom') => {
     const validation = validateLocaleMessages(locale.messages);
     const nextLocale: CustomLocale = {
       id: locale.id.trim(),
@@ -211,15 +298,20 @@ export const useI18nStore = create<I18nState>((set, get) => ({
     const customLocales = exists
       ? state.customLocales.map((item) => (item.id === nextLocale.id ? nextLocale : item))
       : [...state.customLocales, nextLocale];
-    set({ customLocales });
-    saveI18n({ ...state, customLocales });
+    const localeSources = { ...state.localeSources, [nextLocale.id]: source };
+    set({ customLocales, localeSources });
+    saveI18n({ ...state, customLocales, localeSources });
   },
   removeCustomLocale: (id) => {
     const state = get();
     const customLocales = state.customLocales.filter((item) => item.id !== id);
     const locale = state.locale === id ? 'en' : state.locale;
-    set({ customLocales, locale });
-    saveI18n({ ...state, customLocales, locale });
+    const localeSources = { ...state.localeSources };
+    delete localeSources[id];
+    const reviewedKeys = { ...state.reviewedKeys };
+    delete reviewedKeys[id];
+    set({ customLocales, locale, localeSources, reviewedKeys });
+    saveI18n({ ...state, customLocales, locale, localeSources, reviewedKeys });
   },
   setOverride: (locale, key, value) => {
     const trimmed = value.trim();
@@ -229,8 +321,11 @@ export const useI18nStore = create<I18nState>((set, get) => ({
       ...state.overrides,
       [locale]: { ...(state.overrides[locale] ?? {}), [key]: trimmed },
     };
-    set({ overrides });
-    saveI18n({ ...state, overrides });
+    const currentReviewed = new Set(state.reviewedKeys[locale] ?? []);
+    currentReviewed.add(key);
+    const reviewedKeys = { ...state.reviewedKeys, [locale]: Array.from(currentReviewed) };
+    set({ overrides, reviewedKeys });
+    saveI18n({ ...state, overrides, reviewedKeys });
     return true;
   },
   removeOverride: (locale, key) => {
@@ -242,6 +337,21 @@ export const useI18nStore = create<I18nState>((set, get) => ({
     else overrides[locale] = current;
     set({ overrides });
     saveI18n({ ...state, overrides });
+  },
+  markReviewed: (locale, key, reviewed) => {
+    const state = get();
+    const next = new Set(state.reviewedKeys[locale] ?? []);
+    if (reviewed) next.add(key);
+    else next.delete(key);
+    const reviewedKeys = { ...state.reviewedKeys, [locale]: Array.from(next) };
+    set({ reviewedKeys });
+    saveI18n({ ...state, reviewedKeys });
+  },
+  setLocaleSource: (locale, source) => {
+    const state = get();
+    const localeSources = { ...state.localeSources, [locale]: source };
+    set({ localeSources });
+    saveI18n({ ...state, localeSources });
   },
   importLocaleJson: (raw) => {
     let parsed: Record<string, unknown>;
@@ -298,8 +408,11 @@ export const useI18nStore = create<I18nState>((set, get) => ({
           [locale]: { ...(state.overrides[locale] ?? {}), ...overridesValidation.messages },
         };
       }
-      set({ customLocales, overrides });
-      saveI18n({ ...state, customLocales, overrides });
+      const importedSource: LocaleSource =
+        parsed.source === 'ai' ? 'ai' : 'imported';
+      const localeSources = { ...state.localeSources, [locale]: importedSource };
+      set({ customLocales, overrides, localeSources });
+      saveI18n({ ...state, customLocales, overrides, localeSources });
     }
     return {
       locale,
@@ -313,11 +426,14 @@ export const useI18nStore = create<I18nState>((set, get) => ({
     const builtIn = builtInLocale(state.locale);
     const custom = state.customLocales.find((item) => item.id === state.locale);
     const messages = custom?.messages ?? builtIn?.messages ?? EN_MESSAGES;
+    const source: LocaleSource = builtIn ? 'built-in' : (state.localeSources[state.locale] ?? 'custom');
     return JSON.stringify(
       {
         format: 'visionary-vault-locale-v1',
         locale: state.locale,
         label: custom?.label ?? builtIn?.label ?? state.locale,
+        source,
+        reviewedCount: (state.reviewedKeys[state.locale] ?? []).length,
         exportedAt: new Date().toISOString(),
         messages,
         overrides: state.overrides[state.locale] ?? {},

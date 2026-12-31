@@ -9,6 +9,7 @@ pub mod dispatcher;
 pub mod eagle;
 pub mod emmet;
 pub mod external_metadata;
+pub mod ffmpeg_manager;
 pub mod fs_engine;
 pub mod git_sync;
 pub mod handlers;

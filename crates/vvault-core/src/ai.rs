@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::sync::OnceLock;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
@@ -687,11 +688,227 @@ fn join_url(base: &str, path: &str) -> String {
     }
 }
 
-fn build_client(provider: &AiProviderConfig) -> Result<Client, CoreError> {
-    Client::builder()
-        .timeout(Duration::from_secs(provider.timeout_secs.unwrap_or(120)))
+static SHARED_HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
+static CLOUD_ENRICH_RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static CLOUD_ENRICH_CANCEL: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static CLOUD_ENRICH_STATUS: OnceLock<Mutex<CloudEnrichLiveStatus>> = OnceLock::new();
+
+#[derive(Debug, Clone, Serialize, Default)]
+struct CloudEnrichLiveStatus {
+    running: bool,
+    vault_dir: Option<String>,
+    total: usize,
+    total_sheets: usize,
+    enriched: usize,
+    sheets_sent: usize,
+    tokens: usize,
+    elapsed_ms: u64,
+    last_error: Option<String>,
+    feed: Vec<Value>,
+}
+
+fn cloud_enrich_slot() -> &'static Mutex<CloudEnrichLiveStatus> {
+    CLOUD_ENRICH_STATUS.get_or_init(|| Mutex::new(CloudEnrichLiveStatus::default()))
+}
+
+pub fn cloud_enrich_live_status() -> Value {
+    let snap = cloud_enrich_slot()
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    serde_json::to_value(snap).unwrap_or_else(|_| json!({ "running": false }))
+}
+
+pub fn stop_cloud_enrich_background() -> Value {
+    CLOUD_ENRICH_CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+    crate::brain_telemetry::record_event("cloud_vision", "info", "stop.requested", "User requested stop");
+    crate::brain_telemetry::notify_status_changed(true);
+    cloud_enrich_live_status()
+}
+
+pub fn start_cloud_enrich_background(
+    vault_dir: PathBuf,
+    max_images: u32,
+    max_tokens: u32,
+    detail_tier: String,
+    upgrade_lower_tier: bool,
+) -> Result<Value, CoreError> {
+    use std::sync::atomic::Ordering;
+    if CLOUD_ENRICH_RUNNING
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(cloud_enrich_live_status());
+    }
+    CLOUD_ENRICH_CANCEL.store(false, Ordering::SeqCst);
+    let vdir_str = vault_dir.to_string_lossy().to_string();
+    if let Ok(mut g) = cloud_enrich_slot().lock() {
+        *g = CloudEnrichLiveStatus {
+            running: true,
+            vault_dir: Some(vdir_str.clone()),
+            ..Default::default()
+        };
+    }
+    crate::brain_telemetry::notify_status_changed(true);
+
+    let spawned = std::thread::Builder::new()
+        .name("vvault-cloud-enrich".into())
+        .spawn(move || {
+            struct Guard;
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    CLOUD_ENRICH_RUNNING.store(false, Ordering::SeqCst);
+                    if let Ok(mut g) = cloud_enrich_slot().lock() {
+                        g.running = false;
+                    }
+                    crate::brain_telemetry::notify_status_changed(true);
+                }
+            }
+            let _guard = Guard;
+
+            let db = match VaultDb::open(&vault_dir) {
+                Ok(d) => d,
+                Err(e) => {
+                    if let Ok(mut g) = cloud_enrich_slot().lock() {
+                        g.last_error = Some(e.to_string());
+                    }
+                    return;
+                }
+            };
+            let est = match handle_ai_query(
+                Some(&db),
+                AiQuery::CloudEnrichEstimate {
+                    entry_ids: vec![],
+                    max_images: Some(max_images),
+                    only_sparse: Some(false),
+                    detail_tier: Some(detail_tier.clone()),
+                    upgrade_lower_tier: Some(upgrade_lower_tier),
+                },
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    if let Ok(mut g) = cloud_enrich_slot().lock() {
+                        g.last_error = Some(e.to_string());
+                    }
+                    crate::brain_telemetry::record_event("cloud_vision", "error", "estimate.failed", e.to_string());
+                    return;
+                }
+            };
+            let total = est.get("candidate_count").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let total_sheets = est.get("sheet_count").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let started = Instant::now();
+            if let Ok(mut g) = cloud_enrich_slot().lock() {
+                g.total = total;
+                g.total_sheets = total_sheets;
+            }
+            crate::brain_telemetry::record_event(
+                "cloud_vision",
+                "info",
+                "run.start",
+                format!("{total} assets across {total_sheets} sheets ({detail_tier})"),
+            );
+            crate::brain_telemetry::notify_status_changed(true);
+
+            let mut enriched = 0usize;
+            let mut sheets_sent = 0usize;
+            let mut tokens = 0usize;
+            let mut failures = 0usize;
+            let mut feed: Vec<Value> = Vec::new();
+            let token_cap = max_tokens.clamp(500, 50_000_000) as usize;
+
+            while !CLOUD_ENRICH_CANCEL.load(Ordering::Relaxed) && enriched < total {
+                let remaining_budget = token_cap.saturating_sub(tokens).max(500) as u32;
+                match handle_ai_query(
+                    Some(&db),
+                    AiQuery::CloudEnrichBatch {
+                        entry_ids: vec![],
+                        max_images: Some(max_images.clamp(1, 50_000)),
+                        max_tokens: Some(remaining_budget),
+                        only_sparse: Some(false),
+                        provider_id: None,
+                        model: None,
+                        detail_tier: Some(detail_tier.clone()),
+                        upgrade_lower_tier: Some(upgrade_lower_tier),
+                        max_sheets: Some(1),
+                    },
+                ) {
+                    Ok(res) => {
+                        let got = res.get("enriched_count").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let sent = res.get("sheets_sent").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        let used = res.get("estimated_tokens_used").and_then(Value::as_u64).unwrap_or(0) as usize;
+                        tokens += used;
+                        enriched += got;
+                        sheets_sent += sent;
+                        failures = 0;
+                        if let Some(items) = res.get("enriched_items").and_then(Value::as_array) {
+                            for item in items.iter().rev() {
+                                feed.insert(0, item.clone());
+                            }
+                            feed.truncate(4);
+                        }
+                        if let Ok(mut g) = cloud_enrich_slot().lock() {
+                            g.enriched = enriched;
+                            g.sheets_sent = sheets_sent;
+                            g.tokens = tokens;
+                            g.elapsed_ms = started.elapsed().as_millis() as u64;
+                            g.feed = feed.clone();
+                            g.last_error = None;
+                        }
+                        crate::brain_telemetry::notify_status_changed(true);
+                        if sent == 0 || got == 0 || tokens >= token_cap {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        failures += 1;
+                        let msg = e.to_string();
+                        if let Ok(mut g) = cloud_enrich_slot().lock() {
+                            g.elapsed_ms = started.elapsed().as_millis() as u64;
+                            g.last_error = Some(msg.clone());
+                        }
+                        crate::brain_telemetry::record_event("cloud_vision", "warn", "sheet.error", msg);
+                        crate::brain_telemetry::notify_status_changed(true);
+                        if failures >= 3 {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
+                }
+            }
+            crate::brain_telemetry::record_event(
+                "cloud_vision",
+                "info",
+                "run.done",
+                format!("enriched {enriched}/{total} ({sheets_sent} sheets, ~{tokens} tok)"),
+            );
+        });
+
+    if spawned.is_err() {
+        CLOUD_ENRICH_RUNNING.store(false, Ordering::SeqCst);
+        return Err(CoreError::Validation("failed to spawn Vision Handoff thread".into()));
+    }
+    Ok(cloud_enrich_live_status())
+}
+
+fn shared_http_client() -> Result<&'static Client, CoreError> {
+    if let Some(c) = SHARED_HTTP_CLIENT.get() {
+        return Ok(c);
+    }
+    let client = Client::builder()
+        .pool_idle_timeout(Duration::from_secs(90))
+        .pool_max_idle_per_host(8)
+        .connect_timeout(Duration::from_secs(15))
         .build()
-        .map_err(|err| CoreError::Validation(format!("could not initialize HTTP client: {err}")))
+        .map_err(|err| CoreError::Validation(format!("could not initialize HTTP client: {err}")))?;
+    let _ = SHARED_HTTP_CLIENT.set(client);
+    Ok(SHARED_HTTP_CLIENT.get().expect("client initialized"))
+}
+
+fn build_client(_provider: &AiProviderConfig) -> Result<&'static Client, CoreError> {
+    shared_http_client()
 }
 
 fn apply_auth_and_headers(
@@ -745,6 +962,7 @@ fn complete_text(
     let url = join_url(&provider.base_url, &provider.chat_path);
     let request = client
         .post(&url)
+        .timeout(Duration::from_secs(provider.timeout_secs.unwrap_or(120)))
         .json(&json!({ "model": model, "messages": messages }));
     let request = apply_auth_and_headers(request, provider)?;
     let response = request
@@ -767,7 +985,9 @@ fn complete_text(
 fn list_provider_models(provider: &AiProviderConfig) -> Result<Vec<String>, CoreError> {
     let client = build_client(provider)?;
     let url = join_url(&provider.base_url, &provider.models_path);
-    let request = client.get(&url);
+    let request = client
+        .get(&url)
+        .timeout(Duration::from_secs(provider.timeout_secs.unwrap_or(30)));
     let request = apply_auth_and_headers(request, provider)?;
     let response = request
         .send()
@@ -1732,7 +1952,13 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 "max_tokens": 1,
                 "temperature": 0
             });
-            let chat_resp = apply_auth_and_headers(client.post(&url).json(&chat_body), provider)?
+            let chat_resp = apply_auth_and_headers(
+                client
+                    .post(&url)
+                    .timeout(Duration::from_secs(provider.timeout_secs.unwrap_or(30)))
+                    .json(&chat_body),
+                provider,
+            )?
                 .send()
                 .map_err(|err| {
                     CoreError::Validation(format!(
@@ -1751,6 +1977,14 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
             }
 
             let mut detected_caps: Vec<AiCapability> = vec![AiCapability::Chat];
+            let lower_model = probe_model.to_ascii_lowercase();
+            let known_vision = (provider.base_url.to_ascii_lowercase().contains("deepseek.com")
+                && lower_model.contains("flash"))
+                || lower_model.contains("gemini")
+                || lower_model.contains("claude")
+                || lower_model.contains("gpt-4o")
+                || lower_model.contains("gpt-4.1")
+                || lower_model.contains("gpt-5");
             // Minimal 1x1 transparent PNG vision probe to auto-detect vision capability.
             const TINY_PNG_DATA_URL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
             let vision_body = json!({
@@ -1765,12 +1999,22 @@ pub(crate) fn handle_ai_query(db: Option<&VaultDb>, q: AiQuery) -> Result<Value,
                 "max_tokens": 1,
                 "temperature": 0
             });
-            if let Ok(req) = apply_auth_and_headers(client.post(&url).json(&vision_body), provider) {
+            let mut probe_ok = false;
+            if let Ok(req) = apply_auth_and_headers(
+                client
+                    .post(&url)
+                    .timeout(Duration::from_secs(20))
+                    .json(&vision_body),
+                provider,
+            ) {
                 if let Ok(resp) = req.send() {
                     if resp.status().is_success() {
-                        detected_caps.push(AiCapability::Vision);
+                        probe_ok = true;
                     }
                 }
+            }
+            if probe_ok || known_vision {
+                detected_caps.push(AiCapability::Vision);
             }
 
             let latency_ms = started.elapsed().as_millis() as u64;

@@ -958,5 +958,24 @@ pub fn handle_ai_action(db: &mut Option<VaultDb>, action: AiAction) -> HandlerRe
                 None,
             ))
         }
+        AiAction::CloudEnrichStart {
+            max_images,
+            max_tokens,
+            detail_tier,
+            upgrade_lower_tier,
+        } => {
+            let status = crate::ai::start_cloud_enrich_background(
+                vault.vault_dir.clone(),
+                max_images.unwrap_or(1000),
+                max_tokens.unwrap_or(5_000_000),
+                detail_tier.unwrap_or_else(|| "detailed_2x2".to_string()),
+                upgrade_lower_tier.unwrap_or(false),
+            )?;
+            Ok((status, StateDelta::default(), vec![], None))
+        }
+        AiAction::CloudEnrichStop => {
+            let status = crate::ai::stop_cloud_enrich_background();
+            Ok((status, StateDelta::default(), vec![], None))
+        }
     }
 }
