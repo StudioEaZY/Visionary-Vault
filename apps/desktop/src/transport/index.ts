@@ -83,6 +83,12 @@ class TauriTransport implements VaultTransport {
       : `vault://asset/${entryId}`;
   }
 
+  resolveDesignPreviewUrl(entryId: number): string {
+    return isWindowsTauri()
+      ? `http://vault.localhost/design-preview/${entryId}`
+      : `vault://design-preview/${entryId}`;
+  }
+
   resolvePsdCompositeUrl(entryId: number): string {
     return isWindowsTauri()
       ? `http://vault.localhost/psd-composite/${entryId}`
@@ -393,6 +399,10 @@ class HttpVaultTransport implements VaultTransport {
 
   resolveAssetUrl(entryId: number): string {
     return `${this.apiBase}/api/media/asset/${entryId}`;
+  }
+
+  resolveDesignPreviewUrl(entryId: number): string {
+    return `${this.apiBase}/api/media/thumb/${entryId}`;
   }
 
   resolvePsdCompositeUrl(entryId: number): string {

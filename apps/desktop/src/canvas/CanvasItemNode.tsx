@@ -4,6 +4,7 @@ import { vaultTransport, type EntryAnnotationDto } from '../transport';
 import { isRichThumbnailExt, RichFileThumbnail } from '../components/RichFileThumbnail';
 import { MarkupOverlay, type EntryAnnotationKind } from '../components/annotations/MarkupOverlay';
 import { registerManagedMedia } from '../media/playbackCoordinator';
+import { subscribeRelationDrag } from '../relations/relationDrag';
 import type { CanvasItem } from './canvasTypes';
 
 const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
@@ -49,7 +50,14 @@ export const CanvasItemNode: React.FC<CanvasItemNodeProps> = ({
   const [muted, setMuted] = useState(true);
   const [progress, setProgress] = useState(0);
   const [annotations, setAnnotations] = useState<EntryAnnotationDto[]>([]);
+  const [isRelDropTarget, setIsRelDropTarget] = useState(false);
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    return subscribeRelationDrag((session) => {
+      setIsRelDropTarget(Boolean(session?.active && session.hoveredTargetId === item.entryId));
+    });
+  }, [item.entryId]);
   const extLc = ext.toLowerCase();
   const isVideo = VIDEO_EXTS.has(extLc);
   const isAudio = AUDIO_EXTS.has(extLc);
@@ -103,6 +111,7 @@ export const CanvasItemNode: React.FC<CanvasItemNodeProps> = ({
   return (
     <div
       data-canvas-item-id={item.id}
+      data-entry-id={item.entryId}
       onPointerDown={(e) => onPointerDownItem(e, item)}
       onContextMenu={(e) => onContextMenuItem(e, item)}
       onMouseEnter={() => setHovered(true)}
@@ -116,15 +125,21 @@ export const CanvasItemNode: React.FC<CanvasItemNodeProps> = ({
         zIndex: item.zIndex,
         transform: item.rotation ? `rotate(${item.rotation}deg)` : undefined,
         boxSizing: 'border-box',
-        border: selected
-          ? '2px solid #479ef5'
-          : markupActive
-            ? '2px solid #ffb347'
-            : '1px solid rgba(255,255,255,0.06)',
+        border: isRelDropTarget
+          ? '2px solid #14b8a6'
+          : selected
+            ? '2px solid #479ef5'
+            : markupActive
+              ? '2px solid #ffb347'
+              : '1px solid rgba(255,255,255,0.06)',
         borderRadius: 4,
         overflow: 'visible',
         cursor: item.locked ? 'default' : markupActive ? 'crosshair' : 'grab',
-        boxShadow: selected ? '0 10px 28px rgba(0,0,0,0.45)' : '0 4px 16px rgba(0,0,0,0.28)',
+        boxShadow: isRelDropTarget
+          ? '0 0 0 4px rgba(20,184,166,0.28), 0 10px 28px rgba(0,0,0,0.45)'
+          : selected
+            ? '0 10px 28px rgba(0,0,0,0.45)'
+            : '0 4px 16px rgba(0,0,0,0.28)',
       }}
     >
       <div

@@ -537,6 +537,7 @@ export interface VaultStoreState {
   tags: TagDetailDto[];
   tagGroups: TagGroupDto[];
   fieldDefs: CustomFieldDefDto[];
+  pinnedFieldIds: number[];
   facets: SearchFacetsDto | null;
   ops: OpSpec[];
 
@@ -587,6 +588,7 @@ export interface VaultStoreState {
   loadingPages: Record<number, boolean>;
 
   selectedIds: number[];
+  activeLeadEntryId: number | null;
   lastClickedIndex: number | null;
   selectedDetail: EntryDetailDto | null;
   detailLoading: boolean;
@@ -742,6 +744,9 @@ export interface VaultStoreState {
   requestRevealFolder: (folderId: string) => void;
 
   selectEntry: (entryId: number, index: number, mods?: { ctrl?: boolean; shift?: boolean }) => Promise<void>;
+  setActiveLeadEntryId: (entryId: number | null) => void;
+  togglePinField: (fieldId: number) => Promise<void>;
+  loadPinnedFieldIds: () => Promise<void>;
   clearSelection: () => void;
   loadEntryDetail: (entryId: number) => Promise<void>;
 
@@ -1060,6 +1065,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   tags: [],
   tagGroups: [],
   fieldDefs: [],
+  pinnedFieldIds: [],
   facets: null,
   ops: [],
 
@@ -1137,6 +1143,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
   loadingPages: {},
 
   selectedIds: [],
+  activeLeadEntryId: null,
   lastClickedIndex: null,
   selectedDetail: null,
   detailLoading: false,
@@ -1519,6 +1526,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
           folders: [],
           tags: [],
           fieldDefs: [],
+  pinnedFieldIds: [],
           facets: null,
           relinkQueue: [],
           totalCount: 0,
@@ -1711,6 +1719,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
         facets,
         relinkQueue,
       });
+      void get().loadPinnedFieldIds();
     } catch (err) {
       get().addToast(err instanceof Error ? err.message : String(err), 'error');
     }
@@ -2024,7 +2033,7 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
       nextSelected = [entryId];
     }
 
-    set({ selectedIds: nextSelected, lastClickedIndex: anchor });
+    set({ selectedIds: nextSelected, activeLeadEntryId: entryId, lastClickedIndex: anchor });
 
     if (nextSelected.length === 1) {
       await get().loadEntryDetail(nextSelected[0]);
@@ -2033,7 +2042,40 @@ export const useVaultStore = create<VaultStoreState>((set, get) => ({
     }
   },
 
-  clearSelection: () => set({ selectedIds: [], selectedDetail: null, lastClickedIndex: null }),
+  setActiveLeadEntryId: (entryId) => set({ activeLeadEntryId: entryId }),
+
+  loadPinnedFieldIds: async () => {
+    try {
+      const settings = await vaultTransport.query<Record<string, unknown>>('vault.settings');
+      const raw = settings?.pinned_field_ids;
+      if (Array.isArray(raw)) {
+        const ids = raw
+          .map((v) => Number(v))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        set({ pinnedFieldIds: Array.from(new Set(ids)) });
+      } else {
+        set({ pinnedFieldIds: [] });
+      }
+    } catch {
+      // ignore
+    }
+  },
+
+  togglePinField: async (fieldId) => {
+    const cur = get().pinnedFieldIds;
+    const next = cur.includes(fieldId) ? cur.filter((id) => id !== fieldId) : [...cur, fieldId];
+    set({ pinnedFieldIds: next });
+    try {
+      await vaultTransport.dispatch('settings.set', {
+        key: 'pinned_field_ids',
+        value: next,
+      });
+    } catch {
+      set({ pinnedFieldIds: cur });
+    }
+  },
+
+  clearSelection: () => set({ selectedIds: [], activeLeadEntryId: null, selectedDetail: null, lastClickedIndex: null }),
 
   loadEntryDetail: async (entryId) => {
     set({ detailLoading: true });

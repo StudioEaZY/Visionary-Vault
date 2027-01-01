@@ -8,6 +8,7 @@ import {
   ListPlus,
   Maximize2,
   Palette,
+  Pin,
   RectangleHorizontal,
   RectangleVertical,
   RotateCcw,
@@ -150,6 +151,7 @@ export const FilterBar: React.FC = () => {
   const tagGroups = useVaultStore((s) => s.tagGroups);
   const folders = useVaultStore((s) => s.folders);
   const fieldDefs = useVaultStore((s) => s.fieldDefs);
+  const pinnedFieldIds = useVaultStore((s) => s.pinnedFieldIds);
   const selectedFolderIds = useVaultStore((s) => s.selectedFolderIds);
   const selectFolders = useVaultStore((s) => s.selectFolders);
   const updateFilters = useVaultStore((s) => s.updateFilters);
@@ -390,6 +392,107 @@ export const FilterBar: React.FC = () => {
             <ChevronDown size={11} />
           </button>
         </Popover>
+
+        {fieldDefs
+          .filter((def) => pinnedFieldIds.includes(def.id))
+          .map((def) => {
+            const cur = (filters.customFields ?? []).find((cf) => cf.key === def.key);
+            const isActive = Boolean(cur && (cur.op === 'exists' || cur.value.trim() !== ''));
+            const setFieldVal = (val: string) => {
+              const rest = (filters.customFields ?? []).filter((cf) => cf.key !== def.key);
+              if (val.trim()) {
+                rest.push({
+                  key: def.key,
+                  value: val.trim(),
+                  op: def.field_type === 'rating' || def.field_type === 'number' ? 'gte' : 'contains',
+                });
+              }
+              void updateFilters({ customFields: rest });
+            };
+            return (
+              <Popover
+                key={`pinned-${def.id}`}
+                isOpen={openPop === `pin:${def.id}`}
+                onOpenChange={(open) => setOpenPop(open ? `pin:${def.id}` : null)}
+                label={`Filter by ${def.label}`}
+                placement="below"
+                alignment="start"
+                padding={3}
+                content={
+                  <div style={{ width: 220, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {def.field_type === 'dropdown' && def.options.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFieldVal('');
+                            setOpenPop(null);
+                          }}
+                          {...stylex.props(styles.pill, !isActive && styles.pillActive)}
+                          style={{ justifyContent: 'space-between' }}
+                        >
+                          <span>All</span>
+                        </button>
+                        {def.options.map((opt) => (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => {
+                              setFieldVal(opt);
+                              setOpenPop(null);
+                            }}
+                            {...stylex.props(styles.pill, cur?.value === opt && styles.pillActive)}
+                            style={{ justifyContent: 'space-between' }}
+                          >
+                            <span>{opt}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : def.field_type === 'boolean' ? (
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        {[
+                          { v: '', l: 'All' },
+                          { v: 'true', l: 'Yes' },
+                          { v: 'false', l: 'No' },
+                        ].map((o) => (
+                          <button
+                            key={o.l}
+                            type="button"
+                            onClick={() => {
+                              setFieldVal(o.v);
+                              setOpenPop(null);
+                            }}
+                            {...stylex.props(styles.pill, (cur?.value ?? '') === o.v && styles.pillActive)}
+                          >
+                            <span>{o.l}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <PraxisTextInput
+                        value={cur?.value ?? ''}
+                        onChange={setFieldVal}
+                        placeholder={def.field_type === 'rating' ? 'Min rating (1-5)' : `Filter ${def.label}...`}
+                        ariaLabel={`Filter ${def.label}`}
+                        clearable
+                      />
+                    )}
+                  </div>
+                }
+              >
+                <button
+                  type="button"
+                  {...stylex.props(styles.pill, isActive && styles.pillActive)}
+                >
+                  <Pin size={11} />
+                  <span>
+                    {def.label}: {isActive ? (cur?.value || 'Set') : 'All'}
+                  </span>
+                  <ChevronDown size={11} />
+                </button>
+              </Popover>
+            );
+          })}
 
         {fieldDefs.length > 0 && (
           <Popover

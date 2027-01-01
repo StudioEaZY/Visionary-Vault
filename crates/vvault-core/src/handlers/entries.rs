@@ -1495,6 +1495,7 @@ fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreErro
     let subject_id_str = entry_id.to_string();
     let mut rel_stmt = vault.reader.prepare_cached(
         "SELECT r.id, r.subject_kind, r.subject_id, r.predicate, r.object_kind, r.object_id,
+                r.metadata_json,
                 CASE r.subject_kind
                   WHEN 'entry' THEN (SELECT title FROM entries WHERE id = CAST(r.subject_id AS INTEGER))
                   WHEN 'folder' THEN (SELECT name FROM folders WHERE id = r.subject_id)
@@ -1514,15 +1515,19 @@ fn fetch_single_detail(vault: &VaultDb, entry_id: i64) -> Result<Value, CoreErro
     )?;
     let relations: Vec<Value> = rel_stmt
         .query_map(params![subject_id_str], |r| {
+            let pred: String = r.get(3)?;
+            let meta_raw: String = r.get(6)?;
             Ok(json!({
                 "id": r.get::<_, i64>(0)?,
                 "subject_kind": r.get::<_, String>(1)?,
                 "subject_id": r.get::<_, String>(2)?,
-                "predicate": r.get::<_, String>(3)?,
+                "predicate": pred,
+                "relation_kind": crate::handlers::relations_fields::normalize_relation_kind(&pred),
                 "object_kind": r.get::<_, String>(4)?,
                 "object_id": r.get::<_, String>(5)?,
-                "subject_label": r.get::<_, Option<String>>(6)?,
-                "object_label": r.get::<_, Option<String>>(7)?,
+                "metadata_json": meta_raw,
+                "subject_label": r.get::<_, Option<String>>(7)?,
+                "object_label": r.get::<_, Option<String>>(8)?,
             }))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1785,12 +1790,28 @@ fn validate_annotation_geometry(kind: &str, geometry: &Value) -> Result<(), Core
                 ));
             }
             for point in points {
-                let x = annotation_number(point, "x").ok_or_else(|| {
-                    CoreError::Validation("freehand points require numeric x".into())
-                })?;
-                let y = annotation_number(point, "y").ok_or_else(|| {
-                    CoreError::Validation("freehand points require numeric y".into())
-                })?;
+                let (x, y) = if let Some(arr) = point.as_array() {
+                    if arr.len() < 2 {
+                        return Err(CoreError::Validation(
+                            "freehand points require numeric x and y".into(),
+                        ));
+                    }
+                    let px = arr[0].as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
+                        CoreError::Validation("freehand points require numeric x".into())
+                    })?;
+                    let py = arr[1].as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
+                        CoreError::Validation("freehand points require numeric y".into())
+                    })?;
+                    (px, py)
+                } else {
+                    let px = annotation_number(point, "x").ok_or_else(|| {
+                        CoreError::Validation("freehand points require numeric x".into())
+                    })?;
+                    let py = annotation_number(point, "y").ok_or_else(|| {
+                        CoreError::Validation("freehand points require numeric y".into())
+                    })?;
+                    (px, py)
+                };
                 if !unit_interval(x) || !unit_interval(y) {
                     return Err(CoreError::Validation(
                         "freehand points must be normalized between 0 and 1".into(),
@@ -1999,4 +2020,27 @@ fn read_duplicate_source(
         }
         other => CoreError::Db(other),
     })
+}
+
+#[cfg(test)]
+mod annotation_validation_tests {
+    use super::*;
+
+    #[test]
+    fn freehand_accepts_both_object_and_tuple_points() {
+        let obj_geom = json!({
+            "points": [{ "x": 0.1, "y": 0.2 }, { "x": 0.5, "y": 0.7 }]
+        });
+        assert!(validate_annotation_geometry("freehand", &obj_geom).is_ok());
+
+        let tuple_geom = json!({
+            "points": [[0.1, 0.2], [0.5, 0.7]]
+        });
+        assert!(validate_annotation_geometry("freehand", &tuple_geom).is_ok());
+
+        let bad_geom = json!({
+            "points": [[0.1, "bad"], [0.5, 0.7]]
+        });
+        assert!(validate_annotation_geometry("freehand", &bad_geom).is_err());
+    }
 }

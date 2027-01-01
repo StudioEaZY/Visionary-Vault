@@ -3,6 +3,7 @@ import type { ActiveViewKind } from '../store/vaultStore';
 import { vaultTransport } from '../transport';
 import { applyDrop } from './dropActions';
 import { useTrashFxStore } from '../components/trash/trashFxStore';
+import { endAltRelationDrag, updateAltRelationDrag } from '../relations/relationDrag';
 
 export type DropPayload =
   | { kind: 'entries'; ids: number[]; thumbUrl?: string; title?: string }
@@ -167,6 +168,7 @@ export function startPointerDrag(
     button: number;
     clientX: number;
     clientY: number;
+    altKey?: boolean;
     pointerId?: number;
     target?: EventTarget | null;
   },
@@ -176,15 +178,20 @@ export function startPointerDrag(
 
   const startX = event.clientX;
   const startY = event.clientY;
+  let lastX = startX;
+  let lastY = startY;
+  let altHeld = Boolean(event.altKey);
   type DragPhase = 'arming' | 'internal_drag' | 'outbound_os_drag' | 'done';
   let phase: DragPhase = 'arming';
 
   const cleanup = () => {
     if (phase === 'done') return;
+    endAltRelationDrag(false, lastX, lastY);
     window.removeEventListener('pointermove', onMove, true);
     window.removeEventListener('pointerup', onUp, true);
     window.removeEventListener('pointercancel', onCancel, true);
     window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('keyup', onKeyUp, true);
     window.removeEventListener('blur', onBlur);
     document.body.classList.remove('vvault-internal-dragging');
   };
@@ -216,6 +223,9 @@ export function startPointerDrag(
   };
 
   const onMove = (ev: PointerEvent) => {
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    altHeld = ev.altKey;
     if (phase === 'arming') {
       const moved = Math.hypot(ev.clientX - startX, ev.clientY - startY);
       if (moved < 5) return;
@@ -229,9 +239,17 @@ export function startPointerDrag(
         startX,
         startY,
       );
+      if (altHeld && payload.kind === 'entries' && payload.ids.length > 0) {
+        updateAltRelationDrag(payload.ids, ev.clientX, ev.clientY);
+      }
       return;
     }
     if (phase !== 'internal_drag') return;
+    if (altHeld && payload.kind === 'entries' && payload.ids.length > 0) {
+      updateAltRelationDrag(payload.ids, ev.clientX, ev.clientY);
+      return;
+    }
+    endAltRelationDrag(false, ev.clientX, ev.clientY);
     // Hand off to native OS drag when dragging entries near the window edge.
     if (
       payload.kind === 'entries' &&
@@ -254,15 +272,18 @@ export function startPointerDrag(
   const finish = (ev: PointerEvent, cancelled: boolean) => {
     if (phase === 'done') return;
     const wasActive = phase === 'internal_drag';
+    const commitRelDrop = !cancelled && wasActive && (altHeld || ev.altKey) && payload.kind === 'entries' && payload.ids.length > 0;
+    const handledByRelation = commitRelDrop ? endAltRelationDrag(true, ev.clientX, ev.clientY) : false;
     cleanup();
     phase = 'done';
     if (!wasActive) return;
-    const target = cancelled
+    const target = cancelled || commitRelDrop
       ? null
       : resolveDropTargetAt(ev.clientX, ev.clientY, payload);
     const dragSnapshot = useDndStore.getState().drag;
     useDndStore.getState().endDrag();
     lastDragEndedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (handledByRelation) return;
     if (target) {
       if (
         target.kind === 'library' &&
@@ -288,6 +309,19 @@ export function startPointerDrag(
   const onKeyDown = (ev: KeyboardEvent) => {
     if (ev.key === 'Escape' && phase === 'internal_drag') {
       cancelAll();
+      return;
+    }
+    if (ev.key === 'Alt') {
+      altHeld = true;
+      if (phase === 'internal_drag' && payload.kind === 'entries' && payload.ids.length > 0) {
+        updateAltRelationDrag(payload.ids, lastX, lastY);
+      }
+    }
+  };
+  const onKeyUp = (ev: KeyboardEvent) => {
+    if (ev.key === 'Alt') {
+      altHeld = false;
+      endAltRelationDrag(false, lastX, lastY);
     }
   };
   const onBlur = () => {
@@ -304,5 +338,6 @@ export function startPointerDrag(
   window.addEventListener('pointerup', onUp, true);
   window.addEventListener('pointercancel', onCancel, true);
   window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('keyup', onKeyUp, true);
   window.addEventListener('blur', onBlur);
 }

@@ -66,7 +66,7 @@ pub use media::{
     extract_colors_from_text, extract_palette_from_rgba, generate_thumbnail_and_palette,
     inspect_psd_with_craft, is_animated_file, is_apng_bytes, is_apng_file, mime_type_for_ext,
     parse_http_range, prepare_os_drag_preview_png, probe_dimensions, read_file_range,
-    render_psd_composite_png_with_craft, render_psd_layer_png_with_craft, ByteRange,
+    render_design_preview_png, render_psd_composite_png_with_craft, render_psd_layer_png_with_craft, ByteRange,
 };
 pub use messages::{
     op_catalog, parse_dot_op, CanvasAction, CanvasQuery, DispatchOutcome, EagleAction, EagleQuery, EntryAction, EntryCardDto,

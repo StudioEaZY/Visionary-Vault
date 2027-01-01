@@ -122,7 +122,12 @@ export const MarkupOverlay: React.FC<MarkupOverlayProps> = ({
 
     if (cur.kind === 'freehand') {
       if (cur.points.length < 2) return;
-      void onAdd({ kind: 'freehand', text: '', geometry: { points: cur.points }, style });
+      void onAdd({
+        kind: 'freehand',
+        text: '',
+        geometry: { points: cur.points.map(([x, y]) => ({ x, y })) },
+        style,
+      });
     } else if (cur.kind === 'arrow') {
       if (w < 0.01 && h < 0.01) return;
       void onAdd({
@@ -208,8 +213,18 @@ export const MarkupOverlay: React.FC<MarkupOverlayProps> = ({
       );
     }
     if (ann.kind === 'freehand' && Array.isArray(g.points)) {
-      const pts = (g.points as Array<[number, number]>)
-        .map(([px, py]) => `${px * 100},${py * 100}`)
+      const pts = (g.points as Array<unknown>)
+        .map((p) => {
+          if (Array.isArray(p) && p.length >= 2) {
+            return `${Number(p[0]) * 100},${Number(p[1]) * 100}`;
+          }
+          if (p && typeof p === 'object') {
+            const o = p as { x?: unknown; y?: unknown };
+            return `${Number(o.x ?? 0) * 100},${Number(o.y ?? 0) * 100}`;
+          }
+          return null;
+        })
+        .filter((s): s is string => s !== null)
         .join(' ');
       return (
         <polyline

@@ -241,6 +241,7 @@ fn full_relational_lifecycle_fields_tags_trash_salvage_and_undo() {
         predicate: "depicts".into(),
         object_kind: "tag".into(),
         object_id: t_dragon.to_string(),
+        metadata_json: None,
     }))
     .unwrap();
     let graph = d

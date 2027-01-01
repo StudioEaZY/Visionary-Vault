@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   FolderTree,
+  GitBranch,
   LayoutGrid,
   Maximize2,
   Pencil,
@@ -62,7 +63,9 @@ const TrashView = lazy(() =>
   import('../views/TrashView').then((m) => ({ default: m.TrashView })),
 );
 import { BatchRenameModal, type BatchRenameItem } from '../components/BatchRenameModal';
-import { vaultTransport, type EntryCardDto, type EntryDetailDto } from '../transport';
+import { RelationDropPopover } from '../components/RelationDropPopover';
+import { subscribeRelationDrop, type RelationDropEvent } from '../relations/relationDrag';
+import { vaultTransport, type EntryCardDto, type EntryDetailDto, type RelationKind } from '../transport';
 import {
   copySelectedFolders,
   copySelectedTags,
@@ -168,6 +171,8 @@ export const GalleryPanel: React.FC = () => {
   const querySeq = useVaultStore((s) => s.querySeq);
   const cardsByIndex = useVaultStore((s) => s.cardsByIndex);
   const selectedIds = useVaultStore((s) => s.selectedIds);
+  const activeLeadEntryId = useVaultStore((s) => s.activeLeadEntryId);
+  const setActiveLeadEntryId = useVaultStore((s) => s.setActiveLeadEntryId);
   const folders = useVaultStore((s) => s.folders);
 
   const bootstrap = useVaultStore((s) => s.bootstrap);
@@ -212,6 +217,51 @@ export const GalleryPanel: React.FC = () => {
     filename: string;
   }>({ open: false, entryId: 0, filename: '' });
   const [batchRenameItems, setBatchRenameItems] = useState<BatchRenameItem[]>([]);
+  const [relDrop, setRelDrop] = useState<RelationDropEvent | null>(null);
+
+  useEffect(() => {
+    return subscribeRelationDrop((evt) => {
+      setRelDrop(evt);
+    });
+  }, []);
+
+  const handleApplyRelation = useCallback(
+    async (kind: RelationKind, sourceIds: number[], targetId: number) => {
+      const uniqueSources = Array.from(new Set(sourceIds)).filter((id) => id !== targetId);
+      if (uniqueSources.length === 0) return;
+      try {
+        if (kind === 'sequence') {
+          const ordered = [...uniqueSources, targetId];
+          await vaultTransport.dispatch('relation.chain_sequence', {
+            entry_ids: ordered,
+            replace_existing: false,
+          });
+          addToast(`Chained ${ordered.length} items as Sequence`, 'success');
+        } else if (kind === 'source_variant') {
+          await vaultTransport.dispatch('relation.add_batch', {
+            subject_ids: uniqueSources,
+            predicate: 'derived_from',
+            object_ids: [targetId],
+          });
+          addToast(`Linked ${uniqueSources.length} item(s) to Source`, 'success');
+        } else {
+          await vaultTransport.dispatch('relation.add_batch', {
+            subject_ids: uniqueSources,
+            predicate: 'references',
+            object_ids: [targetId],
+          });
+          addToast(`Connected ${uniqueSources.length} item(s) as References`, 'success');
+        }
+        const st = useVaultStore.getState();
+        if (st.selectedDetail && (st.selectedDetail.id === targetId || uniqueSources.includes(st.selectedDetail.id))) {
+          void st.loadEntryDetail(st.selectedDetail.id);
+        }
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    },
+    [addToast],
+  );
 
   const [marquee, setMarquee] = useState<{
     startX: number;
@@ -353,13 +403,22 @@ export const GalleryPanel: React.FC = () => {
         const matchEntry = Object.entries(st.cardsByIndex).find(([, c]) => c.id === entryId);
         const idx = matchEntry ? Number(matchEntry[0]) : 0;
         void st.selectEntry(entryId, idx);
+      } else {
+        setActiveLeadEntryId(entryId);
       }
       setCtxMenu({ x: e.clientX, y: e.clientY, entryId });
     },
-    [],
+    [setActiveLeadEntryId],
   );
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectionOrderMap = useMemo(() => {
+    const map = new Map<number, number>();
+    if (selectedIds.length >= 2) {
+      selectedIds.forEach((id, idx) => map.set(id, idx + 1));
+    }
+    return map;
+  }, [selectedIds]);
   const activeFolderId = useVaultStore((s) => s.activeFolderId);
 
   const targetEntryIds = useMemo(() => {
@@ -501,6 +560,50 @@ export const GalleryPanel: React.FC = () => {
         disabled: !hasFolders,
         onClick: () => void revealSelected(),
       },
+      ...(targetEntryIds.length >= 2
+        ? [
+            {
+              id: 'relations-submenu',
+              label: 'Relations',
+              icon: <GitBranch size={13} />,
+              subitems: [
+                {
+                  id: 'rel-chain-sequence',
+                  label: `Chain as Sequence (1 -> ... -> ${targetEntryIds.length})`,
+                  onClick: () => {
+                    void vaultTransport
+                      .dispatch('relation.chain_sequence', {
+                        entry_ids: targetEntryIds,
+                        replace_existing: false,
+                      })
+                      .then(() => {
+                        addToast(`Chained ${targetEntryIds.length} items as Sequence`, 'success');
+                      })
+                      .catch((err: unknown) =>
+                        addToast(err instanceof Error ? err.message : String(err), 'error'),
+                      );
+                  },
+                },
+                {
+                  id: 'rel-set-active-source',
+                  label: `Set "${card ? card.title : `Item #${ctxMenu.entryId}`}" as Source`,
+                  onClick: () => {
+                    const others = targetEntryIds.filter((id) => id !== ctxMenu.entryId);
+                    void handleApplyRelation('source_variant', others, ctxMenu.entryId);
+                  },
+                },
+                {
+                  id: 'rel-connect-refs',
+                  label: 'Connect as References',
+                  onClick: () => {
+                    const others = targetEntryIds.filter((id) => id !== ctxMenu.entryId);
+                    void handleApplyRelation('reference', others, ctxMenu.entryId);
+                  },
+                },
+              ],
+            } satisfies VaultMenuItem,
+          ]
+        : []),
       { kind: 'separator', id: 'sep-edit' },
       {
         id: 'cut-items',
@@ -690,6 +793,7 @@ export const GalleryPanel: React.FC = () => {
     activeView,
     activeFolderId,
     addToast,
+    handleApplyRelation,
     t,
   ]);
 
@@ -718,6 +822,8 @@ export const GalleryPanel: React.FC = () => {
                   card={card}
                   index={index}
                   selected={selectedSet.has(card.id)}
+                  selectionOrder={selectionOrderMap.get(card.id) ?? null}
+                  isActiveLead={activeLeadEntryId === card.id && selectedIds.length >= 2}
                   mode="justified"
                   boxHeight={targetH}
                   showName={showName}
@@ -745,6 +851,8 @@ export const GalleryPanel: React.FC = () => {
               card={card}
               index={index}
               selected={selectedSet.has(card.id)}
+              selectionOrder={selectionOrderMap.get(card.id) ?? null}
+              isActiveLead={activeLeadEntryId === card.id && selectedIds.length >= 2}
               mode={displayMode}
               showName={showName}
               extensionDisplay={extensionDisplay}
@@ -1168,6 +1276,8 @@ export const GalleryPanel: React.FC = () => {
                 card={card}
                 index={idx}
                 selected={selectedSet.has(card.id)}
+                selectionOrder={selectionOrderMap.get(card.id) ?? null}
+                isActiveLead={activeLeadEntryId === card.id && selectedIds.length >= 2}
                 mode={displayMode}
                 showName={showName}
                 extensionDisplay={extensionDisplay}
@@ -1463,6 +1573,26 @@ export const GalleryPanel: React.FC = () => {
       />
 
       <RevealTargetsModal entryId={revealEntryId} onClose={() => setRevealEntryId(null)} />
+      <RelationDropPopover
+        open={relDrop !== null}
+        x={relDrop?.x ?? 0}
+        y={relDrop?.y ?? 0}
+        sourceIds={relDrop?.sourceIds ?? []}
+        targetId={relDrop?.targetId ?? 0}
+        targetLabel={
+          relDrop
+            ? Object.values(cardsByIndex).find((c) => c.id === relDrop.targetId)?.title ??
+              `Item #${relDrop.targetId}`
+            : ''
+        }
+        onSelect={(kind) => {
+          if (relDrop) {
+            void handleApplyRelation(kind, relDrop.sourceIds, relDrop.targetId);
+          }
+          setRelDrop(null);
+        }}
+        onClose={() => setRelDrop(null)}
+      />
       {useAppPreferences.getState().preferences.labsCanvasMode && (
         <CanvasDropZone
           visible={draggingEntryIds.length > 0}

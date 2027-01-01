@@ -169,6 +169,17 @@ export function classifyViewerMode(ext: string, isAnimated = false): ViewerInter
 }
 
 const RASTER_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg', 'avif', 'tif', 'tiff']);
+const DESIGN_PREVIEW_EXTS = new Set([
+  'af',
+  'afphoto',
+  'afdesign',
+  'afpub',
+  'fig',
+  'sketch',
+  'kra',
+  'ora',
+  'procreate',
+]);
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi', 'ogv', 'm4v']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']);
 const MODEL3D_EXTS = new Set(['glb', 'gltf']);
@@ -523,8 +534,95 @@ export const OfflineAssetViewer: React.FC<{
     return <SafeRasterViewer assetUrl={assetUrl} detail={detail} />;
   }
 
+  if (DESIGN_PREVIEW_EXTS.has(ext)) {
+    return <DesignFilePreviewViewer detail={detail} ext={ext} />;
+  }
+
   return <UnsupportedPreviewCard detail={detail} ext={ext} />;
 });
+
+const DesignFilePreviewViewer: React.FC<{
+  detail: EntryDetailDto;
+  ext: string;
+}> = ({ detail, ext }) => {
+  const highResUrl = vaultTransport.resolveDesignPreviewUrl(detail.id);
+  const thumbUrl = vaultTransport.resolveThumbUrl(detail.id, detail.filename);
+  const [src, setSrc] = useState(highResUrl);
+  const [usedFallback, setUsedFallback] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [loadedDims, setLoadedDims] = useState<{ w: number; h: number } | null>(null);
+
+  useEffect(() => {
+    setSrc(highResUrl);
+    setUsedFallback(false);
+    setFailed(false);
+    setLoadedDims(null);
+  }, [detail.id, highResUrl]);
+
+  if (failed) {
+    return (
+      <UnsupportedPreviewCard
+        detail={detail}
+        ext={ext}
+        reason={`No embedded preview found inside this .${ext.toUpperCase()} file yet.`}
+      />
+    );
+  }
+
+  const displayW = loadedDims?.w || detail.width;
+  const displayH = loadedDims?.h || detail.height;
+
+  return (
+    <div {...stylex.props(styles.stage)}>
+      <img
+        src={src}
+        alt={detail.title || detail.filename}
+        crossOrigin="anonymous"
+        draggable={false}
+        onLoad={(e) => {
+          const img = e.currentTarget;
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+            setLoadedDims({ w: img.naturalWidth, h: img.naturalHeight });
+          }
+        }}
+        onError={() => {
+          if (!usedFallback && src !== thumbUrl) {
+            setUsedFallback(true);
+            setSrc(thumbUrl);
+          } else {
+            setFailed(true);
+          }
+        }}
+        {...stylex.props(styles.media)}
+      />
+      <div {...stylex.props(styles.controlBar)}>
+        <PraxisSurface variant="elevated" padding="sm">
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            <PraxisBadge label={`.${ext.toUpperCase()}`} variant="info" />
+            <PraxisBadge
+              label={usedFallback ? 'Cached Thumbnail' : 'Full Embedded Preview'}
+              variant="neutral"
+            />
+            {displayW > 0 && displayH > 0 && (
+              <PraxisText size="xs" color="secondary">
+                {displayW}x{displayH}
+              </PraxisText>
+            )}
+            <PraxisText size="xs" color="secondary">
+              {formatBytes(detail.size_bytes)}
+            </PraxisText>
+            <PraxisButton
+              label="Open in OS"
+              variant="ghost"
+              icon={<ExternalLink size={13} />}
+              onClick={() => void vaultTransport.openInOs(detail.id)}
+            />
+          </div>
+        </PraxisSurface>
+      </div>
+    </div>
+  );
+};
 
 const SafeRasterViewer: React.FC<{ assetUrl: string; detail: EntryDetailDto }> = ({
   assetUrl,
@@ -952,6 +1050,7 @@ const CraftPsdViewer: React.FC<{
             setImgSrc(vaultTransport.resolvePsdCompositeUrl(entryId));
           } else if (!fallbackUsed) {
             setFallbackUsed(true);
+            setLayerNotice('Composite decode unavailable; showing cached preview thumbnail.');
             setImgSrc(vaultTransport.resolveThumbUrl(entryId, filename));
           }
         }}
@@ -959,7 +1058,7 @@ const CraftPsdViewer: React.FC<{
       <div {...stylex.props(styles.controlBar)}>
         <PraxisSurface variant="elevated" padding="sm">
           <div {...stylex.props(sharedStyles.rowCompact)}>
-            <PraxisBadge label="Craft PSD" variant="info" />
+            <PraxisBadge label={fallbackUsed ? 'PSD Preview Fallback' : 'Craft PSD'} variant="info" />
             <PraxisBadge label={meta?.version ?? 'PSD'} variant="neutral" />
             {docW > 0 && docH > 0 && (
               <PraxisText size="xs" color="secondary">

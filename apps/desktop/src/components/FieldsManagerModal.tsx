@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { Eye, EyeOff, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Download, Eye, EyeOff, Pin, PinOff, Plus, SlidersHorizontal, Trash2, Upload } from 'lucide-react';
 import {
   PraxisBadge,
   PraxisButton,
@@ -80,6 +80,9 @@ export const FieldsManagerModal: React.FC<{
 }> = ({ isOpen, onOpenChange }) => {
   const { t } = useI18n();
   const fieldDefs = useVaultStore((s) => s.fieldDefs);
+  const pinnedFieldIds = useVaultStore((s) => s.pinnedFieldIds);
+  const togglePinField = useVaultStore((s) => s.togglePinField);
+  const loadPinnedFieldIds = useVaultStore((s) => s.loadPinnedFieldIds);
   const selectedIds = useVaultStore((s) => s.selectedIds);
   const selectedDetail = useVaultStore((s) => s.selectedDetail);
   const defineField = useVaultStore((s) => s.defineField);
@@ -163,14 +166,75 @@ export const FieldsManagerModal: React.FC<{
     }
   };
 
+  const handleExportSchema = async () => {
+    try {
+      const schema = await vaultTransport.query<Record<string, unknown>>('field.export_schema');
+      const blob = new Blob([JSON.stringify(schema, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'vvault-fields-schema.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      addToast('Exported custom fields schema JSON', 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleImportSchema = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,application/json';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const raw = await file.text();
+        const schemaJson = JSON.parse(raw) as Record<string, unknown>;
+        const res = await vaultTransport.dispatch<{ created_count?: number; skipped_count?: number }>(
+          'field.import_schema',
+          { schema_json: schemaJson },
+        );
+        await refreshSidebarSlice('fields');
+        await loadPinnedFieldIds();
+        addToast(
+          `Imported schema: ${res.payload.created_count ?? 0} created, ${res.payload.skipped_count ?? 0} skipped`,
+          'success',
+        );
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    };
+    input.click();
+  };
+
   return (
     <StudioDialog
       isOpen={isOpen}
       onOpenChange={onOpenChange}
       title={t('modals.fieldsManager.title')}
-      subtitle="Search existing fields to toggle on your selection, or define a new field."
-      width="min(600px, 94vw)"
-      footer={<PraxisButton label={t('common.done')} variant="primary" onClick={() => onOpenChange(false)} />}
+      subtitle="Search existing fields to toggle on your selection, pin them to the Filter Bar, or define a new field."
+      width="min(620px, 94vw)"
+      footer={
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <PraxisButton
+              label="Export Schema"
+              variant="ghost"
+              icon={<Download size={12} />}
+              onClick={() => void handleExportSchema()}
+            />
+            <PraxisButton
+              label="Import Schema"
+              variant="ghost"
+              icon={<Upload size={12} />}
+              onClick={handleImportSchema}
+            />
+          </div>
+          <PraxisButton label={t('common.done')} variant="primary" onClick={() => onOpenChange(false)} />
+        </div>
+      }
     >
       <div {...stylex.props(styles.root)}>
         <div {...stylex.props(styles.warn)}>
@@ -280,6 +344,17 @@ export const FieldsManagerModal: React.FC<{
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <PraxisIconButton
+                      size="sm"
+                      variant={pinnedFieldIds.includes(def.id) ? 'secondary' : 'ghost'}
+                      icon={pinnedFieldIds.includes(def.id) ? <PinOff size={13} /> : <Pin size={13} />}
+                      ariaLabel={
+                        pinnedFieldIds.includes(def.id)
+                          ? `Unpin ${def.label} from Filter Bar`
+                          : `Pin ${def.label} to Filter Bar`
+                      }
+                      onClick={() => void togglePinField(def.id)}
+                    />
                     {selectedIds.length > 0 && (
                       <PraxisIconButton
                         size="sm"
