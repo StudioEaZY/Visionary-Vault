@@ -32,12 +32,33 @@ function isWindowsTauri(): boolean {
 
 class TauriTransport implements VaultTransport {
   readonly runtimeKind = 'tauri' as const;
+  private modelStatusInFlight: Promise<unknown> | null = null;
+  private modelStatusCache: { ts: number; value: unknown } | null = null;
 
   dispatch<T = unknown>(op: string, params: Record<string, unknown> = {}): Promise<DispatchOutcome<T>> {
     return invoke<DispatchOutcome<T>>('vvault_dispatch', { op, params });
   }
 
   query<T = unknown>(op: string, params: Record<string, unknown> = {}): Promise<T> {
+    if (op === 'semantic.model_status') {
+      const now = Date.now();
+      if (this.modelStatusCache && now - this.modelStatusCache.ts < 1000) {
+        return Promise.resolve(this.modelStatusCache.value as T);
+      }
+      if (this.modelStatusInFlight) {
+        return this.modelStatusInFlight as Promise<T>;
+      }
+      const p = invoke<T>('vvault_query', { op, params })
+        .then((res) => {
+          this.modelStatusCache = { ts: Date.now(), value: res };
+          return res;
+        })
+        .finally(() => {
+          this.modelStatusInFlight = null;
+        });
+      this.modelStatusInFlight = p;
+      return p;
+    }
     return invoke<T>('vvault_query', { op, params });
   }
 
@@ -60,6 +81,18 @@ class TauriTransport implements VaultTransport {
     return isWindowsTauri()
       ? `http://vault.localhost/asset/${entryId}`
       : `vault://asset/${entryId}`;
+  }
+
+  resolvePsdCompositeUrl(entryId: number): string {
+    return isWindowsTauri()
+      ? `http://vault.localhost/psd-composite/${entryId}`
+      : `vault://psd-composite/${entryId}`;
+  }
+
+  resolvePsdLayerUrl(entryId: number, layerIndex: number): string {
+    return isWindowsTauri()
+      ? `http://vault.localhost/psd-layer/${entryId}/${layerIndex}`
+      : `vault://psd-layer/${entryId}/${layerIndex}`;
   }
 
   async pickDirectory(title = 'Select Folder'): Promise<string | null> {
@@ -173,6 +206,12 @@ class TauriTransport implements VaultTransport {
 
   checkUpdate(includePrerelease = __VVAULT_NIGHTLY__): Promise<import('./types').UpdateCheckResultDto> {
     return invoke<import('./types').UpdateCheckResultDto>('vvault_check_update', {
+      includePrerelease,
+    });
+  }
+
+  listReleases(includePrerelease = __VVAULT_NIGHTLY__): Promise<import('./types').ReleasesFeedDto> {
+    return invoke<import('./types').ReleasesFeedDto>('vvault_list_releases', {
       includePrerelease,
     });
   }
@@ -356,6 +395,14 @@ class HttpVaultTransport implements VaultTransport {
     return `${this.apiBase}/api/media/asset/${entryId}`;
   }
 
+  resolvePsdCompositeUrl(entryId: number): string {
+    return `${this.apiBase}/api/media/asset/${entryId}`;
+  }
+
+  resolvePsdLayerUrl(entryId: number, _layerIndex: number): string {
+    return `${this.apiBase}/api/media/asset/${entryId}`;
+  }
+
   async pickDirectory(): Promise<string | null> {
     return null;
   }
@@ -513,6 +560,20 @@ class HttpVaultTransport implements VaultTransport {
       latest_version: __APP_VERSION__,
       release_notes: 'Update checks run in Desktop mode.',
       html_url: 'https://github.com/StudioEaZY/Visionary-Vault/releases',
+    };
+  }
+
+  async listReleases(includePrerelease = __VVAULT_NIGHTLY__): Promise<import('./types').ReleasesFeedDto> {
+    return {
+      offline_cached: false,
+      synced_at: null,
+      current_version: __APP_VERSION__,
+      latest_version: __APP_VERSION__,
+      update_available: false,
+      include_prerelease: includePrerelease,
+      is_msix: false,
+      releases: [],
+      total_cached: 0,
     };
   }
 

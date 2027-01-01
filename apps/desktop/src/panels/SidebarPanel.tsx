@@ -18,6 +18,7 @@ import {
   LayoutGrid,
   Palette,
   Pencil,
+  PictureInPicture2,
   Plus,
   RefreshCw,
   Scissors,
@@ -38,7 +39,9 @@ import {
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { vaultTransport, type FolderTreeNodeDto } from '../transport';
-import { type ActiveViewKind, useVaultStore } from '../store/vaultStore';
+import { useVaultStore, type ActiveViewKind } from '../store/vaultStore';
+import { useAppPreferences } from '../store/preferencesStore';
+import { canvasNative } from '../canvas/canvasNative';
 import { useI18n } from '../i18n/i18nStore';
 import { sharedStyles } from '../styles/shared';
 import { isTauriRuntime, startPointerDrag, useDndStore } from '../dnd/dragDrop';
@@ -1084,6 +1087,20 @@ export const SidebarPanel: React.FC = () => {
             }
           }}
           onClick={(e) => handleFolderClick(e, node)}
+          onDoubleClick={(e) => {
+            if (node.icon === 'canvas' && useAppPreferences.getState().preferences.labsCanvasMode) {
+              e.preventDefault();
+              e.stopPropagation();
+              void vaultTransport
+                .query<{ id: string }>('canvas.get_by_folder', { folder_id: node.id })
+                .then((board) => {
+                  window.dispatchEvent(
+                    new CustomEvent('vvault:open-morphed-canvas', { detail: { boardId: board.id } }),
+                  );
+                })
+                .catch((err) => addToast(err instanceof Error ? err.message : String(err), 'error'));
+            }
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -1160,6 +1177,37 @@ export const SidebarPanel: React.FC = () => {
                   flexShrink: 0,
                 }}
               />
+            )}
+            {node.icon === 'canvas' && useAppPreferences.getState().preferences.labsCanvasMode && (
+              <button
+                type="button"
+                title="Open in Canvas Mode"
+                aria-label="Open in Canvas Mode"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void vaultTransport
+                    .query<{ id: string }>('canvas.get_by_folder', { folder_id: node.id })
+                    .then((board) => {
+                      window.dispatchEvent(
+                        new CustomEvent('vvault:open-morphed-canvas', { detail: { boardId: board.id } }),
+                      );
+                    })
+                    .catch((err) => addToast(err instanceof Error ? err.message : String(err), 'error'));
+                }}
+                style={{
+                  border: 'none',
+                  borderRadius: 4,
+                  padding: '2px 5px',
+                  backgroundColor: 'rgba(71, 158, 245, 0.16)',
+                  color: '#7cc4fa',
+                  fontSize: 10,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                Open
+              </button>
             )}
             <span {...stylex.props(styles.countText)}>{node.count}</span>
           </div>
@@ -1261,6 +1309,43 @@ export const SidebarPanel: React.FC = () => {
 
   const folderContextItems: VaultMenuItem[] = folderCtxMenu.folder
     ? [
+        ...(folderCtxMenu.folder.icon === 'canvas' &&
+        !isMultiFolderCtx &&
+        useAppPreferences.getState().preferences.labsCanvasMode
+          ? [
+              {
+                id: 'open-canvas-morph',
+                label: 'Open in Canvas Mode',
+                icon: <LayoutGrid size={13} />,
+                onClick: () => {
+                  const fid = folderCtxMenu.folder?.id;
+                  if (!fid) return;
+                  void vaultTransport
+                    .query<{ id: string }>('canvas.get_by_folder', { folder_id: fid })
+                    .then((board) => {
+                      window.dispatchEvent(
+                        new CustomEvent('vvault:open-morphed-canvas', { detail: { boardId: board.id } }),
+                      );
+                    })
+                    .catch((err) => addToast(err instanceof Error ? err.message : String(err), 'error'));
+                },
+              },
+              {
+                id: 'open-canvas-mini',
+                label: 'Open in Mini Canvas',
+                icon: <PictureInPicture2 size={13} />,
+                onClick: () => {
+                  const fid = folderCtxMenu.folder?.id;
+                  if (!fid) return;
+                  void vaultTransport
+                    .query<{ id: string }>('canvas.get_by_folder', { folder_id: fid })
+                    .then((board) => canvasNative.openMiniWindow(board.id))
+                    .catch((err) => addToast(err instanceof Error ? err.message : String(err), 'error'));
+                },
+              },
+              { kind: 'separator' as const, id: 'sep-canvas' },
+            ]
+          : []),
         {
           id: 'new-sibling',
           label: 'New Folder',

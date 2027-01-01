@@ -18,7 +18,8 @@ type DropTargetKind =
   | 'gallery'
   | 'tag-group'
   | 'trash-incinerator'
-  | 'trash-policy';
+  | 'trash-policy'
+  | 'canvas-board';
 
 export interface DropTarget {
   kind: DropTargetKind;
@@ -102,7 +103,7 @@ function isCompatible(payload: DropPayload, target: DropTarget): boolean {
   }
   if (target.kind === 'trash-incinerator' || target.kind === 'trash-policy') return false;
   if (payload.kind === 'entries') {
-    if (target.kind === 'folder') return true;
+    if (target.kind === 'folder' || target.kind === 'canvas-board') return true;
     if (target.kind === 'library') {
       return ['all', 'uncategorized', 'untagged', 'tags', 'trash'].includes(target.id);
     }

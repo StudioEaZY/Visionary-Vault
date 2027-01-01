@@ -1,6 +1,15 @@
 import { useVaultStore } from '../store/vaultStore';
 import type { DropPayload, DropTarget } from './dragDrop';
-import type { FolderTreeNodeDto, TrashPolicy } from '../transport';
+import { vaultTransport, type FolderTreeNodeDto, type TrashPolicy } from '../transport';
+
+function findFolderNode(nodes: FolderTreeNodeDto[], targetId: string): FolderTreeNodeDto | null {
+  for (const node of nodes) {
+    if (node.id === targetId) return node;
+    const nested = findFolderNode(node.children, targetId);
+    if (nested) return nested;
+  }
+  return null;
+}
 
 function findFolderContext(
   nodes: FolderTreeNodeDto[],
@@ -79,7 +88,54 @@ export function applyDrop(payload: DropPayload, target: DropTarget): void {
     const ids = payload.ids;
     if (ids.length === 0) return;
 
+    if (target.kind === 'canvas-board') {
+      void (async () => {
+        try {
+          if (target.id === '__new__') {
+            const list = await vaultTransport
+              .query<Array<{ id: string }>>('canvas.list', {})
+              .catch(() => []);
+            const res = await vaultTransport.dispatch<{ id: string; name: string }>('canvas.create', {
+              name: `Canvas ${(Array.isArray(list) ? list.length : 0) + 1}`,
+              entry_ids: ids,
+            });
+            await store.refreshSidebarSlice('folders');
+            store.addToast(`Created Canvas "${res.payload.name}" with ${ids.length} asset(s)`, 'success');
+          } else {
+            await vaultTransport.dispatch('canvas.add_entries', {
+              board_id: target.id,
+              entry_ids: ids,
+            });
+            await store.refreshSidebarSlice('folders');
+            store.addToast(`Added ${ids.length} asset(s) to Canvas`, 'success');
+          }
+        } catch (err) {
+          store.addToast(err instanceof Error ? err.message : String(err), 'error');
+        }
+      })();
+      return;
+    }
+
     if (target.kind === 'folder') {
+      const node = findFolderNode(store.folders, target.id);
+      if (node?.icon === 'canvas') {
+        void vaultTransport
+          .query<{ id: string }>('canvas.get_by_folder', { folder_id: target.id })
+          .then((board) =>
+            vaultTransport.dispatch('canvas.add_entries', {
+              board_id: board.id,
+              entry_ids: ids,
+            }),
+          )
+          .then(async () => {
+            await store.refreshSidebarSlice('folders');
+            store.addToast(`Added ${ids.length} asset(s) to Canvas "${node.name}"`, 'success');
+          })
+          .catch(() => {
+            void store.assignEntriesToFolder(target.id, ids);
+          });
+        return;
+      }
       void store.assignEntriesToFolder(target.id, ids);
       return;
     }

@@ -943,6 +943,7 @@ pub enum EntryQuery {
     ListAnnotation { entry_id: i64 },
     PendingDeletionReviews,
     ArchivePreview { entry_id: i64 },
+    PsdInspect { entry_id: i64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1331,7 +1332,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("ai.cloud_enrich_stop", OpKind::Message, "Stop background Vision Handoff batch enrichment runner", serde_json::json!({"type":"object"})),
         spec("trash.recycle_now", OpKind::Message, "Send trashed files immediately to the OS Recycle Bin", serde_json::json!({"type":"object"})),
         spec("trash.sweep_expired", OpKind::Message, "Send expired vault copies and scheduled recycle items to the OS Recycle Bin", serde_json::json!({"type":"object"})),
-        spec("canvas.list", OpKind::Query, "List PureRef-style Reference Canvas boards in the active vault", serde_json::json!({"type":"object"})),
+        spec("canvas.list", OpKind::Query, "List Reference Canvas boards in the active vault", serde_json::json!({"type":"object"})),
         spec("canvas.get", OpKind::Query, "Load a Reference Canvas board by ID", serde_json::json!({"type":"object","required":["board_id"]})),
         spec("canvas.get_by_folder", OpKind::Query, "Load a Reference Canvas board linked to a special folder ID", serde_json::json!({"type":"object","required":["folder_id"]})),
         spec("canvas.create", OpKind::Message, "Create a new Reference Canvas board linked to a special Canvas folder", serde_json::json!({"type":"object","required":["name"]})),
@@ -1341,6 +1342,7 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("canvas.rename", OpKind::Message, "Rename a Reference Canvas board and its linked folder", serde_json::json!({"type":"object","required":["board_id","name"]})),
         spec("canvas.delete", OpKind::Message, "Delete a Reference Canvas board and its linked folder", serde_json::json!({"type":"object","required":["board_id"]})),
         spec("entry.archive_preview", OpKind::Query, "Read O(1) ZIP central-directory preview metadata", serde_json::json!({"type":"object","required":["entry_id"]})),
+        spec("entry.psd_inspect", OpKind::Query, "Inspect PSD/PSB header and layer list via craft-psd", serde_json::json!({"type":"object","required":["entry_id"]})),
     ]
 }
 
@@ -1360,7 +1362,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
     let query_envelope = match (domain, action) {
         ("vault", "stats" | "info" | "ops_catalog" | "settings" | "themes" | "discover" | "check_paths" | "resolve_paths" | "gallery_hygiene_conflicts")
         | ("search", "window" | "facets" | "reverse_image")
-        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments" | "list_annotation" | "pending_deletion_reviews" | "archive_preview")
+        | ("entry", "get_detail" | "get_details_batch" | "get_batch_cards" | "get_comments" | "list_annotation" | "pending_deletion_reviews" | "archive_preview" | "psd_inspect")
         | ("canvas", "list" | "get" | "get_by_folder")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
         | ("tag", "list_all" | "list_groups")

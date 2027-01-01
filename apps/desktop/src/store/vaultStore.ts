@@ -66,8 +66,9 @@ export type SettingsTargetTab =
   | 'language'
   | 'shortcuts'
   | 'workspace'
+  | 'privacy'
   | 'about'
-  | 'privacy';
+  | 'releases';
 
 export interface KnownVaultEntry {
   vault_dir: string;

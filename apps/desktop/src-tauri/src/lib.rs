@@ -17,7 +17,8 @@ use vvault_core::{
     prepare_os_drag_preview_png, query_vault_dir, query_with_db, read_file_range,
     resolve_asset_file_for_db, resolve_asset_file_for_dir, resolve_thumb_cached_only_for_db,
     resolve_thumb_file_for_db,
-    check_github_update, download_and_launch_installer,
+    check_github_update, download_and_launch_installer, fetch_all_github_releases,
+    render_psd_composite_png_with_craft, render_psd_layer_png_with_craft,
     scan_roots_with_progress, set_ai_secret, strip_windows_verbatim, Dispatcher, EntryQuery,
     FieldQuery, FolderQuery, OpSpec, ParsedOp, RootQuery, ScanProgressEvent, SearchQuery,
     SearchWindowParams, TagQuery, VaultAction, VaultDb, VaultMessage, VaultQuery, VaultQueryOp,
@@ -793,6 +794,20 @@ async fn vvault_check_update(
     let ver = app.package_info().version.to_string();
     tauri::async_runtime::spawn_blocking(move || {
         check_github_update(&ver, pre).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("task join error: {e}"))?
+}
+
+#[tauri::command]
+async fn vvault_list_releases(
+    app: tauri::AppHandle,
+    include_prerelease: Option<bool>,
+) -> Result<Value, String> {
+    let pre = cfg!(feature = "nightly") && include_prerelease.unwrap_or(true);
+    let ver = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        fetch_all_github_releases(&ver, pre).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| format!("task join error: {e}"))?
@@ -1894,23 +1909,42 @@ fn vvault_scan_async(
     Ok(())
 }
 
-/// Parses both `vault://thumb/<id>` (host="thumb", path="/<id>")
-/// and Windows WebView2 `http://vault.localhost/thumb/<id>` (host="vault.localhost", path="/thumb/<id>").
-fn parse_vault_uri(uri: &tauri::http::Uri) -> Option<(&'static str, i64)> {
+/// Parses `vault://thumb/<id>`, `vault://asset/<id>`, `vault://psd-composite/<id>`,
+/// `vault://psd-layer/<id>/<layer_index>`, and Windows WebView2 `http://vault.localhost/...`.
+fn parse_vault_uri(uri: &tauri::http::Uri) -> Option<(&'static str, i64, Option<usize>)> {
     let host = uri.host().unwrap_or("");
     let raw_path = uri.path().trim_matches('/');
     if host == "thumb" {
         let id = raw_path.split('/').next()?.parse::<i64>().ok()?;
-        return Some(("thumb", id));
+        return Some(("thumb", id, None));
     }
     if host == "asset" {
         let id = raw_path.split('/').next()?.parse::<i64>().ok()?;
-        return Some(("asset", id));
+        return Some(("asset", id, None));
+    }
+    if host == "psd-composite" {
+        let id = raw_path.split('/').next()?.parse::<i64>().ok()?;
+        return Some(("psd-composite", id, None));
+    }
+    if host == "psd-layer" {
+        let mut p = raw_path.split('/');
+        let id = p.next()?.parse::<i64>().ok()?;
+        let layer_idx = p.next()?.parse::<usize>().ok()?;
+        return Some(("psd-layer", id, Some(layer_idx)));
     }
     let mut parts = raw_path.split('/');
-    match (parts.next(), parts.next()) {
-        (Some("thumb"), Some(id_str)) => id_str.parse::<i64>().ok().map(|id| ("thumb", id)),
-        (Some("asset"), Some(id_str)) => id_str.parse::<i64>().ok().map(|id| ("asset", id)),
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("thumb"), Some(id_str), _) => id_str.parse::<i64>().ok().map(|id| ("thumb", id, None)),
+        (Some("asset"), Some(id_str), _) => id_str.parse::<i64>().ok().map(|id| ("asset", id, None)),
+        (Some("psd-composite"), Some(id_str), _) => {
+            id_str.parse::<i64>().ok().map(|id| ("psd-composite", id, None))
+        }
+        (Some("psd-layer"), Some(id_str), Some(idx_str)) => {
+            match (id_str.parse::<i64>(), idx_str.parse::<usize>()) {
+                (Ok(id), Ok(idx)) => Some(("psd-layer", id, Some(idx))),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -2340,7 +2374,7 @@ pub fn run() {
                 .get("range")
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
-            let Some((kind, entry_id)) = parse_vault_uri(&uri) else {
+            let Some((kind, entry_id, layer_idx)) = parse_vault_uri(&uri) else {
                 responder.respond(build_empty_response(400));
                 return;
             };
@@ -2427,6 +2461,58 @@ pub fn run() {
                             .body(Vec::new())
                             .unwrap_or_else(|_| build_empty_response(204));
                         responder.respond(resp);
+                    }
+                    "psd-composite" => {
+                        let asset_info = with_pooled_reader(&pool_lock, &vdir, |db| {
+                            resolve_asset_file_for_db(db, entry_id).map_err(|e| e.to_string())
+                        })
+                        .ok()
+                        .flatten();
+                        let Some((path, _)) = asset_info else {
+                            responder.respond(build_empty_response(404));
+                            return;
+                        };
+                        match render_psd_composite_png_with_craft(&path, 2048) {
+                            Some(bytes) => {
+                                let len_str = bytes.len().to_string();
+                                let resp = cors_response_builder(200)
+                                    .header("Content-Type", "image/png")
+                                    .header("Content-Length", len_str)
+                                    .header("Cache-Control", "private, max-age=300")
+                                    .body(bytes)
+                                    .unwrap_or_else(|_| build_empty_response(500));
+                                responder.respond(resp);
+                            }
+                            None => responder.respond(build_empty_response(404)),
+                        }
+                    }
+                    "psd-layer" => {
+                        let Some(idx) = layer_idx else {
+                            responder.respond(build_empty_response(400));
+                            return;
+                        };
+                        let asset_info = with_pooled_reader(&pool_lock, &vdir, |db| {
+                            resolve_asset_file_for_db(db, entry_id).map_err(|e| e.to_string())
+                        })
+                        .ok()
+                        .flatten();
+                        let Some((path, _)) = asset_info else {
+                            responder.respond(build_empty_response(404));
+                            return;
+                        };
+                        match render_psd_layer_png_with_craft(&path, idx, 1600) {
+                            Some(bytes) => {
+                                let len_str = bytes.len().to_string();
+                                let resp = cors_response_builder(200)
+                                    .header("Content-Type", "image/png")
+                                    .header("Content-Length", len_str)
+                                    .header("Cache-Control", "private, max-age=300")
+                                    .body(bytes)
+                                    .unwrap_or_else(|_| build_empty_response(500));
+                                responder.respond(resp);
+                            }
+                            None => responder.respond(build_empty_response(204)),
+                        }
                     }
                     "asset" => {
                         let asset_info = with_pooled_reader(&pool_lock, &vdir, |db| {
@@ -2594,6 +2680,7 @@ pub fn run() {
             vvault_ai_secret_status,
             vvault_export_entries,
             vvault_check_update,
+            vvault_list_releases,
             vvault_download_install_update,
             vvault_open_canvas_window,
             vvault_canvas_set_opacity,

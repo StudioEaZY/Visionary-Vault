@@ -529,6 +529,8 @@ export interface VaultTransport {
   ops(): Promise<OpSpec[]>;
   resolveThumbUrl(entryId: number, cacheKey?: string): string;
   resolveAssetUrl(entryId: number): string;
+  resolvePsdCompositeUrl(entryId: number): string;
+  resolvePsdLayerUrl(entryId: number, layerIndex: number): string;
   pickDirectory(title?: string): Promise<string | null>;
   saveTextFile(
     defaultName: string,
@@ -561,6 +563,7 @@ export interface VaultTransport {
   privacyClearQueue(): Promise<{ removed: number }>;
   privacyDismissReminder(): Promise<PrivacyStatusDto>;
   checkUpdate(includePrerelease?: boolean): Promise<UpdateCheckResultDto>;
+  listReleases(includePrerelease?: boolean): Promise<ReleasesFeedDto>;
   downloadInstallUpdate(
     downloadUrl: string,
     expectedSha256?: string | null,
@@ -938,6 +941,31 @@ export interface UpdateCheckResultDto {
   update_url?: string;
   download_url?: string | null;
   sha256_url?: string | null;
+  offline_cached?: boolean;
+}
+
+export interface ReleaseNoteItemDto {
+  tag_name: string;
+  version: string;
+  name: string;
+  prerelease: boolean;
+  published_at: string;
+  html_url: string;
+  body: string;
+  download_url?: string | null;
+  sha256_url?: string | null;
+}
+
+export interface ReleasesFeedDto {
+  offline_cached: boolean;
+  synced_at?: string | null;
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  include_prerelease: boolean;
+  is_msix: boolean;
+  releases: ReleaseNoteItemDto[];
+  total_cached: number;
 }
 
 export interface CustomFieldFilterDto {

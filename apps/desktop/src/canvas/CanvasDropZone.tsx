@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { LayoutGrid, Plus } from 'lucide-react';
 import { vaultTransport } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
+import { useDndStore } from '../dnd/dragDrop';
 import type { CanvasBoardSummary } from './canvasTypes';
 
 export interface CanvasDropZoneProps {
@@ -15,6 +16,9 @@ export const CanvasDropZone: React.FC<CanvasDropZoneProps> = ({ visible, entryId
   const [hoverTarget, setHoverTarget] = useState<string | null>(null);
   const addToast = useVaultStore((s) => s.addToast);
   const refreshSidebarSlice = useVaultStore((s) => s.refreshSidebarSlice);
+  const activeDndTarget = useDndStore((s) =>
+    s.drag?.target?.kind === 'canvas-board' ? s.drag.target.id : null,
+  );
 
   useEffect(() => {
     if (!visible) return;
@@ -81,33 +85,41 @@ export const CanvasDropZone: React.FC<CanvasDropZoneProps> = ({ visible, entryId
       <span style={{ fontSize: 11.5, color: '#cbd5e1', marginRight: 4 }}>
         Drop to Canvas:
       </span>
-      {boards.slice(0, 4).map((b) => (
-        <div
-          key={b.id}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setHoverTarget(b.id);
-          }}
-          onDragLeave={() => setHoverTarget(null)}
-          onDrop={(e) => {
-            e.preventDefault();
-            void dropToBoard(b.id, b.name);
-          }}
-          onClick={() => void dropToBoard(b.id, b.name)}
-          style={{
-            padding: '5px 10px',
-            borderRadius: 7,
-            fontSize: 11.5,
-            cursor: 'pointer',
-            color: '#f1f5f9',
-            backgroundColor: hoverTarget === b.id ? 'rgba(71,158,245,0.36)' : 'rgba(255,255,255,0.08)',
-            border: hoverTarget === b.id ? '1px solid #60a5fa' : '1px solid rgba(255,255,255,0.12)',
-          }}
-        >
-          {b.name}
-        </div>
-      ))}
+      {boards.slice(0, 4).map((b) => {
+        const active = hoverTarget === b.id || activeDndTarget === b.id;
+        return (
+          <div
+            key={b.id}
+            data-vvault-drop="canvas-board"
+            data-vvault-drop-id={b.id}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setHoverTarget(b.id);
+            }}
+            onDragLeave={() => setHoverTarget(null)}
+            onDrop={(e) => {
+              e.preventDefault();
+              void dropToBoard(b.id, b.name);
+            }}
+            onClick={() => void dropToBoard(b.id, b.name)}
+            style={{
+              padding: '5px 10px',
+              borderRadius: 7,
+              fontSize: 11.5,
+              cursor: 'pointer',
+              color: '#f1f5f9',
+              backgroundColor: active ? 'rgba(71,158,245,0.42)' : 'rgba(255,255,255,0.08)',
+              border: active ? '1px solid #60a5fa' : '1px solid rgba(255,255,255,0.12)',
+              transition: 'background-color 120ms ease, border-color 120ms ease',
+            }}
+          >
+            {b.name}
+          </div>
+        );
+      })}
       <div
+        data-vvault-drop="canvas-board"
+        data-vvault-drop-id="__new__"
         onDragOver={(e) => {
           e.preventDefault();
           setHoverTarget('__new__');
@@ -127,8 +139,15 @@ export const CanvasDropZone: React.FC<CanvasDropZoneProps> = ({ visible, entryId
           fontSize: 11.5,
           cursor: 'pointer',
           color: '#7cc4fa',
-          backgroundColor: hoverTarget === '__new__' ? 'rgba(71,158,245,0.36)' : 'rgba(71,158,245,0.16)',
-          border: '1px solid rgba(96,165,250,0.45)',
+          backgroundColor:
+            hoverTarget === '__new__' || activeDndTarget === '__new__'
+              ? 'rgba(71,158,245,0.42)'
+              : 'rgba(71,158,245,0.16)',
+          border:
+            hoverTarget === '__new__' || activeDndTarget === '__new__'
+              ? '1px solid #60a5fa'
+              : '1px solid rgba(96,165,250,0.45)',
+          transition: 'background-color 120ms ease, border-color 120ms ease',
         }}
       >
         <Plus size={12} /> New Canvas

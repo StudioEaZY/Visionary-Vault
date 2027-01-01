@@ -375,6 +375,213 @@ pub(crate) fn decode_psd_with_craft(path: &Path, max_dim: u32) -> Option<Dynamic
     decoded.or_else(|| extract_windows_shell_thumbnail(path, max_dim))
 }
 
+fn color_mode_label(mode: craft_psd::ColorMode) -> &'static str {
+    match mode {
+        craft_psd::ColorMode::Bitmap => "Bitmap",
+        craft_psd::ColorMode::Grayscale => "Grayscale",
+        craft_psd::ColorMode::Indexed => "Indexed",
+        craft_psd::ColorMode::Rgb => "RGB",
+        craft_psd::ColorMode::Cmyk => "CMYK",
+        craft_psd::ColorMode::Multichannel => "Multichannel",
+        craft_psd::ColorMode::Duotone => "Duotone",
+        craft_psd::ColorMode::Lab => "Lab",
+        craft_psd::ColorMode::Unknown(_) => "Unknown",
+    }
+}
+
+fn scale_and_encode_png(img: DynamicImage, max_edge: u32) -> Option<Vec<u8>> {
+    let target = max_edge.clamp(128, 4096);
+    let scaled = if img.width().max(img.height()) > target {
+        img.resize(target, target, FilterType::Triangle)
+    } else {
+        img
+    };
+    let mut out = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut out);
+    scaled.write_to(&mut cursor, ImageFormat::Png).ok()?;
+    Some(out)
+}
+
+/// Inspects a PSD/PSB file via `craft-psd` and returns metadata and layer list without forcing
+/// pixel decode on every layer. Safe for very large and complex layered documents.
+pub fn inspect_psd_with_craft(path: &Path) -> Result<serde_json::Value, CoreError> {
+    let source = craft_psd::FileSource::open(path)
+        .map(craft_psd::Source::new)
+        .map_err(|e| CoreError::Io(std::io::Error::other(format!("psd open failed: {e}"))))?;
+
+    let mut fallback_dims: Option<(u32, u32)> = None;
+    let mut fallback_depth: Option<u16> = None;
+    let mut fallback_mode: Option<&'static str> = None;
+    let mut fallback_version: Option<&'static str> = None;
+    let mut fallback_dpi: Option<f64> = None;
+    let mut has_embedded_thumb = false;
+
+    if let Ok(head) = craft_psd::Head::from_source(&source) {
+        fallback_dims = Some((head.header.width, head.header.height));
+        fallback_depth = Some(head.header.depth);
+        fallback_mode = Some(color_mode_label(head.header.color_mode));
+        fallback_version = Some(match head.header.version {
+            craft_psd::Version::Psd => "PSD",
+            craft_psd::Version::Psb => "PSB",
+        });
+        if let Some(res) = head.resource(1005) {
+            if let Some(Ok(craft_psd::ResourceData::ResolutionInfo(ri))) = res.parsed() {
+                let h_res = ri.h_res();
+                if h_res.is_finite() && h_res > 0.0 {
+                    fallback_dpi = Some((h_res * 10.0).round() / 10.0);
+                }
+            }
+        }
+        has_embedded_thumb = head.resource(1036).is_some() || head.resource(1033).is_some();
+    }
+
+    let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        craft_psd::PsdFile::from_source(source).ok()
+    }))
+    .ok()
+    .flatten();
+
+    if let Some(psd) = parsed {
+        let dpi = psd
+            .resolution()
+            .map(|r| (r.h_res() * 10.0).round() / 10.0)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .or(fallback_dpi);
+        let version = match psd.header.version {
+            craft_psd::Version::Psd => "PSD",
+            craft_psd::Version::Psb => "PSB",
+        };
+        let layers: Vec<serde_json::Value> = psd
+            .layers()
+            .iter()
+            .enumerate()
+            .map(|(index, rec)| {
+                let w = rec.rect.width().max(0);
+                let h = rec.rect.height().max(0);
+                let has_color_or_alpha = rec
+                    .channels
+                    .iter()
+                    .any(|c| c.compression.is_some() && c.id >= -1);
+                let has_bitmap = !rec.rect.is_empty() && has_color_or_alpha;
+                serde_json::json!({
+                    "index": index,
+                    "name": rec.name(),
+                    "hidden": rec.flags.hidden(),
+                    "opacity": rec.opacity,
+                    "blend_mode": format!("{:?}", rec.blend_mode),
+                    "left": rec.rect.left,
+                    "top": rec.rect.top,
+                    "width": w,
+                    "height": h,
+                    "has_bitmap": has_bitmap,
+                    "clipped": rec.clipping != 0,
+                })
+            })
+            .collect();
+        return Ok(serde_json::json!({
+            "engine": "craft_psd",
+            "version": version,
+            "width": psd.header.width,
+            "height": psd.header.height,
+            "depth": psd.header.depth,
+            "color_mode": color_mode_label(psd.header.color_mode),
+            "channels": psd.header.channels,
+            "dpi": dpi,
+            "has_embedded_thumb": has_embedded_thumb || psd.resource(1036).is_some() || psd.resource(1033).is_some(),
+            "layer_count": layers.len(),
+            "layers": layers,
+        }));
+    }
+
+    let (w, h) = fallback_dims.unwrap_or((0, 0));
+    Ok(serde_json::json!({
+        "engine": "craft_psd",
+        "version": fallback_version.unwrap_or("PSD"),
+        "width": w,
+        "height": h,
+        "depth": fallback_depth.unwrap_or(8),
+        "color_mode": fallback_mode.unwrap_or("RGB"),
+        "channels": 0,
+        "dpi": fallback_dpi,
+        "has_embedded_thumb": has_embedded_thumb,
+        "layer_count": 0,
+        "layers": [],
+        "partial_metadata": true,
+    }))
+}
+
+/// Renders a PSD/PSB merged composite PNG via `craft-psd` (never suppresses heavy files; falls
+/// back gracefully to embedded thumbnail or Windows shell thumbnail when composite exceeds cap).
+pub fn render_psd_composite_png_with_craft(path: &Path, max_edge: u32) -> Option<Vec<u8>> {
+    let target = max_edge.clamp(256, 2560);
+    let source = craft_psd::FileSource::open(path).ok().map(craft_psd::Source::new)?;
+
+    let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let psd = craft_psd::PsdFile::from_source(source).ok()?;
+        let w = psd.header.width;
+        let h = psd.header.height;
+        if w == 0 || h == 0 || (w as u64 * h as u64) > 128_000_000 {
+            return None;
+        }
+        if let Ok(rgba) = psd.composite_rgba8() {
+            return RgbaImage::from_raw(rgba.width, rgba.height, rgba.data)
+                .map(DynamicImage::ImageRgba8);
+        }
+        if let Ok(flt) = psd.composite_f32() {
+            let mut out = Vec::with_capacity(flt.data.len() * 4);
+            for px in &flt.data {
+                for &c in px {
+                    out.push((c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                }
+            }
+            return RgbaImage::from_raw(flt.width, flt.height, out).map(DynamicImage::ImageRgba8);
+        }
+        None
+    }))
+    .ok()
+    .flatten();
+
+    let img = decoded
+        .or_else(|| {
+            let src = craft_psd::FileSource::open(path).ok().map(craft_psd::Source::new)?;
+            let head = craft_psd::Head::from_source(&src).ok()?;
+            let res = head.resource(1036).or_else(|| head.resource(1033))?;
+            if let Some(Ok(craft_psd::ResourceData::Thumbnail(thumb))) = res.parsed() {
+                return image::load_from_memory(thumb).ok();
+            }
+            None
+        })
+        .or_else(|| extract_windows_shell_thumbnail(path, target))?;
+
+    scale_and_encode_png(img, target)
+}
+
+/// Renders a single PSD/PSB layer bitmap PNG via `craft-psd`. Returns `None` if the layer has
+/// no pixel bitmap (e.g. group divider, adjustment, or empty layer) without failing the viewer.
+pub fn render_psd_layer_png_with_craft(
+    path: &Path,
+    layer_index: usize,
+    max_edge: u32,
+) -> Option<Vec<u8>> {
+    let target = max_edge.clamp(128, 2048);
+    let source = craft_psd::FileSource::open(path).ok().map(craft_psd::Source::new)?;
+    let img = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let psd = craft_psd::PsdFile::from_source(source).ok()?;
+        let layer = psd.layer(layer_index)?;
+        if layer.record.rect.is_empty() {
+            return None;
+        }
+        let rgba = layer.rgba8().ok()?;
+        if rgba.width == 0 || rgba.height == 0 || rgba.data.is_empty() {
+            return None;
+        }
+        RgbaImage::from_raw(rgba.width, rgba.height, rgba.data).map(DynamicImage::ImageRgba8)
+    }))
+    .ok()
+    .flatten()?;
+    scale_and_encode_png(img, target)
+}
+
 /// size-guarded, panic-safe `psd` crate decoding (avoiding known slice-OOB panics in psd 0.3.5).
 pub fn extract_psd_preview_png(path: &Path, dest_png: &Path, max_edge_px: u32) -> Result<bool, CoreError> {
     let target = max_edge_px.clamp(640, 2400);

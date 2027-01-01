@@ -12,7 +12,7 @@ export interface Rect {
   h: number;
 }
 
-/** PureRef-style shelf/masonry optimal packer keeping item aspect ratios intact. */
+/** Shelf/masonry optimal packer keeping item aspect ratios intact. */
 export function computeOptimalPack(items: CanvasItem[], gap = 16): CanvasItem[] {
   const visible = items.filter((it) => !it.hidden);
   if (visible.length === 0) return items;

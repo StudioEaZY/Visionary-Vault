@@ -55,12 +55,177 @@ fn is_newer_version(latest: &str, current: &str) -> bool {
         std::cmp::Ordering::Greater => true,
         std::cmp::Ordering::Less => false,
         std::cmp::Ordering::Equal => match (lpre, cpre) {
-            (false, true) => true,
+            // Dev nightly builds share the target release version (e.g. 0.5.5-dev vs 0.5.5),
+            // so do not nag nightly testers to "update" to the same stable version.
+            (false, true) => !cpre_s.starts_with("dev"),
             (true, false) => false,
             (true, true) => lpre_s > cpre_s,
             (false, false) => false,
         },
     }
+}
+
+fn releases_cache_path() -> PathBuf {
+    crate::app_paths::app_data_dir().join("releases_cache.json")
+}
+
+fn save_releases_cache(val: &Value) {
+    let path = releases_cache_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(raw) = serde_json::to_string_pretty(val) {
+        let _ = std::fs::write(path, raw);
+    }
+}
+
+fn load_releases_cache(current_version: &str, include_prerelease: bool) -> Option<Value> {
+    let raw = std::fs::read_to_string(releases_cache_path()).ok()?;
+    let val: Value = serde_json::from_str(&raw).ok()?;
+    let all_releases = val.get("releases").and_then(Value::as_array)?;
+    let filtered: Vec<Value> = all_releases
+        .iter()
+        .filter(|r| include_prerelease || !r.get("prerelease").and_then(Value::as_bool).unwrap_or(false))
+        .cloned()
+        .collect();
+    let best = pick_best_release(&filtered, include_prerelease);
+    let latest_version = best
+        .and_then(|r| r.get("tag_name").and_then(Value::as_str))
+        .map(|s| s.trim_start_matches(['v', 'V']).to_string())
+        .unwrap_or_else(|| current_version.to_string());
+    let update_available = is_newer_version(&latest_version, current_version);
+    Some(json!({
+        "offline_cached": true,
+        "synced_at": val.get("synced_at").cloned().unwrap_or(Value::Null),
+        "current_version": current_version,
+        "latest_version": latest_version,
+        "update_available": update_available,
+        "include_prerelease": include_prerelease,
+        "is_msix": is_msix_packaged(),
+        "releases": filtered,
+        "total_cached": all_releases.len(),
+    }))
+}
+
+/// Fetches the full GitHub releases feed (`per_page=50`), caches all non-draft releases locally
+/// for offline viewing, and falls back to the cached copy when offline or rate-limited.
+pub fn fetch_all_github_releases(
+    current_version: &str,
+    include_prerelease: bool,
+) -> Result<Value, CoreError> {
+    let msix = is_msix_packaged();
+    let url = format!("{GITHUB_RELEASES_URL}?per_page=50");
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent(format!("VisionaryVault/{current_version}"))
+        .build()
+        .map_err(|e| CoreError::Io(std::io::Error::other(e.to_string())))?;
+
+    let resp = match client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+    {
+        Ok(r) if r.status().is_success() => r,
+        Ok(r) => {
+            if let Some(cached) = load_releases_cache(current_version, include_prerelease) {
+                return Ok(cached);
+            }
+            return Err(CoreError::Io(std::io::Error::other(format!(
+                "GitHub Releases returned HTTP {}",
+                r.status()
+            ))));
+        }
+        Err(e) => {
+            if let Some(cached) = load_releases_cache(current_version, include_prerelease) {
+                return Ok(cached);
+            }
+            return Err(CoreError::Io(std::io::Error::other(format!(
+                "offline and no cached releases found: {e}"
+            ))));
+        }
+    };
+
+    let raw_releases: Vec<Value> = resp
+        .json()
+        .map_err(|e| CoreError::Validation(format!("invalid release feed JSON: {e}")))?;
+
+    let normalized: Vec<Value> = raw_releases
+        .into_iter()
+        .filter(|rel| !rel.get("draft").and_then(Value::as_bool).unwrap_or(false))
+        .map(|rel| {
+            let tag = rel.get("tag_name").and_then(Value::as_str).unwrap_or("").to_string();
+            let version = tag.trim_start_matches(['v', 'V']).to_string();
+            let name = rel
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(&tag)
+                .to_string();
+            let prerelease = rel.get("prerelease").and_then(Value::as_bool).unwrap_or(false);
+            let published_at = rel
+                .get("published_at")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let html_url = rel
+                .get("html_url")
+                .and_then(Value::as_str)
+                .unwrap_or("https://github.com/StudioEaZY/Visionary-Vault/releases")
+                .to_string();
+            let body = rel.get("body").and_then(Value::as_str).unwrap_or("").to_string();
+            let (download_url, sha256_url) = if !msix {
+                if let Some(assets) = rel.get("assets").and_then(Value::as_array) {
+                    pick_platform_installer_assets(assets, std::env::consts::OS, std::env::consts::ARCH)
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            };
+            json!({
+                "tag_name": tag,
+                "version": version,
+                "name": name,
+                "prerelease": prerelease,
+                "published_at": published_at,
+                "html_url": html_url,
+                "body": body,
+                "download_url": download_url,
+                "sha256_url": sha256_url,
+            })
+        })
+        .collect();
+
+    let synced_at = chrono::Utc::now().to_rfc3339();
+    save_releases_cache(&json!({
+        "synced_at": synced_at,
+        "releases": normalized,
+    }));
+
+    let filtered: Vec<Value> = normalized
+        .iter()
+        .filter(|r| include_prerelease || !r.get("prerelease").and_then(Value::as_bool).unwrap_or(false))
+        .cloned()
+        .collect();
+    let best = pick_best_release(&filtered, include_prerelease);
+    let latest_version = best
+        .and_then(|r| r.get("tag_name").and_then(Value::as_str))
+        .map(|s| s.trim_start_matches(['v', 'V']).to_string())
+        .unwrap_or_else(|| current_version.to_string());
+    let update_available = is_newer_version(&latest_version, current_version);
+
+    Ok(json!({
+        "offline_cached": false,
+        "synced_at": synced_at,
+        "current_version": current_version,
+        "latest_version": latest_version,
+        "update_available": update_available,
+        "include_prerelease": include_prerelease,
+        "is_msix": msix,
+        "releases": filtered,
+        "total_cached": normalized.len(),
+    }))
 }
 
 fn update_cache_path() -> Option<PathBuf> {
@@ -389,8 +554,10 @@ mod tests {
     #[test]
     fn semver_ordering_handles_prereleases() {
         assert!(is_newer_version("0.5.5", "0.5.0"));
-        assert!(is_newer_version("0.5.5", "0.5.5-dev"));
-        assert!(is_newer_version("0.5.0", "0.5.0-dev"));
+        assert!(!is_newer_version("0.5.5", "0.5.5-dev"));
+        assert!(is_newer_version("0.5.6", "0.5.5-dev"));
+        assert!(!is_newer_version("0.5.0", "0.5.0-dev"));
+        assert!(is_newer_version("0.5.5", "0.5.5-rc1"));
         assert!(!is_newer_version("0.5.0-dev", "0.5.0"));
         assert!(!is_newer_version("0.5.5", "0.5.5"));
     }

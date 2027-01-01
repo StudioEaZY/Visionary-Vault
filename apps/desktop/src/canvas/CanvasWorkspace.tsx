@@ -62,7 +62,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const [boards, setBoards] = useState<CanvasBoardSummary[]>([]);
   const [activeBoardId, setActiveBoardId] = useState<string | null>(initialBoardId ?? null);
   const [boardState, setBoardState] = useState<CanvasBoardState>(EMPTY_BOARD_STATE);
-  const [entryMeta, setEntryMeta] = useState<Record<number, { title: string; ext: string }>>({});
+  const [entryMeta, setEntryMeta] = useState<Record<number, { title: string; ext: string; w: number; h: number }>>({});
+  const entryMetaRef = useRef<Record<number, { title: string; ext: string; w: number; h: number }>>({});
+  entryMetaRef.current = entryMeta;
+  const [fullResIds, setFullResIds] = useState<Set<string>>(() => new Set());
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(mode === 'morphed');
   const [opacity, setOpacity] = useState(1);
@@ -101,27 +104,50 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     [],
   );
 
-  // Hydrate metadata (title/ext) for all canvas items
+  // Hydrate metadata (title/ext/natural dimensions) for all canvas items without dep churn
   const hydrateMeta = useCallback(async (ids: number[]) => {
-    const missing = ids.filter((id) => !entryMeta[id]);
+    const missing = Array.from(new Set(ids)).filter((id) => !entryMetaRef.current[id]);
     if (missing.length === 0) return;
     try {
       const cards = await vaultTransport.query<EntryCardDto[]>('entry.get_batch_cards', {
         entry_ids: missing,
       });
-      if (Array.isArray(cards)) {
+      if (Array.isArray(cards) && cards.length > 0) {
+        const sizeMap = new Map<number, { w: number; h: number }>();
         setEntryMeta((prev) => {
           const next = { ...prev };
           for (const c of cards) {
-            next[c.id] = { title: c.title, ext: c.ext };
+            next[c.id] = { title: c.title, ext: c.ext, w: c.w || 0, h: c.h || 0 };
+            if (c.w > 0 && c.h > 0) {
+              const scale = Math.min(1, 300 / Math.max(c.w, c.h));
+              sizeMap.set(c.id, {
+                w: Math.max(64, Math.round(c.w * scale)),
+                h: Math.max(64, Math.round(c.h * scale)),
+              });
+            }
           }
           return next;
         });
+        // Adjust newly spawned items still at default square/fallback size to their true aspect ratio
+        if (sizeMap.size > 0) {
+          setBoardState((prev) => {
+            let changed = false;
+            const nextItems = prev.items.map((it) => {
+              const nat = sizeMap.get(it.entryId);
+              if (!nat) return it;
+              const isDefaultBox = Math.abs(it.w - 260) < 2 && Math.abs(it.h - 200) < 2;
+              if (!isDefaultBox) return it;
+              changed = true;
+              return { ...it, w: nat.w, h: nat.h };
+            });
+            return changed ? { ...prev, items: nextItems } : prev;
+          });
+        }
       }
     } catch {
       // ignore
     }
-  }, [entryMeta]);
+  }, []);
 
   const loadBoardList = useCallback(async (): Promise<CanvasBoardSummary[]> => {
     try {
@@ -253,8 +279,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     };
   }, [activeBoardId, boardState]);
 
-  // Overlay-only CSS transparency hook
+  // Overlay-only CSS transparency hook (morphed mode hands off to transparent canvas-mini window)
   useEffect(() => {
+    if (mode === 'morphed' && overlayOnly) {
+      setOverlayOnly(false);
+      void canvasNative.openMiniWindow(activeBoardId);
+      addToast('Opened transparent Mini Canvas window for Overlay-Only mode.', 'info');
+      return;
+    }
     if (overlayOnly) {
       document.documentElement.dataset.canvasOverlay = '1';
       void canvasNative.setOverlayOnly(windowLabel, true);
@@ -265,7 +297,42 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     return () => {
       delete document.documentElement.dataset.canvasOverlay;
     };
-  }, [overlayOnly, windowLabel]);
+  }, [mode, overlayOnly, windowLabel, activeBoardId, addToast]);
+
+  // Native file drops on Mini Canvas (from OS Explorer or outbound drag from vVault Main)
+  useEffect(() => {
+    if (mode !== 'mini' || !isTauriRuntime()) return;
+    let unlisten: (() => void) | null = null;
+    void getCurrentWindow()
+      .onDragDropEvent((event) => {
+        if (event.payload.type !== 'drop' || !event.payload.paths?.length) return;
+        const paths = event.payload.paths;
+        const rect = canvasRef.current?.getBoundingClientRect();
+        const scale = window.devicePixelRatio || 1;
+        const vp = boardRef.current.viewport;
+        const wx = rect ? (event.payload.position.x / scale - rect.left - vp.x) / vp.zoom - 120 : undefined;
+        const wy = rect ? (event.payload.position.y / scale - rect.top - vp.y) / vp.zoom - 100 : undefined;
+        void useVaultStore
+          .getState()
+          .importExternalPaths(paths, { skipLooseNudge: true })
+          .then((res) => {
+            if (res?.entry_ids?.length) {
+              void addEntriesToBoard(
+                res.entry_ids,
+                wx !== undefined && wy !== undefined ? { x: wx, y: wy } : undefined,
+              );
+            }
+          })
+          .catch(() => {});
+      })
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, [mode, addEntriesToBoard]);
 
   // Listen for native Tauri events (add entries, load board, click-through recovery, pin cleared)
   useEffect(() => {
@@ -1093,13 +1160,15 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
           {/* Assets */}
           {visibleItems.map((item) => {
-            const meta = entryMeta[item.entryId] ?? { title: `Asset #${item.entryId}`, ext: 'png' };
+            const meta = entryMeta[item.entryId] ?? { title: `Asset #${item.entryId}`, ext: 'png', w: 0, h: 0 };
             return (
               <CanvasItemNode
                 key={item.id}
                 item={item}
                 ext={meta.ext}
                 title={meta.title}
+                zoom={boardState.viewport.zoom}
+                forceFullRes={fullResIds.has(item.id)}
                 selected={selectedIds.includes(item.id)}
                 markupActive={markupItemId === item.id}
                 markupTool={markupTool}
@@ -1274,6 +1343,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                 [ctxItem.grayscale ? 'Restore Color (G)' : 'Grayscale (G)', () => commitState((p) => ({ ...p, items: p.items.map((i) => (selectedIds.includes(i.id) ? { ...i, grayscale: !i.grayscale } : i)) }))],
                 ['Flip Horizontal (H)', () => commitState((p) => ({ ...p, items: p.items.map((i) => (selectedIds.includes(i.id) ? { ...i, flipX: !i.flipX } : i)) }))],
                 [ctxItem.locked ? 'Unlock (L)' : 'Lock (L)', () => commitState((p) => ({ ...p, items: p.items.map((i) => (selectedIds.includes(i.id) ? { ...i, locked: !i.locked } : i)) }))],
+                [fullResIds.has(ctxItem.id) ? 'Use Fast Thumbnail' : 'Load Full Res', () => {
+                  setFullResIds((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(ctxItem.id)) next.delete(ctxItem.id);
+                    else next.add(ctxItem.id);
+                    return next;
+                  });
+                }],
                 ['Bring to Front (])', () => {
                   const maxZ = Math.max(1, ...boardRef.current.items.map((i) => i.zIndex));
                   commitState((p) => ({ ...p, items: p.items.map((i) => (i.id === ctxItem.id ? { ...i, zIndex: maxZ + 1 } : i)) }));

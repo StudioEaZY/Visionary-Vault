@@ -79,6 +79,7 @@ import {
   type SnapshotDiffDto,
   type SnapshotImportResult,
   type GitSyncResult,
+  type ReleasesFeedDto,
   type UpdateCheckResultDto,
 } from '../transport';
 import { AiSettingsPanel } from './AiSettingsPanel';
@@ -113,7 +114,8 @@ type SettingsTab =
   | 'workspace'
   | 'privacy'
   | 'labs'
-  | 'about';
+  | 'about'
+  | 'releases';
 
 const NAV_ITEMS: Array<{ id: SettingsTab; labelKey: MessageKey; icon: React.ReactNode }> = [
   { id: 'general', labelKey: 'settings.nav.general', icon: <Settings size={14} /> },
@@ -335,6 +337,10 @@ export const SettingsSnapshotsModal: React.FC = () => {
   const [includePrerelease, setIncludePrerelease] = useState(__VVAULT_NIGHTLY__);
   const [updateResult, setUpdateResult] = useState<UpdateCheckResultDto | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
+  const [releasesFeed, setReleasesFeed] = useState<ReleasesFeedDto | null>(null);
+  const [releasesBusy, setReleasesBusy] = useState(false);
+  const [releasesError, setReleasesError] = useState<string | null>(null);
+  const [expandedReleaseTag, setExpandedReleaseTag] = useState<string | null>(null);
   const [labsRebuildBusy, setLabsRebuildBusy] = useState(false);
   const aboutAutoCheckedRef = useRef(false);
   const [massDeleteReviewEnabled, setMassDeleteReviewEnabled] = useState(true);
@@ -365,6 +371,39 @@ export const SettingsSnapshotsModal: React.FC = () => {
     setTab(settingsRequestedTab);
     setSettingsRequestedTab(null);
   }, [open, settingsRequestedTab, setSettingsRequestedTab]);
+
+  const syncReleases = (pre: boolean, notify = false) => {
+    setReleasesBusy(true);
+    setReleasesError(null);
+    void vaultTransport
+      .listReleases(pre)
+      .then((feed) => {
+        setReleasesFeed(feed);
+        if (feed.releases.length > 0) {
+          setExpandedReleaseTag((cur) => cur ?? feed.releases[0].tag_name);
+        }
+        if (notify) {
+          addToast(
+            feed.offline_cached
+              ? `Showing ${feed.releases.length} cached offline release(s)`
+              : `Synced ${feed.releases.length} release(s) for offline viewing`,
+            'info',
+          );
+        }
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        setReleasesError(msg);
+        if (notify) addToast(msg, 'error');
+      })
+      .finally(() => setReleasesBusy(false));
+  };
+
+  useEffect(() => {
+    if (!open || tab !== 'releases' || releasesBusy || releasesFeed) return;
+    syncReleases(includePrerelease, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tab]);
 
   useEffect(() => {
     if (!open || tab !== 'about' || aboutAutoCheckedRef.current || updateResult || updateBusy) {
@@ -848,6 +887,27 @@ export const SettingsSnapshotsModal: React.FC = () => {
               <span>{t(item.labelKey)}</span>
             </button>
           ))}
+          <div
+            style={{
+              marginTop: 'auto',
+              paddingTop: 8,
+              borderTopWidth: 1,
+              borderTopStyle: 'solid',
+              borderTopColor: praxisVars.borderSubtle,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setTab('releases');
+                setEditingTheme(null);
+              }}
+              {...stylex.props(styles.navBtn, tab === 'releases' && styles.navBtnActive)}
+            >
+              <Download size={14} />
+              <span>{t('settings.nav.releases')}</span>
+            </button>
+          </div>
         </nav>
 
         <div {...stylex.props(styles.content)}>
@@ -2564,7 +2624,7 @@ export const SettingsSnapshotsModal: React.FC = () => {
                 <div {...stylex.props(styles.rowItem)}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                     <PraxisText size="xs" weight="semibold">
-                      Reference Canvas Mode (PureRef-style)
+                      Reference Canvas Mode
                     </PraxisText>
                     <PraxisText size="xs" color="secondary">
                       Enables morphed full-app canvas mode, mini pop-out transparent window,
@@ -2632,6 +2692,11 @@ export const SettingsSnapshotsModal: React.FC = () => {
                         onChange={setIncludePrerelease}
                       />
                     )}
+                    <PraxisButton
+                      label="View Releases & Updates"
+                      variant="ghost"
+                      onClick={() => setTab('releases')}
+                    />
                     <PraxisButton
                       label={updateBusy ? 'Checking...' : 'Check for Updates'}
                       variant="primary"
@@ -2791,6 +2856,217 @@ export const SettingsSnapshotsModal: React.FC = () => {
                   app data (<code>%LOCALAPPDATA%\vVault</code>).
                 </PraxisText>
               </div>
+            </>
+          )}
+
+          {tab === 'releases' && (
+            <>
+              <div {...stylex.props(styles.card)}>
+                <div {...stylex.props(styles.rowItem)} style={{ flexWrap: 'wrap', gap: 8 }}>
+                  <div {...stylex.props(sharedStyles.rowCompact)}>
+                    <Download size={14} />
+                    <PraxisText size="sm" weight="semibold">
+                      Releases &amp; Offline Changelog
+                    </PraxisText>
+                    <PraxisBadge
+                      label={
+                        releasesFeed?.current_version ??
+                        (__VVAULT_NIGHTLY__ ? `${__APP_VERSION__}-dev` : __APP_VERSION__)
+                      }
+                      variant="neutral"
+                    />
+                    {releasesFeed && (
+                      <PraxisBadge
+                        label={releasesFeed.offline_cached ? 'Offline Cached' : 'Online Synced'}
+                        variant={releasesFeed.offline_cached ? 'warning' : 'success'}
+                      />
+                    )}
+                  </div>
+                  <div {...stylex.props(sharedStyles.rowCompact)}>
+                    {__VVAULT_NIGHTLY__ && (
+                      <PraxisSwitch
+                        label="Include Pre-Releases"
+                        checked={includePrerelease}
+                        onChange={(next) => {
+                          setIncludePrerelease(next);
+                          syncReleases(next, false);
+                        }}
+                      />
+                    )}
+                    <PraxisButton
+                      label={releasesBusy ? 'Syncing...' : 'Sync Releases'}
+                      variant="primary"
+                      icon={<RefreshCw size={12} />}
+                      isDisabled={releasesBusy}
+                      onClick={() => syncReleases(includePrerelease, true)}
+                    />
+                  </div>
+                </div>
+                <PraxisText size="xs" color="secondary">
+                  Syncs all published GitHub releases locally to <code>releases_cache.json</code> so
+                  you can browse the full changelog offline anytime.
+                  {releasesFeed?.synced_at
+                    ? ` Last synced: ${new Date(releasesFeed.synced_at).toLocaleString()}.`
+                    : ''}
+                </PraxisText>
+                {releasesFeed?.update_available && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(71,158,245,0.45)',
+                      backgroundColor: 'rgba(71,158,245,0.12)',
+                    }}
+                  >
+                    <PraxisText size="xs" weight="semibold">
+                      Newer release available: {releasesFeed.latest_version}
+                    </PraxisText>
+                    <PraxisButton
+                      label="Check / Install Update"
+                      variant="primary"
+                      onClick={() => {
+                        setTab('about');
+                        setUpdateBusy(true);
+                        void vaultTransport
+                          .checkUpdate(includePrerelease)
+                          .then((res) => setUpdateResult(res))
+                          .finally(() => setUpdateBusy(false));
+                      }}
+                    />
+                  </div>
+                )}
+                {releasesError && (
+                  <PraxisText size="xs" color="secondary">
+                    {releasesError}
+                  </PraxisText>
+                )}
+              </div>
+
+              {releasesBusy && !releasesFeed && (
+                <div {...stylex.props(styles.card)}>
+                  <PraxisText size="xs" color="secondary">
+                    Downloading release notes from GitHub...
+                  </PraxisText>
+                </div>
+              )}
+
+              {releasesFeed && releasesFeed.releases.length === 0 && (
+                <div {...stylex.props(styles.card)}>
+                  <PraxisText size="xs" color="secondary">
+                    No matching releases synced yet.
+                  </PraxisText>
+                </div>
+              )}
+
+              {releasesFeed?.releases.map((rel) => {
+                const isExpanded = expandedReleaseTag === rel.tag_name;
+                const isCurrent =
+                  rel.version === releasesFeed.current_version ||
+                  rel.tag_name === `v${releasesFeed.current_version}`;
+                const pubDate = rel.published_at
+                  ? new Date(rel.published_at).toLocaleDateString()
+                  : '';
+                return (
+                  <div
+                    key={rel.tag_name}
+                    {...stylex.props(styles.card)}
+                    style={{ gap: isExpanded ? 10 : 0 }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedReleaseTag((cur) =>
+                          cur === rel.tag_name ? null : rel.tag_name,
+                        )
+                      }
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        width: '100%',
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        cursor: 'pointer',
+                        color: praxisVars.textPrimary,
+                        textAlign: 'left',
+                      }}
+                    >
+                      <div {...stylex.props(sharedStyles.rowCompact)} style={{ flexWrap: 'wrap' }}>
+                        <PraxisText size="sm" weight="semibold">
+                          {rel.name || rel.tag_name}
+                        </PraxisText>
+                        <PraxisBadge label={rel.tag_name} variant="neutral" />
+                        {rel.prerelease && <PraxisBadge label="Pre-release" variant="warning" />}
+                        {isCurrent && <PraxisBadge label="Installed" variant="success" />}
+                      </div>
+                      <PraxisText size="xs" color="secondary">
+                        {pubDate} {isExpanded ? '▾' : '▸'}
+                      </PraxisText>
+                    </button>
+                    {isExpanded && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {rel.body ? (
+                          <div
+                            style={{
+                              maxHeight: 340,
+                              overflowY: 'auto',
+                              padding: '10px 12px',
+                              borderRadius: 8,
+                              border: `1px solid ${praxisVars.borderSubtle}`,
+                              backgroundColor: praxisVars.surfacePanel,
+                              fontSize: 12,
+                              lineHeight: 1.55,
+                              color: praxisVars.textSecondary,
+                            }}
+                            dangerouslySetInnerHTML={{
+                              __html: DOMPurify.sanitize(
+                                String(marked.parse(rel.body, { async: false })),
+                              ),
+                            }}
+                          />
+                        ) : (
+                          <PraxisText size="xs" color="secondary">
+                            No release notes attached.
+                          </PraxisText>
+                        )}
+                        <div {...stylex.props(sharedStyles.rowCompact)}>
+                          {rel.html_url && (
+                            <PraxisButton
+                              label={t('settings.about.viewGithub')}
+                              variant="ghost"
+                              onClick={() => {
+                                void vaultTransport
+                                  .openExternalUrl(rel.html_url)
+                                  .catch((err) => addToast(String(err), 'error'));
+                              }}
+                            />
+                          )}
+                          {rel.download_url && (
+                            <PraxisButton
+                              label="Install This Build"
+                              variant="secondary"
+                              onClick={() => {
+                                void vaultTransport
+                                  .downloadInstallUpdate(rel.download_url as string)
+                                  .then(() => addToast(`Launched installer for ${rel.tag_name}`, 'success'))
+                                  .catch((err) =>
+                                    addToast(err instanceof Error ? err.message : String(err), 'error'),
+                                  );
+                              }}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </>
           )}
         </div>

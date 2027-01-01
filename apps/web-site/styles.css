@@ -256,8 +256,38 @@ button, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transpar
   line-height: 1.62;
 }
 
-/* BEAT 1: FOUR VERBS */
+/* BEAT 1: AUDIENCE & FOUR VERBS */
 .band-everyday { background: var(--bg); border-top: 1px solid var(--line); }
+.audience-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: -18px 0 32px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--amber-bright);
+  text-transform: uppercase;
+}
+.eyebrow {
+  margin: 0 0 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--amber-bright);
+}
+.spec-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink);
+}
 .four-verbs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -489,19 +519,130 @@ button, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transpar
 }
 .salvage-line strong { color: var(--ink); }
 
-/* BEAT 6: FORMATS & OPEN OWNERSHIP */
-.band-formats { background: var(--bg); border-top: 1px solid var(--line); }
-.format-line {
-  display: flex; flex-wrap: wrap; gap: 12px 28px;
-  margin: 0 0 clamp(44px, 6vw, 72px);
-  padding: 26px 0;
+/* SPOTLIGHT: REFERENCE CANVAS & LIGHTBOX */
+.band-spotlight {
+  background: linear-gradient(180deg, #0b0e14 0%, #090b10 100%);
   border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+}
+.two-col-editorial {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(32px, 5vw, 72px);
+  padding-top: 32px;
+  border-top: 1px solid var(--line);
+}
+.ed-col h3 {
+  margin: 0 0 14px;
   font-family: var(--font-display);
-  font-size: clamp(1.02rem, 1.8vw, 1.38rem);
-  font-weight: 600;
+  font-size: clamp(1.45rem, 2.4vw, 2.1rem);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+.ed-col p {
+  margin: 0 0 14px;
+  font-size: 0.99rem;
+  color: var(--ink-soft);
+  line-height: 1.65;
+}
+.ed-col strong { color: var(--ink); }
+.clean-list {
+  margin: 18px 0 0;
+  padding: 16px 0 0 18px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.93rem;
   color: var(--ink-soft);
 }
+.clean-list li::marker { color: var(--amber); }
+
+/* SYSTEMS: BYOK, MCP, CUSTOM FIELDS */
+.band-systems {
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+.systems-grid {
+  padding-top: 32px;
+  border-top: 1px solid var(--line);
+}
+
+/* BEAT 6: INFINITE WORD PUZZLE OF FILE TYPES */
+.band-formats { background: var(--bg); border-top: 1px solid var(--line); overflow: hidden; }
+.format-puzzle {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
+}
+.puzzle-row { display: flex; overflow: hidden; width: 100%; }
+.puzzle-track {
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 2.2vw, 28px);
+  width: max-content;
+  will-change: transform;
+}
+.puzzle-left .puzzle-track { animation: vvault-marquee-left 42s linear infinite; }
+.puzzle-right .puzzle-track { animation: vvault-marquee-right 48s linear infinite; }
+.puzzle-slow .puzzle-track { animation-duration: 58s; }
+@media (hover: hover) and (pointer: fine) {
+  .puzzle-row:hover .puzzle-track { animation-play-state: paused; }
+}
+@keyframes vvault-marquee-left {
+  0% { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(-50%, 0, 0); }
+}
+@keyframes vvault-marquee-right {
+  0% { transform: translate3d(-50%, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+.fmt-token {
+  background: none;
+  border: 1px solid rgba(218, 224, 236, 0.14);
+  border-radius: 999px;
+  padding: 8px 18px;
+  font-family: var(--font-display);
+  font-size: clamp(0.96rem, 1.8vw, 1.38rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 160ms ease, border-color 160ms ease, background 160ms ease;
+}
+.fmt-token.fmt-accent {
+  color: var(--ink);
+  border-color: rgba(232, 136, 58, 0.42);
+}
+.fmt-token.fmt-soon {
+  color: var(--amber-bright);
+  border-style: dashed;
+  border-color: rgba(232, 136, 58, 0.65);
+}
+.fmt-token.is-selected {
+  background: var(--amber);
+  color: var(--amber-ink);
+  border-color: var(--amber);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fmt-token:hover { color: var(--ink); border-color: var(--amber-bright); }
+}
+.puzzle-note {
+  width: min(1180px, 100% - clamp(32px, 6vw, 96px));
+  min-height: 24px;
+  margin: 18px auto 0;
+  font-size: 0.92rem;
+  color: var(--amber-bright);
+  text-align: center;
+}
+.formats-points { margin-top: clamp(32px, 5vw, 56px); }
 .three-points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(24px, 4vw, 56px); }
 .point-col h3 { margin: 0 0 10px; font-size: 1.24rem; color: var(--ink); }
 .point-col p { margin: 0; font-size: 0.98rem; color: var(--ink-soft); }
@@ -653,7 +794,7 @@ button, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transpar
   .cover-window { width: 100%; max-height: none; }
   .cover-wordmark { font-size: clamp(2.4rem, 11.5vw, 3.6rem); }
   .cover-footer { margin-top: 0; z-index: 4; }
-  .four-verbs, .micro-notes, .three-points, .roadmap-list { grid-template-columns: 1fr; }
+  .four-verbs, .micro-notes, .three-points, .roadmap-list, .two-col-editorial { grid-template-columns: 1fr; }
   .color-controls { align-items: flex-start; }
   .hex-note { text-align: left; }
   .masonry-wall { columns: 2; column-gap: 12px; }
@@ -668,4 +809,6 @@ button, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transpar
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .cover-plane, .band-bg, .mood-swatch, .masonry-item img { transform: none !important; transition: none !important; }
+  .puzzle-track { animation: none !important; flex-wrap: wrap; width: 100%; justify-content: center; }
+  .format-puzzle { -webkit-mask-image: none; mask-image: none; }
 }

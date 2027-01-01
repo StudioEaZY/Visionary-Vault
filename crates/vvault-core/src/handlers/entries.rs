@@ -1307,6 +1307,11 @@ pub fn query_entry(db: Option<&VaultDb>, q: EntryQuery) -> Result<Value, CoreErr
                 "truncated": archive.len() > total_entries,
             }))
         }
+        EntryQuery::PsdInspect { entry_id } => {
+            let (path, _) = crate::resolve_asset_file_for_db(vault, entry_id)?
+                .ok_or_else(|| CoreError::NotFound(format!("PSD file missing for entry {entry_id}")))?;
+            crate::media::inspect_psd_with_craft(&path)
+        }
     }
 }
 

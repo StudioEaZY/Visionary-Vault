@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Visionary Vault | Your references, organized and effortless to find</title>
-  <meta name="description" content="Keep your files anywhere on your drive, search even on 4 GB of RAM, map relationships instead of nested tags, and browse thousands of references without lag. Free and open source by studioEaZY." />
+  <title>Visionary Vault | Built for creators, designers, programmers, and illustrators</title>
+  <meta name="description" content="An asset manager built for content creators, designers, programmers, and illustrators. Reference Canvas Mode, flat relationships, refined search on 4 GB RAM, BYOK, MCP support, custom fields, and seamless storage across drives, cloud, clipboard, and NAS. Free and open source by studioEaZY." />
   <link rel="icon" type="image/png" href="/assets/brand/vvault-favicon.png" />
   <meta property="og:title" content="Visionary Vault" />
-  <meta property="og:description" content="A fast, bloat-free visual organizer built alongside your file manager. Free forever, open source." />
+  <meta property="og:description" content="It is not just fast, it is blazingly so. Free forever, open source asset manager built alongside your file manager." />
   <meta property="og:image" content="/assets/app/waterfall-dark-1440.webp" />
   <meta name="theme-color" content="#0b0d11" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -26,6 +26,9 @@
     </a>
     <nav class="corner-actions" aria-label="Header actions">
       <a class="hdr-link" href="#features">Features</a>
+      <a class="hdr-link" href="#canvas">Canvas</a>
+      <a class="hdr-link" href="#mcp">BYOK &amp; MCP</a>
+      <a class="hdr-link" href="#formats">Formats</a>
       <a class="hdr-link" href="#roadmap">Roadmap</a>
       <a class="hdr-link" href="/privacy">Privacy</a>
       <a class="btn-amber" href="#download">Download Free</a>
@@ -46,7 +49,7 @@
 
         <div class="cover-plane plane-title" data-speed="0.28">
           <h1 class="cover-wordmark">VISIONARY VAULT</h1>
-          <p class="cover-sub">Your references, organized and effortless to find.</p>
+          <p class="cover-sub">An asset manager built for content creators, designers, programmers, and illustrators. It is not just fast, it is blazingly so.</p>
         </div>
 
         <div class="cover-plane plane-app" data-speed="-0.06">
@@ -66,34 +69,45 @@
           </a>
           <a class="btn-clear btn-lg" href="#download">All Platforms</a>
         </div>
-        <p class="cover-trust">Live on Microsoft Store. Free forever, open source. Windows, macOS, Linux &amp; Web.</p>
+        <p class="cover-trust">v0.5.5 live on Microsoft Store and GitHub. Free forever, open source. And we are only just getting started.</p>
       </div>
     </section>
 
-    <!-- BEAT 1: FOUR EVERYDAY VERBS (open editorial columns, zero box soup) -->
+    <!-- BEAT 1: WHO IT IS FOR & CORE PROMISE -->
     <section class="band band-everyday" id="features">
       <div class="wrap">
         <div class="editorial-intro">
-          <h2>Built to stay out of your way until you need it.</h2>
-          <p>Lightweight, fast, and customizable down to the dock layout and keybindings. Collect inspiration from anywhere, find anything in seconds, and keep full ownership of your files in open SQL and JSON databases.</p>
+          <h2>Easy to save media, always hard to find it. We make your experience seamless.</h2>
+          <p>Built alongside your file manager for content creators, designers, programmers, illustrators, and anyone drowning in scattered inspiration. Lightweight, blazingly fast, and fully customizable down to your dock layout, themes, and keybindings.</p>
+        </div>
+
+        <div class="audience-line" aria-label="Built for every creative discipline">
+          <span>Content Creators</span>
+          <span>Designers</span>
+          <span>Programmers</span>
+          <span>Illustrators</span>
+          <span>UI / UX Teams</span>
+          <span>3D Artists</span>
+          <span>Motion &amp; Video</span>
+          <span>Independent Studios</span>
         </div>
 
         <div class="four-verbs">
           <div class="verb-col">
-            <h3>Collect anything</h3>
-            <p>Paste literally anything from your clipboard with live preview: images, links, colors, text, code, or HTML. Keep your existing folders untouched or preview an Eagle library safely before moving.</p>
+            <h3>Save from anywhere</h3>
+            <p>Drop entire folders, paste literally anything from your clipboard with live preview (images, text, code, URLs, HTML), or import an Eagle library safely. Your existing folders stay untouched.</p>
           </div>
           <div class="verb-col">
-            <h3>Organize flat</h3>
-            <p>No tangled nested tag trees. Use flat tags, color-coded folders, custom fields, links per file, and flat relationships to build a vault shaped exactly like your work.</p>
+            <h3>Build your own system</h3>
+            <p>Combine flat tags, color-coded folders, per-file links, flat relationships, and custom fields to shape your own searchable database. No bloated nested tag trees to maintain.</p>
           </div>
           <div class="verb-col">
-            <h3>Search smarter</h3>
-            <p>Find files by keyword, painted text inside images, color palette, or visual similarity. Download optional search models and run smoothly even on 4 GB of RAM.</p>
+            <h3>Find in a blink</h3>
+            <p>Blazingly fast multi-signal search blending exact, fuzzy, semantic, color, reverse image, video keyframes, and zero-AI concept expansion. Runs smoothly even on 4 GB of RAM.</p>
           </div>
           <div class="verb-col">
-            <h3>Preview &amp; review</h3>
-            <p>Hover to play and seek videos or GIFs right in the gallery. Drop annotations, frame-by-frame video notes, or crops to review later or share with a teammate or AI agent.</p>
+            <h3>Preview, annotate &amp; pin</h3>
+            <p>Inspect PSD/PSB layers, fonts, ZIP trees, code, PDFs, 3D models, and videos right inside the Lightbox. Then pin references directly onto an always-on-top Reference Canvas.</p>
           </div>
         </div>
       </div>
@@ -105,7 +119,7 @@
         <div class="showcase-header">
           <div>
             <h2>See your work as it actually looks.</h2>
-            <p>Drag smoothly between pixel-aligned Dark and Light captures of both Waterfall and River layouts. Dock panels anywhere, switch themes, and bind every shortcut your way.</p>
+            <p>Drag smoothly between pixel-aligned Dark and Light captures of both Waterfall and River layouts. Dock panels anywhere, switch themes, and bind every shortcut separately for Vault &amp; App and Canvas Mode.</p>
           </div>
           <div class="mode-links" role="tablist" aria-label="Workspace layout">
             <button class="mode-tab is-active" type="button" role="tab" aria-selected="true" data-mode="waterfall-split">Waterfall Split</button>
@@ -139,35 +153,51 @@
         <div class="micro-notes">
           <span><strong>Every layout you want:</strong> Waterfall, River, Justified, Landscape, Grid, and List with Windows-style Sort and Group By.</span>
           <span><strong>Fully dockable UI:</strong> Tear panels out, rearrange your workspace, undo layout moves, and save custom themes.</span>
-          <span><strong>Custom keybindings:</strong> Rebind shortcuts in Settings and move across thousands of files without touching the mouse.</span>
+          <span><strong>Scoped keybindings:</strong> Rebind shortcuts independently for Vault &amp; App and Canvas Mode so every workflow feels native.</span>
         </div>
       </div>
     </section>
 
-    <!-- BEAT 3: REAL FEATURE PROOFS (alternating open editorial showcases) -->
+    <!-- BEAT 3: DEDICATED FEATURE PROOFS (Refined Search, Lightbox, Relationships, Batch) -->
     <section class="band band-proofs" id="proofs">
       <div class="wrap-wide">
-        <!-- Proof 1: Search -->
+        <!-- Proof 1: Refined Search Experience -->
         <article class="proof-row">
           <div class="proof-media">
             <img src="/assets/app/search-proof-2560.webp" alt="Searching angel across 1,532 assets surfaces a 204 MB 19304x13816 PSD instantly" width="1440" height="810" loading="lazy" />
           </div>
           <div class="proof-copy">
+            <p class="eyebrow">Refined Search Experience</p>
             <h3>Find the file you forgot the name of.</h3>
             <p>Search <strong>"angel"</strong> across 1,500+ assets and Visionary Vault pulls up a 204 MB, 19,304 x 13,816 Photoshop master straight from the lettering inside the artwork.</p>
-            <p>Combine keyword search, color matching, reverse image search, and saved Smart Filters that automatically gather every file matching your rules. Optional local AI search downloads stay light enough to run comfortably even on 4 GB of RAM.</p>
+            <p>Smart Auto search fuses exact keywords, typo-tolerant fuzzy matches, local semantic vectors, OCR text inside images and videos, color palettes, reverse image similarity, and a zero-AI conceptual fallback that marks broadened results as low confidence. Trashed and missing files clear out immediately so results stay razor-sharp even on 4 GB of RAM.</p>
+            <div class="spec-line">
+              <span>Exact + Fuzzy</span>
+              <span>Semantic Vectors</span>
+              <span>OCR &amp; Video Keyframes</span>
+              <span>Reverse Image</span>
+              <span>Zero-AI Concepts</span>
+            </div>
           </div>
         </article>
 
-        <!-- Proof 2: Flat Relationships -->
+        <!-- Proof 2: Flat Relationships & New Tag System -->
         <article class="proof-row proof-reverse">
           <div class="proof-media">
             <img src="/assets/app/relations-graph-2560.webp" alt="Visionary Vault Relations Graph showing 265 nodes and 75 connected asset links" width="1440" height="810" loading="lazy" />
           </div>
           <div class="proof-copy">
-            <h3>No nested tags. Real relationships.</h3>
-            <p>Nested tag hierarchies turn messy fast. Visionary Vault keeps tags flat and gives you actual relationships instead, right inside the Inspector and across an interactive visual graph.</p>
-            <p>Connect concepts, variations, source files, and inspirations directly. Add per-file links and your own custom fields to track clients, licenses, BPM, camera gear, or anything else your studio cares about.</p>
+            <p class="eyebrow">Relationships + Tagging</p>
+            <h3>Know what connects, why, and how.</h3>
+            <p>Nested tag hierarchies turn chaotic fast. Visionary Vault keeps tags flat and pairs them with a true typed relationship system across both the Inspector and an interactive visual graph.</p>
+            <p>Link concepts, variations, source files, UI patterns, and inspirations directly so every asset carries its full story. Tagging tells you what an asset is; relationships tell you why it matters and how it fits into your work.</p>
+            <div class="spec-line">
+              <span>Flat Tags</span>
+              <span>Typed Relations</span>
+              <span>Visual Graph</span>
+              <span>Implicit Link Porting</span>
+              <span>Zero Lock-in SQL</span>
+            </div>
           </div>
         </article>
 
@@ -177,15 +207,84 @@
             <img src="/assets/app/batch-folders-2560.webp" alt="Unified Create Folders modal building nested folder structures in one expression" width="1440" height="810" loading="lazy" />
           </div>
           <div class="proof-copy">
-            <h3>Batch everything in seconds.</h3>
-            <p>Spin up an entire project folder hierarchy in one line, assign folders or tags across dozens of selected assets at once, batch rename, sort, and jump straight to the original file on disk.</p>
-            <p>Bring your own local or cloud AI models when you want help naming, tagging, or describing batches, with zero lock-in and plain SQL and JSON files you can always take with you.</p>
+            <p class="eyebrow">Batch Workflows</p>
+            <h3>Organize thousands in seconds.</h3>
+            <p>Spin up an entire nested project hierarchy with one Emmet expression, batch rename assets, apply tags and folders across dozens of selections at once, and jump straight to the original file on disk.</p>
+            <p>Saved Smart Folders keep learning from your filters and automatically surface every matching asset with zero manual filing.</p>
           </div>
         </article>
       </div>
     </section>
 
-    <!-- BEAT 4: TWO DOORS, SAME ROOM (Nano Banana s2-folders backdrop) -->
+    <!-- BEAT 4: NEW REFERENCE CANVAS MODE & NEW LIGHTBOX EXPERIENCE -->
+    <section class="band band-spotlight" id="canvas">
+      <div class="wrap">
+        <div class="editorial-intro">
+          <p class="eyebrow">Now in Labs (v0.5.5)</p>
+          <h2>Two flagship ways to see every detail.</h2>
+          <p>Arrange references freely without duplicating files, and inspect massive creative assets offline with zero lag.</p>
+        </div>
+
+        <div class="two-col-editorial">
+          <article class="ed-col">
+            <h3>Reference Canvas Mode</h3>
+            <p>Your files already live in your vault. Morph the full app into an infinite freeform canvas, or pop out a separate frameless, transparent mini reference window beside Photoshop, Blender, Figma, or your code editor.</p>
+            <p>Linked directly to special Canvas folders so dragging assets onto a folder or the floating Gallery drop zone adds them instantly at natural aspect ratio with thumbnail-first zooming.</p>
+            <ul class="clean-list">
+              <li>Always on Top, or Always on Top of a specific window</li>
+              <li>Full window opacity and Overlay-Only floating references</li>
+              <li>Click-through mouse transparency with 4-way recovery (Taskbar, Tray, hotkey, main banner)</li>
+              <li>Collapsible left asset &amp; layer drawer in both Morphed and Mini modes</li>
+              <li>Grouping, sticky notes, z-index layers, optimal packing, snap guides, grayscale, flip, and lock</li>
+              <li>Shared SQLite annotations and on-hover timeline controls for videos and audio</li>
+            </ul>
+          </article>
+
+          <article class="ed-col" id="lightbox">
+            <h3>New Lightbox Experience</h3>
+            <p>A fast, unified offline viewer rebuilt for real production files. Open heavy PSDs, PSBs, videos, documents, code, fonts, archives, and 3D assets without switching apps or waiting for slow bloatware.</p>
+            <p>With the optional 1-to-1 <strong>craft-psd</strong> engine enabled in Labs, Lightbox renders PSD and PSB composites immediately without suppressing huge layered masters, displays file metadata badges, and lets you click any raster layer to solo preview it.</p>
+            <ul class="clean-list">
+              <li>Unified rendering across images, PSD/PSB, PDF, 3D (GLB/OBJ/FBX), SVG, Office docs, and code</li>
+              <li>Live FontFace drafting-grid specimens and collapsible O(1) ZIP archive trees</li>
+              <li>Region-select <strong>Find Similar</strong> right inside the viewer</li>
+              <li>Spatial markup, frame-accurate video timeline annotations, and cropping</li>
+              <li>Video Picture-in-Picture and jump-to-moment playback straight from search hits</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- BEAT 5: BYOK, MCP SUPPORT & BUILD YOUR OWN SYSTEM -->
+    <section class="band band-systems" id="mcp">
+      <div class="wrap">
+        <div class="editorial-intro">
+          <p class="eyebrow">Open Architecture</p>
+          <h2>Bring your own AI. Connect your agents. Build your own system.</h2>
+          <p>Turn the same blazingly fast vault into a private UX archive, a pattern library like Mobbin, a studio asset ledger, or an automated research hub driven by your own AI agent.</p>
+        </div>
+
+        <div class="three-points systems-grid">
+          <div class="point-col">
+            <h3>BYOK (Local or Cloud)</h3>
+            <p>Bring your own API keys for Gemini, OpenAI, Anthropic, DeepSeek, or OpenRouter, or stay completely offline with local vision and embedding models. Route chat, vision, and description tasks independently, track Asset Brain progress in real time, and never send a byte without your say-so.</p>
+          </div>
+
+          <div class="point-col">
+            <h3>Built-in MCP Support</h3>
+            <p>Plug your AI coding or research agent directly into Visionary Vault over MCP. Let your agent scour the web for screenshots and UI patterns, ingest them into your vault, tag what they show, link flat relationships for why and how they connect, and keep every source URL attached.</p>
+          </div>
+
+          <div class="point-col">
+            <h3>Custom Fields &amp; Your Own UX Archive</h3>
+            <p>Define custom fields once (text, dropdown, date, URL, number, boolean, rating) and control per-asset visibility with one click. Build your own private equivalent of Mobbin or a UX Archive right inside Visionary Vault: filter by screen flow, platform, client, license, BPM, or any field your craft requires.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BEAT 6: SEAMLESS STORAGE EVERYWHERE (Nano Banana s2-folders backdrop) -->
     <section class="band band-parallax band-folders" id="folders">
       <div class="band-bg" data-parallax="0.14">
         <picture>
@@ -197,28 +296,32 @@
 
       <div class="wrap folders-content">
         <div class="folders-copy">
-          <h2>Two doors. One room. Zero duplicate storage.</h2>
-          <p class="lead-p">Most asset apps force a bad choice: copy everything into their locked folder, or break links the second you reorganize on disk. Visionary Vault uses hardlinks like two doors opening into the exact same room.</p>
+          <h2>Wherever your files live, it just works.</h2>
+          <p class="lead-p">Same drive, a different drive, a NAS, a cloud-synced folder, or straight from your clipboard. Visionary Vault delivers one seamless experience and lets you pick your own rules.</p>
 
           <div class="analogy-rows">
             <div class="analogy-row">
-              <h3>Move it, rename it, keep working normally</h3>
-              <p>Keep your files anywhere on your drive. Because the second door points to the same physical file, it takes zero extra disk space and there are no duplicates to clean up. For cloud-synced folders, seamless fallbacks kick in quietly so you never notice.</p>
+              <h3>Two doors, one room, zero duplicate storage</h3>
+              <p>On the same drive, hardlinks act like two doors opening into the exact same physical file. Move it, rename it, or reorganize on disk and your vault keeps up with zero extra disk space wasted. Across different drives, cloud folders, or a NAS, smart fallbacks engage quietly so nothing breaks.</p>
+            </div>
+            <div class="analogy-row">
+              <h3>Pick your own rules per folder</h3>
+              <p>Choose Smart, Copy, or Track-in-place behavior, and configure custom ignore or allowlist rules per watched folder by glob, extension, or file size so temp files and build artifacts stay out of your way.</p>
             </div>
             <div class="analogy-row">
               <h3>Accidental deletes stop being scary</h3>
-              <p>Delete a file in File Explorer by mistake and your second door holds the fort. Next time you open Visionary Vault, decide whether to restore it or let it go for good.</p>
+              <p>Delete a file in File Explorer by mistake and your second door holds the fort. Next time you open Visionary Vault, decide whether to restore it cleanly or remove it for good.</p>
             </div>
             <div class="analogy-row">
               <h3>Contextual privacy you can inspect</h3>
-              <p>Zero silent tracking. If a feature ever benefits from optional anonymous feedback, Visionary Vault asks only at the moment you touch it and links straight to the exact open-source file on GitHub.</p>
+              <p>Zero silent tracking. All data stays in plain SQL and JSON files on your machine. If a feature ever offers optional anonymous feedback, Visionary Vault asks only when you touch it and links straight to the exact source file on GitHub.</p>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- BEAT 5: COLOR, SHAPE & MOOD (10 uncropped original artworks!) -->
+    <!-- BEAT 7: COLOR, SHAPE & MOOD (10 uncropped original artworks!) -->
     <section class="band band-color" id="colors" data-tint="amber">
       <div class="color-ambient" id="colorAmbient" aria-hidden="true"></div>
       <div class="wrap-wide color-inner">
@@ -288,80 +391,192 @@
       </div>
     </section>
 
-    <!-- BEAT 6: FORMATS & OPEN OWNERSHIP -->
+    <!-- BEAT 8: INFINITE WORD PUZZLE OF FILE TYPES -->
     <section class="band band-formats" id="formats">
       <div class="wrap">
         <div class="editorial-intro">
-          <h2>Works with the files you actually make.</h2>
-          <p>Broad format support today and growing with every release, stored cleanly in plain open formats with zero proprietary lock-in.</p>
+          <p class="eyebrow">Universal Format Support</p>
+          <h2>A massive library of formats today, and more arriving every release.</h2>
+          <p>Hover any row to pause the stream, or click a format to highlight it. From layered design masters and vector sources to 3D models, fonts, archives, video, audio, and code, everything lives together cleanly with zero proprietary lock-in.</p>
+        </div>
+      </div>
+
+      <div class="format-puzzle" id="formatPuzzle" aria-label="Supported and upcoming file formats">
+        <div class="puzzle-row puzzle-left">
+          <div class="puzzle-track">
+            <button type="button" class="fmt-token fmt-accent">PSD</button>
+            <button type="button" class="fmt-token">PSB</button>
+            <button type="button" class="fmt-token fmt-accent">AFPHOTO</button>
+            <button type="button" class="fmt-token">AFDESIGN</button>
+            <button type="button" class="fmt-token">AFPUB</button>
+            <button type="button" class="fmt-token">AF</button>
+            <button type="button" class="fmt-token fmt-accent">FIG</button>
+            <button type="button" class="fmt-token">SKETCH</button>
+            <button type="button" class="fmt-token">KRA</button>
+            <button type="button" class="fmt-token">ORA</button>
+            <button type="button" class="fmt-token fmt-accent">PROCREATE</button>
+            <button type="button" class="fmt-token">AI</button>
+            <button type="button" class="fmt-token">PDF</button>
+            <button type="button" class="fmt-token">SVG</button>
+            <button type="button" class="fmt-token fmt-accent">PSD</button>
+            <button type="button" class="fmt-token">PSB</button>
+            <button type="button" class="fmt-token fmt-accent">AFPHOTO</button>
+            <button type="button" class="fmt-token">AFDESIGN</button>
+            <button type="button" class="fmt-token">AFPUB</button>
+            <button type="button" class="fmt-token">AF</button>
+            <button type="button" class="fmt-token fmt-accent">FIG</button>
+            <button type="button" class="fmt-token">SKETCH</button>
+            <button type="button" class="fmt-token">KRA</button>
+            <button type="button" class="fmt-token">ORA</button>
+            <button type="button" class="fmt-token fmt-accent">PROCREATE</button>
+            <button type="button" class="fmt-token">AI</button>
+            <button type="button" class="fmt-token">PDF</button>
+            <button type="button" class="fmt-token">SVG</button>
+          </div>
         </div>
 
-        <p class="format-line">
-          <span>Photoshop (PSD / PSB)</span>
-          <span>Affinity Photo &amp; Design</span>
-          <span>Illustrator &amp; PDF</span>
-          <span>SVG &amp; Vector</span>
-          <span>PNG, JPG, WebP, GIF, TIFF</span>
-          <span>MP4 &amp; Video</span>
-          <span>Fonts (TTF / OTF)</span>
-          <span>Markdown, Code &amp; Text</span>
-          <span>HTML &amp; Web Bookmarks</span>
-          <span>Eagle Libraries</span>
-        </p>
+        <div class="puzzle-row puzzle-right">
+          <div class="puzzle-track">
+            <button type="button" class="fmt-token">PNG</button>
+            <button type="button" class="fmt-token">APNG</button>
+            <button type="button" class="fmt-token">JPG</button>
+            <button type="button" class="fmt-token fmt-accent">WEBP</button>
+            <button type="button" class="fmt-token">GIF</button>
+            <button type="button" class="fmt-token">TIFF</button>
+            <button type="button" class="fmt-token">BMP</button>
+            <button type="button" class="fmt-token">ICO</button>
+            <button type="button" class="fmt-token fmt-accent">MP4</button>
+            <button type="button" class="fmt-token">WEBM</button>
+            <button type="button" class="fmt-token">MOV</button>
+            <button type="button" class="fmt-token">MKV</button>
+            <button type="button" class="fmt-token">MP3</button>
+            <button type="button" class="fmt-token">WAV</button>
+            <button type="button" class="fmt-token fmt-accent">FLAC</button>
+            <button type="button" class="fmt-token">OGG</button>
+            <button type="button" class="fmt-token">PNG</button>
+            <button type="button" class="fmt-token">APNG</button>
+            <button type="button" class="fmt-token">JPG</button>
+            <button type="button" class="fmt-token fmt-accent">WEBP</button>
+            <button type="button" class="fmt-token">GIF</button>
+            <button type="button" class="fmt-token">TIFF</button>
+            <button type="button" class="fmt-token">BMP</button>
+            <button type="button" class="fmt-token">ICO</button>
+            <button type="button" class="fmt-token fmt-accent">MP4</button>
+            <button type="button" class="fmt-token">WEBM</button>
+            <button type="button" class="fmt-token">MOV</button>
+            <button type="button" class="fmt-token">MKV</button>
+            <button type="button" class="fmt-token">MP3</button>
+            <button type="button" class="fmt-token">WAV</button>
+            <button type="button" class="fmt-token fmt-accent">FLAC</button>
+            <button type="button" class="fmt-token">OGG</button>
+          </div>
+        </div>
 
-        <div class="three-points">
+        <div class="puzzle-row puzzle-left puzzle-slow">
+          <div class="puzzle-track">
+            <button type="button" class="fmt-token fmt-accent">TTF</button>
+            <button type="button" class="fmt-token">OTF</button>
+            <button type="button" class="fmt-token">WOFF2</button>
+            <button type="button" class="fmt-token fmt-accent">ZIP</button>
+            <button type="button" class="fmt-token">GLB</button>
+            <button type="button" class="fmt-token">GLTF</button>
+            <button type="button" class="fmt-token">OBJ</button>
+            <button type="button" class="fmt-token fmt-accent">FBX</button>
+            <button type="button" class="fmt-token">MD</button>
+            <button type="button" class="fmt-token">JSON</button>
+            <button type="button" class="fmt-token">TS</button>
+            <button type="button" class="fmt-token">RS</button>
+            <button type="button" class="fmt-token">PY</button>
+            <button type="button" class="fmt-token">HTML</button>
+            <button type="button" class="fmt-token">CSS</button>
+            <button type="button" class="fmt-token">DOCX</button>
+            <button type="button" class="fmt-token">RTF</button>
+            <button type="button" class="fmt-token">ODT</button>
+            <button type="button" class="fmt-token">URL</button>
+            <button type="button" class="fmt-token fmt-accent">EAGLE</button>
+            <button type="button" class="fmt-token fmt-soon">+ MORE COMING</button>
+            <button type="button" class="fmt-token fmt-accent">TTF</button>
+            <button type="button" class="fmt-token">OTF</button>
+            <button type="button" class="fmt-token">WOFF2</button>
+            <button type="button" class="fmt-token fmt-accent">ZIP</button>
+            <button type="button" class="fmt-token">GLB</button>
+            <button type="button" class="fmt-token">GLTF</button>
+            <button type="button" class="fmt-token">OBJ</button>
+            <button type="button" class="fmt-token fmt-accent">FBX</button>
+            <button type="button" class="fmt-token">MD</button>
+            <button type="button" class="fmt-token">JSON</button>
+            <button type="button" class="fmt-token">TS</button>
+            <button type="button" class="fmt-token">RS</button>
+            <button type="button" class="fmt-token">PY</button>
+            <button type="button" class="fmt-token">HTML</button>
+            <button type="button" class="fmt-token">CSS</button>
+            <button type="button" class="fmt-token">DOCX</button>
+            <button type="button" class="fmt-token">RTF</button>
+            <button type="button" class="fmt-token">ODT</button>
+            <button type="button" class="fmt-token">URL</button>
+            <button type="button" class="fmt-token fmt-accent">EAGLE</button>
+            <button type="button" class="fmt-token fmt-soon">+ MORE COMING</button>
+          </div>
+        </div>
+      </div>
+
+      <p class="puzzle-note" id="puzzleNote" aria-live="polite"></p>
+
+      <div class="wrap">
+        <div class="three-points formats-points">
           <div class="point-col">
             <h3>Zero lock-in</h3>
-            <p>Your library lives in open SQL and JSON files alongside your real media folders. Leave anytime and every tag, note, and custom field stays readable.</p>
+            <p>Your library lives in open SQL and JSON files alongside your real media folders. Leave anytime and every tag, note, relationship, and custom field stays readable.</p>
           </div>
           <div class="point-col">
-            <h3>Annotation &amp; cropping</h3>
-            <p>Pin notes directly on images, mark frame-accurate video timelines, and crop references for quick reviews or sharing context back to an assistant.</p>
+            <h3>Offline Releases &amp; Changelogs</h3>
+            <p>Every GitHub release syncs directly inside Settings so you can inspect full Markdown release notes anytime, even completely offline.</p>
           </div>
           <div class="point-col">
-            <h3>Local or cloud AI</h3>
-            <p>Use on-device models for full offline privacy, or connect your own cloud provider whenever you want extra speed and depth.</p>
+            <h3>Blazingly fast at scale</h3>
+            <p>Built on Rust, SQLite, virtualized galleries, cached thumbnails, and O(1) header previews so massive files open instantly without bogging down your machine.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- BEAT 7: ON THE ROADMAP (no fake timelines, calm and ambitious) -->
+    <!-- BEAT 9: ON THE ROADMAP -->
     <section class="band band-roadmap" id="roadmap">
       <div class="wrap">
         <div class="editorial-intro">
           <h2>On the roadmap.</h2>
-          <p>What we are building next, shipped as each piece earns its place. No hype, no arbitrary deadlines.</p>
+          <p>We are only just getting started. Here is what comes next, shipped as each piece earns its place.</p>
         </div>
 
         <div class="roadmap-hero-row">
-          <h3>Your files already exist. Why not arrange them on an infinite canvas?</h3>
-          <p>Pin any reference straight from your vault onto a freeform, always-on-top reference board with zero duplicate files and zero separate app to juggle. Keep moodboards alive right beside Photoshop, Blender, Figma, or your editor.</p>
+          <p class="eyebrow">Coming Soon</p>
+          <h3>The Browser Extension.</h3>
+          <p>Save full-resolution images, color palettes, page screenshots, and visual bookmarks from anywhere on the web straight into your vault in one click. Pair it with flat tags, custom fields, and MCP agents so saving and finding are finally effortless.</p>
         </div>
 
         <div class="roadmap-list">
           <div class="roadmap-item">
-            <h4>Browser extension</h4>
-            <p>Save full-resolution images, color palettes, and visual bookmarks from anywhere on the web in one click.</p>
+            <h4>Reference Canvas expansion</h4>
+            <p>Building on our v0.5.5 Labs launch with deeper group workflows, richer ink tools, and even tighter desktop integration.</p>
           </div>
           <div class="roadmap-item">
             <h4>Password &amp; passkey locking</h4>
             <p>Lock sensitive client folders or entire vaults behind a password, with passkey support on the table.</p>
           </div>
           <div class="roadmap-item">
-            <h4>More creative disciplines</h4>
-            <p>Deeper tailored tools for 3D artists, DJs and audio producers, and UI/UX teams managing shared inspiration.</p>
+            <h4>More formats &amp; creative disciplines</h4>
+            <p>Expanding native previews and tailored systems for 3D artists, DJs and audio producers, UI/UX teams, and engineers.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- BEAT 8: CLEAN HAIRLINE COMPARISON -->
+    <!-- BEAT 10: CLEAN HAIRLINE COMPARISON -->
     <section class="band band-compare" id="compare">
       <div class="wrap">
         <div class="editorial-intro">
           <h2>How it compares.</h2>
-          <p>Built for creatives who want fast, calm visual tools without subscriptions or locked libraries.</p>
+          <p>Built for creatives who want blazingly fast, calm visual tools without subscriptions or locked libraries.</p>
         </div>
 
         <div class="compare-scroll">
@@ -386,7 +601,7 @@
                 <td>Free, open source</td>
               </tr>
               <tr>
-                <td>Files stay anywhere on disk</td>
+                <td>Files stay anywhere (Drive, Cloud, NAS)</td>
                 <td class="col-main">Yes (zero duplicates)</td>
                 <td>No, copies into library</td>
                 <td>Yes</td>
@@ -410,7 +625,23 @@
                 <td>No</td>
               </tr>
               <tr>
-                <td>Custom fields &amp; keybindings</td>
+                <td>Reference Canvas Mode (Always on Top)</td>
+                <td class="col-main">Yes (Labs in v0.5.5)</td>
+                <td>No</td>
+                <td>No</td>
+                <td>No</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>BYOK AI &amp; built-in MCP server</td>
+                <td class="col-main">Yes</td>
+                <td>Plugin</td>
+                <td>No</td>
+                <td>Cloud only</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Custom fields &amp; scoped keybindings</td>
                 <td class="col-main">Yes</td>
                 <td>Limited</td>
                 <td>Fields only</td>
@@ -431,7 +662,7 @@
       </div>
     </section>
 
-    <!-- BEAT 9: CLOSING FINALE (Nano Banana twilight horizon s3-finale) -->
+    <!-- BEAT 11: CLOSING FINALE (Nano Banana twilight horizon s3-finale) -->
     <section class="band band-parallax band-finale" id="download">
       <div class="band-bg" data-parallax="0.12">
         <picture>
@@ -444,23 +675,26 @@
       <div class="wrap finale-content">
         <img class="finale-logo" src="/assets/brand/vvault-logo.webp" alt="Visionary Vault logo" width="84" height="84" loading="lazy" />
         <h2>Start organizing your next project.</h2>
-        <p>Free forever, bloat-free, open source, built by an independent creative studio. Pick your platform below.</p>
+        <p>Free forever, bloat-free, open source, and blazingly fast. Built by an independent creative studio. Pick your platform below.</p>
 
         <div class="finale-ctas">
           <a class="btn-amber btn-lg" href="https://apps.microsoft.com/detail/9NNQD7L8316D" target="_blank" rel="noreferrer" id="finalePrimaryBtn">
             <span id="finalePrimaryLabel">Get on Microsoft Store</span>
           </a>
-          <a class="btn-clear btn-lg" href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_x64-setup.exe" target="_blank" rel="noreferrer" id="finaleSecondaryBtn">Direct Installer (.exe)</a>
+          <a class="btn-clear btn-lg" href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_x64-setup.exe" target="_blank" rel="noreferrer" id="finaleSecondaryBtn">Direct Installer (.exe)</a>
         </div>
 
         <div class="dl-links">
-          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_x64-setup.exe" target="_blank" rel="noreferrer">Windows x64 (.exe)</a>
-          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_x64_en-US.msi" target="_blank" rel="noreferrer">Windows x64 (.msi)</a>
-          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_arm64-setup.exe" target="_blank" rel="noreferrer">Windows ARM64</a>
-          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_universal.dmg" target="_blank" rel="noreferrer">macOS Universal (.dmg)</a>
-          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_amd64.AppImage" target="_blank" rel="noreferrer">Linux AppImage</a>
-          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_amd64.deb" target="_blank" rel="noreferrer">Linux (.deb)</a>
-          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/vvault-web-dist.zip" target="_blank" rel="noreferrer">Web UI (.zip)</a>
+          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_x64-setup.exe" target="_blank" rel="noreferrer">Windows x64 (.exe)</a>
+          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_x64_en-US.msi" target="_blank" rel="noreferrer">Windows x64 (.msi)</a>
+          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/VisionaryVault_0.5.5.0_x64.msix" target="_blank" rel="noreferrer">Windows x64 (.msix)</a>
+          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_arm64-setup.exe" target="_blank" rel="noreferrer">Windows ARM64 (.exe)</a>
+          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/VisionaryVault_0.5.5.0_arm64.msix" target="_blank" rel="noreferrer">Windows ARM64 (.msix)</a>
+          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_universal.dmg" target="_blank" rel="noreferrer">macOS Universal (.dmg)</a>
+          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_amd64.AppImage" target="_blank" rel="noreferrer">Linux AppImage</a>
+          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_amd64.deb" target="_blank" rel="noreferrer">Linux (.deb)</a>
+          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/vvault-web-dist.zip" target="_blank" rel="noreferrer">Web UI (.zip)</a>
+          <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/vvault-cli-v0.5.5-windows-x64.zip" target="_blank" rel="noreferrer">CLI (.zip)</a>
         </div>
       </div>
     </section>
@@ -473,25 +707,27 @@
           <img src="/assets/brand/vvault-logo.webp" alt="Visionary Vault" width="26" height="26" />
           <span>Visionary Vault</span>
         </a>
-        <p>A fast, calm visual organizer built alongside your file manager. Free forever and open source.</p>
+        <p>A blazingly fast, calm visual organizer built alongside your file manager. Free forever and open source.</p>
       </div>
 
       <div class="footer-col">
         <h4>Product</h4>
-        <a href="#features">What you do every day</a>
+        <a href="#features">Overview</a>
         <a href="#workspace">Dark &amp; Light workspace</a>
-        <a href="#proofs">Search, graph &amp; batch</a>
-        <a href="#folders">Two doors, one room</a>
-        <a href="#colors">Color &amp; mood</a>
+        <a href="#proofs">Search &amp; Relationships</a>
+        <a href="#canvas">Canvas &amp; Lightbox</a>
+        <a href="#mcp">BYOK, MCP &amp; Custom Fields</a>
+        <a href="#formats">Supported Formats</a>
         <a href="#roadmap">Roadmap</a>
       </div>
 
       <div class="footer-col">
         <h4>Downloads</h4>
         <a href="https://apps.microsoft.com/detail/9NNQD7L8316D" target="_blank" rel="noreferrer">Microsoft Store</a>
-        <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/tag/v0.1.0" target="_blank" rel="noreferrer">All GitHub Releases</a>
-        <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_universal.dmg" target="_blank" rel="noreferrer">macOS Universal</a>
-        <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_amd64.AppImage" target="_blank" rel="noreferrer">Linux AppImage</a>
+        <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/tag/v0.5.5" target="_blank" rel="noreferrer">v0.5.5 Release Notes</a>
+        <a href="https://github.com/StudioEaZY/Visionary-Vault/releases" target="_blank" rel="noreferrer">All GitHub Releases</a>
+        <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_universal.dmg" target="_blank" rel="noreferrer">macOS Universal</a>
+        <a href="https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_amd64.AppImage" target="_blank" rel="noreferrer">Linux AppImage</a>
       </div>
 
       <div class="footer-col">

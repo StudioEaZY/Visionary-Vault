@@ -32,6 +32,7 @@ import { formatBytes, sharedStyles } from '../../styles/shared';
 import { usePaletteSwatchMenu } from '../../hooks/usePaletteSwatchMenu';
 import { useManagedMediaRef } from '../../media/playbackCoordinator';
 import { useVaultStore } from '../../store/vaultStore';
+import { useAppPreferences } from '../../store/preferencesStore';
 import { OdtViewer, RtfViewer } from './RichTextViewer';
 
 const styles = stylex.create({
@@ -853,7 +854,267 @@ const UrlViewer: React.FC<{ detail: EntryDetailDto; assetUrl: string | null }> =
 const PSD_AUTO_DECODE_MAX_BYTES = 25 * 1024 * 1024;
 const PSD_AUTO_DECODE_MAX_DIM = 4096;
 
+interface CraftPsdLayerDto {
+  index: number;
+  name: string;
+  hidden: boolean;
+  opacity: number;
+  blend_mode: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  has_bitmap: boolean;
+  clipped: boolean;
+}
+
+interface CraftPsdInspectDto {
+  engine: string;
+  version: string;
+  width: number;
+  height: number;
+  depth: number;
+  color_mode: string;
+  channels: number;
+  dpi?: number | null;
+  has_embedded_thumb?: boolean;
+  layer_count: number;
+  layers: CraftPsdLayerDto[];
+  partial_metadata?: boolean;
+}
+
+const CraftPsdViewer: React.FC<{
+  entryId: number;
+  filename: string;
+  sizeBytes?: number;
+  width?: number;
+  height?: number;
+}> = ({ entryId, filename, sizeBytes = 0, width = 0, height = 0 }) => {
+  const [meta, setMeta] = useState<CraftPsdInspectDto | null>(null);
+  const [showLayers, setShowLayers] = useState(false);
+  const [soloLayerIdx, setSoloLayerIdx] = useState<number | null>(null);
+  const [layerNotice, setLayerNotice] = useState<string | null>(null);
+  const [imgSrc, setImgSrc] = useState<string>(() => vaultTransport.resolvePsdCompositeUrl(entryId));
+  const [fallbackUsed, setFallbackUsed] = useState(false);
+
+  useEffect(() => {
+    setSoloLayerIdx(null);
+    setShowLayers(false);
+    setLayerNotice(null);
+    setFallbackUsed(false);
+    setMeta(null);
+    setImgSrc(vaultTransport.resolvePsdCompositeUrl(entryId));
+    let alive = true;
+    void vaultTransport
+      .query<CraftPsdInspectDto>('entry.psd_inspect', { entry_id: entryId })
+      .then((res) => {
+        if (alive && res) setMeta(res);
+      })
+      .catch(() => {
+        if (alive) setLayerNotice('Header/layer metadata unavailable; showing preview.');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [entryId]);
+
+  const handleSelectLayer = (layer: CraftPsdLayerDto) => {
+    if (soloLayerIdx === layer.index) {
+      setSoloLayerIdx(null);
+      setLayerNotice(null);
+      setImgSrc(vaultTransport.resolvePsdCompositeUrl(entryId));
+      return;
+    }
+    if (!layer.has_bitmap) {
+      setSoloLayerIdx(null);
+      setLayerNotice(`Layer "${layer.name}" has no pixel bitmap (keeping composite preview).`);
+      setImgSrc(vaultTransport.resolvePsdCompositeUrl(entryId));
+      return;
+    }
+    setSoloLayerIdx(layer.index);
+    setLayerNotice(null);
+    setImgSrc(vaultTransport.resolvePsdLayerUrl(entryId, layer.index));
+  };
+
+  const docW = meta?.width || width;
+  const docH = meta?.height || height;
+
+  return (
+    <div {...stylex.props(styles.psdLayout)}>
+      <img
+        src={imgSrc}
+        alt={filename}
+        {...stylex.props(styles.media)}
+        onError={() => {
+          if (soloLayerIdx !== null) {
+            setLayerNotice('Selected layer could not be rendered as a standalone bitmap; showing composite.');
+            setSoloLayerIdx(null);
+            setImgSrc(vaultTransport.resolvePsdCompositeUrl(entryId));
+          } else if (!fallbackUsed) {
+            setFallbackUsed(true);
+            setImgSrc(vaultTransport.resolveThumbUrl(entryId, filename));
+          }
+        }}
+      />
+      <div {...stylex.props(styles.controlBar)}>
+        <PraxisSurface variant="elevated" padding="sm">
+          <div {...stylex.props(sharedStyles.rowCompact)}>
+            <PraxisBadge label="Craft PSD" variant="info" />
+            <PraxisBadge label={meta?.version ?? 'PSD'} variant="neutral" />
+            {docW > 0 && docH > 0 && (
+              <PraxisText size="xs" color="secondary">
+                {docW}x{docH}
+              </PraxisText>
+            )}
+            {meta && (
+              <PraxisText size="xs" color="secondary">
+                {meta.depth}-bit · {meta.color_mode}
+                {meta.dpi ? ` · ${meta.dpi} DPI` : ''}
+                {sizeBytes > 0 ? ` · ${formatBytes(sizeBytes)}` : ''}
+              </PraxisText>
+            )}
+            {soloLayerIdx !== null && (
+              <PraxisButton
+                label="Show Composite"
+                variant="ghost"
+                onClick={() => {
+                  setSoloLayerIdx(null);
+                  setLayerNotice(null);
+                  setImgSrc(vaultTransport.resolvePsdCompositeUrl(entryId));
+                }}
+              />
+            )}
+            {meta && meta.layers.length > 0 && (
+              <PraxisToggleButton
+                label={`Layers (${meta.layer_count})`}
+                icon={<Layers size={13} />}
+                pressed={showLayers}
+                onChange={setShowLayers}
+              />
+            )}
+            <PraxisButton
+              label="Open in OS"
+              variant="ghost"
+              icon={<ExternalLink size={13} />}
+              onClick={() => void vaultTransport.openInOs(entryId)}
+            />
+          </div>
+          {(layerNotice || meta?.partial_metadata) && (
+            <div style={{ marginTop: 4 }}>
+              <PraxisText size="xs" color="secondary">
+                {layerNotice ?? 'Partial metadata parsed; composite preview shown intact.'}
+              </PraxisText>
+            </div>
+          )}
+        </PraxisSurface>
+      </div>
+      {showLayers && meta && meta.layers.length > 0 && (
+        <div {...stylex.props(styles.layersDrawer)}>
+          <PraxisSurface variant="panel" padding="sm">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div {...sharedStyles.rowBetween}>
+                <PraxisText size="xs" weight="semibold">
+                  PSD Layers ({meta.layer_count})
+                </PraxisText>
+                {soloLayerIdx !== null && (
+                  <PraxisButton
+                    label="All"
+                    variant="ghost"
+                    onClick={() => {
+                      setSoloLayerIdx(null);
+                      setLayerNotice(null);
+                      setImgSrc(vaultTransport.resolvePsdCompositeUrl(entryId));
+                    }}
+                  />
+                )}
+              </div>
+              <PraxisText size="xs" color="secondary">
+                Click a raster layer to solo preview it. Click again to restore composite.
+              </PraxisText>
+              {meta.layers.map((l) => {
+                const isSolo = soloLayerIdx === l.index;
+                return (
+                  <button
+                    key={`${l.name}-${l.index}`}
+                    type="button"
+                    onClick={() => handleSelectLayer(l)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 6,
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '5px 7px',
+                      borderRadius: 6,
+                      border: isSolo
+                        ? '1px solid rgba(96,165,250,0.75)'
+                        : '1px solid rgba(255,255,255,0.06)',
+                      backgroundColor: isSolo
+                        ? 'rgba(71,158,245,0.2)'
+                        : 'rgba(255,255,255,0.03)',
+                      color: l.hidden ? 'rgba(203,213,225,0.5)' : '#e2e8f0',
+                      cursor: 'pointer',
+                      fontSize: 11.5,
+                    }}
+                  >
+                    <span
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        flex: 1,
+                      }}
+                    >
+                      {l.name || `Layer ${l.index + 1}`}
+                    </span>
+                    <span style={{ fontSize: 10, opacity: 0.7, flexShrink: 0 }}>
+                      {l.has_bitmap ? l.blend_mode : 'no bitmap'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </PraxisSurface>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const PsdViewer: React.FC<{
+  assetUrl: string;
+  entryId: number;
+  filename: string;
+  sizeBytes?: number;
+  width?: number;
+  height?: number;
+}> = ({ assetUrl, entryId, filename, sizeBytes = 0, width = 0, height = 0 }) => {
+  const labsPsdEngine = useAppPreferences((s) => s.preferences.labsPsdEngine);
+  if (labsPsdEngine === 'craft_psd') {
+    return (
+      <CraftPsdViewer
+        entryId={entryId}
+        filename={filename}
+        sizeBytes={sizeBytes}
+        width={width}
+        height={height}
+      />
+    );
+  }
+  return (
+    <LegacyPsdViewer
+      assetUrl={assetUrl}
+      entryId={entryId}
+      filename={filename}
+      sizeBytes={sizeBytes}
+      width={width}
+      height={height}
+    />
+  );
+};
+
+const LegacyPsdViewer: React.FC<{
   assetUrl: string;
   entryId: number;
   filename: string;

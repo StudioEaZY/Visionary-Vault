@@ -3,8 +3,10 @@ import * as stylex from '@stylexjs/stylex';
 import {
   Filter,
   FolderTree,
+  LayoutGrid,
   PanelLeft,
   PanelRight,
+  PictureInPicture2,
   ScanSearch,
   Search,
   ZoomIn,
@@ -21,8 +23,10 @@ import {
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { togglePanelDeepCollapse } from '../../awe/controllerBridge';
-import type { SearchMode } from '../../transport';
+import { vaultTransport, type SearchMode } from '../../transport';
 import { useVaultStore } from '../../store/vaultStore';
+import { useAppPreferences } from '../../store/preferencesStore';
+import { canvasNative } from '../../canvas/canvasNative';
 import { useI18n } from '../../i18n/i18nStore';
 import { ViewOptionsPopover } from './ViewOptionsPopover';
 
@@ -95,14 +99,14 @@ const styles = stylex.create({
   },
 });
 
-function findFolderName(
-  nodes: Array<{ id: string; name: string; children: Array<{ id: string; name: string; children: never[] }> }>,
+function findFolderNode(
+  nodes: Array<{ id: string; name: string; icon?: string; children: Array<any> }>,
   id: string | null,
-): string | null {
+): { id: string; name: string; icon?: string } | null {
   if (!id) return null;
   for (const n of nodes) {
-    if (n.id === id) return n.name;
-    const found = findFolderName(n.children as typeof nodes, id);
+    if (n.id === id) return n;
+    const found = findFolderNode(n.children, id);
     if (found) return found;
   }
   return null;
@@ -128,6 +132,32 @@ export const GalleryHeader: React.FC = () => {
   const setShowFilterBar = useVaultStore((s) => s.setShowFilterBar);
   const thumbSize = useVaultStore((s) => s.thumbSize);
   const setThumbSize = useVaultStore((s) => s.setThumbSize);
+  const addToast = useVaultStore((s) => s.addToast);
+  const labsCanvasMode = useAppPreferences((s) => s.preferences.labsCanvasMode);
+
+  const activeFolderNode =
+    activeView === 'folder' && selectedFolderIds.length <= 1
+      ? findFolderNode(folders as never, activeFolderId ?? selectedFolderIds[0] ?? null)
+      : null;
+  const isCanvasFolder = labsCanvasMode && activeFolderNode?.icon === 'canvas';
+
+  const openActiveCanvas = (mini: boolean) => {
+    if (!activeFolderNode) return;
+    void vaultTransport
+      .query<{ id: string }>('canvas.get_by_folder', { folder_id: activeFolderNode.id })
+      .then((board) => {
+        if (mini) {
+          void canvasNative.openMiniWindow(board.id);
+        } else {
+          window.dispatchEvent(
+            new CustomEvent('vvault:open-morphed-canvas', { detail: { boardId: board.id } }),
+          );
+        }
+      })
+      .catch((err) => {
+        addToast(err instanceof Error ? err.message : String(err), 'error');
+      });
+  };
 
   const [draftSearch, setDraftSearch] = useState(searchText);
   const [zoomHovered, setZoomHovered] = useState(false);
@@ -167,10 +197,7 @@ export const GalleryHeader: React.FC = () => {
   const titleLabel = (() => {
     if (activeView === 'folder') {
       if (selectedFolderIds.length > 1) return `${selectedFolderIds.length} Folders`;
-      return (
-        findFolderName(folders as never, activeFolderId ?? selectedFolderIds[0] ?? null) ??
-        'Folder'
-      );
+      return activeFolderNode?.name ?? 'Folder';
     }
     switch (activeView) {
       case 'all':
@@ -212,6 +239,37 @@ export const GalleryHeader: React.FC = () => {
             {titleLabel}
           </PraxisText>
         </div>
+        {isCanvasFolder && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={() => openActiveCanvas(false)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                height: 26,
+                padding: '0 9px',
+                borderRadius: 6,
+                border: `1px solid ${praxisVars.borderStrong}`,
+                backgroundColor: 'rgba(71, 158, 245, 0.16)',
+                color: '#7cc4fa',
+                fontSize: 11.5,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              <LayoutGrid size={12} /> Open Canvas
+            </button>
+            <PraxisIconButton
+              size="sm"
+              variant="ghost"
+              icon={<PictureInPicture2 size={14} />}
+              ariaLabel="Open in Mini Canvas"
+              onClick={() => openActiveCanvas(true)}
+            />
+          </div>
+        )}
       </div>
 
       <div {...stylex.props(styles.rightCluster)}>

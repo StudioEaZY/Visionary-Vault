@@ -13,6 +13,8 @@ export interface CanvasItemNodeProps {
   item: CanvasItem;
   ext: string;
   title: string;
+  zoom: number;
+  forceFullRes?: boolean;
   selected: boolean;
   markupActive: boolean;
   markupTool: 'select' | EntryAnnotationKind;
@@ -29,6 +31,8 @@ export const CanvasItemNode: React.FC<CanvasItemNodeProps> = ({
   item,
   ext,
   title,
+  zoom,
+  forceFullRes = false,
   selected,
   markupActive,
   markupTool,
@@ -75,6 +79,12 @@ export const CanvasItemNode: React.FC<CanvasItemNodeProps> = ({
 
   const assetUrl = vaultTransport.resolveAssetUrl(item.entryId);
   const thumbUrl = vaultTransport.resolveThumbUrl(item.entryId);
+  const useFullRes =
+    forceFullRes ||
+    extLc === 'svg' ||
+    extLc === 'gif' ||
+    extLc === 'apng' ||
+    item.w * zoom > 560;
   const filterStyle = item.grayscale ? 'grayscale(1)' : undefined;
   const flipTransform = item.flipX ? 'scaleX(-1)' : undefined;
 
@@ -117,7 +127,16 @@ export const CanvasItemNode: React.FC<CanvasItemNodeProps> = ({
         boxShadow: selected ? '0 10px 28px rgba(0,0,0,0.45)' : '0 4px 16px rgba(0,0,0,0.28)',
       }}
     >
-      <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', borderRadius: 3, backgroundColor: '#12151c' }}>
+      <div
+        style={{
+          position: 'relative',
+          width: '100%',
+          height: '100%',
+          overflow: 'hidden',
+          borderRadius: 3,
+          backgroundColor: isVideo || isAudio ? '#12151c' : 'transparent',
+        }}
+      >
         {isVideo ? (
           <video
             ref={(el) => {
@@ -158,9 +177,14 @@ export const CanvasItemNode: React.FC<CanvasItemNodeProps> = ({
           <RichFileThumbnail entryId={item.entryId} ext={extLc} name={title} variant="card" />
         ) : (
           <img
-            src={extLc === 'svg' || extLc === 'gif' || extLc === 'apng' || extLc === 'webp' || extLc === 'png' || extLc === 'jpg' || extLc === 'jpeg' ? assetUrl : thumbUrl}
+            src={useFullRes ? assetUrl : thumbUrl}
             alt={title}
             draggable={false}
+            onError={(e) => {
+              if (e.currentTarget.src !== thumbUrl) {
+                e.currentTarget.src = thumbUrl;
+              }
+            }}
             style={{
               width: '100%',
               height: '100%',

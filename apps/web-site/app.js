@@ -9,7 +9,6 @@
 
   // OS detection for hero & finale CTA labels (Microsoft Store default on Windows)
   const ua = navigator.userAgent || "";
-  const isWin = /Win/i.test(ua);
   const isMac = /Mac/i.test(ua);
   const isLinux = /Linux/i.test(ua) && !/Android/i.test(ua);
   const storeUrl = "https://apps.microsoft.com/detail/9NNQD7L8316D";
@@ -20,9 +19,9 @@
     : "Get on Microsoft Store";
 
   const dlUrl = isMac
-    ? "https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_universal.dmg"
+    ? "https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_universal.dmg"
     : isLinux
-    ? "https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.1.0/Visionary.Vault_0.1.0_amd64.AppImage"
+    ? "https://github.com/StudioEaZY/Visionary-Vault/releases/download/v0.5.5/Visionary.Vault_0.5.5_amd64.AppImage"
     : storeUrl;
 
   const heroBtn = document.getElementById("heroDownloadBtn");
@@ -170,7 +169,7 @@
     });
   });
 
-  // Color, Shape & Mood wall (full-bleed ambient tint + Material 3 Expressive morph)
+  // Color, Shape & Mood wall (full-bleed ambient tint + expressive morph)
   const colorBand = document.getElementById("colors");
   const swatchStrip = document.getElementById("swatchStrip");
   const hexNote = document.getElementById("hexNote");
@@ -220,6 +219,51 @@
       }
     });
   });
+
+  // Infinite format word puzzle click highlight
+  const puzzleTokens = Array.from(document.querySelectorAll("#formatPuzzle .fmt-token"));
+  const puzzleNote = document.getElementById("puzzleNote");
+  const FORMAT_NOTES = {
+    PSD: "PSD: 1-to-1 craft-psd composite and layer solo preview in Labs, plus fast thumbnails and OKLab palettes.",
+    PSB: "PSB: Large document format support via craft-psd without suppressing big layered files.",
+    AFPHOTO: "AFPHOTO: O(1) embedded preview extraction for Affinity Photo masters.",
+    AFDESIGN: "AFDESIGN: O(1) embedded preview extraction for Affinity Designer files.",
+    AFPUB: "AFPUB: O(1) embedded preview extraction for Affinity Publisher layouts.",
+    FIG: "FIG: O(1) embedded thumbnail extraction for Figma design files.",
+    SKETCH: "SKETCH: O(1) embedded preview extraction for Sketch documents.",
+    KRA: "KRA: O(1) merged preview extraction for Krita paintings.",
+    ORA: "ORA: O(1) merged preview extraction for OpenRaster files.",
+    PROCREATE: "PROCREATE: O(1) QuickLook preview extraction for Procreate canvases.",
+    ZIP: "ZIP: O(1) central-directory card previews and collapsible Lightbox archive trees.",
+    TTF: "TTF: Live FontFace specimens rendered on a drafting dot-grid.",
+    OTF: "OTF: Live FontFace specimens rendered on a drafting dot-grid.",
+    WOFF2: "WOFF2: Live web font previews synced between Gallery and Inspector.",
+    MP4: "MP4: Hover scrubbing, PiP, frame annotations, and jump-to-moment keyframe search.",
+    GLB: "GLB: Interactive offline 3D viewer directly inside Lightbox.",
+    FBX: "FBX: Interactive offline 3D viewer directly inside Lightbox.",
+    EAGLE: "EAGLE: Inspect existing Eagle libraries safely before deciding what to bring over.",
+    "+ MORE COMING": "Format support grows every release based on what real creatives store.",
+  };
+
+  let activeFmt = null;
+  for (const tok of puzzleTokens) {
+    tok.addEventListener("click", () => {
+      const key = (tok.textContent || "").trim();
+      if (activeFmt === key) {
+        activeFmt = null;
+        for (const t of puzzleTokens) t.classList.remove("is-selected");
+        if (puzzleNote) puzzleNote.textContent = "";
+        return;
+      }
+      activeFmt = key;
+      for (const t of puzzleTokens) {
+        t.classList.toggle("is-selected", (t.textContent || "").trim() === key);
+      }
+      if (puzzleNote) {
+        puzzleNote.textContent = FORMAT_NOTES[key] || `${key}: Previewed and indexed cleanly in open SQLite vaults.`;
+      }
+    });
+  }
 
   // Deterministic QA readiness hook
   const markReady = () => {
