@@ -88,7 +88,49 @@
     });
   }
 
-  // Pixel-aligned Dark vs Light Waterfall & River split scrubber + single-view tabs
+  // Beat 1: Visual discipline switcher
+  const craftImg = document.getElementById("craftStageImg");
+  const craftCaption = document.getElementById("craftCaption");
+  const CRAFTS = {
+    design: {
+      src: "/assets/app/bento-custom-system.webp",
+      alt: "Visionary Vault pinned custom fields filter bar above mobile UI screen references",
+      caption: "Pin custom fields straight to the filter bar and build your own searchable UI pattern archive.",
+    },
+    illustrate: {
+      src: "/assets/app/relations-canvas.webp",
+      alt: "Reference Canvas showing linked concept art, source master, and process sequence",
+      caption: "Float lighting references beside your painting app and link source masters to every export.",
+    },
+    creators: {
+      src: "/assets/app/waterfall-dark-2560.webp",
+      alt: "Visionary Vault Waterfall Dark gallery showing fast visual browsing with Inspector",
+      caption: "Browse thousands of thumbnails, clips, and inspiration screenshots with zero lag.",
+    },
+    code: {
+      src: "/assets/app/bento-mcp-agent.webp",
+      alt: "MCP agent streaming captured web references with flat tags and typed relations",
+      caption: "Connect agents over MCP, preview code and JSON inline, and keep everything in open SQLite.",
+    },
+  };
+  document.querySelectorAll("[data-craft]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const item = CRAFTS[btn.dataset.craft];
+      if (!item) return;
+      document.querySelectorAll("[data-craft]").forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle("is-active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+      if (craftImg) {
+        craftImg.src = item.src;
+        craftImg.alt = item.alt;
+      }
+      if (craftCaption) craftCaption.textContent = item.caption;
+    });
+  });
+
+  // Beat 2: Pixel-aligned Dark vs Light Waterfall & River split scrubber + single-view tabs
   const splitStage = document.getElementById("splitStage");
   const splitBaseImg = document.getElementById("splitBaseImg");
   const splitTopImg = document.getElementById("splitTopImg");
@@ -169,7 +211,43 @@
     });
   });
 
-  // Color, Shape & Mood wall (full-bleed ambient tint + expressive morph)
+  // Beat 3: Interactive 3-Type Relations & Canvas stage
+  const relStageImg = document.getElementById("relStageImg");
+  const REL_VIEWS = {
+    inspector: {
+      src: "/assets/app/relations-inspector.webp",
+      alt: "Gallery context menu and Inspector showing Sequence, Source / Variant, and Reference strips",
+    },
+    canvas: {
+      src: "/assets/app/relations-canvas.webp",
+      alt: "Reference Canvas showing Sequence arrows, Source / Variant dashed teal connector, and Reference dotted amber curves",
+    },
+    lightbox: {
+      src: "/assets/app/relations-lightbox.webp",
+      alt: "Lightbox Sequence Stepper dock showing step 2 of 4 with markup note and Source jump pill",
+    },
+  };
+  const setRelView = (key) => {
+    const v = REL_VIEWS[key];
+    if (!v) return;
+    document.querySelectorAll("[data-rel-view]").forEach((b) => {
+      const active = b.dataset.relView === key;
+      b.classList.toggle("is-active", active);
+      b.setAttribute("aria-selected", String(active));
+    });
+    if (relStageImg) {
+      relStageImg.src = v.src;
+      relStageImg.alt = v.alt;
+    }
+  };
+  document.querySelectorAll("[data-rel-view]").forEach((btn) => {
+    btn.addEventListener("click", () => setRelView(btn.dataset.relView));
+  });
+  document.querySelectorAll("[data-rel-target]").forEach((btn) => {
+    btn.addEventListener("click", () => setRelView(btn.dataset.relTarget));
+  });
+
+  // Beat 6: Color, Shape & Mood wall
   const colorBand = document.getElementById("colors");
   const swatchStrip = document.getElementById("swatchStrip");
   const hexNote = document.getElementById("hexNote");
@@ -220,11 +298,11 @@
     });
   });
 
-  // Infinite format word puzzle click highlight
+  // Beat 7: Infinite format word puzzle click highlight
   const puzzleTokens = Array.from(document.querySelectorAll("#formatPuzzle .fmt-token"));
   const puzzleNote = document.getElementById("puzzleNote");
   const FORMAT_NOTES = {
-    PSD: "PSD: 1-to-1 craft-psd composite and layer solo preview in Labs, plus fast thumbnails and OKLab palettes.",
+    PSD: "PSD: 1-to-1 craft-psd composite and layer solo preview in Labs, plus fast thumbnails and palettes.",
     PSB: "PSB: Large document format support via craft-psd without suppressing big layered files.",
     AFPHOTO: "AFPHOTO: O(1) embedded preview extraction for Affinity Photo masters.",
     AFDESIGN: "AFDESIGN: O(1) embedded preview extraction for Affinity Designer files.",
