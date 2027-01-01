@@ -736,6 +736,11 @@ button, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transpar
 .clean-table thead th { font-size: 0.82rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-muted); }
 .clean-table .col-main { color: var(--ink); font-weight: 600; }
 .clean-table thead .col-main { color: var(--amber-bright); }
+.compare-toggle-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 22px;
+}
 
 /* BEAT 9: CLOSING FINALE */
 .band-finale { min-height: 76svh; display: flex; align-items: center; text-align: center; }

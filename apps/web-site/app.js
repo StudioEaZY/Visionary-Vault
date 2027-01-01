@@ -95,22 +95,22 @@
     design: {
       src: "/assets/app/bento-custom-system.webp",
       alt: "Visionary Vault pinned custom fields filter bar above mobile UI screen references",
-      caption: "Pin custom fields straight to the filter bar and build your own searchable UI pattern archive.",
+      caption: "Pin custom fields to the filter bar and build your own searchable UI pattern library.",
     },
     illustrate: {
       src: "/assets/app/relations-canvas.webp",
       alt: "Reference Canvas showing linked concept art, source master, and process sequence",
-      caption: "Float lighting references beside your painting app and link source masters to every export.",
+      caption: "Float lighting references beside your painting app and keep master files linked to every export.",
     },
     creators: {
       src: "/assets/app/waterfall-dark-2560.webp",
       alt: "Visionary Vault Waterfall Dark gallery showing fast visual browsing with Inspector",
-      caption: "Browse thousands of thumbnails, clips, and inspiration screenshots with zero lag.",
+      caption: "Scroll through thousands of thumbnails, clips, and saved screenshots with zero lag.",
     },
     code: {
       src: "/assets/app/bento-mcp-agent.webp",
-      alt: "MCP agent streaming captured web references with flat tags and typed relations",
-      caption: "Connect agents over MCP, preview code and JSON inline, and keep everything in open SQLite.",
+      alt: "Visionary Vault MCP agent panel saving web screenshots, adding flat tags, and linking relations",
+      caption: "Keep UI inspiration, diagrams, code snippets, and docs together, or let your AI coding agent save and link references for you over MCP.",
     },
   };
   document.querySelectorAll("[data-craft]").forEach((btn) => {
@@ -339,6 +339,21 @@
       }
       if (puzzleNote) {
         puzzleNote.textContent = FORMAT_NOTES[key] || `${key}: Previewed and indexed cleanly in open SQLite vaults.`;
+      }
+    });
+  }
+
+  // Beat 9: Collapsible comparison table toggle
+  const compareToggleBtn = document.getElementById("compareToggleBtn");
+  const compareExtraRows = Array.from(document.querySelectorAll(".compare-extra"));
+  if (compareToggleBtn && compareExtraRows.length > 0) {
+    compareToggleBtn.addEventListener("click", () => {
+      const expanded = compareToggleBtn.getAttribute("aria-expanded") === "true";
+      const next = !expanded;
+      compareToggleBtn.setAttribute("aria-expanded", String(next));
+      compareToggleBtn.textContent = next ? "Show less" : "View more";
+      for (const row of compareExtraRows) {
+        row.hidden = !next;
       }
     });
   }
