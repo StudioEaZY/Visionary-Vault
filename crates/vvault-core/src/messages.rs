@@ -339,7 +339,29 @@ pub enum TagAction {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum RelationAction {
-    Add { subject_kind: String, subject_id: String, predicate: String, object_kind: String, object_id: String },
+    Add {
+        subject_kind: String,
+        subject_id: String,
+        predicate: String,
+        object_kind: String,
+        object_id: String,
+        #[serde(default)]
+        metadata_json: Option<Value>,
+    },
+    AddBatch {
+        subject_ids: Vec<i64>,
+        predicate: String,
+        object_ids: Vec<i64>,
+        #[serde(default)]
+        metadata_json: Option<Value>,
+    },
+    ChainSequence {
+        entry_ids: Vec<i64>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        replace_existing: Option<bool>,
+    },
     Remove { relation_id: i64 },
     PortImplicit {
         #[serde(default)]
@@ -372,6 +394,9 @@ pub enum FieldAction {
         entry_ids: Vec<i64>,
         field_def_id: i64,
         hidden: bool,
+    },
+    ImportSchema {
+        schema_json: Value,
     },
 }
 
@@ -966,6 +991,7 @@ pub enum TagQuery {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum RelationQuery {
     ListForSubject { subject_kind: String, subject_id: String },
+    GetSequence { entry_id: i64 },
     GraphNeighborhood {
         center_kind: String,
         center_id: String,
@@ -992,6 +1018,7 @@ pub enum RelationQuery {
 #[serde(tag = "op", content = "params", rename_all = "snake_case")]
 pub enum FieldQuery {
     ListDefs,
+    ExportSchema,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1235,10 +1262,13 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("tag.link_parent", OpKind::Message, "Link a compositional parent tag", serde_json::json!({"type":"object","required":["child_tag_id","parent_tag_id"]})),
         spec("tag.list_all", OpKind::Query, "List all tags with aliases and parents", serde_json::json!({"type":"object"})),
         spec("tag.list_groups", OpKind::Query, "List tag groups", serde_json::json!({"type":"object"})),
-        // Relations (RDF-style)
-        spec("relation.add", OpKind::Message, "Create typed (subject, predicate, object) relation", serde_json::json!({"type":"object","required":["subject_kind","subject_id","predicate","object_kind","object_id"]})),
+        // Relations (3 concrete types: sequence_next, derived_from, references)
+        spec("relation.add", OpKind::Message, "Create typed (subject, predicate, object) relation with optional metadata_json", serde_json::json!({"type":"object","required":["subject_kind","subject_id","predicate","object_kind","object_id"]})),
+        spec("relation.add_batch", OpKind::Message, "Batch-create relations between subject_ids and object_ids", serde_json::json!({"type":"object","required":["subject_ids","predicate","object_ids"]})),
+        spec("relation.chain_sequence", OpKind::Message, "Atomically chain entry_ids into an ordered sequence_next chain", serde_json::json!({"type":"object","required":["entry_ids"]})),
         spec("relation.remove", OpKind::Message, "Delete a typed relation", serde_json::json!({"type":"object","required":["relation_id"]})),
         spec("relation.list_for_subject", OpKind::Query, "List typed relations for a subject", serde_json::json!({"type":"object","required":["subject_kind","subject_id"]})),
+        spec("relation.get_sequence", OpKind::Query, "Walk sequence_next chain containing entry_id in order", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("relation.graph_neighborhood", OpKind::Query, "Query knowledge graph neighborhood", serde_json::json!({"type":"object","required":["center_kind","center_id","depth"]})),
         spec("relation.graph_overview", OpKind::Query, "Query full-vault relationship graph overview with degrees and orphan counts", serde_json::json!({"type":"object"})),
         // Custom Fields
@@ -1247,7 +1277,9 @@ pub fn op_catalog() -> Vec<OpSpec> {
         spec("field.delete", OpKind::Message, "Delete a custom field definition", serde_json::json!({"type":"object","required":["field_id"]})),
         spec("field.set_value", OpKind::Message, "Set custom field value on an entry", serde_json::json!({"type":"object","required":["entry_id","field_id","value"]})),
         spec("field.set_visibility", OpKind::Message, "Hide or reveal a global custom field on selected entries", serde_json::json!({"type":"object","required":["entry_ids","field_def_id","hidden"]})),
+        spec("field.import_schema", OpKind::Message, "Idempotently import custom field definitions and pinned_field_keys JSON schema", serde_json::json!({"type":"object","required":["schema_json"]})),
         spec("field.list_defs", OpKind::Query, "List custom field definitions", serde_json::json!({"type":"object"})),
+        spec("field.export_schema", OpKind::Query, "Export custom field definitions and pinned_field_keys as JSON", serde_json::json!({"type":"object"})),
         // Palettes, Trash, Salvage, Snapshots, Clipboard, AI, Settings, History
         spec("palette.extract", OpKind::Message, "Queue OKLab color palette extraction", serde_json::json!({"type":"object","required":["entry_id"]})),
         spec("palette.set", OpKind::Message, "Override entry color palette", serde_json::json!({"type":"object","required":["entry_id","colors"]})),
@@ -1366,8 +1398,8 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
         | ("canvas", "list" | "get" | "get_by_folder")
         | ("folder", "tree_with_counts" | "emmet_preview" | "delete_impact_preview" | "batch_assignments")
         | ("tag", "list_all" | "list_groups")
-        | ("relation", "list_for_subject" | "graph_neighborhood" | "graph_overview" | "detect_portable")
-        | ("field", "list_defs")
+        | ("relation", "list_for_subject" | "get_sequence" | "graph_neighborhood" | "graph_overview" | "detect_portable")
+        | ("field", "list_defs" | "export_schema")
         | ("trash", "list_by_policy")
         | ("salvage", "list_window")
         | ("ai", "status" | "test_provider" | "list_models" | "describe_entry" | "describe_batch" | "organize_batch" | "suggest_tags" | "suggest_folders" | "salvage_lore" | "generate_theme" | "emmet_from_prompt" | "translate_locale" | "cloud_enrich_estimate" | "cloud_enrich_batch")
@@ -1391,7 +1423,7 @@ pub fn parse_dot_op(op: &str, params: Value) -> Result<ParsedOp, CoreError> {
             | ("smart_folder", "list")
             | ("semantic", "queue_status" | "model_status" | "download_progress" | "ffmpeg_status")
             | ("tag", "list_all" | "list_groups")
-            | ("field", "list_defs")
+            | ("field", "list_defs" | "export_schema")
             | ("entry", "pending_deletion_reviews")
             | ("canvas", "list")
             | ("trash", "list_by_policy")

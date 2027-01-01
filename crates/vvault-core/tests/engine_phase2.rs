@@ -407,6 +407,7 @@ fn deterministic_jsonl_and_turtle_snapshot_roundtrip() {
         predicate: "belongs_to_genre".into(),
         object_kind: "tag".into(),
         object_id: tid.to_string(),
+        metadata_json: None,
     }))
     .unwrap();
 

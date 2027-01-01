@@ -246,7 +246,7 @@ fn handle_mcp_request(dispatcher: &mut Dispatcher, req: &Value) -> Option<Value>
                 },
                 {
                     "name": "vvault_relation_add",
-                    "description": "Create a typed RDF-style relation (subject, predicate, object)",
+                    "description": "Create a typed relation. Prefer the 3 canonical predicates: 'sequence_next' (ordered chain), 'derived_from' (export derived from source), or 'references' (creative pairing). Optional metadata_json stores labels/roles.",
                     "inputSchema": {
                         "type": "object",
                         "required": ["subject_kind", "subject_id", "predicate", "object_kind", "object_id"],
@@ -255,7 +255,21 @@ fn handle_mcp_request(dispatcher: &mut Dispatcher, req: &Value) -> Option<Value>
                             "subject_id": { "type": "string" },
                             "predicate": { "type": "string" },
                             "object_kind": { "type": "string" },
-                            "object_id": { "type": "string" }
+                            "object_id": { "type": "string" },
+                            "metadata_json": { "type": "object" }
+                        }
+                    }
+                },
+                {
+                    "name": "vvault_relation_chain",
+                    "description": "Atomically chain two or more entry IDs into an ordered sequence_next chain",
+                    "inputSchema": {
+                        "type": "object",
+                        "required": ["entry_ids"],
+                        "properties": {
+                            "entry_ids": { "type": "array", "items": { "type": "integer" } },
+                            "label": { "type": "string" },
+                            "replace_existing": { "type": "boolean" }
                         }
                     }
                 }
@@ -287,6 +301,9 @@ fn handle_mcp_request(dispatcher: &mut Dispatcher, req: &Value) -> Option<Value>
                     .map(mcp_text)
                     .map_err(|e| e.to_string()),
                 "vvault_relation_add" => execute_op(dispatcher, "relation.add", args)
+                    .map(mcp_text)
+                    .map_err(|e| e.to_string()),
+                "vvault_relation_chain" => execute_op(dispatcher, "relation.chain_sequence", args)
                     .map(mcp_text)
                     .map_err(|e| e.to_string()),
                 other => Err(format!("unknown MCP tool: {other}")),
@@ -352,7 +369,7 @@ mod tests {
             &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
         )
         .unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7);
 
         let call = handle_mcp_request(
             &mut dispatcher,
@@ -432,6 +449,26 @@ mod tests {
         .unwrap();
         let tags_txt = tags_res["result"]["contents"][0]["text"].as_str().unwrap();
         assert!(tags_txt.contains("SciFi"));
+
+        let e2 = execute_op(
+            &mut d2,
+            "entry.create_virtual",
+            json!({ "title": "Cyberpunk Concept v2", "file_type": "md", "note": "Refined" }),
+        )
+        .unwrap();
+        let eid2 = e2["payload"]["entry_id"].as_i64().unwrap();
+        let chain_resp = handle_mcp_request(
+            &mut d2,
+            &json!({
+                "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+                "params": {
+                    "name": "vvault_relation_chain",
+                    "arguments": { "entry_ids": [eid, eid2], "label": "Cyberpunk Flow" }
+                }
+            }),
+        )
+        .unwrap();
+        assert!(chain_resp.get("result").is_some());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

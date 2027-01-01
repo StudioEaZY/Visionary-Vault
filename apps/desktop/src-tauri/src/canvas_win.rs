@@ -17,6 +17,7 @@ pub struct WindowCanvasEntry {
     pub always_on_top: bool,
     pub pin_target_hwnd: Option<isize>,
     pub overlay_only: bool,
+    pub pre_overlay_rect: Option<(i32, i32, i32, i32)>,
 }
 
 #[derive(Clone)]
@@ -132,6 +133,11 @@ mod win32 {
     const SWP_NOMOVE: u32 = 0x0002;
     const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    const SM_XVIRTUALSCREEN: i32 = 76;
+    const SM_YVIRTUALSCREEN: i32 = 77;
+    const SM_CXVIRTUALSCREEN: i32 = 78;
+    const SM_CYVIRTUALSCREEN: i32 = 79;
     const HWND_TOPMOST: isize = -1;
     const HWND_NOTOPMOST: isize = -2;
     const MOD_ALT: u32 = 0x0001;
@@ -180,6 +186,7 @@ mod win32 {
             u_flags: u32,
         ) -> i32;
         fn GetWindowRect(hwnd: isize, lp_rect: *mut Rect) -> i32;
+        fn GetSystemMetrics(n_index: i32) -> i32;
         fn GetForegroundWindow() -> isize;
         fn IsWindow(hwnd: isize) -> i32;
         fn IsWindowVisible(hwnd: isize) -> i32;
@@ -235,6 +242,53 @@ mod win32 {
             }
         }
         Ok((rect.left, rect.top))
+    }
+
+    pub fn get_rect(win: &WebviewWindow) -> Result<(i32, i32, i32, i32), String> {
+        let hwnd = window_hwnd(win).ok_or_else(|| "missing HWND".to_string())?;
+        let mut rect = Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        unsafe {
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return Err("GetWindowRect failed".into());
+            }
+        }
+        Ok((rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top))
+    }
+
+    pub fn set_virtual_desktop_overlay(win: &WebviewWindow) -> Result<(), String> {
+        let hwnd = window_hwnd(win).ok_or_else(|| "missing HWND".to_string())?;
+        unsafe {
+            let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            if vw <= 0 || vh <= 0 {
+                return Err("invalid virtual screen bounds".into());
+            }
+            SetWindowPos(hwnd, HWND_TOPMOST, vx, vy, vw, vh, SWP_SHOWWINDOW);
+        }
+        Ok(())
+    }
+
+    pub fn restore_rect(win: &WebviewWindow, rect: (i32, i32, i32, i32)) -> Result<(), String> {
+        let hwnd = window_hwnd(win).ok_or_else(|| "missing HWND".to_string())?;
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                rect.0,
+                rect.1,
+                rect.2.max(200),
+                rect.3.max(150),
+                SWP_SHOWWINDOW,
+            );
+        }
+        Ok(())
     }
 
     pub fn set_topmost_noactivate(win: &WebviewWindow, topmost: bool) {
@@ -360,6 +414,31 @@ pub fn read_window_pos(win: &WebviewWindow) -> Result<(i32, i32), String> {
     {
         let pos = win.outer_position().map_err(|e| e.to_string())?;
         Ok((pos.x, pos.y))
+    }
+}
+
+pub fn apply_overlay_virtual_bounds(
+    win: &WebviewWindow,
+    enabled: bool,
+    saved_rect: Option<(i32, i32, i32, i32)>,
+) -> Option<(i32, i32, i32, i32)> {
+    #[cfg(target_os = "windows")]
+    {
+        if enabled {
+            let prev = saved_rect.or_else(|| win32::get_rect(win).ok());
+            let _ = win32::set_virtual_desktop_overlay(win);
+            prev
+        } else {
+            if let Some(rect) = saved_rect {
+                let _ = win32::restore_rect(win, rect);
+            }
+            None
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (win, enabled, saved_rect);
+        None
     }
 }
 

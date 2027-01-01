@@ -55,6 +55,7 @@ import {
 import { useI18n } from '../i18n/i18nStore';
 import { pickExpressiveShape } from '../styles/materialExpressiveShapes';
 import { deriveFieldKey, FieldsManagerModal, RatingGlyph } from '../components/FieldsManagerModal';
+import { InspectorRelationsSection } from '../components/InspectorRelationsSection';
 import { usePaletteSwatchMenu } from '../hooks/usePaletteSwatchMenu';
 import { formatBytes, formatDateShort, sharedStyles, tagBadgeColor } from '../styles/shared';
 import { THUMBNAILABLE_EXTS } from '../components/GalleryCard';
@@ -720,32 +721,6 @@ function tagSummaryList(details: EntryDetailDto[]) {
   );
 }
 
-function resolveRelationPeer(
-  rel: EntryDetailDto['relations'][number],
-  currentEntryId: number,
-): {
-  direction: 'out' | 'in';
-  peerKind: string;
-  peerId: string;
-  peerLabel: string;
-  peerEntryId: number | null;
-} {
-  const cur = String(currentEntryId);
-  const isOutgoing = rel.subject_kind === 'entry' && rel.subject_id === cur;
-  const peerKind = isOutgoing ? rel.object_kind : rel.subject_kind;
-  const peerId = isOutgoing ? rel.object_id : rel.subject_id;
-  const rawLabel = isOutgoing ? rel.object_label : rel.subject_label;
-  const peerLabel = rawLabel && rawLabel.trim() ? rawLabel.trim() : `${peerKind}:${peerId}`;
-  const numId = peerKind === 'entry' ? Number(peerId) : NaN;
-  return {
-    direction: isOutgoing ? 'out' : 'in',
-    peerKind,
-    peerId,
-    peerLabel,
-    peerEntryId: Number.isFinite(numId) ? numId : null,
-  };
-}
-
 function folderSummaryList(details: EntryDetailDto[]) {
   const map = new Map<string, { folder: EntryDetailDto['folders'][number]; count: number }>();
   for (const detail of details) {
@@ -789,8 +764,7 @@ export const InspectorPanelView: React.FC = () => {
   const defineField = useVaultStore((s) => s.defineField);
   const setFieldValue = useVaultStore((s) => s.setFieldValue);
   const setFieldVisibility = useVaultStore((s) => s.setFieldVisibility);
-  const addRelation = useVaultStore((s) => s.addRelation);
-  const removeRelation = useVaultStore((s) => s.removeRelation);
+  const loadEntryDetail = useVaultStore((s) => s.loadEntryDetail);
   const openLightbox = useVaultStore((s) => s.openLightbox);
   const setManageTagsModalOpen = useVaultStore((s) => s.setManageTagsModalOpen);
   const setManageFoldersModalOpen = useVaultStore((s) => s.setManageFoldersModalOpen);
@@ -832,15 +806,12 @@ export const InspectorPanelView: React.FC = () => {
   const [newTagInput, setNewTagInput] = useState('');
   const [showAddLink, setShowAddLink] = useState(false);
   const [newLinkInput, setNewLinkInput] = useState('');
-  const [showAddRelation, setShowAddRelation] = useState(false);
   const [paletteModalOpen, setPaletteModalOpen] = useState(false);
   const [showNewFieldForm, setShowNewFieldForm] = useState(false);
   const [newFieldLabel, setNewFieldLabel] = useState('');
   const [newFieldType, setNewFieldType] = useState<CustomFieldType>('text');
   const [newFieldScope, setNewFieldScope] = useState<'global' | 'local'>('global');
   const swatchMenu = usePaletteSwatchMenu();
-  const [relPred, setRelPred] = useState('inspired_by');
-  const [relObjId, setRelObjId] = useState('');
   const [imgErr, setImgErr] = useState(false);
   const [previewHovered, setPreviewHovered] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
@@ -870,7 +841,6 @@ export const InspectorPanelView: React.FC = () => {
     setBatchNoteEditing(false);
     setShowAddTag(false);
     setShowAddLink(false);
-    setShowAddRelation(false);
     setAiDescriptionResult(null);
     setAiOrganizeResult(null);
     setAiAppliedOrganize(new Set());
@@ -2238,130 +2208,6 @@ export const InspectorPanelView: React.FC = () => {
     </div>
   );
 
-  const renderRelationsSummary = () => {
-    if (!d) return null;
-    const peerThumbs = d.relations
-      .map((rel) => ({ rel, peer: resolveRelationPeer(rel, d.id) }))
-      .filter((x) => x.peer.peerEntryId !== null);
-    return (
-      <div {...stylex.props(styles.section)}>
-        <div {...stylex.props(styles.sectionHead)}>
-          <span {...stylex.props(styles.sectionTitle)}>
-            Relations <PraxisBadge label={`${d.relations.length}`} variant="neutral" />
-          </span>
-        </div>
-        <div {...stylex.props(styles.relationsRow)}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {peerThumbs.length > 0 && (
-              <div {...stylex.props(styles.thumbStrip)}>
-                {peerThumbs.slice(0, 3).map(({ rel, peer }) => (
-                  <img
-                    key={rel.id}
-                    src={vaultTransport.resolveThumbUrl(peer.peerEntryId!, '')}
-                    alt={`${rel.predicate} ${peer.peerLabel}`}
-                    title={`${peer.direction === 'out' ? `${rel.predicate} ->` : `<- ${rel.predicate}`} ${peer.peerLabel}`}
-                    onClick={() => openLightbox(peer.peerEntryId!)}
-                    {...stylex.props(styles.miniThumb)}
-                  />
-                ))}
-              </div>
-            )}
-            <PraxisText size="xs" color="secondary">
-              {d.relations.length} related asset{d.relations.length === 1 ? '' : 's'}
-            </PraxisText>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              onClick={() => setShowAddRelation((v) => !v)}
-              {...stylex.props(styles.relBtn)}
-            >
-              <Plus size={11} />
-              <span>Add</span>
-            </button>
-            {portableCount > 0 && (
-              <button
-                type="button"
-                disabled={portingBusy}
-                onClick={() => {
-                  setPortingBusy(true);
-                  void vaultTransport
-                    .dispatch<{ ported_count?: number }>('relation.port_implicit', {
-                      entry_id: d.id,
-                      limit: 50,
-                    })
-                    .then((out) => {
-                      addToast(`Ported ${out.payload.ported_count ?? 0} verified connection(s)`, 'success');
-                      setPortableCount(0);
-                    })
-                    .finally(() => setPortingBusy(false));
-                }}
-                {...stylex.props(styles.relBtn)}
-              >
-                <Link2 size={11} />
-                <span>{portingBusy ? 'Porting...' : `Auto (${portableCount})`}</span>
-              </button>
-            )}
-          </div>
-        </div>
-        {showAddRelation && (
-          <div {...stylex.props(sharedStyles.rowCompact)}>
-            <div style={{ width: '42%' }}>
-              <PraxisTextInput
-                value={relPred}
-                onChange={setRelPred}
-                clearable={false}
-                placeholder="predicate"
-                ariaLabel="Relation predicate"
-              />
-            </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <PraxisTextInput
-                value={relObjId}
-                onChange={setRelObjId}
-                onEnter={(value) => {
-                  if (relPred.trim() && value.trim()) {
-                    void addRelation({
-                      subject_kind: 'entry',
-                      subject_id: String(d.id),
-                      predicate: relPred.trim(),
-                      object_kind: 'entry',
-                      object_id: value.trim(),
-                    });
-                    setRelObjId('');
-                    setShowAddRelation(false);
-                  }
-                }}
-                clearable={false}
-                placeholder="target ID"
-                ariaLabel="Relation target ID"
-              />
-            </div>
-            <PraxisIconButton
-              size="sm"
-              icon={<Plus size={13} />}
-              ariaLabel="Save relation"
-              variant="secondary"
-              onClick={() => {
-                if (relPred.trim() && relObjId.trim()) {
-                  void addRelation({
-                    subject_kind: 'entry',
-                    subject_id: String(d.id),
-                    predicate: relPred.trim(),
-                    object_kind: 'entry',
-                    object_id: relObjId.trim(),
-                  });
-                  setRelObjId('');
-                  setShowAddRelation(false);
-                }
-              }}
-            />
-          </div>
-        )}
-      </div>
-    );
-  };
-
   const renderDetailsTab = () => {
     if (isMulti) {
       const topMeta = `${selectedIds.length} ITEMS · ${formatBytes(totalSelectedSize)}${selectedTypes.length > 0 ? ` · ${selectedTypes.slice(0, 3).join(' & ')}` : ''}`;
@@ -2623,44 +2469,28 @@ export const InspectorPanelView: React.FC = () => {
     <>
       {d && (
         <div {...stylex.props(styles.section)}>
-          {renderRelationsSummary()}
-          {d.relations.map((relation) => {
-            const peer = resolveRelationPeer(relation, d.id);
-            const dirText =
-              peer.direction === 'out'
-                ? `${relation.predicate} -> ${peer.peerLabel}`
-                : `<- ${relation.predicate} ${peer.peerLabel}`;
-            return (
-              <div key={relation.id} {...stylex.props(styles.linkPillRow)}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (peer.peerEntryId !== null) openLightbox(peer.peerEntryId);
-                  }}
-                  style={{
-                    border: 'none',
-                    background: 'transparent',
-                    padding: 0,
-                    cursor: peer.peerEntryId !== null ? 'pointer' : 'default',
-                    textAlign: 'left',
-                    minWidth: 0,
-                    flex: 1,
-                  }}
-                >
-                  <PraxisText type="code" size="xs" color="secondary" maxLines={1}>
-                    <GitBranch size={11} /> {dirText}
-                  </PraxisText>
-                </button>
-                <PraxisIconButton
-                  size="sm"
-                  variant="ghost"
-                  icon={<Trash2 size={11} />}
-                  ariaLabel="Remove relation"
-                  onClick={() => void removeRelation(relation.id)}
-                />
-              </div>
-            );
-          })}
+          <InspectorRelationsSection
+            detail={d}
+            onOpenLightbox={openLightbox}
+            onReloadDetail={loadEntryDetail}
+            onAddToast={addToast}
+            portableCount={portableCount}
+            portingBusy={portingBusy}
+            onPortImplicit={() => {
+              setPortingBusy(true);
+              void vaultTransport
+                .dispatch<{ ported_count?: number }>('relation.port_implicit', {
+                  entry_id: d.id,
+                  limit: 50,
+                })
+                .then((out) => {
+                  addToast(`Ported ${out.payload.ported_count ?? 0} verified connection(s)`, 'success');
+                  setPortableCount(0);
+                  void loadEntryDetail(d.id);
+                })
+                .finally(() => setPortingBusy(false));
+            }}
+          />
         </div>
       )}
       <div {...stylex.props(styles.section)}>

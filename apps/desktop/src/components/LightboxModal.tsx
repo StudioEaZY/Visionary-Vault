@@ -33,11 +33,13 @@ import {
   PraxisToggleButton,
 } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
-import { vaultTransport, type EntryAnnotationDto, type EntryAnnotationStyleDto } from '../transport';
+import { vaultTransport, type EntryAnnotationDto, type EntryAnnotationStyleDto, type SequenceDto } from '../transport';
 import { useVaultStore } from '../store/vaultStore';
 import { formatBytes, sharedStyles } from '../styles/shared';
 import { classifyViewerMode, OfflineAssetViewer } from './renderers/OfflineAssetViewer';
 import { TimelineAnnotationBar } from './TimelineAnnotationBar';
+import { SequenceStepperDock } from './SequenceStepperDock';
+import { resolveRelationPeer } from '../relations/relationHelpers';
 
 const RASTER_SELECTION_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'ico', 'svg']);
 
@@ -364,6 +366,49 @@ export const LightboxModal: React.FC = () => {
   const [showTimeline, setShowTimeline] = useState(false);
   const [liveMediaMs, setLiveMediaMs] = useState(0);
   const [liveMediaDurationMs, setLiveMediaDurationMs] = useState(0);
+  const [lightboxSeq, setLightboxSeq] = useState<SequenceDto | null>(null);
+  const lightboxSeqRef = useRef<SequenceDto | null>(null);
+  lightboxSeqRef.current = lightboxSeq;
+
+  const activeLbDetail =
+    (lightboxDetail && lightboxDetail.id === lightboxEntryId ? lightboxDetail : null) ??
+    (selectedDetail && selectedDetail.id === lightboxEntryId ? selectedDetail : null);
+
+  const hasSeqRelation = Boolean(
+    activeLbDetail?.relations.some(
+      (r) => r.relation_kind === 'sequence' || r.predicate === 'sequence_next',
+    ),
+  );
+
+  useEffect(() => {
+    if (lightboxEntryId === null || !hasSeqRelation) {
+      setLightboxSeq(null);
+      return;
+    }
+    let alive = true;
+    void vaultTransport
+      .query<SequenceDto>('relation.get_sequence', { entry_id: lightboxEntryId })
+      .then((res) => {
+        if (alive) setLightboxSeq(res && res.items.length > 1 ? res : null);
+      })
+      .catch(() => {
+        if (alive) setLightboxSeq(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [lightboxEntryId, hasSeqRelation]);
+
+  const activeSourcePeer = useMemo(() => {
+    if (!activeLbDetail) return null;
+    for (const rel of activeLbDetail.relations) {
+      const peer = resolveRelationPeer(rel, activeLbDetail.id);
+      if (peer.relationKind === 'source_variant' && peer.peerEntryId !== null && peer.direction === 'out') {
+        return { entryId: peer.peerEntryId, label: peer.peerLabel };
+      }
+    }
+    return null;
+  }, [activeLbDetail]);
   const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
     null,
   );
@@ -512,6 +557,18 @@ export const LightboxModal: React.FC = () => {
         e.preventDefault();
         e.stopPropagation();
         stepAdjacent(-1);
+      }
+      if (e.key === '[' || e.key === ']') {
+        const seq = lightboxSeqRef.current;
+        if (seq && seq.items.length > 1) {
+          const curIdx = seq.items.findIndex((it) => it.id === lightboxEntryId);
+          const nextIdx = e.key === ']' ? curIdx + 1 : curIdx - 1;
+          if (curIdx >= 0 && nextIdx >= 0 && nextIdx < seq.items.length) {
+            e.preventDefault();
+            e.stopPropagation();
+            openLightbox(seq.items[nextIdx].id);
+          }
+        }
       }
       if (e.key === '+' || e.key === '=') {
         e.preventDefault();
@@ -2254,6 +2311,16 @@ export const LightboxModal: React.FC = () => {
           </div>
         )}
       </div>
+
+      {detail && lightboxSeq && lightboxSeq.items.length > 1 && (
+        <SequenceStepperDock
+          sequence={lightboxSeq}
+          currentEntryId={detail.id}
+          sourcePeer={activeSourcePeer}
+          onJump={(id) => openLightbox(id)}
+          hasTimelineBar={Boolean(showTimeline || isTimelineMedia)}
+        />
+      )}
 
       {detail && (showTimeline || isTimelineMedia) && (
           <TimelineAnnotationBar

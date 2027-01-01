@@ -23,6 +23,23 @@ const VALID_FIELD_TYPES: [&str; 8] = [
     "rating",
 ];
 
+/// Normalizes any explicit relation predicate into one of the 3 concrete user-facing kinds.
+/// Preserves backward compatibility with legacy predicates (`inspired_by`, `variant_of`, `same_source`).
+pub fn normalize_relation_kind(predicate: &str) -> &'static str {
+    match predicate.trim().to_ascii_lowercase().as_str() {
+        "sequence_next" | "sequence" | "next_in_sequence" => "sequence",
+        "derived_from" | "variant_of" | "same_source" | "source_of" => "source_variant",
+        _ => "reference",
+    }
+}
+
+fn serialize_relation_meta(meta: Option<&Value>) -> String {
+    match meta {
+        Some(v) if !v.is_null() => serde_json::to_string(v).unwrap_or_else(|_| "{}".into()),
+        _ => "{}".into(),
+    }
+}
+
 pub fn handle_relation_action(db: &mut Option<VaultDb>, action: RelationAction) -> HandlerResult {
     let vault = db.as_mut().ok_or(CoreError::VaultNotOpen)?;
     match action {
@@ -32,20 +49,26 @@ pub fn handle_relation_action(db: &mut Option<VaultDb>, action: RelationAction) 
             predicate,
             object_kind,
             object_id,
+            metadata_json,
         } => {
             if predicate.trim().is_empty() {
                 return Err(CoreError::Validation("predicate cannot be empty".into()));
             }
             let now = now_iso();
+            let meta_str = serialize_relation_meta(metadata_json.as_ref());
+            let clean_pred = predicate.trim();
             vault.writer.execute(
-                "INSERT OR IGNORE INTO relations (subject_kind, subject_id, predicate, object_kind, object_id, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO relations (subject_kind, subject_id, predicate, object_kind, object_id, metadata_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(subject_kind, subject_id, predicate, object_kind, object_id)
+                 DO UPDATE SET metadata_json = CASE WHEN excluded.metadata_json != '{}' THEN excluded.metadata_json ELSE relations.metadata_json END",
                 params![
                     subject_kind.trim(),
                     subject_id.trim(),
-                    predicate.trim(),
+                    clean_pred,
                     object_kind.trim(),
                     object_id.trim(),
+                    meta_str,
                     now
                 ],
             )?;
@@ -56,17 +79,139 @@ pub fn handle_relation_action(db: &mut Option<VaultDb>, action: RelationAction) 
                     updated.push(eid);
                 }
             }
+            if object_kind == "entry" {
+                if let Ok(eid) = object_id.parse::<i64>() {
+                    if !updated.contains(&eid) {
+                        updated.push(eid);
+                    }
+                }
+            }
             Ok((
                 json!({
                     "relation_id": relation_id,
                     "subject_kind": subject_kind.trim(),
                     "subject_id": subject_id.trim(),
-                    "predicate": predicate.trim(),
+                    "predicate": clean_pred,
+                    "relation_kind": normalize_relation_kind(clean_pred),
                     "object_kind": object_kind.trim(),
                     "object_id": object_id.trim(),
+                    "metadata_json": meta_str,
                 }),
                 StateDelta {
                     updated_entry_ids: updated,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        RelationAction::AddBatch {
+            subject_ids,
+            predicate,
+            object_ids,
+            metadata_json,
+        } => {
+            let clean_pred = predicate.trim();
+            if clean_pred.is_empty() {
+                return Err(CoreError::Validation("predicate cannot be empty".into()));
+            }
+            let meta_str = serialize_relation_meta(metadata_json.as_ref());
+            let now = now_iso();
+            let tx = vault.writer.transaction()?;
+            let mut added_count = 0usize;
+            let mut updated_ids: HashSet<i64> = HashSet::new();
+            for &sid in &subject_ids {
+                for &oid in &object_ids {
+                    if sid == oid {
+                        continue;
+                    }
+                    let changed = tx.execute(
+                        "INSERT OR IGNORE INTO relations (subject_kind, subject_id, predicate, object_kind, object_id, metadata_json, created_at)
+                         VALUES ('entry', ?1, ?2, 'entry', ?3, ?4, ?5)",
+                        params![sid.to_string(), clean_pred, oid.to_string(), meta_str, now],
+                    )?;
+                    if changed > 0 {
+                        added_count += 1;
+                    }
+                    updated_ids.insert(sid);
+                    updated_ids.insert(oid);
+                }
+            }
+            tx.commit()?;
+            Ok((
+                json!({
+                    "added_count": added_count,
+                    "predicate": clean_pred,
+                    "relation_kind": normalize_relation_kind(clean_pred),
+                }),
+                StateDelta {
+                    updated_entry_ids: updated_ids.into_iter().collect(),
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
+        RelationAction::ChainSequence {
+            entry_ids,
+            label,
+            replace_existing,
+        } => {
+            let mut deduped: Vec<i64> = Vec::with_capacity(entry_ids.len());
+            let mut seen: HashSet<i64> = HashSet::new();
+            for eid in entry_ids {
+                if seen.insert(eid) {
+                    deduped.push(eid);
+                }
+            }
+            if deduped.len() < 2 {
+                return Err(CoreError::Validation(
+                    "sequence requires at least 2 distinct entries".into(),
+                ));
+            }
+            let now = now_iso();
+            let meta_val = match label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(l) => json!({ "label": l }),
+                None => json!({}),
+            };
+            let meta_str = serde_json::to_string(&meta_val).unwrap_or_else(|_| "{}".into());
+            let tx = vault.writer.transaction()?;
+            if replace_existing.unwrap_or(false) {
+                for &eid in &deduped {
+                    let s = eid.to_string();
+                    tx.execute(
+                        "DELETE FROM relations
+                         WHERE predicate = 'sequence_next'
+                           AND subject_kind = 'entry' AND object_kind = 'entry'
+                           AND (subject_id = ?1 OR object_id = ?1)",
+                        params![s],
+                    )?;
+                }
+            }
+            let mut added_count = 0usize;
+            for pair in deduped.windows(2) {
+                let from = pair[0];
+                let to = pair[1];
+                let changed = tx.execute(
+                    "INSERT INTO relations (subject_kind, subject_id, predicate, object_kind, object_id, metadata_json, created_at)
+                     VALUES ('entry', ?1, 'sequence_next', 'entry', ?2, ?3, ?4)
+                     ON CONFLICT(subject_kind, subject_id, predicate, object_kind, object_id)
+                     DO UPDATE SET metadata_json = CASE WHEN excluded.metadata_json != '{}' THEN excluded.metadata_json ELSE relations.metadata_json END",
+                    params![from.to_string(), to.to_string(), meta_str, now],
+                )?;
+                if changed > 0 {
+                    added_count += 1;
+                }
+            }
+            tx.commit()?;
+            Ok((
+                json!({
+                    "chained_count": added_count,
+                    "entry_ids": deduped,
+                    "label": meta_val.get("label").cloned().unwrap_or(Value::Null),
+                }),
+                StateDelta {
+                    updated_entry_ids: deduped,
                     ..Default::default()
                 },
                 vec![],
@@ -142,11 +287,13 @@ pub fn query_relation(db: Option<&VaultDb>, q: RelationQuery) -> Result<Value, C
             )?;
             let list: Vec<Value> = stmt
                 .query_map(params![subject_kind, subject_id], |r| {
+                    let pred: String = r.get(3)?;
                     Ok(json!({
                         "id": r.get::<_, i64>(0)?,
                         "subject_kind": r.get::<_, String>(1)?,
                         "subject_id": r.get::<_, String>(2)?,
-                        "predicate": r.get::<_, String>(3)?,
+                        "predicate": pred,
+                        "relation_kind": normalize_relation_kind(&pred),
                         "object_kind": r.get::<_, String>(4)?,
                         "object_id": r.get::<_, String>(5)?,
                         "metadata_json": r.get::<_, String>(6)?,
@@ -155,6 +302,106 @@ pub fn query_relation(db: Option<&VaultDb>, q: RelationQuery) -> Result<Value, C
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Value::Array(list))
+        }
+        RelationQuery::GetSequence { entry_id } => {
+            let mut prev_map: HashMap<i64, i64> = HashMap::new();
+            let mut next_map: HashMap<i64, i64> = HashMap::new();
+            let mut seq_label: Option<String> = None;
+            {
+                let mut stmt = vault.reader.prepare(
+                    "SELECT subject_id, object_id, metadata_json
+                     FROM relations
+                     WHERE predicate = 'sequence_next'
+                       AND subject_kind = 'entry' AND object_kind = 'entry'
+                     ORDER BY id ASC",
+                )?;
+                let rows = stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })?;
+                for (s, o, m) in rows.flatten() {
+                    if let (Ok(from), Ok(to)) = (s.parse::<i64>(), o.parse::<i64>()) {
+                        if from == to {
+                            continue;
+                        }
+                        next_map.entry(from).or_insert(to);
+                        prev_map.entry(to).or_insert(from);
+                        if seq_label.is_none() && (from == entry_id || to == entry_id) {
+                            if let Ok(v) = serde_json::from_str::<Value>(&m) {
+                                if let Some(l) = v.get("label").and_then(Value::as_str) {
+                                    if !l.trim().is_empty() {
+                                        seq_label = Some(l.trim().to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !next_map.contains_key(&entry_id) && !prev_map.contains_key(&entry_id) {
+                return Ok(json!({
+                    "label": Value::Null,
+                    "current_index": 0,
+                    "items": [],
+                }));
+            }
+
+            // Walk backward to the head with cycle protection
+            let mut head = entry_id;
+            let mut back_seen: HashSet<i64> = HashSet::new();
+            back_seen.insert(head);
+            while let Some(&p) = prev_map.get(&head) {
+                if !back_seen.insert(p) {
+                    break;
+                }
+                head = p;
+            }
+
+            // Walk forward to collect ordered chain with cycle protection
+            let mut ordered: Vec<i64> = Vec::new();
+            let mut fwd_seen: HashSet<i64> = HashSet::new();
+            let mut cur = head;
+            while fwd_seen.insert(cur) {
+                ordered.push(cur);
+                match next_map.get(&cur) {
+                    Some(&nxt) => cur = nxt,
+                    None => break,
+                }
+            }
+            if !ordered.contains(&entry_id) {
+                ordered.push(entry_id);
+            }
+
+            let mut items: Vec<Value> = Vec::with_capacity(ordered.len());
+            let mut current_index = 0usize;
+            for (idx, eid) in ordered.iter().enumerate() {
+                if *eid == entry_id {
+                    current_index = idx;
+                }
+                let info = vault
+                    .reader
+                    .query_row(
+                        "SELECT COALESCE(NULLIF(title, ''), filename), ext FROM entries WHERE id = ?1",
+                        params![eid],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                    )
+                    .unwrap_or_else(|_| (format!("Asset #{eid}"), String::new()));
+                items.push(json!({
+                    "id": eid,
+                    "title": info.0,
+                    "ext": info.1,
+                }));
+            }
+
+            Ok(json!({
+                "label": seq_label,
+                "current_index": current_index,
+                "items": items,
+            }))
         }
         RelationQuery::GraphNeighborhood {
             center_kind,
@@ -199,10 +446,12 @@ pub fn query_relation(db: Option<&VaultDb>, q: RelationQuery) -> Result<Value, C
                     for row in rows {
                         let (rid, sk, sid, pred, ok, oid) = row?;
                         if edge_ids.insert(rid) {
+                            let rkind = normalize_relation_kind(&pred);
                             edges.push(json!({
                                 "id": rid,
                                 "subject": format!("{sk}:{sid}"),
                                 "predicate": pred,
+                                "relation_kind": rkind,
                                 "object": format!("{ok}:{oid}"),
                                 "layer": "explicit",
                                 "implicit": false,
@@ -469,10 +718,12 @@ pub fn query_relation(db: Option<&VaultDb>, q: RelationQuery) -> Result<Value, C
                 if !o_in {
                     extra_keys.entry(o_key.clone()).or_insert((ok, oid));
                 }
+                let rkind = normalize_relation_kind(&pred);
                 edges.push(json!({
                     "id": rid,
                     "subject": s_key,
                     "predicate": pred,
+                    "relation_kind": rkind,
                     "object": o_key,
                     "layer": "explicit",
                     "implicit": false,
@@ -733,7 +984,7 @@ fn detect_portable_relations(
             }
             let anchor = eids[0];
             for &other in &eids[1..] {
-                push_pair(anchor, other, "same_source", format!("Shared source URL: {url}"));
+                push_pair(anchor, other, "references", format!("Shared source URL: {url}"));
             }
         }
     }
@@ -763,7 +1014,7 @@ fn detect_portable_relations(
             }
             let anchor = eids[0];
             for &other in &eids[1..] {
-                push_pair(anchor, other, "variant_of", format!("Same folder & title: {title}"));
+                push_pair(anchor, other, "derived_from", format!("Same folder & title: {title}"));
             }
         }
     }
@@ -1081,6 +1332,119 @@ pub fn handle_field_action(db: &mut Option<VaultDb>, action: FieldAction) -> Han
                 None,
             ))
         }
+        FieldAction::ImportSchema { schema_json } => {
+            let fields = schema_json
+                .get("fields")
+                .and_then(Value::as_array)
+                .ok_or_else(|| CoreError::Validation("schema_json.fields must be an array".into()))?;
+            let pinned_keys: Vec<String> = schema_json
+                .get("pinned_field_keys")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let tx = vault.writer.transaction()?;
+            let mut created = 0usize;
+            let mut skipped = 0usize;
+            for f in fields {
+                let Some(key) = f.get("key").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else {
+                    skipped += 1;
+                    continue;
+                };
+                let label = f
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(key);
+                let field_type = f
+                    .get("field_type")
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_else(|| "text".into());
+                if !VALID_FIELD_TYPES.contains(&field_type.as_str()) {
+                    skipped += 1;
+                    continue;
+                }
+                let opts_vec: Vec<String> = f
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .map(|arr| arr.iter().filter_map(Value::as_str).map(String::from).collect())
+                    .unwrap_or_default();
+                let opts_json = serde_json::to_string(&opts_vec).unwrap_or_else(|_| "[]".into());
+                let searchable = f.get("searchable").and_then(Value::as_bool).unwrap_or(true);
+                let default_hidden = f.get("default_hidden").and_then(Value::as_bool).unwrap_or(false);
+                let sort_order = f.get("sort_order").and_then(Value::as_i64).unwrap_or(0);
+                let changed = tx.execute(
+                    "INSERT OR IGNORE INTO field_defs (key, label, field_type, options_json, searchable, sort_order, default_hidden)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        key,
+                        label,
+                        field_type,
+                        opts_json,
+                        i64::from(searchable),
+                        sort_order,
+                        i64::from(default_hidden)
+                    ],
+                )?;
+                if changed > 0 {
+                    created += 1;
+                } else {
+                    skipped += 1;
+                }
+            }
+
+            let mut pinned_ids: Vec<i64> = Vec::new();
+            if !pinned_keys.is_empty() {
+                let mut existing_ids: Vec<i64> = tx
+                    .query_row(
+                        "SELECT value_json FROM settings WHERE key = 'pinned_field_ids'",
+                        [],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .ok()
+                    .and_then(|raw| serde_json::from_str::<Vec<i64>>(&raw).ok())
+                    .unwrap_or_default();
+                for pk in &pinned_keys {
+                    if let Ok(fid) = tx.query_row(
+                        "SELECT id FROM field_defs WHERE key = ?1",
+                        params![pk],
+                        |r| r.get::<_, i64>(0),
+                    ) {
+                        if !existing_ids.contains(&fid) {
+                            existing_ids.push(fid);
+                        }
+                    }
+                }
+                pinned_ids = existing_ids;
+                tx.execute(
+                    "INSERT INTO settings (key, value_json) VALUES ('pinned_field_ids', ?1)
+                     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+                    params![serde_json::to_string(&pinned_ids).unwrap_or_else(|_| "[]".into())],
+                )?;
+            }
+            tx.commit()?;
+            Ok((
+                json!({
+                    "created_count": created,
+                    "skipped_count": skipped,
+                    "pinned_field_ids": pinned_ids,
+                }),
+                StateDelta {
+                    facets_dirty: true,
+                    ..Default::default()
+                },
+                vec![],
+                None,
+            ))
+        }
     }
 }
 
@@ -1111,5 +1475,214 @@ pub fn query_field(db: Option<&VaultDb>, q: FieldQuery) -> Result<Value, CoreErr
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Value::Array(defs))
         }
+        FieldQuery::ExportSchema => {
+            let mut stmt = vault.reader.prepare(
+                "SELECT id, key, label, field_type, options_json, searchable, sort_order, default_hidden
+                 FROM field_defs
+                 ORDER BY sort_order, label",
+            )?;
+            let mut key_by_id: HashMap<i64, String> = HashMap::new();
+            let fields: Vec<Value> = stmt
+                .query_map([], |r| {
+                    let id: i64 = r.get(0)?;
+                    let key: String = r.get(1)?;
+                    let opts_raw: String = r.get(4)?;
+                    let opts: Vec<String> = serde_json::from_str(&opts_raw).unwrap_or_default();
+                    Ok((
+                        id,
+                        key.clone(),
+                        json!({
+                            "key": key,
+                            "label": r.get::<_, String>(2)?,
+                            "field_type": r.get::<_, String>(3)?,
+                            "options": opts,
+                            "searchable": r.get::<_, i64>(5)? != 0,
+                            "sort_order": r.get::<_, i64>(6)?,
+                            "default_hidden": r.get::<_, i64>(7)? != 0,
+                        }),
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .map(|(id, key, val)| {
+                    key_by_id.insert(id, key);
+                    val
+                })
+                .collect();
+
+            let pinned_ids: Vec<i64> = vault
+                .reader
+                .query_row(
+                    "SELECT value_json FROM settings WHERE key = 'pinned_field_ids'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|raw| serde_json::from_str::<Vec<i64>>(&raw).ok())
+                .unwrap_or_default();
+            let pinned_field_keys: Vec<String> = pinned_ids
+                .into_iter()
+                .filter_map(|id| key_by_id.get(&id).cloned())
+                .collect();
+
+            Ok(json!({
+                "version": 1,
+                "fields": fields,
+                "pinned_field_keys": pinned_field_keys,
+            }))
+        }
+    }
+}
+
+#[cfg(test)]
+mod relations_rethink_tests {
+    use super::*;
+    use crate::dispatcher::Dispatcher;
+    use crate::messages::{EntryAction, VaultAction, VaultQuery};
+
+    fn make_test_vault(name: &str) -> (std::path::PathBuf, Dispatcher, Vec<i64>) {
+        let tmp = std::env::temp_dir().join(format!(
+            "vvault_rel_rethink_{}_{}",
+            name,
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut d = Dispatcher::new();
+        d.dispatch(VaultMessage::Vault(VaultAction::Create {
+            vault_dir: tmp.to_string_lossy().into_owned(),
+            name: "Rel Test".into(),
+        }))
+        .unwrap();
+        let mut ids = Vec::new();
+        for i in 1..=4 {
+            let res = d
+                .dispatch(VaultMessage::Entry(EntryAction::CreateVirtual {
+                    title: format!("Step {i}"),
+                    file_type: "png".into(),
+                    note: None,
+                    folder_ids: vec![],
+                }))
+                .unwrap();
+            ids.push(res.payload["entry_id"].as_i64().unwrap());
+        }
+        (tmp, d, ids)
+    }
+
+    #[test]
+    fn normalize_relation_kind_maps_canonical_and_legacy_predicates() {
+        assert_eq!(normalize_relation_kind("sequence_next"), "sequence");
+        assert_eq!(normalize_relation_kind("derived_from"), "source_variant");
+        assert_eq!(normalize_relation_kind("variant_of"), "source_variant");
+        assert_eq!(normalize_relation_kind("same_source"), "source_variant");
+        assert_eq!(normalize_relation_kind("references"), "reference");
+        assert_eq!(normalize_relation_kind("inspired_by"), "reference");
+        assert_eq!(normalize_relation_kind("custom_link"), "reference");
+    }
+
+    #[test]
+    fn chain_sequence_and_get_sequence_handle_order_and_cycles() {
+        let (tmp, mut d, ids) = make_test_vault("chain");
+        d.dispatch(VaultMessage::Relation(RelationAction::ChainSequence {
+            entry_ids: vec![ids[0], ids[1], ids[2], ids[1]],
+            label: Some("Paint Process".into()),
+            replace_existing: Some(false),
+        }))
+        .unwrap();
+
+        let seq = d
+            .query(VaultQuery::Relation(RelationQuery::GetSequence { entry_id: ids[1] }))
+            .unwrap();
+        assert_eq!(seq["label"], json!("Paint Process"));
+        assert_eq!(seq["current_index"], json!(1));
+        let items = seq["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["id"], json!(ids[0]));
+        assert_eq!(items[1]["id"], json!(ids[1]));
+        assert_eq!(items[2]["id"], json!(ids[2]));
+
+        // Inject a cycle back from ids[2] -> ids[0] and ensure GetSequence terminates cleanly
+        d.dispatch(VaultMessage::Relation(RelationAction::Add {
+            subject_kind: "entry".into(),
+            subject_id: ids[2].to_string(),
+            predicate: "sequence_next".into(),
+            object_kind: "entry".into(),
+            object_id: ids[0].to_string(),
+            metadata_json: None,
+        }))
+        .unwrap();
+        let cyclic = d
+            .query(VaultQuery::Relation(RelationQuery::GetSequence { entry_id: ids[1] }))
+            .unwrap();
+        assert_eq!(cyclic["items"].as_array().unwrap().len(), 3);
+
+        // Replace existing order
+        d.dispatch(VaultMessage::Relation(RelationAction::ChainSequence {
+            entry_ids: vec![ids[2], ids[0], ids[3]],
+            label: Some("Reordered".into()),
+            replace_existing: Some(true),
+        }))
+        .unwrap();
+        let replaced = d
+            .query(VaultQuery::Relation(RelationQuery::GetSequence { entry_id: ids[0] }))
+            .unwrap();
+        assert_eq!(replaced["label"], json!("Reordered"));
+        assert_eq!(replaced["current_index"], json!(1));
+        let r_items = replaced["items"].as_array().unwrap();
+        assert_eq!(r_items.len(), 3);
+        assert_eq!(r_items[0]["id"], json!(ids[2]));
+        assert_eq!(r_items[2]["id"], json!(ids[3]));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn add_batch_and_schema_export_import_are_idempotent() {
+        let (tmp, mut d, ids) = make_test_vault("batch_schema");
+        let added = d
+            .dispatch(VaultMessage::Relation(RelationAction::AddBatch {
+                subject_ids: vec![ids[0], ids[1]],
+                predicate: "derived_from".into(),
+                object_ids: vec![ids[2]],
+                metadata_json: Some(json!({ "role": "export" })),
+            }))
+            .unwrap();
+        assert_eq!(added.payload["added_count"], json!(2));
+        assert_eq!(added.payload["relation_kind"], json!("source_variant"));
+
+        let f_res = d
+            .dispatch(VaultMessage::Field(FieldAction::Define {
+                key: "project".into(),
+                label: "Project".into(),
+                field_type: "text".into(),
+                options: vec![],
+                searchable: true,
+                scope: None,
+                entry_ids: vec![],
+            }))
+            .unwrap();
+        let fid = f_res.payload["field_id"].as_i64().unwrap();
+        d.dispatch(VaultMessage::Settings(crate::messages::SettingsAction::Set {
+            key: "pinned_field_ids".into(),
+            value: json!([fid]),
+        }))
+        .unwrap();
+
+        let exported = d
+            .query(VaultQuery::Field(FieldQuery::ExportSchema))
+            .unwrap();
+        assert_eq!(exported["pinned_field_keys"], json!(["project"]));
+
+        // Re-importing should be idempotent (0 created, 1 skipped)
+        let reimport = d
+            .dispatch(VaultMessage::Field(FieldAction::ImportSchema {
+                schema_json: exported,
+            }))
+            .unwrap();
+        assert_eq!(reimport.payload["created_count"], json!(0));
+        assert_eq!(reimport.payload["skipped_count"], json!(1));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

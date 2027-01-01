@@ -4,7 +4,19 @@ import { listen } from '@tauri-apps/api/event';
 import { useVaultStore } from '../store/vaultStore';
 import { useAppPreferences } from '../store/preferencesStore';
 import { resolveShortcut } from '../keyboard/shortcuts';
-import { vaultTransport, type EntryCardDto } from '../transport';
+import { vaultTransport, type EntryCardDto, type RelationKind } from '../transport';
+import { RelationDropPopover } from '../components/RelationDropPopover';
+import {
+  normalizeRelationKind,
+  RELATION_TYPES,
+} from '../relations/relationHelpers';
+import {
+  endAltRelationDrag,
+  startAltRelationDrag,
+  subscribeRelationDrop,
+  updateAltRelationDrag,
+  type RelationDropEvent,
+} from '../relations/relationDrag';
 import type { EntryAnnotationKind } from '../components/annotations/MarkupOverlay';
 import { isTauriRuntime } from '../dnd/dragDrop';
 import { computeOptimalPack, computeSnapGuides, type Rect, type SnapGuide } from './canvasLayout';
@@ -82,6 +94,125 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; itemId: string | null } | null>(null);
   const [spaceDown, setSpaceDown] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [showRelations, setShowRelations] = useState(true);
+  const [relVersion, setRelVersion] = useState(0);
+  const [boardEdges, setBoardEdges] = useState<
+    Array<{ id: number; fromEntryId: number; toEntryId: number; kind: RelationKind }>
+  >([]);
+  const [relDrop, setRelDrop] = useState<RelationDropEvent | null>(null);
+
+  useEffect(() => {
+    return subscribeRelationDrop((evt) => setRelDrop(evt));
+  }, []);
+
+  const boardEntryIdsKey = useMemo(
+    () =>
+      Array.from(new Set(boardState.items.map((it) => it.entryId)))
+        .sort((a, b) => a - b)
+        .join(','),
+    [boardState.items],
+  );
+
+  useEffect(() => {
+    if (!showRelations || !boardEntryIdsKey) {
+      setBoardEdges([]);
+      return;
+    }
+    const idSet = new Set(boardEntryIdsKey.split(',').map((s) => Number(s)));
+    let alive = true;
+    void vaultTransport
+      .query<{
+        edges?: Array<{
+          id: number;
+          subject: string;
+          object: string;
+          predicate: string;
+          relation_kind?: string;
+        }>;
+      }>('relation.graph_overview', {
+        limit: 500,
+        layers: ['explicit'],
+      })
+      .then((res) => {
+        if (!alive) return;
+        const next: Array<{ id: number; fromEntryId: number; toEntryId: number; kind: RelationKind }> = [];
+        for (const edge of res.edges ?? []) {
+          if (!edge.subject.startsWith('entry:') || !edge.object.startsWith('entry:')) continue;
+          const fromId = Number.parseInt(edge.subject.slice(6), 10);
+          const toId = Number.parseInt(edge.object.slice(6), 10);
+          if (!idSet.has(fromId) || !idSet.has(toId) || fromId === toId) continue;
+          next.push({
+            id: edge.id,
+            fromEntryId: fromId,
+            toEntryId: toId,
+            kind: normalizeRelationKind(edge.predicate, edge.relation_kind),
+          });
+        }
+        setBoardEdges(next);
+      })
+      .catch(() => {
+        if (alive) setBoardEdges([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [showRelations, boardEntryIdsKey, relVersion]);
+
+  const applyCanvasRelation = useCallback(
+    async (kind: RelationKind, sourceIds: number[], targetId: number) => {
+      const uniqueSources = Array.from(new Set(sourceIds)).filter((id) => id !== targetId);
+      if (uniqueSources.length === 0) return;
+      try {
+        if (kind === 'sequence') {
+          await vaultTransport.dispatch('relation.chain_sequence', {
+            entry_ids: [...uniqueSources, targetId],
+            replace_existing: false,
+          });
+          addToast(`Chained ${uniqueSources.length + 1} items as Sequence`, 'success');
+        } else if (kind === 'source_variant') {
+          await vaultTransport.dispatch('relation.add_batch', {
+            subject_ids: uniqueSources,
+            predicate: 'derived_from',
+            object_ids: [targetId],
+          });
+          addToast(`Linked ${uniqueSources.length} item(s) to Source`, 'success');
+        } else {
+          await vaultTransport.dispatch('relation.add_batch', {
+            subject_ids: uniqueSources,
+            predicate: 'references',
+            object_ids: [targetId],
+          });
+          addToast(`Connected ${uniqueSources.length} item(s) as References`, 'success');
+        }
+        setShowRelations(true);
+        setRelVersion((v) => v + 1);
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : String(err), 'error');
+      }
+    },
+    [addToast],
+  );
+
+  const chainSelectionLeftToRight = useCallback(async () => {
+    const picked = boardRef.current.items
+      .filter((it) => selectedIds.includes(it.id))
+      .sort((a, b) => a.x - b.x || a.y - b.y);
+    if (picked.length < 2) {
+      addToast('Select at least 2 Canvas items to chain as a Sequence', 'info');
+      return;
+    }
+    try {
+      await vaultTransport.dispatch('relation.chain_sequence', {
+        entry_ids: picked.map((it) => it.entryId),
+        replace_existing: false,
+      });
+      setShowRelations(true);
+      setRelVersion((v) => v + 1);
+      addToast(`Chained ${picked.length} items left-to-right as Sequence`, 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  }, [selectedIds, addToast]);
 
   const undoStackRef = useRef<CanvasBoardState[]>([]);
   const redoStackRef = useRef<CanvasBoardState[]>([]);
@@ -494,13 +625,22 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     setEditingNoteId(note.id);
   }, [commitState]);
 
-  // Editable keyboard shortcuts
+  // Editable keyboard shortcuts (capture-phase so Space pan never triggers Gallery Lightbox behind Canvas)
   useEffect(() => {
+    const isTypingTarget = (t: EventTarget | null) =>
+      t instanceof HTMLInputElement ||
+      t instanceof HTMLTextAreaElement ||
+      (t instanceof HTMLElement && t.isContentEditable);
+
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+      if (e.code === 'Space' && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
         setSpaceDown(true);
+        return;
       }
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (isTypingTarget(e.target)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
         e.preventDefault();
         const prev = undoStackRef.current.pop();
@@ -646,11 +786,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpaceDown(false);
     };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
     };
   }, [
     shortcuts,
@@ -701,6 +841,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     setCtxMenu(null);
     if (e.button === 2) {
       e.preventDefault();
+      // In full-screen multi-monitor Overlay Mode, disable right-click OS window dragging.
+      if (overlayOnly) {
+        setCtxMenu({ x: e.clientX, y: e.clientY, itemId: null });
+        return;
+      }
       const startScreenX = e.screenX;
       const startScreenY = e.screenY;
       let moved = false;
@@ -802,9 +947,16 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     }
   };
 
-  // Dragging canvas items with snapping alignment guides
+  // Dragging canvas items with snapping alignment guides (Alt+Drag links relations)
   const handleItemPointerDown = (e: React.PointerEvent, item: CanvasItem) => {
     if (e.button !== 0 || markupItemId === item.id) return;
+    if (e.altKey) {
+      const selEntryIds = selectedIds.includes(item.id)
+        ? boardRef.current.items.filter((it) => selectedIds.includes(it.id)).map((it) => it.entryId)
+        : [item.entryId];
+      startAltRelationDrag(e as React.PointerEvent<HTMLElement>, selEntryIds);
+      return;
+    }
     e.stopPropagation();
     const sel = e.shiftKey
       ? selectedIds.includes(item.id)
@@ -822,14 +974,63 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     const starts = new Map(
       boardRef.current.items.filter((i) => sel.includes(i.id) && !i.locked).map((i) => [i.id, { x: i.x, y: i.y }]),
     );
+    const selEntryIds = boardRef.current.items
+      .filter((it) => sel.includes(it.id))
+      .map((it) => it.entryId);
     const others = boardRef.current.items
       .filter((i) => !sel.includes(i.id) && !i.hidden)
       .map((i) => ({ x: i.x, y: i.y, w: i.w, h: i.h }));
 
+    let altMode = false;
+    let lastX = sx;
+    let lastY = sy;
+
+    const restoreStarts = () => {
+      setSnapGuides([]);
+      commitState(
+        (prev) => ({
+          ...prev,
+          items: prev.items.map((it) => {
+            const st = starts.get(it.id);
+            return st ? { ...it, x: st.x, y: st.y } : it;
+          }),
+        }),
+        false,
+      );
+    };
+
+    const onKeyDownDrag = (ke: KeyboardEvent) => {
+      if (ke.key === 'Alt' && !altMode) {
+        altMode = true;
+        restoreStarts();
+        updateAltRelationDrag(selEntryIds, lastX, lastY);
+      }
+    };
+    const onKeyUpDrag = (ke: KeyboardEvent) => {
+      if (ke.key === 'Alt' && altMode) {
+        altMode = false;
+        endAltRelationDrag(false, lastX, lastY);
+      }
+    };
+
     const onMove = (me: PointerEvent) => {
+      lastX = me.clientX;
+      lastY = me.clientY;
+      if (me.altKey) {
+        if (!altMode) {
+          altMode = true;
+          restoreStarts();
+        }
+        updateAltRelationDrag(selEntryIds, me.clientX, me.clientY);
+        return;
+      }
+      if (altMode) {
+        altMode = false;
+        endAltRelationDrag(false, me.clientX, me.clientY);
+      }
       let dx = (me.clientX - sx) / vpZoom;
       let dy = (me.clientY - sy) / vpZoom;
-      if (!me.altKey && sel.length === 1) {
+      if (sel.length === 1) {
         const s0 = starts.get(item.id);
         if (s0) {
           const snap = computeSnapGuides({ x: s0.x + dx, y: s0.y + dy, w: item.w, h: item.h }, others, 8 / vpZoom);
@@ -851,13 +1052,20 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         false,
       );
     };
-    const onUp = () => {
+    const onUp = (ue: PointerEvent) => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('keydown', onKeyDownDrag, true);
+      window.removeEventListener('keyup', onKeyUpDrag, true);
+      if (altMode || ue.altKey) {
+        endAltRelationDrag(true, ue.clientX, ue.clientY);
+      }
       setSnapGuides([]);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('keydown', onKeyDownDrag, true);
+    window.addEventListener('keyup', onKeyUpDrag, true);
   };
 
   const handleStartResize = (e: React.PointerEvent, item: CanvasItem, corner: 'nw' | 'ne' | 'sw' | 'se') => {
@@ -1158,6 +1366,65 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             ),
           )}
 
+          {/* Live vault relation connectors */}
+          {showRelations && boardEdges.length > 0 && (
+            <svg
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: 1,
+                height: 1,
+                overflow: 'visible',
+                pointerEvents: 'none',
+                zIndex: 0,
+              }}
+            >
+              <defs>
+                <marker id="cv-arrow-seq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill={RELATION_TYPES.sequence.color} />
+                </marker>
+                <marker id="cv-arrow-src" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill={RELATION_TYPES.source_variant.color} />
+                </marker>
+              </defs>
+              {boardEdges.map((edge) => {
+                const fromItem = boardState.items.find((it) => !it.hidden && it.entryId === edge.fromEntryId);
+                const toItem = boardState.items.find((it) => !it.hidden && it.entryId === edge.toEntryId);
+                if (!fromItem || !toItem) return null;
+                const x1 = fromItem.x + fromItem.w / 2;
+                const y1 = fromItem.y + fromItem.h / 2;
+                const x2 = toItem.x + toItem.w / 2;
+                const y2 = toItem.y + toItem.h / 2;
+                const dx = Math.abs(x2 - x1);
+                const ctrlOffset = Math.max(40, Math.min(180, dx * 0.45));
+                const d =
+                  edge.kind === 'reference'
+                    ? `M ${x1} ${y1} C ${x1 + ctrlOffset * 0.4} ${y1 - 45}, ${x2 - ctrlOffset * 0.4} ${y2 + 45}, ${x2} ${y2}`
+                    : `M ${x1} ${y1} L ${x2} ${y2}`;
+                const meta = RELATION_TYPES[edge.kind];
+                return (
+                  <path
+                    key={`${edge.id}-${edge.fromEntryId}-${edge.toEntryId}`}
+                    d={d}
+                    fill="none"
+                    stroke={meta.color}
+                    strokeWidth={edge.kind === 'sequence' ? 2.2 : 1.7}
+                    strokeDasharray={meta.strokeDasharray}
+                    strokeOpacity={0.85}
+                    markerEnd={
+                      edge.kind === 'sequence'
+                        ? 'url(#cv-arrow-seq)'
+                        : edge.kind === 'source_variant'
+                          ? 'url(#cv-arrow-src)'
+                          : undefined
+                    }
+                  />
+                );
+              })}
+            </svg>
+          )}
+
           {/* Assets */}
           {visibleItems.map((item) => {
             const meta = entryMeta[item.entryId] ?? { title: `Asset #${item.entryId}`, ext: 'png', w: 0, h: 0 };
@@ -1317,6 +1584,69 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         )}
       </div>
 
+      {/* Floating Show Relations toggle pill */}
+      {!overlayOnly && (
+        <button
+          type="button"
+          onClick={() => setShowRelations((v) => !v)}
+          style={{
+            position: 'fixed',
+            top: 46,
+            right: 14,
+            zIndex: 115,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            height: 28,
+            paddingInline: 10,
+            borderRadius: 999,
+            border: showRelations
+              ? '1px solid rgba(99, 102, 241, 0.7)'
+              : '1px solid rgba(255,255,255,0.14)',
+            backgroundColor: showRelations
+              ? 'rgba(99, 102, 241, 0.22)'
+              : 'rgba(18, 22, 30, 0.88)',
+            color: showRelations ? '#e0e7ff' : '#cbd5e1',
+            fontSize: 11.5,
+            fontWeight: 600,
+            cursor: 'pointer',
+            backdropFilter: 'blur(12px)',
+          }}
+          title="Toggle live vault Relations connectors (Alt+Drag cards to link)"
+        >
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: 999,
+              backgroundColor: showRelations ? '#10b981' : '#64748b',
+            }}
+          />
+          <span>Show Relations: {showRelations ? 'ON' : 'OFF'}</span>
+          {showRelations && boardEdges.length > 0 && (
+            <span style={{ opacity: 0.72, fontSize: 10.5 }}>({boardEdges.length})</span>
+          )}
+        </button>
+      )}
+
+      <RelationDropPopover
+        open={relDrop !== null}
+        x={relDrop?.x ?? 0}
+        y={relDrop?.y ?? 0}
+        sourceIds={relDrop?.sourceIds ?? []}
+        targetId={relDrop?.targetId ?? 0}
+        targetLabel={
+          relDrop ? entryMeta[relDrop.targetId]?.title ?? `Asset #${relDrop.targetId}` : ''
+        }
+        onSelect={(kind) => {
+          if (relDrop) {
+            void applyCanvasRelation(kind, relDrop.sourceIds, relDrop.targetId);
+          }
+          setRelDrop(null);
+        }}
+        onClose={() => setRelDrop(null)}
+      />
+
       {/* Context Menu */}
       {ctxMenu && (
         <div
@@ -1357,6 +1687,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                 }],
                 ['Send to Back ([)', () => commitState((p) => ({ ...p, items: p.items.map((i) => (i.id === ctxItem.id ? { ...i, zIndex: 1 } : i)) }))],
                 ['Group Selected (Ctrl+G)', groupSelection],
+                ['Chain Left-to-Right as Sequence', () => void chainSelectionLeftToRight()],
                 ['Ungroup (Ctrl+Shift+G)', ungroupSelection],
                 ['Open in Lightbox', () => openLightbox(ctxItem.entryId)],
                 ['Reveal in Explorer', () => void vaultTransport.revealInOs(ctxItem.entryId)],

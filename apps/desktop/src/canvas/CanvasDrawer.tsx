@@ -254,9 +254,11 @@ export const CanvasDrawer: React.FC<CanvasDrawerProps> = ({
           <div
             style={{
               flex: 1,
+              minHeight: 0,
               overflowY: 'auto',
               display: 'grid',
               gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              gridAutoRows: '112px',
               gap: 6,
               alignContent: 'start',
             }}
@@ -273,7 +275,8 @@ export const CanvasDrawer: React.FC<CanvasDrawerProps> = ({
                 title={`Add "${card.title}.${card.ext}" to canvas`}
                 style={{
                   position: 'relative',
-                  aspectRatio: '1 / 1',
+                  width: '100%',
+                  height: 112,
                   borderRadius: 6,
                   overflow: 'hidden',
                   border: '1px solid rgba(255,255,255,0.1)',

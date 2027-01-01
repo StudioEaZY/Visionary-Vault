@@ -30,12 +30,20 @@ import {
   type GraphNeighborhoodDto,
   type GraphOverviewDto,
   type GraphOverviewNodeDto,
+  type RelationKind,
 } from '../transport';
+import { RelationDropPopover } from '../components/RelationDropPopover';
+import {
+  normalizeRelationKind,
+  RELATION_TYPES,
+} from '../relations/relationHelpers';
 
 type GraphMode = 'overview' | 'focus';
+type GraphLayout = 'constellation' | 'flow';
 type DegreeFilter = 'all' | 'orphans' | 'few' | 'connected';
 
-const ALL_GRAPH_LAYERS = ['explicit', 'tags', 'folders', 'colors', 'domains'] as const;
+const IMPLICIT_GRAPH_LAYERS = ['tags', 'folders', 'colors', 'domains'] as const;
+const ALL_GRAPH_LAYERS = ['explicit', ...IMPLICIT_GRAPH_LAYERS] as const;
 type GraphLayer = (typeof ALL_GRAPH_LAYERS)[number];
 const LAYER_LABELS: Record<GraphLayer, string> = {
   explicit: 'Explicit',
@@ -197,13 +205,26 @@ export const RelationsGraphView: React.FC = () => {
         ? String(loadedCards[0].id)
         : '';
 
-  // File-first default layers: explicit + domains + folders, tags/colors toggleable
+  // Clean explicit-first default: only real 3-type Relations ON; implicit layers opt-in
   const [mode, setMode] = useState<GraphMode>('overview');
-  const [degreeFilter, setDegreeFilter] = useState<DegreeFilter>('all');
-  const [activeLayers, setActiveLayers] = useState<GraphLayer[]>(['explicit', 'folders', 'domains']);
+  const [layoutMode, setLayoutMode] = useState<GraphLayout>('constellation');
+  const [degreeFilter, setDegreeFilter] = useState<DegreeFilter>('connected');
+  const [activeLayers, setActiveLayers] = useState<GraphLayer[]>(['explicit']);
+  const [implicitMenuOpen, setImplicitMenuOpen] = useState(false);
+  const [enabledKinds, setEnabledKinds] = useState<Record<RelationKind, boolean>>({
+    sequence: true,
+    source_variant: true,
+    reference: true,
+  });
   const [search, setSearch] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [connectMode, setConnectMode] = useState(false);
+  const [wireDrop, setWireDrop] = useState<{
+    source: SimNode;
+    target: SimNode;
+    x: number;
+    y: number;
+  } | null>(null);
 
   const [centerKind, setCenterKind] = useState('entry');
   const [centerId, setCenterId] = useState(initialCenterId);
@@ -221,7 +242,7 @@ export const RelationsGraphView: React.FC = () => {
     sx: number;
     sy: number;
   } | null>(null);
-  const [predicate, setPredicate] = useState('related_to');
+  const [predicate, setPredicate] = useState('references');
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -341,8 +362,20 @@ export const RelationsGraphView: React.FC = () => {
     }
     const rawNodes = overview?.nodes ?? [];
     const rawEdges = overview?.edges ?? [];
+    const visibleEdges = rawEdges.filter((e) => {
+      if (e.implicit) return true;
+      const k = normalizeRelationKind(e.predicate, e.relation_kind);
+      return enabledKinds[k];
+    });
     let filtered = rawNodes;
-    if (degreeFilter === 'connected') filtered = filtered.filter((n) => n.degree > 0);
+    if (degreeFilter === 'connected') {
+      const linked = new Set<string>();
+      for (const e of visibleEdges) {
+        linked.add(e.subject);
+        linked.add(e.object);
+      }
+      filtered = filtered.filter((n) => n.degree > 0 || linked.has(n.key));
+    }
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       filtered = filtered.filter(
@@ -353,9 +386,9 @@ export const RelationsGraphView: React.FC = () => {
       );
     }
     const keep = new Set(filtered.map((n) => n.key));
-    const edges = rawEdges.filter((e) => keep.has(e.subject) && keep.has(e.object));
+    const edges = visibleEdges.filter((e) => keep.has(e.subject) && keep.has(e.object));
     return { nodes: filtered, edges };
-  }, [mode, neighborhood, overview, degreeFilter, search, cardMap]);
+  }, [mode, neighborhood, overview, degreeFilter, search, cardMap, enabledKinds]);
 
   // Seed simulation nodes partitioned into connected components so clusters separate cleanly.
   useEffect(() => {
@@ -603,56 +636,69 @@ export const RelationsGraphView: React.FC = () => {
       ctx.scale(cam.k, cam.k);
 
       const focusKey = hoveredKeyRef.current || selectedKeyRef.current;
-
-      // Batch solid/dashed non-highlighted edges into 2 strokes for high FPS.
-      ctx.beginPath();
-      ctx.setLineDash([]);
-      ctx.lineWidth = 0.9;
-      ctx.strokeStyle = 'rgba(56,189,248,0.44)';
-      for (const e of edges) {
-        if (e.implicit) continue;
-        const isHi = focusKey && (e.subject === focusKey || e.object === focusKey);
-        if (isHi) continue;
-        const s = nm.get(e.subject);
-        const t = nm.get(e.object);
-        if (!s || !t || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(t.x) || !Number.isFinite(t.y)) continue;
-        if (elapsed < s.birth || elapsed < t.birth) continue;
-        ctx.moveTo(s.x, s.y);
-        ctx.lineTo(t.x, t.y);
-      }
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.setLineDash([4, 4]);
-      ctx.lineWidth = 0.85;
-      ctx.strokeStyle = 'rgba(148,163,184,0.22)';
-      for (const e of edges) {
-        if (!e.implicit) continue;
-        const isHi = focusKey && (e.subject === focusKey || e.object === focusKey);
-        if (isHi) continue;
-        const s = nm.get(e.subject);
-        const t = nm.get(e.object);
-        if (!s || !t || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(t.x) || !Number.isFinite(t.y)) continue;
-        if (elapsed < s.birth || elapsed < t.birth) continue;
-        ctx.moveTo(s.x, s.y);
-        ctx.lineTo(t.x, t.y);
-      }
-      ctx.stroke();
-
+      const focusNeighbors = new Set<string>();
       if (focusKey) {
+        focusNeighbors.add(focusKey);
         for (const e of edges) {
-          if (e.subject !== focusKey && e.object !== focusKey) continue;
-          const s = nm.get(e.subject);
-          const t = nm.get(e.object);
-          if (!s || !t || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(t.x) || !Number.isFinite(t.y)) continue;
+          if (e.subject === focusKey) focusNeighbors.add(e.object);
+          if (e.object === focusKey) focusNeighbors.add(e.subject);
+        }
+      }
+
+      // Draw typed edges with distinct Sequence / Source / Reference styles + Focus Mode dimming.
+      const drawArrow = (x1: number, y1: number, x2: number, y2: number, endR: number, color: string) => {
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        const ax = x2 - Math.cos(ang) * (endR + 5);
+        const ay = y2 - Math.sin(ang) * (endR + 5);
+        const size = 6;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(ax - size * Math.cos(ang - Math.PI / 6), ay - size * Math.sin(ang - Math.PI / 6));
+        ctx.lineTo(ax - size * Math.cos(ang + Math.PI / 6), ay - size * Math.sin(ang + Math.PI / 6));
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill();
+      };
+
+      for (const e of edges) {
+        const s = nm.get(e.subject);
+        const t = nm.get(e.object);
+        if (!s || !t || !Number.isFinite(s.x) || !Number.isFinite(s.y) || !Number.isFinite(t.x) || !Number.isFinite(t.y)) continue;
+        if (elapsed < s.birth || elapsed < t.birth) continue;
+        const isHi = !focusKey || e.subject === focusKey || e.object === focusKey;
+        ctx.save();
+        ctx.globalAlpha = isHi ? 1 : 0.14;
+        if (e.implicit) {
           ctx.beginPath();
-          ctx.setLineDash(e.implicit ? [4, 4] : []);
-          ctx.lineWidth = 1.9;
-          ctx.strokeStyle = e.implicit ? 'rgba(56,189,248,0.85)' : 'rgba(56,189,248,0.96)';
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = isHi ? 1.5 : 0.8;
+          ctx.strokeStyle = isHi ? 'rgba(148,163,184,0.75)' : 'rgba(148,163,184,0.35)';
           ctx.moveTo(s.x, s.y);
           ctx.lineTo(t.x, t.y);
           ctx.stroke();
+        } else {
+          const rkind = normalizeRelationKind(e.predicate, e.relation_kind);
+          const meta = RELATION_TYPES[rkind];
+          ctx.beginPath();
+          ctx.setLineDash(rkind === 'source_variant' ? [6, 4] : rkind === 'reference' ? [2, 4] : []);
+          ctx.lineWidth = rkind === 'sequence' ? (isHi ? 2.4 : 1.7) : isHi ? 1.9 : 1.3;
+          ctx.strokeStyle = meta.color;
+          if (rkind === 'reference') {
+            const mx = (s.x + t.x) / 2;
+            const my = (s.y + t.y) / 2 - 22;
+            ctx.moveTo(s.x, s.y);
+            ctx.quadraticCurveTo(mx, my, t.x, t.y);
+          } else {
+            ctx.moveTo(s.x, s.y);
+            ctx.lineTo(t.x, t.y);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (rkind === 'sequence' || rkind === 'source_variant') {
+            drawArrow(s.x, s.y, t.x, t.y, t.r, meta.color);
+          }
         }
+        ctx.restore();
       }
       ctx.setLineDash([]);
 
@@ -669,7 +715,7 @@ export const RelationsGraphView: React.FC = () => {
         ctx.setLineDash([]);
       }
 
-      // Draw nodes + screen-space label collision culling.
+      // Draw rounded thumbnail card nodes + Focus Mode dimming + label collision culling.
       const labelBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
       for (const n of nodes) {
         if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) continue;
@@ -680,38 +726,56 @@ export const RelationsGraphView: React.FC = () => {
         if (!Number.isFinite(rr) || rr <= 0.1) continue;
         const isSelected = n.key === selectedKeyRef.current;
         const isHovered = n.key === hoveredKeyRef.current;
+        const inFocusNeighborhood = !focusKey || focusNeighbors.has(n.key);
 
         ctx.save();
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, rr, 0, Math.PI * 2);
+        ctx.globalAlpha = inFocusNeighborhood ? 1 : 0.2;
         const thumb = thumbCacheRef.current.get(n.key);
-        if (n.kind === 'entry' && thumb && thumb.complete && thumb.naturalWidth > 0) {
-          ctx.clip();
-          const aspect = thumb.naturalWidth / thumb.naturalHeight;
-          const drawW = aspect >= 1 ? rr * 2 * aspect : rr * 2;
-          const drawH = aspect >= 1 ? rr * 2 : (rr * 2) / aspect;
-          ctx.drawImage(thumb, n.x - drawW / 2, n.y - drawH / 2, drawW, drawH);
-          ctx.restore();
+        if (n.kind === 'entry') {
+          const cw = rr * 2.3;
+          const ch = rr * 1.7;
+          const rx = n.x - cw / 2;
+          const ry = n.y - ch / 2;
+          const rad = 5;
           ctx.beginPath();
-          ctx.arc(n.x, n.y, rr, 0, Math.PI * 2);
-          ctx.strokeStyle = isSelected || isHovered ? '#ffffff' : n.color;
-          ctx.lineWidth = isSelected ? 2.6 : isHovered ? 2 : 1.3;
+          ctx.moveTo(rx + rad, ry);
+          ctx.lineTo(rx + cw - rad, ry);
+          ctx.quadraticCurveTo(rx + cw, ry, rx + cw, ry + rad);
+          ctx.lineTo(rx + cw, ry + ch - rad);
+          ctx.quadraticCurveTo(rx + cw, ry + ch, rx + cw - rad, ry + ch);
+          ctx.lineTo(rx + rad, ry + ch);
+          ctx.quadraticCurveTo(rx, ry + ch, rx, ry + ch - rad);
+          ctx.lineTo(rx, ry + rad);
+          ctx.quadraticCurveTo(rx, ry, rx + rad, ry);
+          ctx.closePath();
+          if (thumb && thumb.complete && thumb.naturalWidth > 0) {
+            ctx.save();
+            ctx.clip();
+            ctx.drawImage(thumb, rx, ry, cw, ch);
+            ctx.restore();
+          } else {
+            ctx.fillStyle = '#1e293b';
+            ctx.fill();
+          }
+          ctx.strokeStyle = isSelected ? '#6366f1' : isHovered ? '#ffffff' : 'rgba(148,163,184,0.45)';
+          ctx.lineWidth = isSelected ? 2.6 : isHovered ? 2 : 1.1;
           ctx.stroke();
         } else {
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, rr, 0, Math.PI * 2);
           ctx.fillStyle = n.color;
           ctx.fill();
           ctx.strokeStyle = isSelected || isHovered ? '#ffffff' : 'rgba(15,23,42,0.7)';
           ctx.lineWidth = isSelected ? 2.4 : 1.2;
           ctx.stroke();
-          ctx.restore();
         }
 
-        if (isHovered || isSelected || cam.k > 0.65 || n.degree >= 4) {
-          const short = n.label.length > 20 ? `${n.label.slice(0, 19)}…` : n.label;
+        if (isHovered || isSelected || cam.k > 0.6 || n.degree >= 2) {
+          const short = n.label.length > 22 ? `${n.label.slice(0, 21)}...` : n.label;
           const lw = short.length * 5.6 + 8;
           const lh = 13;
           const lx = n.x - lw / 2;
-          const ly = n.y + rr + 2;
+          const ly = n.y + (n.kind === 'entry' ? rr * 0.85 : rr) + 3;
           const collides =
             !isHovered &&
             !isSelected &&
@@ -720,12 +784,13 @@ export const RelationsGraphView: React.FC = () => {
             );
           if (!collides) {
             labelBoxes.push({ x1: lx, y1: ly, x2: lx + lw, y2: ly + lh });
-            ctx.font = '10px system-ui, -apple-system, sans-serif';
+            ctx.font = '10.5px system-ui, -apple-system, sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillStyle = isHovered || isSelected ? '#f8fafc' : 'rgba(203,213,225,0.86)';
-            ctx.fillText(short, n.x, n.y + rr + 11);
+            ctx.fillStyle = isHovered || isSelected ? '#f8fafc' : 'rgba(203,213,225,0.9)';
+            ctx.fillText(short, n.x, ly + 10);
           }
         }
+        ctx.restore();
       }
 
       ctx.restore();
@@ -886,6 +951,10 @@ export const RelationsGraphView: React.FC = () => {
       const { wx, wy } = toWorld(e.clientX, e.clientY);
       const target = hitTest(wx, wy);
       if (target && target.key !== dr.node.key) {
+        if (dr.node.kind === 'entry' && target.kind === 'entry') {
+          setWireDrop({ source: dr.node, target, x: e.clientX, y: e.clientY });
+          return;
+        }
         await addRelation({
           subject_kind: dr.node.kind,
           subject_id: dr.node.id,
@@ -1087,19 +1156,92 @@ export const RelationsGraphView: React.FC = () => {
             ]}
           />
         )}
-        {ALL_GRAPH_LAYERS.map((layer) => {
-          const active = activeLayers.includes(layer);
+        {(['sequence', 'source_variant', 'reference'] as RelationKind[]).map((rk) => {
+          const meta = RELATION_TYPES[rk];
+          const on = enabledKinds[rk];
           return (
             <button
-              key={layer}
+              key={rk}
               type="button"
-              onClick={() => toggleLayer(layer)}
-              {...stylex.props(styles.chip, active && styles.chipActive)}
+              onClick={() => setEnabledKinds((prev) => ({ ...prev, [rk]: !prev[rk] }))}
+              {...stylex.props(styles.chip, on && styles.chipActive)}
+              style={on ? { borderColor: `${meta.color}99`, backgroundColor: `${meta.color}22` } : undefined}
             >
-              {LAYER_LABELS[layer]}
+              <span style={{ width: 7, height: 7, borderRadius: 99, backgroundColor: meta.color }} />
+              <span>{meta.label}</span>
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setImplicitMenuOpen((v) => !v)}
+          {...stylex.props(styles.chip, activeLayers.length > 1 && styles.chipActive)}
+        >
+          + Implicit Layers ({activeLayers.filter((l) => l !== 'explicit').length || 'Off'})
+        </button>
+        {implicitMenuOpen &&
+          IMPLICIT_GRAPH_LAYERS.map((layer) => {
+            const active = activeLayers.includes(layer);
+            return (
+              <button
+                key={layer}
+                type="button"
+                onClick={() => toggleLayer(layer)}
+                {...stylex.props(styles.chip, active && styles.chipActive)}
+              >
+                {LAYER_LABELS[layer]}
+              </button>
+            );
+          })}
+        <PraxisSegmented<GraphLayout>
+          ariaLabel="Graph layout"
+          value={layoutMode}
+          onChange={(next) => {
+            setLayoutMode(next);
+            if (next === 'flow') {
+              // Arrange Sequence chains cleanly left-to-right
+              const nodes = simNodesRef.current;
+              const nm = nodeMapRef.current;
+              const seqEdges = edgesRef.current.filter(
+                (e) => !e.implicit && normalizeRelationKind(e.predicate, e.relation_kind) === 'sequence',
+              );
+              const nextMap = new Map<string, string>();
+              const hasPrev = new Set<string>();
+              for (const e of seqEdges) {
+                if (!nextMap.has(e.subject)) nextMap.set(e.subject, e.object);
+                hasPrev.add(e.object);
+              }
+              let rowY = -((nodes.length / 6) * 55);
+              const placed = new Set<string>();
+              for (const n of nodes) {
+                if (hasPrev.has(n.key) || !nextMap.has(n.key) || placed.has(n.key)) continue;
+                let cur: string | undefined = n.key;
+                let colX = -260;
+                while (cur && !placed.has(cur)) {
+                  const node = nm.get(cur);
+                  if (!node) break;
+                  node.x = colX;
+                  node.y = rowY;
+                  node.vx = 0;
+                  node.vy = 0;
+                  placed.add(cur);
+                  colX += 110;
+                  cur = nextMap.get(cur);
+                }
+                rowY += 105;
+              }
+              alphaRef.current = 0.01;
+              fitGraphToView();
+            } else {
+              alphaRef.current = 0.85;
+              wakeLoopRef.current();
+            }
+          }}
+          options={[
+            { value: 'constellation', label: 'Constellation' },
+            { value: 'flow', label: 'Flow' },
+          ]}
+        />
         {mode === 'focus' && (
           <PraxisSelect
             size="sm"
@@ -1135,8 +1277,83 @@ export const RelationsGraphView: React.FC = () => {
             </div>
           )}
           <div {...stylex.props(styles.hintBar)}>
-            Drag node to move · Wheel zoom · Drag canvas to pan · Alt+Drag (or Wire Drag) to connect · Double-click file to open Lightbox
+            Click node for Focus Mode · Alt+Drag (or Wire Drag) to link · Double-click to open Lightbox
           </div>
+          {selectedNode && selectedNode.kind === 'entry' && (
+            <div
+              style={{
+                position: 'absolute',
+                left: '50%',
+                bottom: 32,
+                transform: 'translateX(-50%)',
+                zIndex: 10,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '6px 10px',
+                borderRadius: 10,
+                backgroundColor: 'rgba(14, 16, 20, 0.9)',
+                border: '1px solid rgba(255,255,255,0.14)',
+                boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
+              }}
+            >
+              <PraxisButton
+                label="Open in Lightbox"
+                variant="secondary"
+                onClick={() => void openLightbox(Number(selectedNode.id))}
+              />
+              <PraxisButton
+                label="Open Cluster on Canvas"
+                variant="ghost"
+                onClick={() => {
+                  const clusterIds = new Set<number>([Number(selectedNode.id)]);
+                  for (const e of selectedEdges) {
+                    const other = e.subject === selectedNode.key ? e.object : e.subject;
+                    if (other.startsWith('entry:')) {
+                      const nid = Number.parseInt(other.slice(6), 10);
+                      if (Number.isFinite(nid)) clusterIds.add(nid);
+                    }
+                  }
+                  window.dispatchEvent(
+                    new CustomEvent('vvault:open-morphed-canvas', {
+                      detail: { entryIds: Array.from(clusterIds) },
+                    }),
+                  );
+                }}
+              />
+              <PraxisButton
+                label={connectMode ? 'Linking...' : 'Alt+Drag to Link'}
+                variant={connectMode ? 'primary' : 'ghost'}
+                onClick={() => setConnectMode((v) => !v)}
+              />
+            </div>
+          )}
+          <RelationDropPopover
+            open={wireDrop !== null}
+            x={wireDrop?.x ?? 0}
+            y={wireDrop?.y ?? 0}
+            sourceIds={wireDrop ? [Number(wireDrop.source.id)] : []}
+            targetId={wireDrop ? Number(wireDrop.target.id) : 0}
+            targetLabel={wireDrop?.target.label ?? ''}
+            onSelect={(kind) => {
+              const wd = wireDrop;
+              setWireDrop(null);
+              if (!wd) return;
+              const pred = RELATION_TYPES[kind].predicate;
+              void addRelation({
+                subject_kind: 'entry',
+                subject_id: wd.source.id,
+                predicate: pred,
+                object_kind: 'entry',
+                object_id: wd.target.id,
+              }).then(() => {
+                addToast(`Linked ${wd.source.label} -> ${wd.target.label} (${RELATION_TYPES[kind].label})`, 'success');
+                if (mode === 'overview') void loadOverview();
+                else void loadNeighborhood();
+              });
+            }}
+            onClose={() => setWireDrop(null)}
+          />
           {hoveredInfo && (() => {
             const w = wrapRef.current?.clientWidth ?? 800;
             const h = wrapRef.current?.clientHeight ?? 600;
@@ -1182,11 +1399,9 @@ export const RelationsGraphView: React.FC = () => {
                   value={predicate}
                   onChange={setPredicate}
                   options={[
-                    { value: 'related_to', label: 'related_to' },
-                    { value: 'inspired_by', label: 'inspired_by' },
-                    { value: 'variant_of', label: 'variant_of' },
-                    { value: 'same_source', label: 'same_source' },
-                    { value: 'part_of', label: 'part_of' },
+                    { value: 'sequence_next', label: 'Sequence (next step)' },
+                    { value: 'derived_from', label: 'Source / Variant' },
+                    { value: 'references', label: 'Reference' },
                   ]}
                 />
                 <PraxisText size="xs" color="secondary">

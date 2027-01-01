@@ -195,15 +195,31 @@ export interface EntryCustomFieldDto {
   value: unknown;
 }
 
+export type RelationKind = 'sequence' | 'source_variant' | 'reference';
+
 export interface RelationDto {
   id: number;
   subject_kind: string;
   subject_id: string;
   predicate: string;
+  relation_kind?: RelationKind;
   object_kind: string;
   object_id: string;
+  metadata_json?: string;
   subject_label?: string | null;
   object_label?: string | null;
+}
+
+export interface SequenceItemDto {
+  id: number;
+  title: string;
+  ext: string;
+}
+
+export interface SequenceDto {
+  label: string | null;
+  current_index: number;
+  items: SequenceItemDto[];
 }
 
 export interface EntryCommentDto {
@@ -529,6 +545,7 @@ export interface VaultTransport {
   ops(): Promise<OpSpec[]>;
   resolveThumbUrl(entryId: number, cacheKey?: string): string;
   resolveAssetUrl(entryId: number): string;
+  resolveDesignPreviewUrl(entryId: number): string;
   resolvePsdCompositeUrl(entryId: number): string;
   resolvePsdLayerUrl(entryId: number, layerIndex: number): string;
   pickDirectory(title?: string): Promise<string | null>;
@@ -645,6 +662,7 @@ export interface GraphEdgeDto {
   id: number;
   subject: string;
   predicate: string;
+  relation_kind?: RelationKind;
   object: string;
   layer?: string;
   implicit?: boolean;

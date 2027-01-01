@@ -582,6 +582,32 @@ pub fn render_psd_layer_png_with_craft(
     scale_and_encode_png(img, target)
 }
 
+/// Renders a high-resolution embedded preview PNG (up to 2048px) for Affinity and ZIP-based
+/// design files (`.af`, `.afphoto`, `.afdesign`, `.afpub`, `.fig`, `.sketch`, `.kra`, `.ora`, `.procreate`).
+pub fn render_design_preview_png(path: &Path, ext: &str, max_edge: u32) -> Option<Vec<u8>> {
+    let target = max_edge.clamp(256, 2560);
+    let ext_lc = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+    let img = match ext_lc.as_str() {
+        "afphoto" | "afdesign" | "afpub" | "af" => extract_affinity_thmb_png(path)
+            .or_else(|| extract_embedded_png_thumbnail(path))
+            .or_else(|| extract_windows_shell_thumbnail(path, target)),
+        "fig" => extract_zip_preview_image(path, &["thumbnail.png"], Some("images/"))
+            .or_else(|| extract_windows_shell_thumbnail(path, target)),
+        "sketch" => extract_zip_preview_image(path, &["previews/preview.png", "preview.png"], None)
+            .or_else(|| extract_windows_shell_thumbnail(path, target)),
+        "kra" | "ora" => extract_zip_preview_image(
+            path,
+            &["mergedimage.png", "preview.png", "Thumbnails/thumbnail.png"],
+            None,
+        )
+        .or_else(|| extract_windows_shell_thumbnail(path, target)),
+        "procreate" => extract_zip_preview_image(path, &["QuickLook/Thumbnail.png"], None)
+            .or_else(|| extract_windows_shell_thumbnail(path, target)),
+        _ => extract_windows_shell_thumbnail(path, target),
+    }?;
+    scale_and_encode_png(img, target)
+}
+
 /// size-guarded, panic-safe `psd` crate decoding (avoiding known slice-OOB panics in psd 0.3.5).
 pub fn extract_psd_preview_png(path: &Path, dest_png: &Path, max_edge_px: u32) -> Result<bool, CoreError> {
     let target = max_edge_px.clamp(640, 2400);

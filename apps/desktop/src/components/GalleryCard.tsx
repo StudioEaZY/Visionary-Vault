@@ -17,6 +17,7 @@ import {
 import { PraxisBadge } from '@praxis/core';
 import { praxisVars } from '@praxis/themes/tokens.stylex';
 import { isTauriRuntime, startPointerDrag } from '../dnd/dragDrop';
+import { subscribeRelationDrag } from '../relations/relationDrag';
 import { type ExtensionDisplayMode, useVaultStore } from '../store/vaultStore';
 import { formatBytes } from '../styles/shared';
 import { vaultTransport, type EntryCardDto } from '../transport';
@@ -403,6 +404,8 @@ export interface GalleryCardProps {
   card: EntryCardDto;
   index: number;
   selected: boolean;
+  selectionOrder?: number | null;
+  isActiveLead?: boolean;
   mode: 'grid' | 'landscape' | 'waterfall' | 'list' | 'justified' | 'river';
   boxHeight?: number;
   showName: boolean;
@@ -433,6 +436,8 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     card,
     index,
     selected,
+    selectionOrder = null,
+    isActiveLead = false,
     mode,
     boxHeight,
     showName,
@@ -458,7 +463,14 @@ export const GalleryCard = React.memo<GalleryCardProps>(
     const [modelReady, setModelReady] = useState(false);
     const [mediaProgress, setMediaProgress] = useState(0);
     const [colorCopied, setColorCopied] = useState(false);
+    const [isRelDropTarget, setIsRelDropTarget] = useState(false);
     const hoverVideoRef = useRef<HTMLVideoElement>(null);
+
+    useEffect(() => {
+      return subscribeRelationDrag((session) => {
+        setIsRelDropTarget(Boolean(session?.active && session.hoveredTargetId === card.id));
+      });
+    }, [card.id]);
     const hoverAudioRef = useRef<HTMLAudioElement>(null);
     const modelViewerRef = useRef<HTMLElement | null>(null);
     const copyTimerRef = useRef<number | null>(null);
@@ -817,7 +829,40 @@ export const GalleryCard = React.memo<GalleryCardProps>(
         onDoubleClick={() => onDoubleClick?.(card.id)}
         onContextMenu={(e) => onContextMenu(card.id, e)}
         {...stylex.props(styles.card, selected && styles.cardSelected)}
+        style={
+          isRelDropTarget
+            ? { outline: '2px solid #14b8a6', outlineOffset: -2, boxShadow: '0 0 0 4px rgba(20,184,166,0.22)' }
+            : isActiveLead && selected
+              ? { boxShadow: '0 0 0 2px #6366f1, 0 0 18px rgba(99,102,241,0.35)' }
+              : undefined
+        }
       >
+        {selected && selectionOrder !== null && selectionOrder > 0 && (
+          <div
+            style={{
+              position: 'absolute',
+              top: 6,
+              left: 6,
+              zIndex: 6,
+              minWidth: 18,
+              height: 18,
+              paddingInline: 4,
+              borderRadius: 999,
+              background: isActiveLead ? '#6366f1' : 'rgba(15, 23, 42, 0.88)',
+              border: '1px solid rgba(255,255,255,0.22)',
+              color: '#f8fafc',
+              fontSize: 10.5,
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              pointerEvents: 'none',
+            }}
+            title={isActiveLead ? 'Active lead item' : `Selection order ${selectionOrder}`}
+          >
+            {selectionOrder}
+          </div>
+        )}
         <div
           {...stylex.props(styles.mediaBox)}
           style={mediaStyle}

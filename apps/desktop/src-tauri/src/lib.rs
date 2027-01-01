@@ -18,7 +18,7 @@ use vvault_core::{
     resolve_asset_file_for_db, resolve_asset_file_for_dir, resolve_thumb_cached_only_for_db,
     resolve_thumb_file_for_db,
     check_github_update, download_and_launch_installer, fetch_all_github_releases,
-    render_psd_composite_png_with_craft, render_psd_layer_png_with_craft,
+    render_design_preview_png, render_psd_composite_png_with_craft, render_psd_layer_png_with_craft,
     scan_roots_with_progress, set_ai_secret, strip_windows_verbatim, Dispatcher, EntryQuery,
     FieldQuery, FolderQuery, OpSpec, ParsedOp, RootQuery, ScanProgressEvent, SearchQuery,
     SearchWindowParams, TagQuery, VaultAction, VaultDb, VaultMessage, VaultQuery, VaultQueryOp,
@@ -113,6 +113,84 @@ fn write_crash_report(
     if let Ok(s) = serde_json::to_string_pretty(&payload) {
         let _ = std::fs::write(last_path, s);
     }
+}
+
+fn session_heartbeat_file() -> PathBuf {
+    crash_logs_dir().join("session_heartbeat.json")
+}
+
+static LAST_OP: OnceLock<Mutex<String>> = OnceLock::new();
+static SESSION_STARTED_AT: OnceLock<String> = OnceLock::new();
+
+fn last_op_slot() -> &'static Mutex<String> {
+    LAST_OP.get_or_init(|| Mutex::new("startup".to_string()))
+}
+
+fn record_last_op(op: &str) {
+    if let Ok(mut slot) = last_op_slot().try_lock() {
+        slot.clear();
+        slot.push_str(op);
+    }
+}
+
+fn write_session_heartbeat(clean_exit: bool) {
+    let dir = crash_logs_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let started = SESSION_STARTED_AT
+        .get_or_init(|| chrono::Utc::now().to_rfc3339())
+        .clone();
+    let last_op = last_op_slot()
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| "unknown".to_string());
+    let payload = json!({
+        "pid": std::process::id(),
+        "started_at": started,
+        "last_heartbeat": chrono::Utc::now().to_rfc3339(),
+        "clean_exit": clean_exit,
+        "last_op": last_op,
+    });
+    if let Ok(s) = serde_json::to_string_pretty(&payload) {
+        let _ = std::fs::write(session_heartbeat_file(), s);
+    }
+}
+
+fn check_previous_unclean_exit() {
+    let hb_path = session_heartbeat_file();
+    let Ok(raw) = std::fs::read_to_string(&hb_path) else {
+        return;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return;
+    };
+    let clean = val.get("clean_exit").and_then(Value::as_bool).unwrap_or(true);
+    let prev_pid = val.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
+    if !clean && prev_pid != 0 && prev_pid != std::process::id() {
+        let started_at = val.get("started_at").and_then(Value::as_str).unwrap_or("unknown");
+        let last_hb = val.get("last_heartbeat").and_then(Value::as_str).unwrap_or("unknown");
+        let last_op = val.get("last_op").and_then(Value::as_str).unwrap_or("unknown");
+        write_crash_report(
+            "unclean_exit",
+            &format!(
+                "Previous session (pid={prev_pid}) did not exit cleanly (likely force-closed via Task Manager or hard freeze). started_at={started_at}, last_heartbeat={last_hb}, last_op={last_op}"
+            ),
+            Some("session_heartbeat"),
+            Some("main"),
+            "",
+        );
+    }
+}
+
+fn start_session_heartbeat_monitor() {
+    check_previous_unclean_exit();
+    write_session_heartbeat(false);
+    std::thread::Builder::new()
+        .name("vvault-session-heartbeat".into())
+        .spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(15));
+            write_session_heartbeat(false);
+        })
+        .ok();
 }
 
 fn app_state_file() -> PathBuf {
@@ -432,6 +510,7 @@ async fn vvault_dispatch(
     params: Option<Value>,
 ) -> Result<Value, String> {
     let clean_op = op.strip_prefix("vvault.").unwrap_or(&op);
+    record_last_op(clean_op);
     let enable_auto_cloud = clean_op == "settings.set"
         && params
             .as_ref()
@@ -666,6 +745,9 @@ async fn vvault_query(
     params: Option<Value>,
 ) -> Result<Value, String> {
     let clean_op = op.strip_prefix("vvault.").unwrap_or(&op);
+    if clean_op != "vault.stats" && clean_op != "semantic.download_progress" {
+        record_last_op(clean_op);
+    }
     if !matches!(
         clean_op,
         "semantic.model_status"
@@ -975,9 +1057,17 @@ fn vvault_canvas_set_overlay_only(
     label: String,
     enabled: bool,
 ) -> Result<(), String> {
-    cstate.update(&label, |e| e.overlay_only = enabled);
+    let mut prev_rect: Option<(i32, i32, i32, i32)> = None;
+    cstate.update(&label, |e| {
+        e.overlay_only = enabled;
+        prev_rect = e.pre_overlay_rect;
+    });
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.set_shadow(!enabled);
+        let next_saved = canvas_win::apply_overlay_virtual_bounds(&win, enabled, prev_rect);
+        cstate.update(&label, |e| {
+            e.pre_overlay_rect = next_saved;
+        });
     }
     Ok(())
 }
@@ -1926,6 +2016,10 @@ fn parse_vault_uri(uri: &tauri::http::Uri) -> Option<(&'static str, i64, Option<
         let id = raw_path.split('/').next()?.parse::<i64>().ok()?;
         return Some(("psd-composite", id, None));
     }
+    if host == "design-preview" {
+        let id = raw_path.split('/').next()?.parse::<i64>().ok()?;
+        return Some(("design-preview", id, None));
+    }
     if host == "psd-layer" {
         let mut p = raw_path.split('/');
         let id = p.next()?.parse::<i64>().ok()?;
@@ -1938,6 +2032,9 @@ fn parse_vault_uri(uri: &tauri::http::Uri) -> Option<(&'static str, i64, Option<
         (Some("asset"), Some(id_str), _) => id_str.parse::<i64>().ok().map(|id| ("asset", id, None)),
         (Some("psd-composite"), Some(id_str), _) => {
             id_str.parse::<i64>().ok().map(|id| ("psd-composite", id, None))
+        }
+        (Some("design-preview"), Some(id_str), _) => {
+            id_str.parse::<i64>().ok().map(|id| ("design-preview", id, None))
         }
         (Some("psd-layer"), Some(id_str), Some(idx_str)) => {
             match (id_str.parse::<i64>(), idx_str.parse::<usize>()) {
@@ -2133,6 +2230,7 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            start_session_heartbeat_monitor();
             let app_handle = app.handle().clone();
             if let Ok(mut slot) = idle_handle_slot.lock() {
                 *slot = Some(app_handle.clone());
@@ -2462,6 +2560,30 @@ pub fn run() {
                             .unwrap_or_else(|_| build_empty_response(204));
                         responder.respond(resp);
                     }
+                    "design-preview" => {
+                        let asset_info = with_pooled_reader(&pool_lock, &vdir, |db| {
+                            resolve_asset_file_for_db(db, entry_id).map_err(|e| e.to_string())
+                        })
+                        .ok()
+                        .flatten();
+                        let Some((path, ext)) = asset_info else {
+                            responder.respond(build_empty_response(404));
+                            return;
+                        };
+                        match render_design_preview_png(&path, &ext, 2048) {
+                            Some(bytes) => {
+                                let len_str = bytes.len().to_string();
+                                let resp = cors_response_builder(200)
+                                    .header("Content-Type", "image/png")
+                                    .header("Content-Length", len_str)
+                                    .header("Cache-Control", "private, max-age=300")
+                                    .body(bytes)
+                                    .unwrap_or_else(|_| build_empty_response(500));
+                                responder.respond(resp);
+                            }
+                            None => responder.respond(build_empty_response(404)),
+                        }
+                    }
                     "psd-composite" => {
                         let asset_info = with_pooled_reader(&pool_lock, &vdir, |db| {
                             resolve_asset_file_for_db(db, entry_id).map_err(|e| e.to_string())
@@ -2695,6 +2817,11 @@ pub fn run() {
             vvault_canvas_send_entries,
             copy_files_to_os_clipboard
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Visionary Vault Tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building Visionary Vault Tauri application")
+        .run(|_app, event| {
+            if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }) {
+                write_session_heartbeat(true);
+            }
+        });
 }
