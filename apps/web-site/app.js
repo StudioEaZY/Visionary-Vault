@@ -93,12 +93,12 @@
   const craftCaption = document.getElementById("craftCaption");
   const CRAFTS = {
     design: {
-      src: "/assets/app/bento-custom-system.webp",
+      src: "/assets/app/bento-custom-system.webp?v=055b",
       alt: "Visionary Vault pinned custom fields filter bar above mobile UI screen references",
       caption: "Pin custom fields to the filter bar and build your own searchable UI pattern library.",
     },
     illustrate: {
-      src: "/assets/app/relations-canvas.webp",
+      src: "/assets/app/relations-canvas.webp?v=055b",
       alt: "Reference Canvas showing linked concept art, source master, and process sequence",
       caption: "Float lighting references beside your painting app and keep master files linked to every export.",
     },
@@ -108,7 +108,7 @@
       caption: "Scroll through thousands of thumbnails, clips, and saved screenshots with zero lag.",
     },
     code: {
-      src: "/assets/app/bento-mcp-agent.webp",
+      src: "/assets/app/bento-mcp-agent.webp?v=055b",
       alt: "Visionary Vault MCP agent panel saving web screenshots, adding flat tags, and linking relations",
       caption: "Keep UI inspiration, diagrams, code snippets, and docs together, or let your AI coding agent save and link references for you over MCP.",
     },
@@ -215,15 +215,15 @@
   const relStageImg = document.getElementById("relStageImg");
   const REL_VIEWS = {
     inspector: {
-      src: "/assets/app/relations-inspector.webp",
+      src: "/assets/app/relations-inspector.webp?v=055b",
       alt: "Gallery context menu and Inspector showing Sequence, Source / Variant, and Reference strips",
     },
     canvas: {
-      src: "/assets/app/relations-canvas.webp",
+      src: "/assets/app/relations-canvas.webp?v=055b",
       alt: "Reference Canvas showing Sequence arrows, Source / Variant dashed teal connector, and Reference dotted amber curves",
     },
     lightbox: {
-      src: "/assets/app/relations-lightbox.webp",
+      src: "/assets/app/relations-lightbox.webp?v=055b",
       alt: "Lightbox Sequence Stepper dock showing step 2 of 4 with markup note and Source jump pill",
     },
   };
